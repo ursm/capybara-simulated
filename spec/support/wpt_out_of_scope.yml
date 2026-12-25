@@ -47090,6 +47090,33 @@ domxpath/resolver-callback-interface-cross-realm.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+editing/event.html:
+- name: 'Changing selection from handler: input event'
+  reason: 'The test expects the event at a host its handler moves the selection to,
+    and sets no such handler. The execCommand draft: "This new affected editing host
+    is what we''ll fire the input event at". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both fire it at the host the selection is in, as the driver does. CLAUDE.md rule
+    1, case 4.'
+- name: 'Command createLink, value "": input event'
+  reason: 'The draft agrees with the engines, not the test: "If the previous step
+    returned false, return false. If the action modified DOM tree, then fire an event
+    named "input"". Chrome 159.0.8154.112 and Firefox 162.0.2 both fire no input event
+    for a value the command refuses, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: 'Command fontSize, value "": input event'
+  reason: 'The draft agrees with the engines, not the test: "If the previous step
+    returned false, return false. If the action modified DOM tree, then fire an event
+    named "input"". Chrome 159.0.8154.112 and Firefox 162.0.2 both fire no input event
+    for a value the command refuses, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: 'Command fontSize, value "quasit": input event'
+  reason: 'The draft agrees with the engines, not the test: "If the previous step
+    returned false, return false. If the action modified DOM tree, then fire an event
+    named "input"". Chrome 159.0.8154.112 and Firefox 162.0.2 both fire no input event
+    for a value the command refuses, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: 'Command formatBlock, value "": input event'
+  reason: 'The draft agrees with the engines, not the test: "If the previous step
+    returned false, return false. If the action modified DOM tree, then fire an event
+    named "input"". Chrome 159.0.8154.112 and Firefox 162.0.2 both fire no input event
+    for a value the command refuses, as the driver does. CLAUDE.md rule 1, case 4.'
 editing/other/copy-elements-with-css-vars.tentative.html:
 - name: Test for resolving css variables on copy
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -47681,14 +47708,6 @@ editing/other/edit-in-textcontrol-immediately-after-hidden.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 editing/other/editable-state-and-focus-in-shadow-dom-in-designMode.tentative.html:
-- name: SelectAll in the <div contenteditable> in the closed shadow DOM
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: SelectAll in the <div contenteditable> in the open shadow DOM
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: SelectAll in the closed shadow DOM
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -48257,16 +48276,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="password"> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, div), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="password"> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, p), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password"> in contenteditable, execCommand("insertlinebreak",
     false, null), a[b]c): The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -48317,16 +48326,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="password"> in contenteditable, execCommand("styleWithCSS",
-    false, false), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="password"> in contenteditable, execCommand("styleWithCSS",
-    false, true), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password"> in contenteditable, execCommand("undo", false,
     null), a[b]c): The command should be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -48368,7 +48367,17 @@ editing/other/exec-command-with-text-editor.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password">, execCommand("defaultParagraphSeparator", false,
+    div), a[b]c): The command should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password">, execCommand("defaultParagraphSeparator", false,
     div), a[b]c): execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password">, execCommand("defaultParagraphSeparator", false,
+    p), a[b]c): The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48439,7 +48448,17 @@ editing/other/exec-command-with-text-editor.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password">, execCommand("styleWithCSS", false, false), a[b]c):
+    The command should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password">, execCommand("styleWithCSS", false, false), a[b]c):
     execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password">, execCommand("styleWithCSS", false, true), a[b]c):
+    The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48470,16 +48489,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text"> in contenteditable, execCommand("copy", false, null),
     abc[]d): execCommand() should return false'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="text"> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, div), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="text"> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, p), a[b]c): The command should be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48533,16 +48542,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="text"> in contenteditable, execCommand("styleWithCSS", false,
-    false), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <input type="text"> in contenteditable, execCommand("styleWithCSS", false,
-    true), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text"> in contenteditable, execCommand("undo", false, null),
     a[b]c): The command should be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -48559,7 +48558,17 @@ editing/other/exec-command-with-text-editor.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text">, execCommand("defaultParagraphSeparator", false, div),
+    a[b]c): The command should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("defaultParagraphSeparator", false, div),
     a[b]c): execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("defaultParagraphSeparator", false, p),
+    a[b]c): The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48630,7 +48639,17 @@ editing/other/exec-command-with-text-editor.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text">, execCommand("styleWithCSS", false, false), a[b]c):
+    The command should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("styleWithCSS", false, false), a[b]c):
     execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("styleWithCSS", false, true), a[b]c):
+    The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48661,16 +48680,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea> in contenteditable, execCommand("copy", false, null), abc[]d):
     execCommand() should return false'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <textarea> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, div), a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <textarea> in contenteditable, execCommand("defaultParagraphSeparator",
-    false, p), a[b]c): The command should be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48709,16 +48718,6 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'In <textarea> in contenteditable, execCommand("styleWithCSS", false, false),
-    a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'In <textarea> in contenteditable, execCommand("styleWithCSS", false, true),
-    a[b]c): The command should be enabled'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea> in contenteditable, execCommand("undo", false, null), a[b]c):
     The command should be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -48735,7 +48734,17 @@ editing/other/exec-command-with-text-editor.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea>, execCommand("defaultParagraphSeparator", false, div), a[b]c):
+    The command should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("defaultParagraphSeparator", false, div), a[b]c):
     execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("defaultParagraphSeparator", false, p), a[b]c):
+    The command should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -48789,8 +48798,18 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("styleWithCSS", false, false), a[b]c): The command
+    should not be enabled'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea>, execCommand("styleWithCSS", false, false), a[b]c): execCommand()
     should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("styleWithCSS", false, true), a[b]c): The command
+    should not be enabled'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -52802,6 +52821,22 @@ editing/other/typing-around-link-element-at-non-collapsed-selection.tentative.ht
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: Inserting "XY" after deleting text after middle of a link containing <b> (Direct
+    typing) in <p><a href="about:blank"><b>ab[cd</b></a>de]f</p>
+  reason: 'The execCommand draft: "If node has a child whose index is offset − 1,
+    and that child is a Text node, set node to that child, then set offset to node''s
+    length". Chrome 159.0.8154.112 and Firefox 162.0.2 both type after the link, in
+    copies of the elements that held the caret in it, the link as it was, as the driver
+    does: "<p><a href="about:blank"><b>ab</b></a><b>XY</b>f</p>". CLAUDE.md rule 1,
+    case 4.'
+- name: Inserting "XY" after deleting text after middle of a link containing <b> (Direct
+    typing) in <p><a href="about:blank"><b>ab[cd</b></a>de]f</p>
+  reason: 'The execCommand draft: "If node has a child whose index is offset − 1,
+    and that child is a Text node, set node to that child, then set offset to node''s
+    length". Chrome 159.0.8154.112 and Firefox 162.0.2 both type after the link, in
+    copies of the elements that held the caret in it, the link as it was, as the driver
+    does: "<p><a href="about:blank"><b>ab</b></a><b>XY</b>f</p>". CLAUDE.md rule 1,
+    case 4.'
 - name: Inserting "XY" after deleting text after middle of a link containing <b> (execCommand("delete"))
     in <p><a href="about:blank"><b>ab[cd</b></a>de]f</p>
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -52842,6 +52877,22 @@ editing/other/typing-around-link-element-at-non-collapsed-selection.tentative.ht
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: Inserting "XY" after deleting text after middle of a link in <b> and containing
+    <i> (Direct typing) in <p><b><a href="about:blank"><i>ab[cd</i></a>de]f</b></p>
+  reason: 'The execCommand draft: "If node has a child whose index is offset − 1,
+    and that child is a Text node, set node to that child, then set offset to node''s
+    length". Chrome 159.0.8154.112 and Firefox 162.0.2 both type after the link, in
+    copies of the elements that held the caret in it, the link as it was, as the driver
+    does: "<p><b><a href="about:blank"><i>ab</i></a><i>XY</i>f</b></p>". CLAUDE.md
+    rule 1, case 4.'
+- name: Inserting "XY" after deleting text after middle of a link in <b> and containing
+    <i> (Direct typing) in <p><b><a href="about:blank"><i>ab[cd</i></a>de]f</b></p>
+  reason: 'The execCommand draft: "If node has a child whose index is offset − 1,
+    and that child is a Text node, set node to that child, then set offset to node''s
+    length". Chrome 159.0.8154.112 and Firefox 162.0.2 both type after the link, in
+    copies of the elements that held the caret in it, the link as it was, as the driver
+    does: "<p><b><a href="about:blank"><i>ab</i></a><i>XY</i>f</b></p>". CLAUDE.md
+    rule 1, case 4.'
 - name: Inserting "XY" after deleting text after middle of a link in <b> and containing
     <i> (execCommand("delete")) in <p><b><a href="about:blank"><i>ab[cd</i></a>de]f</b></p>
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -52883,6 +52934,21 @@ editing/other/typing-space-in-editable-summary.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 editing/run/bold.html:
+- name: '[["bold",""]] "<span style=\"font-weight: 900\">foo[barbaz</span>}" compare
+    innerHTML'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "<span style="font-weight:900">foobarbaz</span>", as the driver does. CLAUDE.md
+    rule 1, case 4.'
+- name: '[["bold",""]] "<span style=\"font-weight: 900\">foo[barbaz</span>}" queryCommandState("bold")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    true, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["bold",""]] "<span style=\"font-weight: 700\">foo[bar]baz</span>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -52897,6 +52963,13 @@ editing/run/bold.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "<span style="font-weight:700">foo</span>barbaz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:100>fo[o</span><span
+    style=font-weight:200>b]ar</span>" queryCommandState("bold") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:600>fo[o</span><span
     style=font-weight:700>b]ar</span>" compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -52904,6 +52977,20 @@ editing/run/bold.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "<span style="font-weight:600">fo</span>ob<span
     style="font-weight:700">ar</span>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:700>fo[o</span><span
+    style=font-weight:800>b]ar</span>" compare innerHTML'
+  reason: 'The execCommand draft: "If the specified command value of current ancestor
+    for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the first <span> its weight, split off from what
+    loses it, as the driver does: "<span style="font-weight:700">fo</span>ob<span
+    style="font-weight:800">ar</span>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar</span>]baz"
+    queryCommandState("bold") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    true, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["bold",""]] "{<span style=\"font-weight: 700\">foobar]baz</span>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -52911,6 +52998,12 @@ editing/run/bold.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "foobar<span style="font-weight:700">baz</span>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["bold",""]] "<b><span class=notbold>[foo]</span></b>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "If new parent is null, let new parent be the result
+    of calling createElement("span")". Chrome 159.0.8154.112 and Firefox 162.0.2 both
+    put the weight on the <span> there is, as the driver does: "<span class="notbold"
+    style="font-weight:bold">foo</span>". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["bold",""]] "<b>foo</b>[bar]<i><b>baz</b></i>"
     compare innerHTML'
   reason: 'The execCommand draft: "Reorder modifiable descendants of node''s previousSibling.
@@ -52943,6 +53036,68 @@ editing/run/bold.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "foob<b>ar</b>baz". CLAUDE.md rule 1, case 4.'
 editing/run/delete.html:
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<div>foo[bar</div><p>baz]quz"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li><p>foo</ol><p>{}<br></p><ol><li>bar</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li><p>foo</p></li></ol><ol><li>bar</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li><p>foo</p></li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li>foo</ol><p>[bar<ol><li><p>]baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While end block has children, append the first
+    child of end block to start block, preserving ranges". Chrome 159.0.8154.112 and
+    Firefox 162.0.2 both remove the paragraph the deletion empties, and leave the
+    item in its list, as the driver does: "<ol><li>foo</li></ol><ol><li><p>baz</p></li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li>foo</ol><p>{}<br></p><ol><li>bar</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>bar</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<p><u>foo</u><p>[]bar"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ul><li>foo</li></ul><ul><li>bar</li></ul>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "foo<br><br><ol><li>[]bar<li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "If node is an li or dt or dd and is the first child
+    of its parent, and offset is zero". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both take the empty line before the list, as the driver does: "foo<br><ol><li>bar</li><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["delete",""]] "foo<br><ol><li>[]bar<li>baz</ol>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is an li or dt or dd and is the first child
@@ -52966,6 +53121,61 @@ editing/run/delete.html:
   reason: 'The execCommand draft: "If node is an li or dt or dd and is the first child
     of its parent, and offset is zero". Chrome 159.0.8154.112 and Firefox 162.0.2
     both join the first item to the line before the list, as the driver does: "foobar<ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["delete",""]] "foo<ol><li>[]bar<li>baz</ol>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li><p>foo</ol><p>{}<br></p><ol><li>bar</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li><p>foo</p></li></ol><ol><li>bar</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li><p>foo</p></li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo</ol><p>[bar<ol><li><p>]baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While end block has children, append the first
+    child of end block to start block, preserving ranges". Chrome 159.0.8154.112 and
+    Firefox 162.0.2 both remove the paragraph the deletion empties, and leave the
+    item in its list, as the driver does: "<ol><li>foo</li></ol><ol><li><p>baz</p></li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo</ol><p>{}<br></p><ol><li>bar</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>bar</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ul><li>foo</li></ul><ul><li>bar</li></ul>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["delete",""]] "foo<br><br><ol><li>[]bar<li>baz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "If node is an li or dt or dd and is the first child
+    of its parent, and offset is zero". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both take the empty line before the list, as the driver does: "foo<br><ol><li>bar</li><li>baz</li></ol>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","p"],["delete",""]] "foo<br><ol><li>[]bar<li>baz</ol>"
     compare innerHTML'
@@ -53015,6 +53225,16 @@ editing/run/delete.html:
     Then return true". Chrome 159.0.8154.112 and Firefox 162.0.2 both take a link''s
     last character, as any text''s, as the driver does: "<a>fo</a>bar". CLAUDE.md
     rule 1, case 4.'
+- name: '[["delete",""]] "<b>foo </b>&nbsp;[]bar" compare innerHTML'
+  reason: 'The execCommand draft: "Canonicalize whitespace at the active range''s
+    start". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the space in the
+    <b>, which still shows, an ordinary one, as the driver does: "<b>foo </b>bar".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<div style=white-space:nowrap>foo\nb[]</div>" compare innerHTML'
+  reason: 'The execCommand draft: "Canonicalize whitespace at the active range''s
+    start". Chrome 159.0.8154.112 and Firefox 162.0.2 both keep the white space the
+    deletion brings to the line''s edge, as a no-break space, as the driver does:
+    "<div style="white-space:nowrap">foo&nbsp;</div>". CLAUDE.md rule 1, case 4.'
 - name: '[["delete",""]] "<dl><dt>foo<dd>[]bar</dl>" compare innerHTML'
   reason: 'The execCommand draft: "call createElement("br") on the context object
     and append the result as the last child of previous item". Chrome 159.0.8154.112
@@ -53030,10 +53250,50 @@ editing/run/delete.html:
     and append the result as the last child of previous item". Chrome 159.0.8154.112
     and Firefox 162.0.2 both join the two on one line, as the driver does: "<dl><dt>foobar</dt><dd>baz</dd></dl>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol class=a><li>foo</ol>{}<br><ol class=b><li>bar</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol
+    class="a"><li>foo</li></ol><ol class="b"><li>bar</li></ol>". CLAUDE.md rule 1,
+    case 4.'
+- name: '[["delete",""]] "<ol id=a><li>foo</ol>{}<br><ol id=b><li>bar</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol
+    id="a"><li>foo</li></ol><ol id="b"><li>bar</li></ol>". CLAUDE.md rule 1, case
+    4.'
+- name: '[["delete",""]] "<ol id=a><li>foo</ol>{}<br><ol><li>bar</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol
+    id="a"><li>foo</li></ol><ol><li>bar</li></ol>". CLAUDE.md rule 1, case 4.'
 - name: '[["delete",""]] "<ol><li><p>foo<li>[]bar</ol>" compare innerHTML'
   reason: 'The execCommand draft: "call createElement("br") on the context object
     and append the result as the last child of previous item". Chrome 159.0.8154.112
     and Firefox 162.0.2 both join the two on one line, as the driver does: "<ol><li><p>foobar</p></li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo</ol><p>[bar<ol><li>]baz</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "While end block has children, append the first
+    child of end block to start block, preserving ranges". Chrome 159.0.8154.112 and
+    Firefox 162.0.2 both remove the paragraph the deletion empties, and leave the
+    item in its list, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo</ol>{}<br><ol id=b><li>bar</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol
+    id="b"><li>bar</li></ol>". CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo</ol>{}<br><ol><li>bar</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>bar</li></ol>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["delete",""]] "<ol><li>foo<br><br><li>[]bar</ol>" compare innerHTML'
   reason: 'The execCommand draft: "call createElement("br") on the context object
@@ -53054,6 +53314,38 @@ editing/run/delete.html:
   reason: 'The execCommand draft: "call createElement("br") on the context object
     and append the result as the last child of previous item". Chrome 159.0.8154.112
     and Firefox 162.0.2 both join the two on one line, as the driver does: "<ol><li>foobar</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo<ul><li>[]bar</ul></ol>" compare innerHTML'
+  reason: 'The execCommand draft: "If node is an li or dt or dd and is the first child
+    of its parent, and offset is zero". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both join the first item of a sublist to the line above it, as the driver does:
+    "<ol><li>foobar</li></ol>". CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo[</ol>bar]<ol><li>baz</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><li>foo[<li>bar]</ol><ol><li>baz</ol><ol><li>quz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol><ol><li>quz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><ol><li>foo</ol><li>{}<br></li><ol><li>bar</ol></ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><ol><li>foo</li></ol><ol><li>bar</li></ol></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ol><ol><li>foo[</ol><li>bar</ol>baz]<ol><li>quz</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><ol><li>foo</li></ol></ol><ol><li>quz</li></ol>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["delete",""]] "<span><a href=/ name=abc>foo</a></span>[]bar" compare innerHTML'
   reason: 'The execCommand draft: "if node has a child with index offset − 1 and that
@@ -53078,6 +53370,24 @@ editing/run/delete.html:
     child is an editable a, remove that child from node, preserving its descendants.
     Then return true". Chrome 159.0.8154.112 and Firefox 162.0.2 both take a link''s
     last character, as any text''s, as the driver does: "<span><a>fo</a></span>bar".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<table><tr><td>foo<br><td>[]bar</table>" compare innerHTML'
+  reason: 'The execCommand draft: "if start node has an editable invisible child with
+    index start offset minus one, remove it from start node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "<table><tbody><tr><td>foo<br></td><td>bar</td></tr></tbody></table>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<table><tr><td>foo<br><tr><td>[]bar</table>" compare innerHTML'
+  reason: 'The execCommand draft: "if start node has an editable invisible child with
+    index start offset minus one, remove it from start node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "<table><tbody><tr><td>foo<br></td></tr><tr><td>bar</td></tr></tbody></table>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "<ul><li>foo</ul>{}<br><ul><li>bar</ul>" compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ul><li>foo</li></ul><ul><li>bar</li></ul>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["delete",""]] "foo<blockquote><blockquote><p>[]bar<p>baz</blockquote></blockquote>"
     compare innerHTML'
@@ -53105,6 +53415,12 @@ editing/run/delete.html:
     ancestor in the same editing host that''s an indentation element". Chrome 159.0.8154.112
     and Firefox 162.0.2 both join a quoted line to the line before, as the driver
     does: "foobar". CLAUDE.md rule 1, case 4.'
+- name: '[["delete",""]] "foo<br><table><tr><td>[]bar</table>baz" compare innerHTML'
+  reason: 'The execCommand draft: "if start node has an editable invisible child with
+    index start offset minus one, remove it from start node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "foo<br><table><tbody><tr><td>bar</td></tr></tbody></table>baz".
+    CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["delete",""]]
     "<p style=color:blue>foo<p>[]bar" compare innerHTML'
   reason: 'The execCommand draft: "Record the values of children, and let values be
@@ -53129,6 +53445,22 @@ editing/run/delete.html:
     the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both let the text that
     was in the block they join into have its style, on the block, as the driver does:
     "<p style="text-decoration:underline">foobar</p>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]]
+    "<p>foo<p style=text-decoration:line-through>[]bar" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]]
+    "<p>foo<p style=text-decoration:line-through>[]bar" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["delete",""]] "<div style=color:blue><p style=color:green>foo</div>[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "Record the values of children, and let values be
@@ -53179,7 +53511,99 @@ editing/run/delete.html:
     the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both let the text that
     was in the block they join into have its style, on the block, as the driver does:
     "<p style="color:rgb(0, 0, 255)">foobar</p>". CLAUDE.md rule 1, case 4.'
+editing/run/fontname.html:
+- name: '[["stylewithcss","false"],["fontname","sans-serif"]] "[foo<pre>bar</pre>baz]"
+    queryCommandValue("fontname") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "serif", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontname","sans-serif"]] "fo[o<listing>b]ar</listing>"
+    queryCommandValue("fontname") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "serif", as the driver does. CLAUDE.md rule 1, case 4.'
 editing/run/fontsize.html:
+- name: '[["fontsize","1."]] "foo[bar]baz" compare innerHTML'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "foo<font size="1">bar</font>baz".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["fontsize","1."]] "foo[bar]baz" queryCommandValue("fontsize") after'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "1". CLAUDE.md rule 1, case
+    4.'
+- name: '[["fontsize","1."]] "foo[bar]baz": execCommand("fontsize", false, "1.") return
+    value'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: true. CLAUDE.md rule 1,
+    case 4.'
+- name: '[["fontsize","20pt"]] "foo[bar]baz" compare innerHTML'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "foo<font size="7">bar</font>baz".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["fontsize","20pt"]] "foo[bar]baz" queryCommandValue("fontsize") after'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "7". CLAUDE.md rule 1, case
+    4.'
+- name: '[["fontsize","20pt"]] "foo[bar]baz": execCommand("fontsize", false, "20pt")
+    return value'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: true. CLAUDE.md rule 1,
+    case 4.'
+- name: '[["fontsize","2em"]] "foo[bar]baz" compare innerHTML'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "foo<font size="2">bar</font>baz".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["fontsize","2em"]] "foo[bar]baz" queryCommandValue("fontsize") after'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: "2". CLAUDE.md rule 1, case
+    4.'
+- name: '[["fontsize","2em"]] "foo[bar]baz": execCommand("fontsize", false, "2em")
+    return value'
+  reason: 'The execCommand draft: "If value is not a valid floating point number,
+    and would not be a valid floating point number if a single leading "+" character
+    were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
+    the number the value starts with, as the driver does: true. CLAUDE.md rule 1,
+    case 4.'
+- name: '[["stylewithcss","false"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" compare
+    innerHTML'
+  reason: 'The execCommand draft: "A formattable node is an editable visible node
+    that is either a Text node, an img, or a br". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both give the size to the <br> of the empty paragraph too, as the driver
+    does: "<p><font size="4">foo</font></p><p><font size="4"><br></font></p><p><font
+    size="4">bar</font></p>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" queryCommandIndeterm("fontsize")
+    after'
+  reason: 'The execCommand draft: "A formattable node is an editable visible node
+    that is either a Text node, an img, or a br". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both give the size to the <br> of the empty paragraph too, as the driver
+    does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","4"]] "foo<font size=2>ba[r</font>b]az"
+    queryCommandValue("fontsize") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "2", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["fontsize","4"]] "<font size=4>foo<font size=1>b[a]r</font>baz</font>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -53187,7 +53611,217 @@ editing/run/fontsize.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "<font size="4">foo<font size="1">b</font>a<font
     size="1">r</font>baz</font>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" queryCommandIndeterm("fontsize")
+    after'
+  reason: 'The execCommand draft: "A formattable node is an editable visible node
+    that is either a Text node, an img, or a br". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both give the size to the <br> of the empty paragraph too, as the driver
+    does: false. CLAUDE.md rule 1, case 4.'
+editing/run/forecolor.html:
+- name: '[["forecolor","currentColor"]] "foo[bar]baz": execCommand("forecolor", false,
+    "currentColor") return value'
+  reason: 'The execCommand draft: "If value is still not a valid CSS color, or if
+    it is currentColor, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both
+    take currentColor, as the driver does: true. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["forecolor","#0000FF"]] "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table>"
+    queryCommandValue("forecolor") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "rgb(0, 0, 0)", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["forecolor","#0000FF"]] "fo[o<font color=brown>bar</font>b]az"
+    queryCommandValue("forecolor") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "rgb(0, 0, 0)", as the driver does. CLAUDE.md rule 1, case 4.'
+editing/run/formatblock.html:
+- name: '[["defaultparagraphseparator","div"],["formatblock","<div>"]] "<quasit>[foobar]</quasit>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["formatblock","<h1>"]] "<p>[foo<br>bar]</p>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["formatblock","<h5>"]] "<p>[foobar]</p>"
+    queryCommandValue("formatblock") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "p", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
+    queryCommandIndeterm("formatblock") before'
+  reason: 'The execCommand draft: "Otherwise, if type does not equal current type,
+    return true". Chrome 159.0.8154.112 and Firefox 162.0.2 both don''t say so of
+    a term and a description of one list, as the driver does: false. CLAUDE.md rule
+    1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<xmp>[foobar]</xmp>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<div>"]] "<del>[foobar]</del>"
+    queryCommandValue("formatblock") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
+    queryCommandIndeterm("formatblock") before'
+  reason: 'The execCommand draft: "Otherwise, if type does not equal current type,
+    return true". Chrome 159.0.8154.112 and Firefox 162.0.2 both don''t say so of
+    a term and a description of one list, as the driver does: false. CLAUDE.md rule
+    1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
+    compare innerHTML'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "<h1>foo<br>bar</h1>", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
+    queryCommandValue("defaultparagraphseparator") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
+    queryCommandValue("formatblock") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "h1", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<listing>[foobar]</listing>"
+    queryCommandValue("formatblock") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["formatblock","<pre>"]] "<div>[foobar]</div>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the one before it having set the separator to "div",
+    which the list doesn''t hold. The execCommand draft: "Each Document is associated
+    with a string known as the default single-line container name, which must initially
+    be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2 both answer "p", as the driver
+    does. CLAUDE.md rule 1, case 4.'
 editing/run/forwarddelete.html:
+- name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<div><p>foo[bar</div><p>baz]quz"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[]<li><p>bar</ol>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo[]<blockquote><div>bar</div></blockquote>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo{}<p>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave an empty paragraph after the caret, as the driver
+    does: "foo<p></p>". CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["forwarddelete",""]] "foo{}<p>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave an empty paragraph after the caret, as the driver
+    does: "foo<p></p>". CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<div style=white-space:nowrap>[]f\nbar</div>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "Canonicalize whitespace at the active range''s
+    start". Chrome 159.0.8154.112 and Firefox 162.0.2 both keep the white space the
+    deletion brings to the line''s edge, as a no-break space, as the driver does:
+    "<div style="white-space:nowrap">&nbsp;bar</div>". CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<ol><li>foo</ol><p>[bar<ol><li>]baz</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "While end block has children, append the first
+    child of end block to start block, preserving ranges". Chrome 159.0.8154.112 and
+    Firefox 162.0.2 both remove the paragraph the deletion empties, and leave the
+    item in its list, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<ol><li>foo[<li>]bar</ol>" compare innerHTML'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "<ol><li>foo</li><li>bar</li></ol>", as the driver does. CLAUDE.md rule 1, case
+    4.'
+- name: '[["forwarddelete",""]] "<ol><li>foo[<li>bar]</ol><ol><li>baz</ol><ol><li>quz</ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
+    ols in the same editing host, and are also not both uls in the same editing host,
+    set ancestor to its parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
+    the lists on either side of what was deleted two lists, as the driver does: "<ol><li>foo</li></ol><ol><li>baz</li></ol><ol><li>quz</li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<ol><ol><li>foo</ol><li>{}<br><ol><li>bar</ol></ol>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "While end block has children, append the first
+    child of end block to start block, preserving ranges". Chrome 159.0.8154.112 and
+    Firefox 162.0.2 both take the empty line alone, the sublist''s items where they
+    are, as the driver does: "<ol><ol><li>foo</li></ol><li><ol><li>bar</li></ol></li></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<p>foo<table><tr><td>bar[]<br></table><p>baz" compare
+    innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "<p>foo</p><table><tbody><tr><td>bar<br></td></tr></tbody></table><p>baz</p>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<table><tr><td>foo[]<br><td>bar</table>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "<table><tbody><tr><td>foo<br></td><td>bar</td></tr></tbody></table>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "<table><tr><td>foo[]<br><tr><td>bar</table>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "<table><tbody><tr><td>foo<br></td></tr><tr><td>bar</td></tr></tbody></table>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["forwarddelete",""]] "foo<table><tr><td>bar[]<br></table>baz" compare innerHTML'
+  reason: 'The execCommand draft: "if node has a child with index offset and that
+    child is an editable invisible node, remove that child from node". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both leave the <br> that ends a cell, or the line before a
+    table, as the driver does: "foo<table><tbody><tr><td>bar<br></td></tr></tbody></table>baz".
+    CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["forwarddelete",""]]
     "<p style=color:blue>foo[]<p>bar" compare innerHTML'
   reason: 'The execCommand draft: "Record the values of children, and let values be
@@ -53297,6 +53931,20 @@ editing/run/indent.html:
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ol><ol><li>foo<ol><li>bar</li></ol>baz</li></ol></ol>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["indent",""]] "<ol><li>foo</li><ol><li>bar</li> </ol> <li>[baz]</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "While node list''s first member''s previousSibling
+    is invisible, prepend it to node list". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both put the item in the list beside it, the white space between them left outside,
+    as the driver does: "<ol><li>foo</li><ol><li>bar</li> <li>baz</li></ol> </ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["indent",""]] "<ol><li>foo</li><ol><li>bar</li></ol> <li>[baz]</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "While node list''s first member''s previousSibling
+    is invisible, prepend it to node list". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both put the item in the list beside it, the white space between them left outside,
+    as the driver does: "<ol><li>foo</li><ol><li>bar</li><li>baz</li></ol> </ol>".
+    CLAUDE.md rule 1, case 4.'
 - name: '[["indent",""]] "<ol><li>foo<li>[bar] <ol> <li>baz</ol></ol>" compare innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
@@ -53324,11 +53972,23 @@ editing/run/indent.html:
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ol><li>foo<ol><ol><li>bar</li></ol><li>baz</li></ol></li><li>quz</li></ol>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["indent",""]] "<ol><li>foo<ol><li>bar</li> </ol></li> <li>[baz]</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "If sibling is an li, normalize sublists of sibling".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item before with its
+    sublist in it, as the driver does: "<ol><li>foo<ol><li>bar</li> </ol></li> <ol><li>baz</li></ol></ol>".
+    CLAUDE.md rule 1, case 4.'
 - name: '[["indent",""]] "<ol><li>foo<ol><li>bar</li> </ol></li><li>[baz]</ol>" compare
     innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ol><li>foo<ol><li>bar</li> </ol></li><ol><li>baz</li></ol></ol>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["indent",""]] "<ol><li>foo<ol><li>bar</li></ol></li> <li>[baz]</ol>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "If sibling is an li, normalize sublists of sibling".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item before with its
+    sublist in it, as the driver does: "<ol><li>foo<ol><li>bar</li></ol></li> <ol><li>baz</li></ol></ol>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["indent",""]] "<ol><li>foo<ol><li>bar<li>[baz]</ol><li>quz</ol>" compare
     innerHTML'
@@ -53402,6 +54062,50 @@ editing/run/indent.html:
     does: "<blockquote style="margin-right:0" dir="ltr"><p>foo</p></blockquote><blockquote><p>bar</p></blockquote><blockquote
     style="margin-right:0" dir="ltr"><p>baz</p></blockquote><p>extra</p>". CLAUDE.md
     rule 1, case 4.'
+editing/run/inserthorizontalrule.html:
+- name: '[["inserthorizontalrule",""]] "fo[o<span contenteditable=false>bar</span>b]az"
+    compare innerHTML'
+  reason: 'The execCommand draft: "append node to node list if the last member of
+    node list (if any) is not an ancestor of node; node is editable; and node is not
+    a thead, tbody, tfoot, tr, th, or td". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both delete an element that is not editable, where the selection holds it whole,
+    as the driver does: "fo<hr>az". CLAUDE.md rule 1, case 4.'
+editing/run/inserthtml.html:
+- name: '[["inserthtml","<ol><li>abc</ol>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both make the items inserted items of
+    the list they are put in, the item there split round them, as the driver does:
+    "<ol><li>f</li><li>abc</li><li>o</li></ol>". CLAUDE.md rule 1, case 4.'
+- name: '[["inserthtml","<ol><li>abc</ol>"]] "<ul><li>f[o]o</ul>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both make the items inserted items of
+    the list they are put in, the item there split round them, as the driver does:
+    "<ul><li>f</li><li>abc</li><li>o</li></ul>". CLAUDE.md rule 1, case 4.'
+- name: '[["inserthtml","<ul><li>abc</ul>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both make the items inserted items of
+    the list they are put in, the item there split round them, as the driver does:
+    "<ol><li>f</li><li>abc</li><li>o</li></ol>". CLAUDE.md rule 1, case 4.'
+- name: '[["inserthtml","<ul><li>abc</ul>"]] "<ul><li>f[o]o</ul>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both make the items inserted items of
+    the list they are put in, the item there split round them, as the driver does:
+    "<ul><li>f</li><li>abc</li><li>o</li></ul>". CLAUDE.md rule 1, case 4.'
+- name: '[["inserthtml","X"]] "<div style=white-space:pre-line>[]\n</div>" compare
+    innerHTML'
+  reason: 'The execCommand draft has only a <br> removed after what is inserted, or
+    an element holding one: "Let collapsed block props be all editable collapsed block
+    prop children of the active range''s start node that have index greater than or
+    equal to the active range''s start offset". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both leave the line feed, as the driver does: "<div style="white-space:pre-line">X\n</div>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["inserthtml","X"]] "<div style=white-space:pre>[]\n</div>" compare innerHTML'
+  reason: 'The execCommand draft has only a <br> removed after what is inserted, or
+    an element holding one: "Let collapsed block props be all editable collapsed block
+    prop children of the active range''s start node that have index greater than or
+    equal to the active range''s start offset". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both leave the line feed, as the driver does: "<div style="white-space:pre">X\n</div>".
+    CLAUDE.md rule 1, case 4.'
 editing/run/insertorderedlist.html:
 - name: '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo</li><ol><li>bar<li>baz</ol><li>[quz]</ol>"
     compare innerHTML'
@@ -53424,6 +54128,13 @@ editing/run/insertorderedlist.html:
     and let node be the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
     what a list is taken off as bare lines, as the driver does: "<ol><li>foo<ol><li>bar</li><li>baz</li></ol></li></ol>quz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<p>[foo]<blockquote><p>bar</blockquote><p>baz"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo</li><ol><li>bar<li>baz</ol><li>[quz]</ol>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -53457,6 +54168,13 @@ editing/run/insertorderedlist.html:
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ul><li>foo<ol><li>bar</li></ol><ul><li>baz</li></ul></li><li>quz</li></ul>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["insertorderedlist",""]] "<ul><li>foo<ul><li>[bar]<li>baz</ul><li>quz</ul>"
+    queryCommandState("insertorderedlist") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar<li>[baz]</ul><li>quz</ul>"
     compare innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
@@ -53475,6 +54193,43 @@ editing/run/insertorderedlist.html:
     and Firefox 162.0.2 both keep the `<br>` that ends the line before, as the driver
     does: "foo<br><ol><li>bar</li></ol>". CLAUDE.md rule 1, case 4.'
 editing/run/insertparagraph.html:
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote><p>foo[]<p>bar</blockquote>"
+    compare innerHTML'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "<blockquote><p>foo</p><p>bar</p></blockquote>", as the driver does. CLAUDE.md
+    rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote><p>foo[]<p>bar</blockquote>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div class=a
+    id=x><p class=b id=y>[]foo</div>" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div><p>foo[]</div>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<script>foo[]bar</script>baz"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<table><tr><td>fo[o<td>b]ar<td>baz</table>"
     compare innerHTML'
   reason: 'The execCommand draft: "If container is not editable or not in the same
@@ -53503,6 +54258,73 @@ editing/run/insertparagraph.html:
     single-line container name". Chrome 159.0.8154.112 and Firefox 162.0.2 both break
     a cell''s line with a `<br>`, as the driver does: "<table><tbody><tr><td>foo<br>bar</td></tr></tbody></table>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<ul><li><div>foo[]</ul>"
+    compare innerHTML'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "<ul><li><div>foo</div></li></ul>", as the driver does. CLAUDE.md rule 1, case
+    4.'
+- name: '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<ul><li><div>foo[]</ul>"
+    queryCommandValue("defaultparagraphseparator") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["insertparagraph",""]] "<div contenteditable=false><ul contenteditable><li>{}<br></ul></div>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "either it has no children or it has a single child
+    and that child is a br: Split the parent of the one-node list consisting of container".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both add an item to a list that is the
+    editing host, which the text can''t split, as the driver does: "<div contenteditable="false"><ul
+    contenteditable=""><li><br></li><li><br></li></ul></div>". CLAUDE.md rule 1, case
+    4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
+    "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
+    "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
+    "<p>foo<span style=color:#aBcDeF>{bar}</span>baz" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+editing/run/inserttext.html:
+- name: '[["defaultparagraphseparator","div"],["inserttext","a"]] "<p>fo[o<p>b]ar"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["inserttext"," "]] "<div style=white-space:nowrap>foo&nbsp;[]</div>" compare
+    innerHTML'
+  reason: 'The execCommand draft: "Canonicalize whitespace at the active range''s
+    start". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the no-break space
+    before as it is, the one typed another, as the driver does: "<div style="white-space:nowrap">foo&nbsp;&nbsp;</div>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["inserttext","a"]] "<a href=/>foo[]</a>bar" compare innerHTML'
+  reason: 'The execCommand draft: "If node has a child whose index is offset − 1,
+    and that child is a Text node, set node to that child, then set offset to node''s
+    length". Chrome 159.0.8154.112 and Firefox 162.0.2 both type outside a link whose
+    end the caret is at, as the driver does: "<a href="/">foo</a>abar". CLAUDE.md
+    rule 1, case 4.'
 editing/run/insertunorderedlist.html:
 - name: '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul id=abc><li>foo<li>bar<li>[baz]</ul>"
     compare innerHTML'
@@ -53525,6 +54347,13 @@ editing/run/insertunorderedlist.html:
     and let node be the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
     what a list is taken off as bare lines, as the driver does: "<ul><li>foo</li></ul>bar<br>baz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
+    queryCommandIndeterm("insertunorderedlist") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar<li>baz</ul><li>[quz]</ul>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -53574,6 +54403,13 @@ editing/run/insertunorderedlist.html:
     and let node be the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
     what a list is taken off as bare lines, as the driver does: "foo<ol><li>bar</li></ol>baz<br>quz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandState("insertunorderedlist")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>[bar]</ol>baz</ol>" compare
     innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
@@ -53819,6 +54655,22 @@ editing/run/justifycenter.html:
     style="text-align:center"><p>baz</p></div><p>extra</p>". CLAUDE.md rule 1, case
     4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
+    "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
+    queryCommandState("justifycenter") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
+    "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
+    queryCommandValue("justifycenter") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
     "<div style=text-align:center>foo</div>[bar]<div style=text-align:center>baz</div><p>extra"
     compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -53934,6 +54786,22 @@ editing/run/justifycenter.html:
     does: "<table><tbody><tr><td>foo</td><td style="text-align:center">bar</td><td>baz</td></tr></tbody></table><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<center><p>foo</center> <p>[bar]" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -53983,6 +54851,14 @@ editing/run/justifycenter.html:
     does: "<div style="text-align:center"><p>foo</p></div> <p style="text-align:center">bar</p>
     <div style="text-align:center"><p>baz</p></div>". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<div style=text-align:center><p>foo</div> <p>[bar]</p> <div style=text-align:center><p>baz</div>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
     compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54000,6 +54876,22 @@ editing/run/justifycenter.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:justify"><p style="text-align:center">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" queryCommandState("justifycenter")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifycenter")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "justify", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<div style=text-align:left><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54073,6 +54965,14 @@ editing/run/justifycenter.html:
     does: "<p style="text-align:center">foobarbaz</p><p>extra</p>". CLAUDE.md rule
     1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<table align=center><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" compare
     innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54130,6 +55030,14 @@ editing/run/justifycenter.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:left"><p style="text-align:center">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
+    "<div align=left><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
     "<div align=right><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54263,6 +55171,14 @@ editing/run/justifycenter.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<table><tbody><tr><td>foo</td><td style="text-align:center">bar</td><td>baz</td></tr></tbody></table><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
+    "<table><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<center><p>foo</center> <p>[bar]" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54402,6 +55318,14 @@ editing/run/justifycenter.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<p style="text-align:center">foobarbaz</p><p>extra</p>". CLAUDE.md rule
     1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
+    "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
+    queryCommandValue("defaultparagraphseparator") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<table align=center><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" compare
     innerHTML'
@@ -54674,6 +55598,20 @@ editing/run/justifyfull.html:
     does: "<p style="text-align:justify">foo</p><p style="text-align:justify">bar</p><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
+    "<p>[foo]<p align=justify>bar<p>extra" queryCommandState("justifyfull") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
+    "<p>[foo]<p align=justify>bar<p>extra" queryCommandValue("justifyfull") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
     "<p>foo[]bar<p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -54724,6 +55662,29 @@ editing/run/justifyfull.html:
     does: "<center><p style="text-align:justify">foo</p><p>bar</p></center><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("justifyfull") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div align=center><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -54755,6 +55716,14 @@ editing/run/justifyfull.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:center"><p style="text-align:justify">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div style=text-align:justify><p>foo</div> <p>[bar]</p> <div style=text-align:justify><p>baz</div>"
     compare innerHTML'
@@ -54839,6 +55808,14 @@ editing/run/justifyfull.html:
     does: "<p style="text-align:justify">foobarbaz</p><p>extra</p>". CLAUDE.md rule
     1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<table align=justify><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" compare
     innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54864,6 +55841,14 @@ editing/run/justifyfull.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<table><tbody><tr><td>foo</td><td style="text-align:justify">bar</td><td>baz</td></tr></tbody></table><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
+    "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
     "<center><p>[foo]<p>bar</center><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55054,6 +56039,30 @@ editing/run/justifyfull.html:
     does: "<div style="text-align:center"><p style="text-align:justify">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandState("justifyfull")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyfull")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "center", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div style=text-align:justify><p>foo</div> <p>[bar]</p> <div style=text-align:justify><p>baz</div>"
     compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55162,6 +56171,13 @@ editing/run/justifyleft.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:left"><p>foo</p><p>bar</p></div><p>extra</p>". CLAUDE.md
     rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=nonsense><p>[foo]</div><p>extra"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div dir=rtl style=text-align:start>[foo]</div><p>extra"
     compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55340,6 +56356,14 @@ editing/run/justifyleft.html:
     does: "<div style="text-align:left">foo</div><p>extra</p>". CLAUDE.md rule 1,
     case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
+    "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
     "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -55364,6 +56388,22 @@ editing/run/justifyleft.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:left">foo<div style="text-align:left" contenteditable="false">bar</div>baz</div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
+    "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
+    queryCommandValue("defaultparagraphseparator") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
+    "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
     "<div style=text-align:right><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55739,6 +56779,20 @@ editing/run/justifyright.html:
     does: "<p style="text-align:right">foo</p><p style="text-align:right">bar</p><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
+    "<p>[foo]<p align=right>bar<p>extra" queryCommandState("justifyright") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
+    "<p>[foo]<p align=right>bar<p>extra" queryCommandValue("justifyright") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
     "<p>foo[]bar<p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -55789,6 +56843,29 @@ editing/run/justifyright.html:
     does: "<center><p style="text-align:right">foo</p><p>bar</p></center><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("justifyright") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div align=center><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -55820,6 +56897,14 @@ editing/run/justifyright.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div style="text-align:center"><p style="text-align:right">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55904,6 +56989,14 @@ editing/run/justifyright.html:
     does: "<p style="text-align:right">foobarbaz</p><p>extra</p>". CLAUDE.md rule
     1, case 4.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<table align=right><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" compare
     innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55937,6 +57030,14 @@ editing/run/justifyright.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div dir="rtl" style="text-align:right">foo</div><p>extra</p>". CLAUDE.md
     rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
+    "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
+    before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
     "<center><p>[foo]<p>bar</center><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -56127,6 +57228,30 @@ editing/run/justifyright.html:
     does: "<div style="text-align:center"><p style="text-align:right">foo</p><p>bar</p></div><p>extra</p>".
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandState("justifyright")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
+    "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyright")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "center", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
     on the context object, then set its CSS property "text-align" to alignment and
@@ -56248,6 +57373,13 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: "rgba(0, 0, 0, 0)". CLAUDE.md rule 1, case 4.'
+- name: '[["backcolor","#00FFFF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("backcolor")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: "rgba(0, 0, 0, 0)". CLAUDE.md rule
+    1, case 4.'
 - name: '[["bold",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56261,6 +57393,12 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["bold",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("bold")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
 - name: '[["createlink","http://www.google.com/"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]]
     "foo[]bar" compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56318,6 +57456,13 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: "serif". CLAUDE.md rule 1, case 4.'
+- name: '[["fontname","sans-serif"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("fontname")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: "serif". CLAUDE.md rule 1, case
+    4.'
 - name: '[["fontsize","4"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56338,6 +57483,13 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: "rgb(0, 0, 0)". CLAUDE.md rule 1, case 4.'
+- name: '[["forecolor","#0000FF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("forecolor")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: "rgb(0, 0, 0)". CLAUDE.md rule
+    1, case 4.'
 - name: '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]]
     "foo[]bar" compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56358,6 +57510,12 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["italic",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("italic")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
 - name: '[["strikethrough",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56371,6 +57529,33 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["strikethrough",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("strikethrough")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><i><b>abc[]</b><br></i></div>"
+    compare innerHTML'
+  reason: 'The execCommand draft: "If node list''s last member''s nextSibling is null,
+    but its parent is not null, remove extraneous line breaks at the end of node list''s
+    last member''s parent". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the
+    <br> that ends the line, as the driver does: "<div><i><b>abc</b>d<br></i></div>".
+    CLAUDE.md rule 1, case 4.'
+- name: '[["subscript",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar"
+    queryCommandState("subscript") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["subscript",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar"
+    queryCommandValue("formatblock") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    "", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["subscript",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56384,6 +57569,12 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["subscript",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("subscript")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
 - name: '[["superscript",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56397,6 +57588,12 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["superscript",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("superscript")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
 - name: '[["underline",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -56410,6 +57607,12 @@ editing/run/multitest.html:
     collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
     and Firefox 162.0.2 both drop the overrides after markup, an image or a line break
     is inserted, as the driver does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["underline",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("underline")
+    after'
+  reason: 'The execCommand draft: "After taking the action, if the active range is
+    collapsed, it must restore states and values from the recorded list". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both keep nothing of what a command set for the text typed
+    next past inserted markup, as the driver does: false. CLAUDE.md rule 1, case 4.'
 editing/run/outdent.html:
 - name: '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote id=abc>foo[bar]baz</blockquote>"
     compare innerHTML'
@@ -56425,6 +57628,26 @@ editing/run/outdent.html:
     of node. Set the tag name of node to "div"". Chrome 159.0.8154.112 and Firefox
     162.0.2 both take a quotation off whole, whatever attributes it has, as the driver
     does: "foobarbaz". CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>foo</li> <li>bar</li>
+    <li>[baz]</li></ol>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of sublist".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item''s line bare, and
+    the white space before it in the list, as the driver does: "<ol> <li>foo</li>
+    <li>bar</li> </ol>baz". CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
+    queryCommandValue("defaultparagraphseparator") before'
+  reason: 'The test counts on the separator the last test to set one left, and that
+    one''s commands ran on the page of the variant before. The execCommand draft:
+    "Each Document is associated with a string known as the default single-line container
+    name, which must initially be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2
+    both answer "div", as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo</li><ol><li>b[ar</ol><li>b]az</ol>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -56453,6 +57676,12 @@ editing/run/outdent.html:
     and let node be the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
     what a list is taken off as bare lines, as the driver does: "<ol><li>foo<ol><li>bar</li><li>baz</li></ol></li></ol>quz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>foo</li> <li>bar</li>
+    <li>[baz]</li></ul>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of sublist".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item''s line bare, and
+    the white space before it in the list, as the driver does: "<ul> <li>foo</li>
+    <li>bar</li> </ul>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","div"],["outdent",""]] "foo<ol id=abc><li>[bar]</ol>baz"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -56495,6 +57724,12 @@ editing/run/outdent.html:
     of node. Set the tag name of node to "div"". Chrome 159.0.8154.112 and Firefox
     162.0.2 both take a quotation off whole, whatever attributes it has, as the driver
     does: "foobarbaz". CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>foo</li> <li>bar</li>
+    <li>[baz]</li></ol>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of sublist".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item''s line bare, and
+    the white space before it in the list, as the driver does: "<ol> <li>foo</li>
+    <li>bar</li> </ol>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo</li><ol><li>b[ar</ol><li>b]az</ol>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -56523,6 +57758,12 @@ editing/run/outdent.html:
     and let node be the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both leave
     what a list is taken off as bare lines, as the driver does: "<ol><li>foo<ol><li>bar</li><li>baz</li></ol></li></ol>quz".
     CLAUDE.md rule 1, case 4.'
+- name: '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>foo</li> <li>bar</li>
+    <li>[baz]</li></ul>" compare innerHTML'
+  reason: 'The execCommand draft: "Fix disallowed ancestors of each member of sublist".
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both leave the item''s line bare, and
+    the white space before it in the list, as the driver does: "<ul> <li>foo</li>
+    <li>bar</li> </ul>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["defaultparagraphseparator","p"],["outdent",""]] "foo<ol id=abc><li>[bar]</ol>baz"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -56631,6 +57872,13 @@ editing/run/outdent.html:
     162.0.2 both take a quotation off whole, whatever attributes it has, as the driver
     does: "<p>foobar</p><p>baz</p><p>extra</p>". CLAUDE.md rule 1, case 4.'
 editing/run/strikethrough.html:
+- name: '[["stylewithcss","false"],["strikethrough",""]] "<strike>foo[bar]baz</strike>"
+    queryCommandState("strikethrough") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    true, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[bar]baz</strike>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -56638,7 +57886,29 @@ editing/run/strikethrough.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "<strike>foo</strike>bar<strike>baz</strike>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["strikethrough",""]] "foo<s>[bar]</s>baz" queryCommandState("strikethrough")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    true, as the driver does. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["strikethrough",""]] "foo<span style=\"text-decoration:
+    underline line-through\">b[a]r</span>baz" compare innerHTML'
+  reason: 'The execCommand draft: "If the specified command value of current ancestor
+    for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both split the <span> round what loses one line, the rest
+    of it as it was, as the driver does: "foo<span style="text-decoration:underline
+    line-through">b</span><span style="text-decoration:underline">a</span><span style="text-decoration:underline
+    line-through">r</span>baz". CLAUDE.md rule 1, case 4.'
 editing/run/underline.html:
+- name: '[["stylewithcss","false"],["underline",""]] "foo<strike>[bar]</strike>baz"
+    queryCommandState("underline") after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    false, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["underline",""]] "<ins>fo[o</ins><u>b]ar</u>" compare
     innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -56659,6 +57929,22 @@ editing/run/underline.html:
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "<u>foo</u>bar<u>baz</u>". CLAUDE.md rule 1,
     case 4.'
+- name: '[["stylewithcss","true"],["underline",""]] "foo<span style=\"text-decoration:
+    underline line-through\">b[a]r</span>baz" compare innerHTML'
+  reason: 'The execCommand draft: "If the specified command value of current ancestor
+    for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
+    and Firefox 162.0.2 both split the <span> round what loses one line, the rest
+    of it as it was, as the driver does: "foo<span style="text-decoration:underline
+    line-through">b</span><span style="text-decoration:line-through">a</span><span
+    style="text-decoration:underline line-through">r</span>baz". CLAUDE.md rule 1,
+    case 4.'
+- name: '[["stylewithcss","true"],["underline",""]] "foo<u>[bar]</u>baz" queryCommandState("underline")
+    after'
+  reason: 'The variants split this test between two pages. A command runs in the subtest
+    of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
+    false, browserTest[1][i][1])"), and one of those is on the page before; the checks
+    on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
+    true, as the driver does. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["underline",""]] "foo[<u>b]ar</u>baz" compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
     for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
@@ -69729,15 +71015,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<div><ol><li>{}<br></li></ol></div>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<div><ul><li>{}<br></li></ul></div>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<div><ul><li>{}<br></li></ul></div>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -69853,16 +71131,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><li><ol><li>{}<br></li></ol></li></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ol><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ol>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -69874,16 +71143,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><li><ul><li>{}<br></li></ul></li></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ol><li><ul><li>{}<br></li></ul></li><li>list-item2</li></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><li><ul><li>{}<br></li></ul></li><li>list-item2</li></ol>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70288,10 +71548,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><li>{}<br></li></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ol><ol><li>[list-item1</li></ol><li>}list-item2</li></ol>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -70304,16 +71560,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><ol><li>{}<br></li></ol></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ol><ol><li>{}<br></li></ol><li>list-item2</li></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><ol><li>{}<br></li></ol><li>list-item2</li></ol>" - comparing
-    innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70329,16 +71576,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><ul><li>{}<br></li></ul></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ol><ul><li>{}<br></li></ul><li>list-item2</li></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ol><ul><li>{}<br></li></ul><li>list-item2</li></ol>" - comparing
-    innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70350,16 +71588,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><li><ol><li>{}<br></li></ol></li></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ul><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70371,16 +71600,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><li><ul><li>{}<br></li></ul></li></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ul><li><ul><li>{}<br></li></ul></li><li>list-item2</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><li><ul><li>{}<br></li></ul></li><li>list-item2</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70785,10 +72005,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><li>{}<br></li></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ul><ol><li>[list-item1</li></ol><li>}list-item2</li></ul>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -70801,16 +72017,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><ol><li>{}<br></li></ol></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ul><ol><li>{}<br></li></ol><li>list-item2</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><ol><li>{}<br></li></ol><li>list-item2</li></ul>" - comparing
-    innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70826,16 +72033,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><ul><li>{}<br></li></ul></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<ul><ul><li>{}<br></li></ul><li>list-item2</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<ul><ul><li>{}<br></li></ul><li>list-item2</li></ul>" - comparing
-    innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70843,15 +72041,7 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<div><ol><li>{}<br></li></ol></div>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<div><ul><li>{}<br></li></ul></div>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<div><ul><li>{}<br></li></ul></div>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70967,10 +72157,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ol><li><ol><li>{}<br></li></ol></li></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ol><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ol>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -70985,10 +72171,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ol><li><ul><li>{}<br></li></ul></li></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ol><li><ul><li>{}<br></li></ul></li></ol>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71399,10 +72581,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ol><li>{}<br></li></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ol><ol><li>[list-item1</li></ol><li>}list-item2</li></ol>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -71412,10 +72590,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ol><ol><li>{}<br></li></ol></ol>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ol><ol><li>{}<br></li></ol></ol>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71440,10 +72614,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ol><ul><li>{}<br></li></ul></ol>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ol><ul><li>{}<br></li></ul><li>list-item2</li></ol>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -71461,10 +72631,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ul><li><ol><li>{}<br></li></ol></li></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ul><li><ol><li>{}<br></li></ol></li><li>list-item2</li></ul>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -71479,10 +72645,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ul><li><ul><li>{}<br></li></ul></li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ul><li><ul><li>{}<br></li></ul></li></ul>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71893,10 +73055,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ul><li>{}<br></li></ul>" - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ul><ol><li>[list-item1</li></ol><li>}list-item2</li></ul>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -71906,10 +73064,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ul><ol><li>{}<br></li></ol></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ul><ol><li>{}<br></li></ol></ul>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71931,10 +73085,6 @@ input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.htm
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<ul><ul><li>{}<br></li></ul></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<ul><ul><li>{}<br></li></ul></ul>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -72225,17 +73375,7 @@ input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ol><li>}list-item3</li></ol>"
-    - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -72271,21 +73411,11 @@ input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ol><li>}list-item3</li></ol>"
-    - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>list-item3]</li></ul>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -72413,17 +73543,7 @@ input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ol><li>}list-item3</li></ol>"
-    - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<dl><dd>list-item1</dd><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -72443,21 +73563,11 @@ input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ol><li>}list-item3</li></ol>"
-    - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>list-item3]</li></ul>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<dl><dt>list-item1</dt><dt>[list-item2</dt></dl><ul><li>}list-item3</li></ul>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -75717,16 +76827,6 @@ selection/selection-direction-on-triple-click.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 selection/selection-range-in-shadow-after-the-shadow-removed.tentative.html:
 - name: Selection range in shadow should not be as a selection range after the host
-    is removed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Selection range in shadow should not be as a selection range after the host
-    is removed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Selection range in shadow should not be as a selection range after the host
     is replaced with itself (.replaceChild
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -75743,16 +76843,6 @@ selection/selection-range-in-shadow-after-the-shadow-removed.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: Selection range in shadow should not be as a selection range after the host
     is replaced with itself (.replaceWith)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Selection range in shadow should not be as a selection range after the host
-    parent is removed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Selection range in shadow should not be as a selection range after the host
-    parent is removed
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -75824,22 +76914,9 @@ selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'modify createRange() range: adding to selection sets the selection'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'modify getRangeAt() range: selectNode() innerHost for all ranges.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'modify getRangeAt() range: setEnd() crosses shadow boundary into the shadow
     DOM and after start, which collapses live range. Composed selection range is not
     collapsed.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'modify getRangeAt() range: setStart() crosses shadow boundary into the shadow
-    DOM and after end, which collapses both live range and composed selection range.'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -75886,10 +76963,6 @@ selection/shadow-dom/tentative/Selection-isCollapsed.html:
     path/suffix. CLAUDE.md rule 1.
 - name: Selection between two shadow trees is not valid and is collapsed. Composed
     range is not collapsed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Selection in shadow tree is not collapsed
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
