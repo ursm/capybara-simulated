@@ -26,3 +26,6 @@ table {
 /* 15.4.3 Images */
 img[align=left i] { margin-right: 3px; }
 img[align=right i] { margin-left: 3px; }
+
+/* 15.5.4 Form controls */
+input:not([type=image i]), textarea { box-sizing: border-box; }

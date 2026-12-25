@@ -281,8 +281,9 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
   end
 
   # MathML is laid out natively, where the walk declined every MathML element: `display: math` is no value the style
-  # engine has, so an inline `<math>` is the inline its style makes it, its row along the line (Chrome: at 19.1, 33.4
-  # wide), and a `display=block` one a block of its own (1008 wide, on a line of its own).
+  # engine has, so an inline `<math>` is the inline its style makes it, its row along the line (Chrome: at 19.1, 36.3
+  # wide, its operator spaced and its fraction stacked, which are not modelled), and a `display=block` one a block of
+  # its own (1008 wide, on a line of its own).
   it 'lays out MathML as inline rows and block math', :aggregate_failures do
     s = page(
       '<body style="font: 16px serif"><p>a <math id="m1"><mi>x</mi><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></math> b</p>' \
@@ -290,7 +291,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     )
     m1, m2 = s.evaluate_script("[m1, m2].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.x * 10) / 10, Math.round(r.width * 10) / 10]; })")
     expect(m1[0]).to eq(19.1)
-    expect(m1[1]).to be_within(1).of(33.4)
+    expect(m1[1]).to be_within(1.5).of(36.3)
     expect(m2).to eq([8, 1008])
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end

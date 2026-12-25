@@ -281,6 +281,13 @@ A page that works in every browser is to work here, so what both engines do goes
 - What a service worker makes with `new Response()` is `basic`, for a request of another origin too.
 - A buffer that is shared is refused by `Blob`, `XMLHttpRequest`, `WebSocket` and `sendBeacon`; WebAuthn takes a host with
   an underscore and no RP ID with a capital.
+- The computed styles of the elements nobody styles are the browsers': an `<rt>` is half the size of its ruby, a text field
+  is sized by its border box in quirks mode, a placeholder takes no clicks, and MathML has its `math-*` properties. A length
+  is written in six significant digits (`33.3333px`).
+- **What is in no flat tree has no computed style** — a child of a shadow host that no slot takes, of an `<input>`, a
+  `<textarea>`, an `<audio>` or a `<video>` — and `checkVisibility()` is false of what is in a control and of a drop-down
+  select's options, which Capybara goes on finding.
+- `width: fit-content(100px)` is no width: neither browser takes it but in a grid's tracks.
 
 ## 1.0.0 (2026-12-20)
 

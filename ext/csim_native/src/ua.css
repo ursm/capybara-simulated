@@ -24,6 +24,8 @@ audio:not([controls]) { display: none !important; }
 
 /* The initial value of `color` is `CanvasText` (CSS Color 4 § 9.1), the root's in its own colour scheme. */
 :root { color: CanvasText; }
+/* (…and the root is a named element of every view transition: CSS View Transitions 1 §7.1) */
+:root { view-transition-name: root; }
 
 /* 15.3.2 The page */
 html, body { display: block; }
@@ -57,8 +59,10 @@ dialog:modal {
   inset-block: 0;
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
-  /* (…shown over a hidden page: not in HTML's sheet, but in Chrome's and Firefox's) */
+  /* (…shown over a hidden page, its text selectable over an unselectable one: not in HTML's sheet, but in Chrome's and
+     Firefox's) */
   visibility: visible;
+  user-select: text;
 }
 /* (CSS Positioned Layout 4 §3.1: an element in the top layer — a modal dialog, a showing popover — and its ::backdrop
    take an absolute position where they declare no other, and a `display: contents` one a box: the style engine's
@@ -120,7 +124,8 @@ sub { vertical-align: sub; }
 sup { vertical-align: super; }
 sub, sup { font-size: smaller; }
 ruby { display: ruby; }
-rt { display: ruby-text; }
+/* (…half the size of its base: CSS Ruby 1, Appendix A) */
+rt { display: ruby-text; font-size: 50%; }
 
 :link { color: #0000EE; }
 :visited { color: #551A8B; }
@@ -136,8 +141,8 @@ del, s, strike { text-decoration: line-through; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 
+/* (…its `<wbr>` too, which HTML has `normal`: Chrome and Firefox leave that out) */
 nobr { white-space: nowrap; }
-nobr wbr { white-space: normal; }
 
 /* 15.3.5 Bidirectional text */
 [dir]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr; }
@@ -145,16 +150,33 @@ nobr wbr { white-space: normal; }
 /* …and MathML Core's own sheet maps a MathML element's `dir` (no HTML directionality: `:dir()` does not see it) */
 mathml|*[dir=ltr i] { direction: ltr; }
 mathml|*[dir=rtl i] { direction: rtl; }
-/* MathML Core's user-agent sheet, as far as the style engine has its values: `math` resets what text styling would
+/* MathML Core's user-agent sheet, as far as the style engine has its values (`font-size: math` it has not, so that a
+ * script is as large as its base): `math` resets what text styling would
  * otherwise reach its glyphs through, `display=block` math is a block of its own (MathML Core: `block math` — `math` is no
  * display the style engine has, so a MathML element is otherwise the inline its initial value makes it, its row laid out
  * along the line), a table is a table, a phantom keeps its room unseen, and only the FIRST child of a `semantics` or an
  * `maction` renders: the annotations a TeX converter writes beside its markup (KaTeX, MathJax) are none. */
 mathml|math {
   direction: ltr; text-indent: 0; letter-spacing: normal; line-height: normal; word-spacing: normal;
-  font-style: normal; font-weight: normal;
+  font-style: normal; font-weight: normal; font-family: math;
+  math-style: compact; math-shift: normal; math-depth: 0;
 }
-mathml|math[display=block i] { display: block; }
+mathml|math[display=block i] { display: block; math-style: normal; }
+mathml|*[displaystyle=true i] { math-style: normal; }
+mathml|*[displaystyle=false i] { math-style: compact; }
+mathml|mfrac { padding-inline: 1px; }
+mathml|mfrac > *|* { math-depth: auto-add; math-style: compact; }
+mathml|mfrac > *|*:nth-child(2) { math-shift: compact; }
+mathml|mroot > *|*:not(:first-child) { math-depth: add(2); math-style: compact; }
+mathml|mroot, mathml|msqrt { math-shift: compact; }
+mathml|msub > *|*:not(:first-child), mathml|msup > *|*:not(:first-child), mathml|msubsup > *|*:not(:first-child),
+mathml|mmultiscripts > *|*:not(:first-child), mathml|munder > *|*:not(:first-child),
+mathml|mover > *|*:not(:first-child), mathml|munderover > *|*:not(:first-child) {
+  math-depth: add(1); math-style: compact;
+}
+mathml|msub > *|*:nth-child(2), mathml|msubsup > *|*:nth-child(2), mathml|mmultiscripts > *|*:nth-child(even),
+mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(odd) { math-shift: compact; }
+mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(even) { math-shift: inherit; }
 mathml|mtable { display: inline-table; }
 mathml|mtr { display: table-row; }
 mathml|mtd { display: table-cell; text-align: center; padding: 0.5ex 0.4em; }
@@ -280,6 +302,11 @@ table[rules=all i] > :is(thead, tbody, tfoot) > tr > :is(td, th) {
   border-width: 1px;
   border-style: solid;
 }
+/* (…a cell's border is of the colour its table's `bordercolor` gives the table's: Chrome and Firefox) */
+table[bordercolor]:is([rules], :where(:-servo-nonzero-border)) > tr > :is(td, th),
+table[bordercolor]:is([rules], :where(:-servo-nonzero-border)) > :is(thead, tbody, tfoot) > tr > :is(td, th) {
+  border-color: inherit;
+}
 table[rules=groups i] > colgroup { border-inline-width: 1px; border-inline-style: solid; }
 table[rules=groups i] > :is(thead, tbody, tfoot) { border-block-width: 1px; border-block-style: solid; }
 table[rules=rows i] > tr,
@@ -344,7 +371,7 @@ textarea { white-space: pre-wrap; overflow: auto; overflow-wrap: break-word; }
 /* …and each control's own box, which HTML leaves to the user agent: Chrome's, measured. The font every control
  * takes is 13.333px Arial (a date or time field and a textarea: monospace). */
 input, select, textarea, button {
-  font: 400 13.3333px Arial;
+  font: 400 13.333333px Arial;
   color: rgb(0, 0, 0);
   margin: 0;
   cursor: default;
@@ -409,6 +436,7 @@ select:-servo-list-box {
   background-color: rgb(255, 255, 255);
   overflow-x: hidden;
   overflow-y: scroll;
+  overflow-clip-margin: 0;
   vertical-align: text-bottom;
   white-space: nowrap;
 }
@@ -416,7 +444,8 @@ textarea { resize: both; }
 /* (…a list box's selected options, over the page's own colours while it has the focus) */
 select:-servo-list-box option:checked { color: rgb(16, 16, 16); background-color: rgb(206, 206, 206); }
 select:-servo-list-box:focus option:checked { color: rgb(255, 255, 255) !important; background-color: rgb(25, 103, 210) !important; }
-::placeholder { color: rgb(117, 117, 117); }
+::placeholder { color: rgb(117, 117, 117); pointer-events: none; }
+input::placeholder { white-space: pre; }
 /* (…its line is the field's, whatever it declares: input-placeholder-line-height.html. A textarea's may have its own) */
 input::placeholder { line-height: inherit !important; }
 /* (…fainter while it is disabled) */
@@ -438,7 +467,9 @@ input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disab
 select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); opacity: 0.7; }
 input:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3); }
 select:-servo-list-box :is(option, optgroup):disabled, select:-servo-list-box:disabled option { color: rgb(128, 128, 128); }
-::file-selector-button {
+input[type=file i]::file-selector-button {
+  appearance: auto;
+  user-select: none;
   display: inline-block;
   box-sizing: border-box;
   margin-inline-end: 4px;
@@ -490,7 +521,9 @@ iframe { border: 2px inset; }
 img, video, canvas, iframe, embed { overflow: clip; overflow-clip-margin: content-box; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 video { object-fit: contain; }
-marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
+/* (…its text on one line but where it scrolls up or down: Chrome and Firefox) */
+marquee { display: inline-block; text-align: initial; text-wrap-mode: nowrap; overflow: hidden !important; }
+marquee:is([direction=up i], [direction=down i]) { text-wrap-mode: wrap; }
 details, summary { display: block; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }

@@ -592,6 +592,8 @@ pub(crate) fn enable_properties() {
         set_pref!("layout.css.margin-rules.enabled", true);
         set_pref!("layout.css.basic-shape-shape.enabled", true);
         set_pref!("layout.css.background-clip.border-area.enabled", true);
+        // (…`fit-content(<length>)` as a size: Chrome and Firefox have it a track's alone)
+        set_pref!("layout.css.fit-content-function.enabled", false);
         set_pref!("layout.css.appearance-base.enabled", true);
         set_pref!("dom.select.customizable_select.enabled", true);
     });
@@ -2321,12 +2323,12 @@ impl StyleEngine {
         Arc::new(self.lock.wrap(block))
     }
 
-    // The style of a connected element the traversal did not style — one under a `display: none`, whose descendants no
+    // The style of an element of the flat tree the traversal did not style — one under a `display: none`, whose descendants no
     // traversal styles — resolved on its own, its unstyled ancestors with it, and kept nowhere (Gecko's
     // `ResolveStyleLazily`): what `getComputedStyle` reports of it, and what a script reading a hidden element's
     // style (jQuery's `.css()` on a closed dialog) asks for.
     pub(crate) fn undisplayed_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        if !arena.is_element(id) || !arena.is_connected(id) {
+        if !arena.is_element(id) || !arena.is_connected(id) || !in_flat_tree(arena, id) {
             return None;
         }
         self.resolving(arena, |context| {
@@ -4677,6 +4679,26 @@ impl<'a> selectors::Element for StyleNode<'a> {
     }
 }
 
+// Whether the HTML element `n` hosts a shadow tree of the browser's own that has no slot for its children, which are in no
+// flat tree so: Chrome and Firefox alike (…a `<progress>`'s and a `<meter>`'s are to Chrome alone).
+fn hosts_own_tree(n: &crate::dom::NodeData) -> bool {
+    n.is_html() && matches!(&*n.local_name, "input" | "textarea" | "video" | "audio")
+}
+// Whether the element `id`, a connected one, is in the flat tree: none a host's child no slot takes, nor one of
+// `hosts_own_tree`'s, nor a slot's own beside what it is assigned, nor what any of them contains.
+fn in_flat_tree(arena: &RealmArena, id: NodeId) -> bool {
+    let mut at = id;
+    loop {
+        let parent = arena.get(at).and_then(|n| n.parent).and_then(|p| arena.get(p));
+        if parent.is_some_and(|p| hosts_own_tree(p) || p.is_html_named("slot") && !p.assigned.is_empty()) {
+            return false;
+        }
+        match crate::geometry::flat_parent(arena, at) {
+            Some(p) => at = p,
+            None => return parent.is_none_or(|p| p.kind == NodeKind::Document),
+        }
+    }
+}
 impl<'a> TElement for StyleNode<'a> {
     type ConcreteNode = StyleNode<'a>;
     type TraversalChildrenIterator = Children<'a>;
@@ -4710,6 +4732,7 @@ impl<'a> TElement for StyleNode<'a> {
         let list: &'a [NodeId] = match node.shadow_root.and_then(|r| arena.get(r)) {
             Some(root) => &root.children,
             None if !node.assigned.is_empty() => &node.assigned,
+            None if hosts_own_tree(node) => &[],
             None => &node.children,
         };
         LayoutIterator(Children { node: *self, list })

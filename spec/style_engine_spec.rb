@@ -616,6 +616,7 @@ RSpec.describe 'style engine invalidation', engine_global: true do
     ])
   end
 
+  # (…out of the flat tree, no slot taking them: no computed style, as Chrome and Firefox answer)
   it 'lets the light children of a host that gains a shadow root go' do
     s = visit('<div id="h" class="h"><span id="s">s</span></div>', head: '<style>.h span { color: rgb(1, 2, 3) }</style>')
     script = <<~JS
@@ -624,7 +625,7 @@ RSpec.describe 'style engine invalidation', engine_global: true do
       sr.innerHTML = '<b>x</b>';
       document.getElementById('h').className = '';
     JS
-    expect(color(s, '#s', script)).to eq('rgb(0, 0, 0)')
+    expect(color(s, '#s', script)).to eq('')
   end
 
   it 'sets no declaration from a font face that is no family list' do

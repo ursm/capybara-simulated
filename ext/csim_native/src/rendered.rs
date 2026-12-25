@@ -1336,6 +1336,19 @@ impl Answered {
     }
 }
 
+// Whether the element `id` is in one whose content has no box, as Chrome and Firefox answer `checkVisibility()`: a control
+// or a void element of one of its own, a column, and a drop-down select — whose options are displayed all the same as
+// WebDriver and the rendered text ask, so only here.
+fn in_boxless_content(arena: &RealmArena, id: NodeId) -> bool {
+    std::iter::successors(crate::geometry::flat_parent(arena, id), |&p| crate::geometry::flat_parent(arena, p)).any(|p| {
+        arena.get(p).filter(|n| n.is_html()).is_some_and(|n| match tag(n) {
+            "input" | "textarea" | "img" | "br" | "wbr" | "col" => true,
+            "select" => !arena.is_list_box(p) && primary_style(arena, p).is_some_and(|s| crate::walk::native_drop_down(n, &s)),
+            _ => false,
+        })
+    })
+}
+
 // __dom.rendered(nid, ignoreVisibility, honourSkips) -> whether the element is rendered (`rendered`), kept
 // (`Answered`); undefined where the realm has no engine.
 fn rendered_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1357,7 +1370,11 @@ pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     let unseen = ignore_visibility && honour_skips;
     let r = with_engine_in(scope, cid, |engine, arena, now| {
         let mut shown = |id| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now);
-        shown(id) || (unseen && crate::svg_geometry::unseen_box_in(arena, id).is_some_and(shown) && !Skipped::default().node(arena, id))
+        if !unseen {
+            return shown(id);
+        }
+        // (…asked once it is styled, which a drop-down select is told by)
+        (shown(id) || (crate::svg_geometry::unseen_box_in(arena, id).is_some_and(shown) && !Skipped::default().node(arena, id))) && !in_boxless_content(arena, id)
     })?;
     if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
         a.rendered.entry(id).or_default()[way] = Some(r);

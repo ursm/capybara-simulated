@@ -459,11 +459,11 @@ fn subgrid_listing(template: &style::values::computed::GridTemplateComponent, li
     Some(std::iter::once("subgrid".to_owned()).chain(names).collect::<Vec<_>>().join(" "))
 }
 
-// A px figure as a resolved value writes it: four decimal places at most, no trailing zeros (`10.5px`, `0.3333px`) —
-// and as a number prints in script past 1e21, in exponent form (an infinite `calc()` clamped to the largest f32 is
-// `3.4028234663852886e+38px`).
+// A px figure as a resolved value writes it, in six SIGNIFICANT digits as Chrome's and Firefox's (`10.5px`, `994.667px`,
+// `123457px`) — and as a number prints in script past 1e21, in exponent form (an infinite `calc()` clamped to the largest
+// f32 is `3.40282e+38px`).
 fn px_text(px: f64) -> String {
-    let rounded = if px.abs() < 1e21 { (px * 10_000.0).round() / 10_000.0 } else { px };
+    let rounded = round_component(px);
     if rounded == 0.0 {
         return "0px".to_owned();
     }

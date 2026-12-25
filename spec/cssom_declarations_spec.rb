@@ -19,13 +19,13 @@ RSpec.describe 'CSSOM declaration blocks' do
       (() => {
         const mk = () => { const d = document.createElement('div'); document.body.appendChild(d); return d; };
         const a = mk(), b = mk(), c = mk();
-        a.style.width = '123.4567891px';
+        a.style.width = '12345.6789px';
         b.setAttribute('style', a.getAttribute('style'));
-        c.style.cssText = 'width: 123.4567891px';
-        return [a.getAttribute('style'), getComputedStyle(a).width, getComputedStyle(b).width, getComputedStyle(c).width];
+        c.style.cssText = 'width: 12345.6789px';
+        return [a.getAttribute('style'), a, b, c].map((v) => (typeof v === 'string' ? v : v.getBoundingClientRect().width));
       })()
     JS
-    expect(got).to eq(['width: 123.457px;', '123.4568px', '123.457px', '123.4568px'])
+    expect(got).to eq(['width: 12345.7px;', 12345.679, 12345.7, 12345.679])
   end
 
   # A property name is ASCII-lowercased (CSSOM `setProperty` step 2): `font-\u212Aerning`, a Kelvin sign for its K,
@@ -104,18 +104,18 @@ RSpec.describe 'CSSOM declaration blocks' do
   # Editing one rule rebuilds the sheet the engine cascades from, and every OTHER rule goes back as it was written — not
   # as CSSOM serializes it, which rounds its numbers.
   it 'leaves the rules an edit did not touch as they were written' do
-    head = '<style>#a { width: 123.4567891px; border-block-start: 3px solid red; border-block-end: 7px dashed blue } #c { color: red }</style>'
+    head = '<style>#a { width: 12345.6789px; border-block-start: 3px solid red; border-block-end: 7px dashed blue } #c { color: red }</style>'
     got = page(head).evaluate_script(<<~JS)
       (() => {
         const a = document.createElement('div'); a.id = 'a'; document.body.appendChild(a);
-        const read = () => [getComputedStyle(a).width, getComputedStyle(a).borderBottomWidth];
+        const read = () => [a.getBoundingClientRect().width, getComputedStyle(a).borderBottomWidth];
         const before = read();
         document.styleSheets[0].cssRules[1].style.color = 'blue';
         document.styleSheets[0].insertRule('#b { color: green }', 2);
         return [before, read()];
       })()
     JS
-    expect(got).to eq([['123.4568px', '7px'], ['123.4568px', '7px']])
+    expect(got).to eq([[12345.679, '7px'], [12345.679, '7px']])
   end
 
   # The written block is the element's only in a document of the base and mode it was written in: one made in a

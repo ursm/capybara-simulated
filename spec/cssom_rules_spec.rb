@@ -117,27 +117,28 @@ RSpec.describe 'CSSOM rules' do
 
   # A rule is the engine's own rule: an edit through it — its declarations (kept as written, not as their serialization
   # rounds them, as an element's are), its selector — restyles at once, an empty `<style>`'s sheet included, and a
-  # deleted rule is detached but still reads. (Chrome: 10px, 123.453px, 123.457px, then the selector, then detached.)
+  # deleted rule is detached but still reads. (Chrome: 10, 12345.671875, 12345.7px, then the selector, then detached.)
   it 'edits the engine rule in place' do
     got = page('').evaluate_script(<<~JS)
       (() => {
         const sheet = document.styleSheets[0], out = [];
         const d = document.body.appendChild(document.createElement('div'));
         d.style.display = 'inline-block';
+        const width = () => d.getBoundingClientRect().width;
         sheet.insertRule('div { width: 10px }');
         const rule = sheet.cssRules[0];
-        out.push(getComputedStyle(d).width);
-        rule.style.setProperty('width', '123.4567891px');
-        out.push(getComputedStyle(d).width, rule.style.width);
+        out.push(width());
+        rule.style.setProperty('width', '12345.6789px');
+        out.push(width(), rule.style.width);
         rule.selectorText = '#nope';
-        out.push(getComputedStyle(d).width);
+        out.push(width());
         rule.selectorText = 'div';
         out.push(sheet.cssRules[0] === rule);
         sheet.deleteRule(0);
         return out.concat(rule.parentStyleSheet, rule.cssText);
       })()
     JS
-    expect(got).to eq(['10px', '123.4568px', '123.457px', '0px', true, nil, 'div { width: 123.457px; }'])
+    expect(got).to eq([10, 12345.679, '12345.7px', 0, true, nil, 'div { width: 12345.7px; }'])
   end
 
   # Every rule the engine parses is in the rule list as its interface (Chrome: the same four).
