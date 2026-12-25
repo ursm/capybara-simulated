@@ -14,6 +14,7 @@ use crate::style::StyleEngine;
 use crate::clip_path::ClippedOff;
 use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, render_parent, transform_chain, M4};
 use crate::layout::{TRAIT_ORDERS, TRAIT_SKIPS};
+use crate::scene_order::{back_to_front, seen_through, Plane};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
 use style::computed_values::visibility::T as Visibility;
@@ -35,6 +36,9 @@ const PAINT_OUTLINE: f64 = 0.4;
 // …and over the whole of the root's context — whatever `z-index` anything in it declares — the TOP LAYER: each element
 // in it a context of its own, in the order they went in, its `::backdrop` just under it (CSS Position 4 §4).
 const PAINT_TOP_LAYER: f64 = 4_294_967_296.0;
+// The phase of the planes of a 3D RENDERING CONTEXT, which are alone on its level, in place of a tree order the number of a
+// part of one, over the others by how near it is (scene_order.rs).
+const PAINT_PLANE: f64 = 0.05;
 
 // The properties whose CURRENT animation makes an element a stacking context while it runs, its delay included (Chrome:
 // a `@keyframes` in its delay makes one for `clip-path`, none for `mask-image`, `mix-blend-mode` or `isolation`).
@@ -75,6 +79,21 @@ struct Level {
     under: Key,
     depth: usize,
     place: [f64; 2],
+    // …the plane of a 3D rendering context whose content is under it, each at its part of the plane (`plane_part`).
+    plane: Option<NodeId>,
+}
+// The planes of a 3D RENDERING CONTEXT, by the element at its root: a side for each part of each, the first at `first` in
+// `Painting::places`.
+struct Scene {
+    root: NodeId,
+    first: usize,
+    sides: Vec<Plane>,
+}
+// The parts of a plane, by their places in `Painting::places` — its box with what it holds behind the first plane in it, and
+// what it holds after each, or its box alone where that is nothing — and where the planes in it are in its painting order.
+struct PlaneParts {
+    parts: Vec<usize>,
+    inside: Vec<[f64; 2]>,
 }
 // The key of no level.
 const NO_LEVEL: Key = 0;
@@ -99,6 +118,13 @@ pub(crate) struct Painting<'a> {
     ends: Vec<usize>,
     levels: Vec<Level>,
     chains: FxHashMap<NodeId, Chain>,
+    // The 3D rendering contexts asked so far, the parts of the planes in them, and the place from the back of each part: a
+    // key names a part, whose place is another at another point.
+    scenes: Vec<Scene>,
+    planes: FxHashMap<NodeId, PlaneParts>,
+    places: Vec<usize>,
+    // …at this point of the viewport, or over the whole of it (`Painting::seen_at`).
+    point: Option<[f64; 2]>,
     // …and each box's painted rect, as an occlusion test found it (`painted_rect`).
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
@@ -112,7 +138,7 @@ impl<'a> Painting<'a> {
             arena,
             engine,
             stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
-            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2] }], chains: FxHashMap::default(), painted: FxHashMap::default(),
+            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2], plane: None }], chains: FxHashMap::default(), scenes: Vec::new(), planes: FxHashMap::default(), places: Vec::new(), point: None, painted: FxHashMap::default(),
             skipped: Vec::new()
         };
         if let Some(root) = arena.layout_root {
@@ -320,12 +346,122 @@ impl<'a> Painting<'a> {
     }
 
     // Where a box that makes a context or paints as a unit sits in the one it is in: its phase, then its place in the
-    // tree — or, for an element in the top layer, over everything the root's context holds, in top-layer order, its
-    // `::backdrop` just under it (`key`).
-    fn place(&self, id: NodeId, s: &ComputedValues) -> [f64; 2] {
-        match self.arena.top_layer_place(id) {
-            Some(i) => [PAINT_TOP_LAYER, (2 * i + 1) as f64],
+    // tree — or, for a plane of a 3D rendering context, its place there; or, for an element in the top layer, over everything
+    // the root's context holds, in top-layer order, its `::backdrop` just under it (`key`).
+    fn place(&mut self, id: NodeId, s: &ComputedValues) -> [f64; 2] {
+        if let Some(i) = self.arena.top_layer_place(id) {
+            return [PAINT_TOP_LAYER, (2 * i + 1) as f64];
+        }
+        match self.sharing_parent(id).filter(|_| self.establishes(id, s)) {
+            Some(_) => self.plane(id),
             None => [self.rank(id, s), self.order_of(id)],
+        }
+    }
+    // The box `id` is in, where that shares its 3D rendering context with it.
+    fn sharing_parent(&self, id: NodeId) -> Option<NodeId> {
+        if !self.arena.transform_laid || self.arena.top_layer_place(id).is_some() {
+            return None;
+        }
+        crate::geometry::boxed_parent(self.arena, id).filter(|&up| crate::geometry::shares_context(self.arena, up))
+    }
+    // Whether `id` is at the root of a 3D rendering context it shares with what is in it.
+    fn heads_scene(&self, id: NodeId) -> bool {
+        self.arena.transform_laid && crate::geometry::shares_context(self.arena, id) && self.sharing_parent(id).is_none()
+    }
+    // The order asked from here on that at `point`, or over the whole viewport: planes that cross are over each other by turns.
+    fn seen_at(&mut self, point: Option<[f64; 2]>) {
+        if self.point != point {
+            self.point = point;
+            for k in 0..self.scenes.len() {
+                self.rank_scene(k);
+            }
+        }
+    }
+    // The place of the plane `id` in its 3D rendering context, for its box: `inside`'s first.
+    fn plane(&mut self, id: NodeId) -> [f64; 2] {
+        if !self.planes.contains_key(&id) {
+            let mut root = id;
+            while let Some(up) = self.sharing_parent(root) {
+                root = up;
+            }
+            self.gather_scene(root);
+        }
+        [PAINT_PLANE, self.planes.get(&id).map_or(0, |plane| plane.parts[0]) as f64]
+    }
+    // …and for what it holds at `place` in its own painting order: after the planes in it that are before that, where they
+    // lie in its plane.
+    fn plane_part(&self, id: NodeId, place: [f64; 2]) -> [f64; 2] {
+        let part = self.planes.get(&id).map_or(0, |plane| {
+            let before = plane.inside.partition_point(|&[phase, order]| [phase, order] < place);
+            plane.parts[before.min(plane.parts.len() - 1)]
+        });
+        [PAINT_PLANE, part as f64]
+    }
+    // The parts of the 3D rendering context `root` is at the root of, in the painting order: its own, and those of the
+    // stacking contexts its boxes share it with.
+    fn gather_scene(&mut self, root: NodeId) {
+        enum Step {
+            Plane(NodeId, Option<M4>),
+            Part(NodeId),
+        }
+        const IDENTITY: M4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let mut scene = Scene { root, first: self.places.len(), sides: Vec::new() };
+        let mut stack = vec![Step::Plane(root, crate::geometry::scene_map(self.arena, root))];
+        while let Some(step) = stack.pop() {
+            let part = scene.first + scene.sides.len();
+            let (id, map) = match step {
+                Step::Part(id) => {
+                    let plane = self.planes.get_mut(&id).expect("a plane's first part is gathered before the others");
+                    let side = scene.sides[plane.parts[0] - scene.first].clone();
+                    scene.sides.push(side);
+                    plane.parts.push(part);
+                    continue;
+                }
+                Step::Plane(id, map) => (id, map),
+            };
+            scene.sides.push(Plane::new(map.unwrap_or(IDENTITY), laid_out_box(self.arena, id).unwrap_or([0.0; 4])));
+            let (inside, more) = if crate::geometry::shares_context(self.arena, id) { self.planes_in(id) } else { (Vec::new(), false) };
+            for &(_, c) in inside.iter().rev() {
+                if more {
+                    stack.push(Step::Part(id));
+                }
+                stack.push(Step::Plane(c, crate::geometry::scene_step(self.arena, map, id, c)));
+            }
+            self.planes.insert(id, PlaneParts { parts: vec![part], inside: inside.into_iter().map(|(place, _)| place).collect() });
+        }
+        self.places.resize(scene.first + scene.sides.len(), 0);
+        self.scenes.push(scene);
+        self.rank_scene(self.scenes.len() - 1);
+    }
+    // The planes right in the plane `id`, in its painting order, and whether it holds anything to paint between them.
+    fn planes_in(&self, id: NodeId) -> (Vec<([f64; 2], NodeId)>, bool) {
+        let style = self.style(id);
+        let children = self.box_children_in(id, style.as_deref());
+        let held = children.len();
+        let mut inside: Vec<([f64; 2], NodeId)> = children
+            .into_iter()
+            .filter_map(|c| self.style(c).filter(|s| self.establishes(c, s) && self.arena.top_layer_place(c).is_none()).map(|s| ([self.rank(c, &s), self.order_of(c)], c)))
+            .collect();
+        inside.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        // (…its text and its outline, over the planes behind it)
+        let more = inside.len() < held || inside.first().is_some_and(|(place, _)| place[0] < PAINT_OUTLINE);
+        (inside, more)
+    }
+    // The places from the back of the parts of the scene `k`, as it is seen now.
+    fn rank_scene(&mut self, k: usize) {
+        let Scene { root, first, ref sides } = self.scenes[k];
+        // (…the point in the space the scene is in: that of the box around it)
+        let point = self.point.map(|[x, y]| match crate::geometry::boxed_parent(self.arena, root) {
+            Some(up) => untransformed(self.arena, up, x, y),
+            None => Some([x, y]),
+        });
+        let order = match point {
+            Some(None) => (0..sides.len()).collect(),
+            Some(Some(p)) => seen_through(sides, p),
+            None => back_to_front(sides),
+        };
+        for (place, part) in order.into_iter().enumerate() {
+            self.places[first + part] = place;
         }
     }
 
@@ -339,16 +475,25 @@ impl<'a> Painting<'a> {
             return *c;
         }
         let foreign = self.foreign_svg(id);
-        let parent = foreign.or_else(|| render_parent(self.arena, id)).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
+        let parent = foreign.or_else(|| crate::geometry::boxed_parent(self.arena, id));
         let mut chain = Chain { key: NO_LEVEL, real: NO_LEVEL };
         if let Some(parent) = parent {
             chain = on_deep_stack(|| self.chain(parent));
             if let Some(ps) = self.style(parent).filter(|_| !self.boxless(parent)) {
+                // (…the planes of a 3D rendering context each right on its level, one in another too: css-transforms-2 §5.1)
+                let shares = self.sharing_parent(id) == Some(parent);
+                let plane = shares && self.style(id).is_some_and(|s| self.establishes(id, &s));
                 if self.establishes(parent, &ps) {
-                    chain.key = self.level(chain.key, self.place(parent, &ps));
+                    if !plane {
+                        chain.key = self.within(chain.key, parent, &ps);
+                    } else if self.heads_scene(parent) {
+                        let place = self.place(parent, &ps);
+                        chain.key = self.level(chain.key, place);
+                    }
                     chain.real = chain.key;
                 } else if self.paints_as_unit(parent, &ps) {
-                    chain.key = self.level(chain.key, self.place(parent, &ps));
+                    let place = self.place(parent, &ps);
+                    chain.key = self.level(chain.key, place);
                 }
             }
             if foreign.is_none() && chain.key != chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
@@ -360,8 +505,30 @@ impl<'a> Painting<'a> {
     }
     // The key of the level at `place` under `under`.
     fn level(&mut self, under: Key, place: [f64; 2]) -> Key {
-        self.levels.push(Level { under, depth: self.levels[under].depth + 1, place });
+        let Level { under: scene, place: part, plane, .. } = self.levels[under];
+        let under = match plane.map(|id| self.plane_part(id, place)) {
+            Some(own) if own != part => self.push_level(scene, own),
+            _ => under,
+        };
+        self.push_level(under, place)
+    }
+    fn push_level(&mut self, under: Key, place: [f64; 2]) -> Key {
+        self.levels.push(Level { under, depth: self.levels[under].depth + 1, place, plane: None });
         self.levels.len() - 1
+    }
+    // The key of the box `id` under `under`, which what is in it is under.
+    fn within(&mut self, under: Key, id: NodeId, s: &ComputedValues) -> Key {
+        let place = self.place(id, s);
+        let mut key = self.level(under, place);
+        let heads = self.heads_scene(id);
+        if heads {
+            let place = self.plane(id);
+            key = self.level(key, place);
+        }
+        if heads || place[0] == PAINT_PLANE {
+            self.levels[key].plane = Some(id);
+        }
+        key
     }
     // Where two keys PART: the place each has at the first level they differ in, None for one that ends before it.
     fn parting(&self, a: Key, b: Key) -> [Option<[f64; 2]>; 2] {
@@ -389,7 +556,7 @@ impl<'a> Painting<'a> {
         let Some(s) = self.style(id) else { return NO_LEVEL };
         let mut key = self.chain(id).key;
         if phase.is_none() || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
-            key = self.level(key, self.place(id, &s));
+            key = self.within(key, id, &s);
         }
         if let Some(phase) = phase {
             // (…a level more than a box in that phase has: over it)
@@ -404,15 +571,20 @@ impl<'a> Painting<'a> {
     // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
     // overlaps.
     fn above(&self, cand: Layer, kc: Key, best: Layer, kb: Key) -> bool {
+        let parting = self.parting(kc, kb);
+        // (…two parts of one 3D rendering context by their places there, one inside the other or not)
+        if let [Some([PAINT_PLANE, c]), Some([PAINT_PLANE, b])] = parting {
+            return self.places[c as usize] > self.places[b as usize];
+        }
         if let (Layer::Box(c), Layer::Box(b)) = (cand, best) {
             if self.is_ancestor(b, c) {
-                return self.descendant_above(b, kb, kc);
+                return self.descendant_above(b, [parting[1], parting[0]]);
             }
             if self.is_ancestor(c, b) {
-                return !self.descendant_above(c, kc, kb);
+                return !self.descendant_above(c, parting);
             }
         }
-        match self.parting(kc, kb) {
+        match parting {
             [Some(c), Some(b)] => c > b,
             [c, b] => c.is_some() || b.is_none(),
         }
@@ -420,8 +592,9 @@ impl<'a> Painting<'a> {
     // An element's own box never covers what is inside it, except content pushed behind it with a negative `z-index`,
     // the box being a block that is the context or unit the content belongs to — its background paints first — and a
     // FLOAT inside a non-atomic inline, whose fragments paint over the floats.
-    fn descendant_above(&self, anc: NodeId, ka: Key, kd: Key) -> bool {
-        let [a, d] = self.parting(ka, kd).map(|place| place.map(|[phase, _]| phase));
+    // (`parting`: where its key and the content's part)
+    fn descendant_above(&self, anc: NodeId, parting: [Option<[f64; 2]>; 2]) -> bool {
+        let [a, d] = parting.map(|place| place.map(|[phase, _]| phase));
         // (…a phase only where the keys part at one, not at a place in the same)
         let d = d.filter(|&d| a != Some(d));
         let inline_box = self.style(anc).is_some_and(|s| self.paints_box_inline(anc, &s));
@@ -455,6 +628,7 @@ impl<'a> Painting<'a> {
 
     // The painter's order of `layers`, bottom first.
     pub(crate) fn sort(&mut self, layers: &[Layer]) -> Vec<usize> {
+        self.seen_at(None);
         let keys: Vec<Key> = layers.iter().map(|&layer| self.key(layer)).collect();
         let mut idx: Vec<usize> = (0..layers.len()).collect();
         merge_sort(&mut idx, &|&a: &usize, &b: &usize| self.above(layers[b], keys[b], layers[a], keys[a]));
@@ -481,6 +655,7 @@ impl<'a> Painting<'a> {
     }
     fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
+        self.seen_at(Some([x, y]));
         // (…every one where a shape may be over the topmost box, in a `<foreignObject>` of its `<svg>`)
         let (topmost, all) = (!all, all || self.arena.foreign_laid);
         let mut found: Vec<(Layer, Key)> = Vec::new();
@@ -605,6 +780,7 @@ impl<'a> Painting<'a> {
         let Some([tx, ty, tw, th]) = crate::geometry::rendered_box(self.arena, target) else { return true };
         // (…the root at 0, whatever order the painting gives it)
         let Some(at) = self.preorder.iter().position(|&n| n == target) else { return true };
+        self.seen_at(None);
         let tkey = self.key(Layer::Box(target));
         for k in 0..self.preorder.len() {
             // (…its own subtree — but what is in the top layer in it, rendered as the root's sibling — and the boxes whose
@@ -640,7 +816,7 @@ impl<'a> Painting<'a> {
         if let Some(&r) = self.painted.get(&id) {
             return r;
         }
-        let r = crate::geometry::rendered_box(self.arena, id).and_then(|[x, y, w, h]| {
+        let r = crate::geometry::rendered_box(self.arena, id).filter(|_| !crate::geometry::unshown(self.arena, id)).and_then(|[x, y, w, h]| {
             let [mut x0, mut y0, mut x1, mut y1] = [x, y, x + w, y + h];
             for c in crate::geometry::clip_boxes(self.arena, id, false) {
                 if c.m != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
@@ -681,7 +857,7 @@ impl<'a> Painting<'a> {
     }
     fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
         // (…first what most boxes of a page fail: to be around the point)
-        if !contains_point(self.arena, id, x, y) {
+        if !contains_point(self.arena, id, x, y) || crate::geometry::unshown(self.arena, id) {
             return false;
         }
         let Some(s) = self.style(id) else { return false };
@@ -789,7 +965,8 @@ fn merge_sort<T: Clone>(items: &mut [T], before: &dyn Fn(&T, &T) -> bool) {
 pub(crate) fn untransformed(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
     let Some(m) = transform_chain(arena, id) else { return Some([x, y]) };
     let inverse = invert_homography(&m)?;
-    let [px, py] = apply_homography(&inverse, x, y)?;
+    // (…in single precision, as a browser's transforms are: a box scaled by .2 ends where 10 / .2 does, not a hair after)
+    let [px, py] = apply_homography(&inverse, x, y)?.map(|v| f64::from(v as f32));
     (m[3] * px + m[7] * py + m[15] > 0.0).then_some([px, py])
 }
 fn invert_homography(m: &M4) -> Option<[f64; 9]> {

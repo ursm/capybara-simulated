@@ -127,6 +127,8 @@ pub(crate) fn line_frags<'a>(arena: &RealmArena, node: &'a crate::dom::NodeData)
 pub(crate) struct Memo {
     epoch: u64,
     chains: rustc_hash::FxHashMap<NodeId, Option<M4>>,
+    // …whether nothing of each is shown, for how a transform turns it (`unshown`).
+    unshown: rustc_hash::FxHashMap<NodeId, Unshown>,
     below: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
     // How far each sticky box has stuck with the ones around it in its scroller, which carry it (`sticky_delta`).
     carried: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
@@ -171,6 +173,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
     if memo.epoch != epoch {
         memo.epoch = epoch;
         memo.chains.clear();
+        memo.unshown.clear();
         memo.below.clear();
         memo.carried.clear();
     }
@@ -825,10 +828,6 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
     if !arena.transform_laid {
         return None;
     }
-    let composed = |outer: Option<M4>, inner: Option<M4>| match (outer, inner) {
-        (Some(outer), Some(inner)) => Some(multiply(&outer, &inner)),
-        (outer, inner) => outer.or(inner),
-    };
     // (…walked up to the first ancestor whose own is known, and composed back down: a page's tree may be deeper than a
     // stack. Each box on the way with its map into the ancestor after it)
     let mut pending = Vec::new();
@@ -840,12 +839,12 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
         let mut m = transform_step(arena, of, Frame::Viewport);
         let mut at = of;
         let flattened = loop {
-            let Some(up) = render_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break None };
+            let Some(up) = boxed_parent(arena, at) else { break None };
             let crossed = cross_into(arena, up, m, Frame::Viewport);
             if m.is_none() || !shares_context(arena, up) {
                 break Some((up, crossed));
             }
-            m = composed(transform_step(arena, up, Frame::Viewport), crossed);
+            m = compose(transform_step(arena, up, Frame::Viewport), crossed);
             at = up;
         };
         let Some((up, crossed)) = flattened else {
@@ -856,7 +855,7 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
         of = up;
     };
     for (below, inner) in pending.into_iter().rev() {
-        chain = composed(chain, inner);
+        chain = compose(chain, inner);
         memo(arena).chains.insert(below, chain);
     }
     chain
@@ -880,6 +879,105 @@ pub(crate) fn unflattened_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
     }
     m
 }
+// The element whose box `id`'s is in, for how it is drawn: its nearest ancestor that has one — a 3D rendering context goes
+// through a `display: contents`, as Chrome's and Firefox's do.
+pub(crate) fn boxed_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let element = |n: &NodeId| arena.get(*n).is_some_and(|n| n.kind == NodeKind::Element);
+    let mut up = render_parent(arena, id).filter(element)?;
+    while box_style(arena, up).is_some_and(|style| is_boxless(arena, up, &style)) {
+        up = render_parent(arena, up).filter(element)?;
+    }
+    Some(up)
+}
+
+// What of an element a transform leaves unshown (css-transforms-1 §3: "If a transform function causes the current
+// transformation matrix of an object to be non-invertible, the object and its content do not get displayed";
+// css-transforms-2 §5: a `backface-visibility: hidden` one whose back is to the viewer): the 3D rendering context it is
+// in — all of what it holds — or its plane, but not the planes in that context its children are where it shares it with
+// them (`has_own_plane`).
+#[derive(Clone, Copy, Default)]
+struct Unshown {
+    context: bool,
+    plane: bool,
+}
+pub(crate) fn unshown(arena: &RealmArena, id: NodeId) -> bool {
+    if !arena.transform_laid {
+        return false;
+    }
+    let mut pending = Vec::new();
+    let mut at = Some(id);
+    let mut above = loop {
+        let Some(of) = at else { break Unshown::default() };
+        if let Some(&known) = memo(arena).unshown.get(&of) {
+            break known;
+        }
+        pending.push(of);
+        at = boxed_parent(arena, of);
+    };
+    for of in pending.into_iter().rev() {
+        let shared = boxed_parent(arena, of).is_some_and(|up| shares_context(arena, up));
+        let context = if shared && has_own_plane(arena, of) { above.context } else { above.plane };
+        let context = context || transform_step(arena, of, Frame::Viewport).is_some_and(|m| determinant(&m) == 0.0);
+        above = Unshown { context, plane: context || turned_away(arena, of) };
+        memo(arena).unshown.insert(of, above);
+    }
+    above.plane
+}
+// Whether `id`, in the 3D rendering context of the box it is in, is a plane apart from that one's: a box with a transform, or a
+// `will-change` that names one, or `preserve-3d`, a grouped one too — Firefox; Chrome hides every one with the box it is in.
+fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
+    use style::computed_values::transform_style::T as TransformStyle;
+    use style::values::specified::box_::WillChangeBits;
+    box_style(arena, id).is_some_and(|style| {
+        let b = style.get_box();
+        (has_transform(b) || b.transform_style == TransformStyle::Preserve3d || b.will_change.bits.intersects(WillChangeBits::TRANSFORM))
+            && !non_replaced_inline(arena, id, &style)
+    })
+}
+// Whether `id` is `backface-visibility: hidden` and its back is to the viewer: whether the normal of its plane points away
+// once the 3D rendering context it is in has turned it, by the transforms and the perspectives of what shares it.
+fn turned_away(arena: &RealmArena, id: NodeId) -> bool {
+    use style::computed_values::backface_visibility::T as Backface;
+    if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden) {
+        return false;
+    }
+    scene_map(arena, id).is_some_and(|m| {
+        let facing = m[0] * (m[5] * m[15] - m[13] * m[7]) - m[4] * (m[1] * m[15] - m[13] * m[3]) + m[12] * (m[1] * m[7] - m[5] * m[3]);
+        facing * determinant(&m) < 0.0
+    })
+}
+// The map from `id`'s box to its 3D rendering context's space, the perspective it is seen in with it, no z dropped on the
+// way: None where nothing does.
+pub(crate) fn scene_map(arena: &RealmArena, id: NodeId) -> Option<M4> {
+    let mut m = transform_step(arena, id, Frame::Viewport);
+    let mut at = id;
+    while let Some(up) = boxed_parent(arena, at) {
+        let shared = shares_context(arena, up);
+        m = compose(perspective_step(arena, up, Frame::Viewport), m);
+        if !shared {
+            break;
+        }
+        m = compose(transform_step(arena, up, Frame::Viewport), m);
+        at = up;
+    }
+    m
+}
+// …of a box `id` in the box `up`, which shares its context with it and whose own map is `m`.
+pub(crate) fn scene_step(arena: &RealmArena, m: Option<M4>, up: NodeId, id: NodeId) -> Option<M4> {
+    compose(compose(m, perspective_step(arena, up, Frame::Viewport)), transform_step(arena, id, Frame::Viewport))
+}
+fn compose(outer: Option<M4>, inner: Option<M4>) -> Option<M4> {
+    match (outer, inner) {
+        (Some(outer), Some(inner)) => Some(multiply(&outer, &inner)),
+        (outer, inner) => outer.or(inner),
+    }
+}
+fn determinant(m: &M4) -> f64 {
+    // (…by the 2x2 minors of its first two columns and of its last two)
+    let minor = |c: usize, i: usize, j: usize| m[c * 4 + i] * m[c * 4 + 4 + j] - m[c * 4 + 4 + i] * m[c * 4 + j];
+    let [near, far] = [0, 2].map(|c| move |i, j| minor(c, i, j));
+    near(0, 1) * far(2, 3) - near(0, 2) * far(1, 3) + near(0, 3) * far(1, 2) + near(1, 2) * far(0, 3) - near(1, 3) * far(0, 2) + near(2, 3) * far(0, 1)
+}
 // Whether `node` declares a transform that applies to it — `transform`, `translate`, `rotate` or `scale`, an identity
 // one too — on a box a transform applies to.
 fn declares_transform(arena: &RealmArena, node: NodeId) -> bool {
@@ -898,15 +996,13 @@ fn cross_into(arena: &RealmArena, node: NodeId, m: Option<M4>, frame: Frame) -> 
 
 // Whether `node`'s children share its 3D rendering context: `transform-style: preserve-3d`, which a GROUPING property
 // makes `flat` all the same (css-transforms-2 §6.1 — Chrome: an overflow other than visible, a filter, an opacity
-// below 1, isolation, a blend mode, a clip path, a mask, a `will-change` naming one of them; not `contain: paint`).
-fn shares_context(arena: &RealmArena, node: NodeId) -> bool {
+// below 1, isolation, a blend mode, a `clip`, a clip path, a mask, a `will-change` naming one of them; not `contain: paint`) and
+// a non-replaced inline box, no transformable element, never has.
+pub(crate) fn shares_context(arena: &RealmArena, node: NodeId) -> bool {
     use style::computed_values::transform_style::T as TransformStyle;
     let Some(style) = box_style(arena, node) else { return false };
     let b = style.get_box();
-    if b.transform_style != TransformStyle::Preserve3d {
-        return false;
-    }
-    !groups(&style)
+    b.transform_style == TransformStyle::Preserve3d && !groups(&style) && !non_replaced_inline(arena, node, &style)
 }
 fn groups(style: &ComputedValues) -> bool {
     use style::computed_values::isolation::T as Isolation;
@@ -921,6 +1017,7 @@ fn groups(style: &ComputedValues) -> bool {
         || effects.mix_blend_mode != MixBlendMode::Normal
         || !effects.filter.0.is_empty()
         || !effects.backdrop_filter.0.is_empty()
+        || crate::clip_path::clip_applies(style)
         || style.get_svg().mask_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None))
         || !matches!(style.get_svg().clip_path, style::values::generics::basic_shape::GenericClipPath::None)
         || will_change_groups(b)
@@ -1054,8 +1151,9 @@ fn atomic(arena: &RealmArena, node: NodeId, n: &crate::dom::NodeData) -> bool {
     crate::walk::replaced_or_control(arena, node, n) || crate::walk::widget_tag(n.rendering_tag()) || rendered_legend(arena, node)
 }
 
-// A rect's image under `m`: the axis-aligned box its transformed quad occupies, which both rect APIs report. A corner
-// ON the horizon has no image; the corners that do project decide it, and a quad with none left is nowhere.
+// A rect's image under `m`: the axis-aligned box its transformed quad occupies, which both rect APIs report — in single
+// precision, as a browser's quads are, so that what a turn and its undoing leave of 100 is 100. A corner ON the horizon
+// has no image; the corners that do project decide it, and a quad with none left is nowhere.
 pub(crate) fn transformed_rect(m: &M4, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     let corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
     let mut ext = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
@@ -1068,7 +1166,7 @@ pub(crate) fn transformed_rect(m: &M4, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     if !any {
         return [0.0; 4];
     }
-    [ext[0], ext[1], ext[2] - ext[0], ext[3] - ext[1]]
+    [ext[0], ext[1], ext[2] - ext[0], ext[3] - ext[1]].map(|v| f64::from(v as f32))
 }
 // The map back: `m`'s homography inverted, as a matrix `project` reads — what takes a point of the viewport to the
 // plane `m` maps from. None where `m` flattens that plane onto a line, which nothing maps back from.

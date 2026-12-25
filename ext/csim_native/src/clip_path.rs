@@ -131,7 +131,7 @@ pub(crate) fn clips(s: &ComputedValues) -> bool {
     !matches!(s.get_svg().clip_path, ClipPath::None)
 }
 // …or a `clip` that applies: to an absolutely positioned element alone (§7).
-fn clip_applies(s: &ComputedValues) -> bool {
+pub(crate) fn clip_applies(s: &ComputedValues) -> bool {
     use style::computed_values::position::T as Position;
     !s.get_effects().clip.is_auto() && matches!(s.get_box().position, Position::Absolute | Position::Fixed)
 }

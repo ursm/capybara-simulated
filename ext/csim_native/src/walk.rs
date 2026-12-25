@@ -6877,6 +6877,10 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     if is_transformed(b) || !matches!(b.perspective, style::values::generics::box_::GenericPerspective::None) {
         return true;
     }
+    // (…one a grouping property makes flat all the same: css-transforms-2 §6.1)
+    if b.transform_style == style::computed_values::transform_style::T::Preserve3d {
+        return true;
+    }
     if b.contain.intersects(Contain::LAYOUT | Contain::PAINT) {
         return true;
     }

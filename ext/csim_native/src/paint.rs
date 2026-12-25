@@ -560,16 +560,24 @@ impl Painter<'_> {
     }
     // The matrix `el` is drawn under, where what it inks in the rectangle `r` can show.
     fn shown_under(&self, el: NodeId, r: [f64; 4]) -> Option<Option<[f64; 6]>> {
-        let m = match crate::geometry::paint_transform(self.arena, el) {
-            None => None,
-            // (…a transform the painter cannot express at all)
-            Some(None) => return None,
-            Some(Some(m)) if singular(&m) => return None,
-            Some(Some(m)) => Some(m),
-        };
+        let m = self.transformed(el)?;
         // …and the off-frame test asks about the box the transform PUTS there: a `translate` can bring a box on screen
         // from far outside it, and can carry one off.
         (!self.off_frame(self.bounds(r, m.unwrap_or(IDENTITY)))).then_some(m)
+    }
+    // …whatever it inks, as a matrix, the identity for none: None where nothing of it shows.
+    fn shown_matrix(&self, el: NodeId) -> Option<[f64; 6]> {
+        self.transformed(el).map(|m| m.unwrap_or(IDENTITY))
+    }
+    fn transformed(&self, el: NodeId) -> Option<Option<[f64; 6]>> {
+        if crate::geometry::unshown(self.arena, el) {
+            return None;
+        }
+        match crate::geometry::paint_transform(self.arena, el) {
+            None => Some(None),
+            // (…a transform the painter cannot express at all, or one that leaves the box no area)
+            Some(m) => m.filter(|m| !singular(m)).map(Some),
+        }
     }
     // The rectangle of the canvas around `r` under the matrix `m`.
     fn bounds(&self, r: [f64; 4], m: [f64; 6]) -> [f64; 4] {
@@ -799,7 +807,7 @@ impl Painter<'_> {
     fn svg_frame(&self, el: NodeId) -> Option<SvgFrame> {
         let arena = self.arena;
         let content = crate::svg_geometry::content_box(arena, el).filter(|b| b[2] > 0.0 && b[3] > 0.0)?;
-        let m = crate::geometry::paint_transform(arena, el).unwrap_or(Some(IDENTITY)).filter(|m| !singular(m))?;
+        let m = self.shown_matrix(el)?;
         let map = affine_product(&self.view.map, &m);
         let clips = crate::style::primary_style(arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
         let bounds = if clips {
@@ -821,7 +829,7 @@ impl Painter<'_> {
         let clips = crate::style::primary_style(self.arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
         let reach = if clips {
             let r = crate::geometry::laid_out_box(self.arena, el)?;
-            self.bounds(r, crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY))?)
+            self.bounds(r, self.shown_matrix(el)?)
         } else {
             let groups = self.groups_in(page, layers);
             self.reached(page, layers, &groups, 0)?
@@ -848,7 +856,7 @@ impl Painter<'_> {
         if self.root == Some(el) {
             reaches(everywhere);
         }
-        if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
+        if let Some(m) = self.shown_matrix(el) {
             // (…its shadows, its border image and its outline with it)
             if let Some((r, s)) = crate::geometry::laid_out_box(self.arena, el).zip(crate::geometry::box_style(self.arena, el)) {
                 let ink = match page.layers[i] {
@@ -1107,7 +1115,7 @@ impl Painter<'_> {
         let [sx, sy] = crate::geometry::scroll_shift(self.arena, box_owner);
         let turn = <[f64; 6]>::try_from(&r[10..16]).ok().filter(|t| *t != IDENTITY);
         let (x, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
-        let m = crate::geometry::paint_transform(self.arena, box_owner).unwrap_or(Some(IDENTITY)).filter(|m| !singular(m))?;
+        let m = self.shown_matrix(box_owner)?;
         let m = turn.map_or(m, |[a, b, c, d, e, f]| affine_product(&m, &[a, b, c, d, e - sx, f - sy]));
         let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now);
         let em = style.map_or(16.0, |s| f64::from(s.get_font().font_size.computed_size().px()));
