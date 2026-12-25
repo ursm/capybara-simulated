@@ -234,7 +234,7 @@ fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
             if had & STATE_DIRTY_BY_USER != 0 {
                 arena.set_state(control, had & !STATE_DIRTY_BY_USER);
             }
-            let moved = changed && arena.set_text_selection(control, len, len, crate::text_selection::Direction::None);
+            let moved = changed && arena.set_text_selection(control, len, len, crate::text_selection::Direction::Forward);
             if written {
                 crate::node_handle::forget_live_value_of(scope, control);
             }

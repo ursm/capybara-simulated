@@ -249,9 +249,9 @@ RSpec.describe 'stepping a caret by a character' do
       s.evaluate_script('[t.selectionStart, t.selectionEnd, t.selectionDirection]')
     }
     s.execute_script('t.setSelectionRange(6, 6)')
-    expect([at.([:up]), at.([:up])]).to eq([[1, 1, 'none'], [0, 0, 'none']])
+    expect([at.([:up]), at.([:up])]).to eq([[1, 1, 'forward'], [0, 0, 'forward']])
     s.execute_script('t.setSelectionRange(3, 3)')
-    expect([at.([:down]), at.([:down]), at.([:down]), at.([[:shift, :up]])]).to eq([[7, 7, 'none'], [11, 11, 'none'], [12, 12, 'none'], [7, 12, 'backward']])
+    expect([at.([:down]), at.([:down]), at.([:down]), at.([[:shift, :up]])]).to eq([[7, 7, 'forward'], [11, 11, 'forward'], [12, 12, 'forward'], [7, 12, 'backward']])
     e = s.find(:css, '#e')
     e.click
     desc = ->(keys) {

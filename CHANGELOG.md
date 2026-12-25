@@ -286,6 +286,7 @@
 - The up and down arrows move the caret of a text field to its ends, Page Up and Page Down that of a `<textarea>` by what
   it shows, and the caret's keys work in a read-only control.
 - A click on an empty line of an editor, the first and the last included, places the caret on it.
+- A key that selects text in a field fires `select`.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
@@ -348,6 +349,7 @@ A page that works in every browser is to work here, so what both engines do goes
 - `navigator.sendBeacon()` encodes its URL's query in the document's encoding, as an XHR does.
 - The `load` of a document written into a frame comes after its `DOMContentLoaded`, not amid it, where a handler of that
   removes the last frame it waits for.
+- `selectionDirection` is `forward` where it said `none`.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
 - MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
 - A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and
