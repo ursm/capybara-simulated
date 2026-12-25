@@ -1222,8 +1222,9 @@ fn fragment_edit(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackAr
     let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
     let doc = crate::dom::node_document(scope, host);
     let settings = doc.and_then(|doc| crate::dom::dom(scope).arena.document_states.editing(doc)).cloned().unwrap_or_default();
+    let joined = doc.is_some_and(|doc| crate::dom::dom(scope).arena.markup_joins(doc));
     let mut draft = Draft::new(edit, (range.0, range.0), &settings);
-    let done = draft.fragment(scope, &kids, &descendants);
+    let done = draft.fragment(scope, &kids, &descendants, joined);
     let ((node, offset), _) = draft.range();
     let caret = match done {
         Some(()) => {

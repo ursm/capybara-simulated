@@ -133,11 +133,17 @@ impl Draft<'_, '_> {
     // "To push down values to a node node, …": the ancestors that say another value of it cleared, and what they said forced
     // on the rest of what they held.
     pub(crate) fn push_down_values(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>) -> Option<()> {
+        let css = self.css;
         let (ancestors, mut propagated) = self.ask(scope, |t| {
             // (…a style with a property has a value everywhere: none has none)
             let valued = value.is_none() && style.property().is_some();
+            // (…nor is a colour a `<font>` says one a style does, where styles are asked for: `<font color=blue>foo[bar]baz</font>`,
+            // made blue, is three, a `span` in the middle, Chrome, Firefox)
+            let by_font = |t: &mut Terms<'_>, n: NodeId| {
+                css && style == Style::Color && value.is_some() && t.nearest_specified(n, style).is_some_and(|(says, _)| t.is_html(says, &["font"]) && t.inline_value(says, "color").is_empty())
+            };
             let has = |t: &mut Terms<'_>, n: NodeId| {
-                !valued && {
+                !valued && !by_font(t, n) && {
                     let effective = t.effective_value(n, style);
                     t.loosely_equivalent(style, effective.as_deref(), value)
                 }

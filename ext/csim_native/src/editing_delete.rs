@@ -36,9 +36,9 @@ fn joinable(arena: &RealmArena, id: NodeId) -> bool {
 }
 // The child of `parent` nearest the place before its `at`th child on one side — the one at it (forward) or before it —
 // past text of white space alone.
-fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option<NodeId> {
+pub(crate) fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option<NodeId> {
     let kids = &arena.get(parent)?.children;
-    let mut k = at as usize;
+    let mut k = (at as usize).min(kids.len());
     loop {
         let n = if forward { *kids.get(k)? } else { *kids.get(k.checked_sub(1)?)? };
         if !blank(arena, n) {
@@ -47,20 +47,39 @@ fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option
         k = if forward { k + 1 } else { k - 1 };
     }
 }
-// …and past the end of the blocks it is the edge of, short of `host` and of a table's cell: what a block island's place
-// has beside it (`<ul><li>a</li><li contenteditable=false>x</li></ul><p>b</p>`: the `<p>`).
-fn past_island(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, forward: bool) -> Option<NodeId> {
+// The nearest line past a block island whose place in `parent` is `at`, further on (`forward`) or back: the place at its
+// near edge, past the end of the blocks the island's place is the edge of, short of `host` and of a table's cell
+// (`<ul><li>a</li><li contenteditable=false>x</li></ul><p>b</p>`: the `<p>`'s), and past every other island before it — none
+// where a table, a void block or an island that holds a host is.
+fn line_past(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, forward: bool) -> Option<(NodeId, u32)> {
     let limit = cell_of(arena, parent, host);
+    let past = |n: NodeId| arena.child_index(n) as u32 + forward as u32;
     let (mut up, mut at) = (parent, at);
     loop {
-        if let Some(n) = nearest(arena, up, at, forward) {
-            return Some(n);
-        }
-        if up == limit {
+        let Some(n) = nearest(arena, up, at, forward) else {
+            if up == limit {
+                return None;
+            }
+            (up, at) = (arena.parent_of(up)?, past(up));
+            continue;
+        };
+        let d = arena.get(n)?;
+        if d.kind == NodeKind::Text {
+            return Some((n, if forward { 0 } else { d.data.len() as u32 }));
+        } else if d.is_html_named("br") || inline_content(arena, n) {
+            // (…back, before the `<br>` that ends it)
+            return Some((up, arena.child_index(n) as u32 + (!forward && !d.is_html_named("br")) as u32));
+        } else if d.kind == NodeKind::Element && joinable(arena, n) {
+            let length = d.children.len() as u32;
+            if nearest(arena, n, if forward { 0 } else { length }, forward).is_none() {
+                return Some((n, 0));
+            }
+            (up, at) = (n, if forward { 0 } else { length });
+        } else if d.kind != NodeKind::Element || (arena.editing_host(n).is_none() && !holds_host(arena, n)) {
+            at = past(n);
+        } else {
             return None;
         }
-        at = arena.child_index(up) as u32 + forward as u32;
-        up = arena.parent_of(up)?;
     }
 }
 // Whether a place is between blocks, on no line.
@@ -141,12 +160,10 @@ fn of_items(arena: &RealmArena, (start, end): Range) -> Range {
     (into(start, true), into(end, false))
 }
 
-// What a collapsed step took besides what it crossed: an island laid out as a block — the place it was, in its parent,
-// what the blocks either side join across (Chrome) — or a block atom, which joins nothing.
+// What a collapsed step took besides what it crossed: a block atom, which joins nothing.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Took {
     Step,
-    BlockIsland(NodeId, u32),
     Atom,
 }
 
@@ -216,7 +233,7 @@ pub(crate) fn deletion<'s>(
     let place = if joining.is_empty() { Vec::new() } else { draft.record_values(scope, &[range.0.0]) };
     let joined_apart = values.iter().any(|(_, style, value)| !place.iter().any(|(_, s, v)| s == style && v == value));
     let leave = Leave { joined_apart, ..Leave::default() };
-    let caret = delete(scope, &mut draft.edit, range, took, forward, collapsed, leave)??;
+    let caret = delete(scope, &mut draft.edit, range, took, collapsed, leave)??;
     draft.moved_to(caret);
     if joined_apart {
         let arena = realm(scope, cid);
@@ -224,7 +241,15 @@ pub(crate) fn deletion<'s>(
         draft.restore_values(scope, &kept)?;
     }
     draft.restore_overrides(scope, &recorded)?;
-    let caret = draft.range().0;
+    let mut caret = draft.range().0;
+    // (…out of a link the step came back to the end of, on its line: what is typed next is in none of its styles — but a
+    // block's join has them: Chrome, Firefox)
+    let arena = realm(scope, cid);
+    let link = crate::editing_insert::link_of(arena, caret.0).filter(|&link| collapsed && start_block == end_block && !within(arena, link, range.1.0));
+    if let Some(place) = link.and_then(|_| crate::editing_insert::out_of_link(arena, caret)) {
+        caret = place;
+        draft.moved_to(caret);
+    }
     let mut overrides = std::mem::take(draft.overrides());
     overrides.fleeting = collapsed && !forward && !overrides.is_empty() && draft.ask(scope, |t| t.precedes_plain_text(caret, &overrides));
     crate::dom::dom(scope).arena.document_states.set_overrides(doc, overrides);
@@ -359,12 +384,14 @@ pub(crate) fn deletion_range(
                     if between_blocks(arena, (sc, so)) && (whole != island || parent != sc) {
                         return None;
                     }
-                    // (…a block island only where an editable block or a line's content on its far side joins across it:
-                    // Chrome)
-                    if !past_island(arena, (parent, if forward { at + 1 } else { at }), host, forward).is_some_and(|b| joinable(arena, b) || inline_content(arena, b)) {
+                    // (…nor is one before an inline island the caret is right before: Chrome)
+                    if !forward && nearest(arena, sc, so, false) == Some(whole) && beside(arena, (sc, so), true).is_some_and(|n| arena.is_element(n) && arena.editing_host(n).is_none()) {
                         return None;
                     }
-                    Took::BlockIsland(parent, at)
+                    // (…a block island only where the line on its far side joins across it, and with it every other before
+                    // that line: Chrome)
+                    to = line_past(arena, to, host, forward)?;
+                    Took::Step
                 } else {
                     Took::Step
                 };
@@ -387,7 +414,7 @@ fn followed(arena: &RealmArena, id: NodeId) -> bool {
     crate::editing::line_edge(arena, id, true) == Edge::Content && !arena.sibling(id, 1).is_some_and(|n| media(arena, n))
 }
 // Whether a place is after a line feed its text keeps that ends its block's last line, which shows none after it.
-fn after_last_feed(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+pub(crate) fn after_last_feed(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
     arena.get(node).is_some_and(|n| {
         n.kind == NodeKind::Text && offset as usize == n.data.len() && n.data.last() == Some(&0x0A) && !crate::rendered::collapses_white_space(arena, n.parent)
     }) && crate::editing::line_edge(arena, node, true) == Edge::Block
@@ -496,15 +523,14 @@ pub(crate) struct Leave {
     pub(crate) wrappers: Option<NodeId>,
     pub(crate) joined_apart: bool,
 }
-// The deletion of the range from `start` to `end` in an edit's host — a step's, back or `forward`, which `took` what it
-// says, where the selection was `collapsed`; the selection's, any other — and what it tidied, short of what `leave` says:
+// The deletion of the range from `start` to `end` in an edit's host — a step's, which `took` what it says, where the
+// selection was `collapsed`; the selection's, any other — and what it tidied, short of what `leave` says:
 // where the caret goes, or none where nothing was deleted.
 pub(crate) fn delete(
     scope: &mut v8::PinScope<'_, '_>,
     edit: &mut Edit<'_, '_>,
     ((sc, so), (ec, eo)): ((NodeId, u32), (NodeId, u32)),
     took: Took,
-    forward: bool,
     collapsed: bool,
     leave: Leave,
 ) -> Option<Option<(NodeId, u32)>> {
@@ -534,16 +560,8 @@ pub(crate) fn delete(
         (false, Some(cells)) => delete_in_cells(scope, edit, ((sc, so), (ec, eo)), &cells)?,
         _ => edit.delete_contents(scope, ((sc, so), (ec, eo)))?,
     };
-    // (…a range across blocks joins them — not across cells, not a table's own parts; a block island gone, the blocks
-    // either side of its place)
+    // (…a range across blocks joins them — not across cells, not a table's own parts)
     let arena = realm(scope, edit.cid);
-    let (start_block, end_block) = match took {
-        Took::BlockIsland(parent, at) => {
-            let side = past_island(arena, (parent, at), host, forward).filter(|&b| joinable(arena, b));
-            if forward { (start_block, side.unwrap_or(end_block)) } else { (side.unwrap_or(start_block), end_block) }
-        }
-        _ => (start_block, end_block),
-    };
     let joins = took != Took::Atom
         && start_block != end_block
         && same_cell

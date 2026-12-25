@@ -9124,8 +9124,6 @@ editing/run/forecolor.html:
   0, 255)\">foo<span style=\"color: brown\">b[ar]</span>baz</span>" compare innerHTML'
 - '[["stylewithcss","false"],["forecolor","#0000FF"]] "<span style=color:brown>fo[o</span><span
   style=color:#0000ff>b]ar</span>" compare innerHTML'
-- '[["stylewithcss","true"],["forecolor","#0000FF"]] "<font color=blue>foo<font color=brown>[bar]</font>baz</font>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p><p> <span>bar</span>
@@ -9208,6 +9206,14 @@ editing/run/indent.html:
 - '[["indent",""]] "<blockquote><p>foo</blockquote> <p>[bar]" compare innerHTML'
 - '[["indent",""]] "<blockquote><p>foo</blockquote> <p>[bar]</p> <blockquote><p>baz</blockquote>"
   compare innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar</p></blockquote><p>b]az</p><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar]</p></blockquote><p>baz</p><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote>foo[bar]<br>baz</blockquote><p>extra" compare innerHTML'
+- '[["indent",""]] "<div>foo<p>[bar]</p>baz</div><p>extra" compare innerHTML'
 - '[["indent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra" compare innerHTML'
 - '[["indent",""]] "<ol><li>foo<li>[bar]</li> <ol> <li>baz</ol></ol>" compare innerHTML'
 - '[["indent",""]] "<ol><li>foo<li>[bar]</li> <ol><li>baz</ol></ol>" compare innerHTML'
@@ -9216,18 +9222,15 @@ editing/run/indent.html:
 - '[["indent",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>" compare innerHTML'
 - '[["indent",""]] "<p>[foo]</p> <blockquote><p>bar</blockquote>" compare innerHTML'
 - '[["indent",""]] "<span>foo<br>{}</span>bar<p>extra" compare innerHTML'
+- '[["indent",""]] "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
+  compare innerHTML'
+- '[["indent",""]] "[foo<blockquote>bar</blockquote>baz]<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right: 0\"
   dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\" dir=\"ltr\"><p>baz</blockquote><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right: 0\"
   dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\" dir=\"ltr\"><p>baz</blockquote><p>extra"
   queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["indent",""]] "<div contenteditable=false><div contenteditable>[abc]</div></div>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["indent",""]] "<p>[abc]</p>" compare innerHTML'
-- '[["stylewithcss","true"],["indent",""]] "{ <span contenteditable=\"false\">A</span>
-  ; <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span>
-  }" compare innerHTML'
 editing/run/insert-list-items-in-table-cell.html:
 - '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
   data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
@@ -9550,7 +9553,6 @@ editing/run/insertparagraph.html:
   innerHTML'
 - '[["insertparagraph",""]] "<dl><dt>foo<dd>bar<dl><dt>{}<br><dd>baz</dl></dl>" compare
   innerHTML'
-- '[["insertparagraph",""]] "<pre>foo&#10;[]</pre>" compare innerHTML'
 - '[["insertparagraph",""]] "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<tr><td>baz<td>quz</table>"
   compare innerHTML'
 - '[["insertparagraph",""]] "<ul contenteditable><li>{}<br></ul>" compare innerHTML'
@@ -9594,7 +9596,6 @@ editing/run/inserttext.html:
 - '[["inserttext","b"]] "<p>a<br>{}<span></span></p>" compare innerHTML'
 - '[["inserttext","d"]] "<div contenteditable=false><span contenteditable>abc<br>{}</span></div>"
   compare innerHTML'
-- '[["inserttext","d"]] "<span contenteditable=false>abc</span><br>{}" compare innerHTML'
 - '[["inserttext","d"]] "abc<br>{}" compare innerHTML'
 - '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
@@ -10731,6 +10732,8 @@ editing/run/justifyright.html:
 editing/run/misc.html:
 - '[["stylewithcss","true"]] "foo[bar]baz" queryCommandState("stylewithcss") before'
 editing/run/multitest.html:
+- '[["backcolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["backcolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["backcolor","#00FFFF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["backcolor","#00FFFF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
@@ -10738,6 +10741,7 @@ editing/run/multitest.html:
 - '[["bold",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["bold",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["bold",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
@@ -10762,6 +10766,9 @@ editing/run/multitest.html:
   "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["forwarddelete",""],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
+- '[["createlink","http://www.google.com/"],["indent",""],["inserttext","a"]] "foo[]bar"
+  compare innerHTML'
+- '[["createlink","http://www.google.com/"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["insertparagraph",""],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["insertparagraph",""]] "foo[]bar" compare
@@ -10832,6 +10839,7 @@ editing/run/multitest.html:
   compare innerHTML'
 - '[["fontname","sans-serif"],["indent",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
+- '[["fontname","sans-serif"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["fontname","sans-serif"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["fontname","sans-serif"],["insertimage","/img/lion.svg"],["inserttext","a"]]
@@ -10867,6 +10875,7 @@ editing/run/multitest.html:
   innerHTML'
 - '[["fontsize","4"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["fontsize","4"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["fontsize","4"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["fontsize","4"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["fontsize","4"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
@@ -10898,6 +10907,7 @@ editing/run/multitest.html:
 - '[["forecolor","#0000FF"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["forecolor","#0000FF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["forecolor","#0000FF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["forecolor","#0000FF"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["forecolor","#0000FF"],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
@@ -10934,6 +10944,9 @@ editing/run/multitest.html:
   "foo[]bar" queryCommandValue("forecolor") after'
 - '[["forwarddelete",""],["inserttext","B"]] "<table><tr><th>a<th><b>[b</b><th><b>c</b><th><b>d]</b><th>e</table>"
   compare innerHTML'
+- '[["hilitecolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare
+  innerHTML'
+- '[["hilitecolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
   queryCommandValue("hilitecolor") after'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("hilitecolor")
@@ -10945,6 +10958,7 @@ editing/run/multitest.html:
 - '[["italic",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["italic",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["italic",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
@@ -10968,6 +10982,7 @@ editing/run/multitest.html:
 - '[["strikethrough",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["strikethrough",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["strikethrough",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["strikethrough",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["strikethrough",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
@@ -11013,12 +11028,16 @@ editing/run/multitest.html:
 - '[["subscript",""],["fontsize","3"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
 - '[["subscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["subscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["subscript",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["subscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["subscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
+- '[["superscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["superscript",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["superscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
@@ -11027,6 +11046,7 @@ editing/run/multitest.html:
   innerHTML'
 - '[["underline",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["underline",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["underline",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["underline",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["underline",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"

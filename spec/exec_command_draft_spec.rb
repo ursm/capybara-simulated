@@ -558,6 +558,101 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p dir="rtl">[a</p><p dir="rtl">b]</p>', [['insertOrderedList']], '<ol dir="rtl"><li>a</li><li>b</li></ol>', 'F']
   )
 
+  shapes(
+    'says the margins of a quotation an indentation makes, where styles are asked for',
+    ['<p>[abc]</p>', [%w[styleWithCSS true], ['indent']], '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px"><p>abc</p></blockquote>', 'C'],
+    ['<p>[abc]</p>', [%w[styleWithCSS true], ['indent'], ['outdent']], '<p>abc</p>', 'CF'],
+    ['<blockquote><p>a[b]</p><p>c</p></blockquote>', [%w[styleWithCSS true], ['outdent']], '<p>ab</p><blockquote><p>c</p></blockquote>', 'F']
+  )
+  shapes(
+    'puts a colour in a style of its own where a <font> says it, and styles are asked for',
+    ['<font color="blue">foo[bar]baz</font>', [%w[styleWithCSS true], ['foreColor', '#0000FF']],
+     '<font color="blue">foo</font><span style="color: rgb(0, 0, 255);">bar</span><font color="blue">baz</font>', 'CF'],
+    ['<b><font color="blue">foo[bar]baz</font></b>', [%w[styleWithCSS true], ['foreColor', '#0000FF']],
+     '<b><font color="blue">foo</font><span style="color: rgb(0, 0, 255);">bar</span><font color="blue">baz</font></b>', 'CF'],
+    ['<font color="blue">foo[bar]baz</font>', [['foreColor', '#0000FF']], '<font color="blue">foobarbaz</font>', 'F']
+  )
+  shapes(
+    'leaves a block whose `align` says the alignment asked for',
+    ['<p align="center">[foo]</p>', [['justifyCenter']], '<p align="center">foo</p>', 'CF'],
+    ['<div align="left"><p>[foo</p><p>bar]</p></div>', [['justifyLeft']], '<div align="left"><p>foo</p><p>bar</p></div>', 'CF'],
+    ['<p align="center">[foo]</p>', [%w[styleWithCSS true], ['justifyCenter']], '<p style="text-align: center;">foo</p>', 'F']
+  )
+  shapes(
+    'breaks the last line of a <pre> before the line feed that ends it',
+    ["<pre>foo\n[]</pre>", [['insertParagraph']], "<pre>foo<br>\n</pre>", 'CF'],
+    ["<pre>foo\n[]</pre>", [['insertParagraph'], ['insertText', 'q']], '<pre>foo<br>q</pre>', 'CF']
+  )
+  shapes(
+    'puts what comes after a non-editable island and a `<br>` in the place of that',
+    ['<span contenteditable="false">x</span><br>{}', [['insertText', 'q']], '<span contenteditable="false">x</span>q', 'CF'],
+    ['<b><span contenteditable="false">x</span></b><br>{}', [['insertText', 'q']], '<b><span contenteditable="false">x</span></b>q', 'CF'],
+    ['<span contenteditable="false">x</span><br>{}', [['insertHTML', '<b>n</b>']], '<span contenteditable="false">x</span><b>n</b>', 'CF'],
+    ['<span contenteditable="false">x</span>{}<br>', [['insertText', 'q']], '<span contenteditable="false">x</span>q<br>', 'F']
+  )
+
+  island = '<div contenteditable="false">x</div>'
+  shapes(
+    'steps past every non-editable block there is before a line, and takes none where no line is',
+    ["<p>a[]</p>#{island}<div>#{island}</div><p>b</p>", [['forwardDelete']], '<p>ab</p>', 'CF'],
+    ["<p>a[]</p><div>#{island}</div><ul><li contenteditable=\"false\">x</li><li>y</li></ul>", [['forwardDelete']], '<p>ay</p>', 'CF'],
+    ["<p>a[]</p><div>#{island}</div><div>#{island}</div>", [['forwardDelete']], "<p>a</p><div>#{island}</div><div>#{island}</div>", 'CF'],
+    ["<div>#{island}</div><div>#{island}</div>[]a", [['delete']], "<div>#{island}</div><div>#{island}</div>a", 'CF'],
+    ["<p>b</p><div>#{island}</div>#{island}<p>[]a</p>", [['delete']], '<p>ba</p>', 'C'],
+    ["<p>b</p><div>#{island}</div>{}<span contenteditable=\"false\">s</span>c", [['delete']],
+     "<p>b</p><div>#{island}</div><span contenteditable=\"false\">s</span>c", 'CF']
+  )
+  shapes(
+    'drops the `<br>` before a block inserted where blocks were joined',
+    ['<p>a<br>[b</p><p>c]<br></p>', [['insertHTML', '<hr>']], '<p>a</p><hr>', 'CF'],
+    ['<p>a<br>[b]<br></p>', [['insertHTML', '<hr>']], '<p>a<br></p><hr>', 'C'],
+    ['<p>a[b</p><p>c]<br></p>', [['insertHTML', '<ul><li>n</li></ul>']], '<p>a</p><ul><li>n</li></ul>', 'CF']
+  )
+  shapes(
+    'puts a rule where the selection began, and takes away the blocks it emptied',
+    ['<p>a<br>[b</p><p>c]<br></p>', [['insertHorizontalRule']], '<p>a</p><hr>', 'CF'],
+    ['<p>a[b</p><p>c]</p><p>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'CF'],
+    ['<p>a<b>[b</b></p><p><i>c]</i></p>', [['insertHorizontalRule']], '<p>a</p><hr>', 'CF'],
+    ['<p>a[b</p><ul><li>c]</li><li>d</li></ul>', [['insertHorizontalRule']], '<p>a</p><hr><ul><li>d</li></ul>', 'CF'],
+    ['<div><p>a[b</p></div><div><p>c]</p><p>d</p></div>', [['insertHorizontalRule']], '<div><p>a</p><hr></div><div><p>d</p></div>', 'CF'],
+    ['<p>a<br>[b</p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p>d</p>', 'CF']
+  )
+  shapes(
+    'leaves the caret before the style after a line broken over a selection',
+    ['<pre>x[a]<b>c</b></pre>', [['insertParagraph'], ['insertText', 'q']], '<pre>x<br>q<b>c</b></pre>', 'CF'],
+    ['<pre>x[]<b>c</b></pre>', [['insertParagraph'], ['insertText', 'q']], '<pre>x<br><b>qc</b></pre>', 'CF'],
+    ['<pre>foo[ ]<b>bar</b></pre>', [['insertParagraph'], ['insertLineBreak']], '<pre>foo<br><br><b>bar</b></pre>', 'CF']
+  )
+  shapes(
+    'types in no style of a link a line is joined to',
+    ['<p><a href="u"><b>li</b></a><br>[]x</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b>li</b></a>qx</p>', 'CF'],
+    ['<p><a href="u"><b>li</b></a></p><p>[]x</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b>li</b></a><b>q</b>x</p>', 'CF']
+  )
+  shapes(
+    'types over an empty selection at the start of a line in what the line starts with',
+    ['<p>ab<br>{<b>]c</b></p>', [['insertText', 'q']], '<p>ab<br><b>qc</b></p>', 'CF'],
+    ['<p>{<b>]c</b></p>', [['insertText', 'q']], '<p><b>qc</b></p>', 'CF'],
+    ['<p>ab<br>{<a href="u">]c</a></p>', [['insertText', 'q']], '<p>ab<br>q<a href="u">c</a></p>', 'CF']
+  )
+
+  # An editing host that is a phrase's element holds no paragraph, whatever its `display`; one of the others laid out as a
+  # block does (Chrome 159 and Firefox 162, but for the first line of a `<section>`, which Chrome leaves bare).
+  it 'breaks the lines of a host that holds a phrase' do
+    got = session.evaluate_script(<<~JS)
+      ['span', 'a', 'label', 'section'].map((name) => {
+        const host = document.body.appendChild(document.createElement(name));
+        host.contentEditable = 'true';
+        host.style.display = 'block';
+        host.textContent = 'abcd';
+        host.focus();
+        getSelection().collapse(host.firstChild, 2);
+        document.execCommand('insertParagraph');
+        return host.innerHTML;
+      })
+    JS
+    expect(got).to eq(['ab<br>cd', 'ab<br>cd', 'ab<br>cd', '<div>ab</div><div>cd</div>'])
+  end
+
   # A word in many elements of the style it loses leaves them all at once: what moves doesn't grow with the nest.
   it 'takes a word out of nested elements of one style in one move' do
     records = session.evaluate_script(<<~JS)

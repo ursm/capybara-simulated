@@ -59,6 +59,13 @@
   `<hr>` inserted at the end of that line goes after the paragraph, which keeps its `<br>`. A style put on a line's last
   word leaves the line's `<br>` where it is. Text typed at the end of a link is in the styles the link's text has, not in the
   link, as in Firefox (Chrome does so where a deletion joined the text there).
+- Enter in an editing host that is a `<span>`, an `<a>` or another phrase's element breaks the line, whatever its `display`,
+  and in a `<pre>` after its last line feed goes before that. With `styleWithCSS`, `indent` writes the margins of its
+  `<blockquote>` as Chrome does, and `foreColor` splits a `<font>` that says the colour already. An `align` that says the
+  alignment asked for stays.
+- Delete before a non-editable block, or several, joins the next line there is past them, and does nothing where there is none.
+  A rule or a list put in the place of a selection across blocks leaves no empty block and no `<br>` behind. Text typed after
+  deleting back to the end of a link is in none of the link's styles, and an undo puts a `<br>` typing moved back in its place.
 - **A selection in a shadow tree** is one `getSelection()` shows, as in both browsers. `styleWithCSS` and
   `defaultParagraphSeparator` can be set whatever has the focus.
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item

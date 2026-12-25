@@ -258,6 +258,16 @@ impl RealmArena {
         }
     }
 
+    // Whether the deletion markup is about to take the place of, in the document `doc`, took a block away: joined it to
+    // another.
+    pub(crate) fn markup_joins(&self, doc: NodeId) -> bool {
+        let last = self.histories.documents.get(&doc).and_then(|h| h.steps.back().filter(|_| !h.has(true)));
+        last.filter(|step| step.part == Part::MarkupDeletion).is_some_and(|step| step.changes.iter().any(|change| match change {
+            Change::Children { removed, .. } => removed.iter().any(|&n| self.is_element(n) && crate::editing::inline_level(self, n) == Some(false)),
+            _ => false,
+        }))
+    }
+
     // The user's change of the text control `id`'s value, `current`: the text `range` of it replaced by `text`, the caret
     // after that — a step of its history, or more of the last where `part` follows that and `selected` is the caret it left.
     // What it changed (text_selection.rs `TYPED_*`).

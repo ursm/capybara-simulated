@@ -118,11 +118,25 @@ pub(crate) fn insertion<'s>(
         typing.ended = ended.filter(|_| block_of(arena, sc, host) == block_of(arena, ec, host));
         let gone = link.is_some_and(|link| !within(arena, link, ec) && crate::editing_delete::starts(arena, link, (sc, so)));
         let leave = crate::editing_delete::Leave { wrappers: (kind != PARAGRAPH && !gone).then_some(sc), joined_apart: false };
-        if let Some(at) = crate::editing_delete::delete(scope, &mut edit, range, took, false, false, leave)? {
+        if let Some(at) = crate::editing_delete::delete(scope, &mut edit, range, took, false, leave)? {
             caret = at;
+        } else if matches!(kind, TEXT | PASTED_TEXT) {
+            // (…nothing in it, and its start at a line's: in what the line starts with, Chrome, Firefox)
+            let arena = realm(scope, cid);
+            let next = arena.get(sc).and_then(|n| n.children.get(so as usize)).filter(|_| crate::editing::line_starts_at(arena, (sc, so)));
+            caret = next.and_then(|&n| line_start(arena, n)).unwrap_or(caret);
         }
     }
     let typed = matches!(kind, TEXT | PASTED_TEXT);
+    if typed && text.first().is_some_and(|&u| u != 0x0A && u != 0x0D) {
+        // (…a `<br>` it is typed after, not one it is typed before, which Firefox and the draft leave)
+        let arena = realm(scope, cid);
+        let before = before_line_end(arena, caret);
+        if let Some(br) = Some(before).filter(|&before| before != caret).and_then(|before| island_line_end(arena, before)) {
+            edit.remove(scope, br)?;
+            caret = before;
+        }
+    }
     let linked = typing.linked && typed;
     if typed && !linked {
         caret = edit.leave_link(scope, caret)?;
@@ -132,8 +146,8 @@ pub(crate) fn insertion<'s>(
     let caret = match kind {
         TEXT => edit.lines(scope, caret, text, false, &mut typing),
         PASTED_TEXT => edit.lines(scope, caret, text, true, &mut typing),
-        LINE_BREAK => edit.line_break(scope, caret),
-        _ => edit.paragraph(scope, caret, typing.separator),
+        LINE_BREAK => edit.line_break(scope, caret, true),
+        _ => edit.paragraph(scope, caret, typing.separator, collapsed),
     };
     if caret.is_none() && crate::dom::dom(scope).clone_exception.is_none() {
         return None;
@@ -193,6 +207,44 @@ pub(crate) fn before_line_end(arena: &RealmArena, (node, offset): (NodeId, u32))
     let k = (offset as usize).min(n.children.len());
     let ends = |&b: &NodeId| arena.get(b).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, b, true) == Edge::Block;
     (node, (k - k.checked_sub(1).and_then(|i| n.children.get(i)).is_some_and(ends) as usize) as u32)
+}
+// The `<br>` right after a place, past the end of the inline elements it is in, that ends its block's last line.
+pub(crate) fn line_end_after(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<NodeId> {
+    let (mut at, mut offset) = (node, offset as usize);
+    loop {
+        let n = arena.get(at)?;
+        let length = if n.kind == NodeKind::Text { n.data.len() } else { n.children.len() };
+        if offset < length {
+            return n.children.get(offset).copied().filter(|&c| arena.get(c).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, c, true) == Edge::Block);
+        }
+        if n.kind != NodeKind::Text && inline_level(arena, at) != Some(true) {
+            return None;
+        }
+        (at, offset) = (n.parent?, arena.child_index(at) + 1);
+    }
+}
+// Whether what is before the node `id` on its line, past white space, is a non-editable island.
+fn after_island(arena: &RealmArena, id: NodeId) -> bool {
+    let last = |n: NodeId| crate::editing_delete::nearest(arena, n, u32::MAX, false);
+    let inline = |&n: &NodeId| inline_level(arena, n) == Some(true) && arena.editing_host(n) != Some(n);
+    let mut at = id;
+    let before = loop {
+        let Some(parent) = arena.parent_of(at) else { return false };
+        match crate::editing_delete::nearest(arena, parent, arena.child_index(at) as u32, false) {
+            Some(n) => break n,
+            None if inline(&parent) => at = parent,
+            None => return false,
+        }
+    };
+    let island = |n: NodeId| arena.is_element(n) && arena.editing_host(n).is_none() && inline_level(arena, n) == Some(true);
+    std::iter::successors(Some(before), |&n| last(n).filter(|_| inline(&n) && !island(n))).any(island)
+}
+// The `<br>` at a place that ends its block's last line after a non-editable island, which what goes there takes the place
+// of: `<span contenteditable=false>x</span><br>`, typed after, is `<span contenteditable=false>x</span>q` (Chrome, Firefox).
+pub(crate) fn island_line_end(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<NodeId> {
+    let br = *arena.get(node).filter(|n| n.kind == NodeKind::Element)?.children.get(offset as usize)?;
+    let ends = arena.get(br).is_some_and(|n| n.is_html_named("br")) && line_edge(arena, br, true) == Edge::Block;
+    (ends && after_island(arena, br)).then_some(br)
 }
 // The start of the text a line begins with, `next` its first node, in the inline elements that hold it: where a line break
 // before it leaves the caret — `a[]<b>c</b>` is `a<br><b>[]c</b>` (Chrome, Firefox).
@@ -292,14 +344,14 @@ fn innermost(arena: &RealmArena, block: NodeId, first: bool) -> NodeId {
     at
 }
 // The link `node` is in, in its host.
-fn link_of(arena: &RealmArena, node: NodeId) -> Option<NodeId> {
+pub(crate) fn link_of(arena: &RealmArena, node: NodeId) -> Option<NodeId> {
     let root = arena.editing_host(if arena.is_element(node) { node } else { arena.parent_of(node)? })?;
     let is_link = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("a") && d.plain_attr("href").is_some());
     std::iter::successors(Some(node), |&n| arena.parent_of(n)).take_while(|&n| n != root).find(|&n| is_link(n))
 }
 // The place outside the link `(node, offset)` is at the start or the end of — the inline elements between ending or
 // starting there too — before the link or after it; none where it is at no link's edge.
-fn out_of_link(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
+pub(crate) fn out_of_link(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
     let n = arena.get(node)?;
     let length = if n.kind == NodeKind::Text { n.data.len() } else { n.children.len() };
     let end = offset as usize == length;
@@ -335,6 +387,17 @@ fn holding_feed(arena: &RealmArena, text: NodeId, at: usize) -> bool {
     arena.get(text).is_some_and(|n| n.data[at..] == [0x0A] && !crate::rendered::collapses_white_space(arena, n.parent))
         && line_edge(arena, text, true) == Edge::Block
         && crate::editing::line_starts_at(arena, (text, at as u32))
+}
+// The elements that hold a phrase, no paragraph: a host that is one has its lines broken, whatever its `display` (Chrome,
+// Firefox — where the two part, in an `<ins>`, a `<del>`, a `<slot>` or an obsolete `<font>` or `<tt>`, a host laid out as a
+// block has paragraphs, as the Editing draft has them).
+const PHRASES: [&str; 27] = [
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i", "kbd", "label", "mark", "output", "q", "ruby", "s", "samp",
+    "small", "span", "strong", "sub", "sup", "time", "u", "var",
+];
+// Whether `id` is a block by its name.
+fn named_block(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.is_html() && crate::rendered::is_block_tag(&n.local_name))
 }
 // The name of the block that follows `id` where it is broken with nothing after the caret: a paragraph after a heading, a
 // term's description after it, the next term after that — none where it is one more of the same.
@@ -509,7 +572,7 @@ impl<'s> Edit<'s, '_> {
     fn host_break(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32), separator: &'static str) -> Option<(NodeId, u32)> {
         let arena = realm(scope, self.cid);
         let plaintext = arena.editing_root(self.host).and_then(|root| arena.get(root)).is_some_and(crate::editing_commands::plaintext_only);
-        if plaintext { self.line_break(scope, caret) } else { self.paragraph(scope, caret, separator) }
+        if plaintext { self.line_break(scope, caret, true) } else { self.paragraph(scope, caret, separator, true) }
     }
 
     // `text` at a place `insertion_point` gave: into the text there, or a text of its own — taking the place of a
@@ -553,8 +616,8 @@ impl<'s> Edit<'s, '_> {
     // Firefox a `<br>` in a block that is not the host, but in a `plaintext-only` one) — with a `<br>` after it where it
     // ends its block, which the line it starts is; and the white space starting the line after it rebalanced (that ending
     // the line before it collapses as it is: Chrome). Where the caret goes: after it, at the start of the text that
-    // follows it.
-    fn line_break(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32)) -> Option<(NodeId, u32)> {
+    // follows it, in the elements that hold that (`into`) or before them.
+    fn line_break(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32), into: bool) -> Option<(NodeId, u32)> {
         let place = insertion_point(realm(scope, self.cid), caret);
         let said = crate::rendered::with_engine_in(scope, self.cid, |engine, arena, _| engine.page_white_space(arena, place.0)).flatten();
         if said.is_some_and(|ws| !matches!(ws, "normal" | "nowrap")) {
@@ -589,18 +652,19 @@ impl<'s> Edit<'s, '_> {
         let after = realm(scope, self.cid).sibling(br, 1);
         self.rebalance_beside(scope, parent, after)?;
         let arena = realm(scope, self.cid);
-        Some(after.and_then(|next| line_start(arena, next)).unwrap_or((parent, arena.child_index(br) as u32 + 1)))
+        Some(after.filter(|&next| into || !arena.is_element(next)).and_then(|next| line_start(arena, next)).unwrap_or((parent, arena.child_index(br) as u32 + 1)))
     }
 
     // The caret's block split in two at the caret — in a table's cell, an `<address>`, a `<legend>`, a `<button>`, a
-    // `<pre>` or an inline host a line break; in an empty list item, term or description (or one whose block the caret's
-    // is), the item out of its list (`out_of_list`); in the host itself, the line, made a block first (`host_line`): what
-    // follows the caret in it — in the elements between, copies of them — in a copy of it after it (or its `successor`,
+    // `<pre>`, an inline host or one whose element is a phrase's (`PHRASES`) a line break; in an empty list item, term or
+    // description (or one whose block the caret's is), the item out of its list (`out_of_list`); in the host itself, the
+    // line, made a block first (`host_line`): what follows the caret in it — in the elements between, copies of them — in a copy of it after it (or its `successor`,
     // nothing following the caret in it), a list item split with the block it holds (`<li><p>ab</p></li>`, broken at its
     // end, is `<li><p>ab</p></li><li><p><br></p></li>`), the inline elements the caret leaves empty at the end of the first
     // part gone where it shows anything else, and either part that shows nothing held open by a `<br>`. Where the caret
-    // goes: the start of the second.
-    fn paragraph(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32), separator: &'static str) -> Option<(NodeId, u32)> {
+    // goes: the start of the second — a line's, before the element it starts with where a selection was deleted there
+    // (`into` false: Chrome, Firefox).
+    fn paragraph(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32), separator: &'static str, into: bool) -> Option<(NodeId, u32)> {
         let (cid, host) = (self.cid, self.host);
         let arena = realm(scope, cid);
         let mut place = insertion_point(arena, caret);
@@ -611,8 +675,15 @@ impl<'s> Edit<'s, '_> {
             place = (arena.parent_of(whole)?, arena.child_index(whole) as u32);
         }
         let block = block_of(arena, place.0, host);
-        if tag_in(arena, block, &["td", "th", "caption", "address", "legend", "button", "pre", "listing"]) || (block == host && inline_level(arena, host) == Some(true)) {
-            return self.line_break(scope, place);
+        let pre = tag_in(arena, block, &["pre", "listing"]);
+        // (…before the line feed that ends its text, on its last line: `<pre>foo\n[]</pre>`, broken, is `<pre>foo<br>\n</pre>`,
+        // Chrome, Firefox)
+        if pre && crate::editing_delete::after_last_feed(arena, place) {
+            place.1 -= 1;
+        }
+        let phrase = tag_in(arena, host, &PHRASES) && !named_block(arena, block);
+        if pre || phrase || tag_in(arena, block, &["td", "th", "caption", "address", "legend", "button"]) || (block == host && inline_level(arena, host) == Some(true)) {
+            return self.line_break(scope, place, into);
         }
         let listed = |n: NodeId| n != host && tag_in(arena, n, &["li", "dt", "dd"]);
         let item = Some(block).filter(|&n| listed(n)).or_else(|| arena.parent_of(block).filter(|&p| listed(p) && block != host));
@@ -675,8 +746,7 @@ impl<'s> Edit<'s, '_> {
         let start = children[..at].iter().rposition(|&n| block(n) || arena.get(n).is_some_and(|d| d.is_html_named("br"))).map_or(0, |k| k + 1);
         let end = children[at..].iter().position(|&n| block(n)).map_or(children.len(), |k| at + k);
         let (line, next) = (children[start..end].to_vec(), children.get(end).copied());
-        let named_block = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html() && crate::rendered::is_block_tag(&d.local_name));
-        let blocks = line.iter().any(|&n| named_block(n) || crate::focus::descendants(arena, n).into_iter().any(named_block));
+        let blocks = line.iter().any(|&n| named_block(arena, n) || crate::focus::descendants(arena, n).into_iter().any(|d| named_block(arena, d)));
         let holder = self.element(scope, host, if blocks { "div" } else { separator });
         self.move_into(scope, holder, &line)?;
         self.insert(scope, host, &[holder], next)?;

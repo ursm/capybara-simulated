@@ -205,7 +205,7 @@ RSpec.describe 'deleting in an editing host' do
       typed("<p>a</p>\n#{island}\n<p>b</p>", 'e.lastChild.firstChild', 0, :backspace)
     ]).to eq([
       "#{island}<p>Zb</p>", "<p>aZ</p>#{island}", '<p>Zbb</p>', 'aaZbb', '<p>aa</p><p>Zb</p>', '<p>aZb</p>', "aabb\n",
-      'aabb<br><br>cc', 'aZb', "<p>aZb</p>\n"
+      'aabb<br><br>cc', 'aZb', '<p>aZb</p>'
     ])
   end
 
