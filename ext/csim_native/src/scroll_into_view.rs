@@ -652,6 +652,11 @@ fn reveal_focus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         }
         return;
     }
+    // (…a date or time control whole, its field the keys go to at one place in it: Chrome, Firefox)
+    if let Some(control) = focus.filter(|&f| arena.get(f).is_some_and(|n| n.is_html_named("input") && crate::temporal_fields::is_temporal(n.input_type()))) {
+        scroll_if_needed(scope, cid, control, false);
+        return;
+    }
     if focus.is_some_and(|f| arena.editing_host(f).is_none()) {
         return;
     }

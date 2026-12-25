@@ -13982,11 +13982,6 @@ input-events/input-events-exec-command.html:
 input-events/input-events-spin-button-click-on-number-input-delete-document.html:
 - Number input should not crash and not fire subsequent events when event handler
   removes document
-input-events/input-events-spin-button-click-on-number-input-prevent-default.html:
-- Number input should not fire input and change event if the beforeinput event is
-  default prevented
-input-events/input-events-spin-button-click-on-number-input.html:
-- Number input should fire beforeinput event before the input and change event
 # IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
 # Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
 # containing block of target", and only "If container has a content clip or a css clip-path property, update

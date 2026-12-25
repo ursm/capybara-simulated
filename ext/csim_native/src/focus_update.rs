@@ -527,6 +527,11 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
             }
             arena.enter(to_realm).keyboard_modality();
             let area = focusing_steps(scope, Target::Element(next), By::User)?;
+            // (…a date or time control entered from its end, at its picker's button: Chrome, Firefox)
+            let arena = &mut crate::dom::dom(scope).arena;
+            if reverse && crate::focus::document_focus(arena, next) == Some(next) {
+                arena.enter(to_realm).enter_temporal_from_end(next);
+            }
             show_focused(scope, area);
             Some(true)
         },

@@ -47,6 +47,7 @@ mod shadows;
 mod tables;
 pub(crate) mod text;
 mod widgets;
+pub(crate) use widgets::{part_at, ControlPart};
 
 pub(crate) use images::Pictures;
 
@@ -374,6 +375,17 @@ fn masked(rgba: &mut [u8], mask: &[u8]) {
     }
 }
 
+// The font a box of style `s` is drawn in.
+fn font_of(arena: &RealmArena, s: &ComputedValues) -> Option<Font> {
+    let f = s.get_font();
+    let size = f64::from(f.font_size.computed_size().px());
+    if !(size > 0.0) {
+        return None;
+    }
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.setting(f).handle);
+    Some(Font { face, size })
+}
+
 // Where a piece's style comes from: the element it was written in — or that element's `::before` / `::after` / `::marker`
 // box — and for a control's placeholder the element whose `::placeholder` it is drawn in.
 #[derive(Clone, Copy)]
@@ -452,13 +464,7 @@ impl Painter<'_> {
     // the capitals it measured (`walk::Face::setting`). None for a font of no size, which draws nothing.
     fn font(&mut self, owner: Owner) -> Option<Font> {
         let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now)?;
-        let f = style.get_font();
-        let size = f64::from(f.font_size.computed_size().px());
-        if !(size > 0.0) {
-            return None;
-        }
-        let face = self.arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.setting(f).handle);
-        Some(Font { face, size })
+        font_of(self.arena, &style)
     }
     // The border box's own borders and padding, which is what separates it from the content box: [top, right, bottom,
     // left].

@@ -6,6 +6,9 @@
 // editor reading `keyCode: 46` on keydown takes it for Delete.
 
 use crate::dom::{NodeId, RealmArena};
+use crate::input_value::ValueKey;
+use crate::temporal_fields::FieldKey;
+use crate::text_selection::{TYPE_AT_CARET, TYPE_OVER};
 
 // A key: its `key`, `code`, `keyCode`, its `location` (UI Events: 0 standard, 1 left, 2 right, 3 numpad), the character
 // it types and the `inputType` of that — and whether it was named.
@@ -288,6 +291,8 @@ pub(crate) const OPTION_KEY: u32 = 1 << 19;
 // focused text control, else of the document's editing hosts, whatever has the focus (Chrome, Firefox).
 pub(crate) const UNDO: u32 = 1 << 20;
 pub(crate) const REDO: u32 = 1 << 21;
+// A date or time control's, whose fields take most keys (`field_key`) — Tab among them, but at the last.
+pub(crate) const FIELDS: u32 = 1 << 22;
 // The modifiers held, as `plan` takes them.
 pub(crate) const CTRL: u32 = 1;
 pub(crate) const META: u32 = 1 << 1;
@@ -322,10 +327,13 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(KEYPRESS, !chord && (is("Enter") || (one_character(key) && char == Some(key))));
     set(CLOSE_REQUEST, is("Escape"));
     let arrow = is("ArrowDown") || is("ArrowUp") || is("ArrowLeft") || is("ArrowRight");
-    let combobox = tag == "input" && n.input_has(crate::input_types::LIST) && n.plain_attr("list").is_some();
+    // (…a range's, a color's or a date's list opened by no arrow, which is the control's own: Chrome, Firefox)
+    let listed = n.input_has(crate::input_types::LIST) && !matches!(input_type, "range" | "color") && !crate::temporal_fields::is_temporal(input_type);
+    let combobox = tag == "input" && listed && n.plain_attr("list").is_some();
     set(COMBOBOX_SHOW, combobox && (is("ArrowDown") || is("ArrowUp")));
     set(ARROW_CHOICE, arrow && input_type == "radio");
-    set(STEP, (is("ArrowUp") || is("ArrowDown")) && tag == "input" && control && n.input_has(crate::input_types::NUMERIC));
+    set(STEP, control && ValueKey::of(input_type, key).is_some());
+    set(FIELDS, crate::temporal_fields::is_temporal(input_type) && !arena.is_actually_disabled(id));
     set(IMPLICIT_SUBMIT, is("Enter") && tag == "input" && !chord && !arena.is_actually_disabled(id));
     let link = tag == "a" && n.is_hyperlink();
     set(ENTER_ACTIVATES, is("Enter") && n.plain_attr("disabled").is_none() && (link || ((button || tag == "summary") && !chord)));
@@ -538,6 +546,10 @@ pub(crate) fn edit(
     let word = ctrl_only && !shift && deleting;
     let chord = modifiers & (CTRL | META | ALT) != 0;
     let single_line = arena.get(id).filter(|n| &*n.local_name == "input");
+    // (…nor one no text is typed into: Chrome, Firefox)
+    if single_line.is_some_and(|n| matches!(n.input_type(), "range" | "color" | "file")) {
+        return None;
+    }
     if facts & TYPEABLE == 0 || (host && selection == SELECTION_NONE) || (char.is_none() && !deleting) || (chord && !word && !line) {
         return None;
     }
@@ -645,6 +657,26 @@ fn scroll_key(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32) -> u3
     }
     kind | if forward { SCROLL_FORWARD } else { 0 }
 }
+// What the key `key` does to a date or time control with `held` down — no chord's character, which types nothing (Chrome,
+// Firefox).
+fn field_key(key: &Key, held: u32) -> Option<FieldKey> {
+    let is = |name: &str| is_units(&key.key, name);
+    if is("ArrowRight") {
+        return Some(FieldKey::Next);
+    } else if is("ArrowLeft") {
+        return Some(FieldKey::Previous);
+    } else if is("ArrowUp") || is("ArrowDown") {
+        return Some(FieldKey::Step { up: is("ArrowUp") });
+    } else if is("Backspace") || is("Delete") {
+        return Some(FieldKey::Clear);
+    }
+    if (key.named && !is(" ")) || held & (CTRL | META | ALT) != 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(key.char.as_deref()?);
+    let mut chars = text.chars();
+    chars.next().filter(|_| chars.next().is_none()).map(FieldKey::Type)
+}
 // Whether `id` is a text control no user edits but may select in: a read-only one, not disabled.
 pub(crate) fn read_only_text(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| {
@@ -731,6 +763,8 @@ struct KeyGesture {
     turns: bool,
     events: u32,
     turned: bool,
+    // The year as it began: an empty year field's, as it is stepped.
+    year: u32,
     // What it answers at its end, and a key it left down (`KEY_DOWN`), for the keyboard to keep.
     answer: bool,
     left_down: Option<(Vec<u16>, Pressed)>,
@@ -740,8 +774,9 @@ struct KeyGesture {
 enum Job {
     // The keys' target as the steps before left it: the focused element from now on looked at.
     Begin,
-    // A key pressed with the modifiers `held` — and released, or only one of the two (a testdriver's key action).
-    Press(Key, u32, Phases),
+    // A key pressed with the modifiers `held` — and released, or only one of the two (a testdriver's key action) — a
+    // character's of a text `send_keys` was given.
+    Press(Key, u32, Phases, Option<Sent>),
     // A modifier key pressed ("keydown") or released ("keyup"), with the modifiers held as it is.
     Modifier(&'static str, Key, u32),
     // `set`'s, given the value.
@@ -769,6 +804,7 @@ struct Press {
     key: Key,
     held: u32,
     phases: Phases,
+    sent: Option<Sent>,
     at: PressAt,
     // Whether its default actions are canceled: its keydown, keypress or beforeinput canceled.
     blocked: bool,
@@ -776,6 +812,8 @@ struct Press {
     plan: u32,
     edit: Option<(&'static str, u32)>,
     host: bool,
+    // What it does to a number field's or a range's value.
+    step: Option<ValueKey>,
     // The element its keydown went to, and whether its keyup goes to another than its keypress did: focus moved.
     down: Option<NodeId>,
     moved: bool,
@@ -832,7 +870,7 @@ enum Step {
     Arrow(NodeId, Vec<u16>),
     OptionKey(NodeId, Vec<u16>, u32),
     ComboboxShow(NodeId),
-    StepValue(NodeId, bool),
+    StepValue(NodeId, ValueKey),
     Commit(NodeId),
     Activate(NodeId, u32),
     Submit(NodeId),
@@ -947,6 +985,7 @@ impl KeyGesture {
             turned: false,
             answer: true,
             left_down: None,
+            year: 0,
         }
     }
 
@@ -995,7 +1034,7 @@ impl KeyGesture {
     // A text typed a character at a time — a code point, a surrogate pair's two units one character — with `held`.
     fn type_text(&mut self, text: &[u16], held: u32) {
         for ch in characters(text) {
-            self.jobs.push_back(Job::Press(resolve(ch, held & SHIFT != 0), held, Phases::Both));
+            self.jobs.push_back(Job::Press(resolve(ch, held & SHIFT != 0), held, Phases::Both, None));
         }
     }
 
@@ -1020,10 +1059,10 @@ impl KeyGesture {
                         self.jobs.push_back(Job::Modifier("keydown", k, modifier_bits(&held)));
                     }
                 },
-                Token::Key(k) => self.jobs.push_back(Job::Press(k, modifier_bits(&held), Phases::Both)),
-                Token::Char(ch) => {
+                Token::Key(k) => self.jobs.push_back(Job::Press(k, modifier_bits(&held), Phases::Both, None)),
+                Token::Char(ch, sent) => {
                     let bits = modifier_bits(&held);
-                    self.jobs.push_back(Job::Press(resolve(&ch, bits & SHIFT != 0), bits, Phases::Both));
+                    self.jobs.push_back(Job::Press(resolve(&ch, bits & SHIFT != 0), bits, Phases::Both, Some(sent)));
                 },
             }
         }
@@ -1137,12 +1176,12 @@ impl KeyGesture {
                             return Some(batch);
                         }
                     },
-                    Job::Press(key, held, phases) => {
+                    Job::Press(key, held, phases, sent) => {
                         let (at, blocked, down) = match phases {
                             Phases::Up(p) => (PressAt::KeyUp, p.blocked, p.down),
                             _ => (PressAt::KeyDown, false, None),
                         };
-                        let press = Press { key, held, phases, at, blocked, plan: 0, edit: None, host: false, down, moved: false };
+                        let press = Press { key, held, phases, sent, at, blocked, plan: 0, edit: None, host: false, step: None, down, moved: false };
                         self.stage = Stage::Press(Box::new(press));
                     },
                     Job::Modifier(ty, key, modifiers) => {
@@ -1233,12 +1272,22 @@ enum Token {
     Null,
     Modifier(Key),
     Key(Key),
-    Char(Vec<u16>),
+    Char(Vec<u16>, Sent),
+}
+// The text a character `send_keys` types was sent in, and whether it is the first of it: a date or time control takes one
+// that is a value of its whole (temporal_fields.rs `takes_temporal`).
+#[derive(Clone)]
+struct Sent {
+    text: std::rc::Rc<[u16]>,
+    first: bool,
 }
 impl Atom {
     fn tokens(self, out: &mut Vec<Token>) {
         match self {
-            Atom::Text(text) => out.extend(characters(&text).map(|ch| Token::Char(ch.to_vec()))),
+            Atom::Text(text) => {
+                let text: std::rc::Rc<[u16]> = text.into();
+                out.extend(characters(&text).enumerate().map(|(i, ch)| Token::Char(ch.to_vec(), Sent { text: text.clone(), first: i == 0 })));
+            }
             Atom::Key(name) => out.push(named_key(&name).expect("a key the bindings checked")),
             Atom::Chord(parts) => {
                 for part in parts {
@@ -1248,7 +1297,7 @@ impl Atom {
             },
             Atom::WebDriver(text) => out.extend(characters(&text).map(|ch| match webdriver_key(ch) {
                 Some(token) => token,
-                None => Token::Char(ch.to_vec()),
+                None => Token::Char(ch.to_vec(), Sent { text: ch.into(), first: true }),
             })),
         }
     }
@@ -1289,6 +1338,16 @@ impl KeyGesture {
         self.queued.push_back((step, false));
     }
 
+    // A value stepped, by its user, to another (`edited`) or not: its `input`, and its `change` where it moved since it last
+    // was committed.
+    fn tell_value(&mut self, edited: bool) {
+        if edited {
+            self.tell(Step::Edited(self.to, true));
+            self.tell(Step::ValueInput(self.to));
+        }
+        self.tell(Step::Commit(self.to));
+    }
+
     // A key's press, as UI Events orders its events — keydown, keypress, beforeinput, input, keyup — and HTML and UI
     // Events its default actions, each where none of its events before was canceled, all in the one task (Chrome and
     // Firefox: a listener's microtasks run between its events, so a `.then(() => e.preventDefault())` on the keydown —
@@ -1299,7 +1358,9 @@ impl KeyGesture {
         let yes = outcome == Some(1);
         // (…what the key does to the element its events go to: `plan` — asked again after each event, as a listener may
         // change what that is to the key: remove a link's `href`, make an input read-only)
-        let plan = |arena: &RealmArena, to: NodeId| plan(arena, to, &p.key.key, p.key.char.as_deref(), p.held);
+        // (…a value typed whole into a date or time control as a text field's)
+        let whole = |arena: &RealmArena, to: NodeId| p.sent.as_ref().is_some_and(|sent| arena.takes_temporal(to, &sent.text));
+        let plan = |arena: &RealmArena, to: NodeId| plan(arena, to, &p.key.key, p.key.char.as_deref(), p.held) & if whole(arena, to) { !FIELDS } else { !0 };
         match p.at {
             PressAt::KeyDown => {
                 if self.turn_before(arena) {
@@ -1412,18 +1473,39 @@ impl KeyGesture {
                 // moved — a plain Event (HTML, Chrome; Firefox's an InputEvent) — and the edit committed: `change` where
                 // it moved since it last was (Chrome, Firefox).
                 if p.plan & STEP != 0 {
-                    let up = is_units(&p.key.key, "ArrowUp");
-                    match crate::input_value::stepped(arena, self.to, up) {
-                        Some(next) => {
-                            p.at = PressAt::StepValue;
-                            let data = Some(next.encode_utf16().collect());
-                            self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "insertText", data, cancelable: true, ranges: Ranges::None });
-                        }
-                        None => {
-                            p.at = PressAt::StepCommit;
-                            self.ask(Step::StepValue(self.to, up));
-                        }
+                    let ty = arena.get(self.to).map_or("", |n| n.input_type());
+                    let Some(key) = ValueKey::of(ty, &p.key.key) else { return };
+                    p.step = Some(key);
+                    let number = (ty == "number").then(|| crate::input_value::stepped(arena, self.to, key, false)).flatten();
+                    if let Some(next) = number {
+                        p.at = PressAt::StepValue;
+                        let data = Some(next.encode_utf16().collect());
+                        self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "insertText", data, cancelable: true, ranges: Ranges::None });
+                    } else {
+                        p.at = PressAt::StepCommit;
+                        self.ask(Step::StepValue(self.to, key));
                     }
+                    return;
+                }
+                // A key of a date or time control's fields (temporal_fields.rs): the value it makes of them told as a step's
+                // is, with no beforeinput (Chrome, Firefox), and the control in view where the key goes to another field or
+                // types in one — not where it steps it (Chrome, Firefox).
+                if p.plan & FIELDS != 0
+                    && let Some(key) = field_key(&p.key, p.held)
+                {
+                    let now = arena.event_loop.now();
+                    let at = arena.temporal_stop(self.to);
+                    let edited = arena.temporal_key(self.to, key, now, self.year);
+                    let shown = match key {
+                        FieldKey::Step { .. } => false,
+                        FieldKey::Next | FieldKey::Previous => arena.temporal_stop(self.to) != at,
+                        FieldKey::Clear | FieldKey::Type(_) => true,
+                    };
+                    self.tell_value(edited);
+                    if shown {
+                        self.tell(Step::RevealFocus);
+                    }
+                    p.at = PressAt::KeyUp;
                     return;
                 }
                 // Enter on a link, a button or a summary: its activation, a keyboard's click — no pointer, its count 0
@@ -1437,15 +1519,11 @@ impl KeyGesture {
                 p.at = PressAt::KeyUp;
                 if !yes {
                     p.at = PressAt::StepCommit;
-                    self.ask(Step::StepValue(self.to, is_units(&p.key.key, "ArrowUp")));
+                    self.ask(Step::StepValue(self.to, p.step.expect("a step's key")));
                 }
             },
             PressAt::StepCommit => {
-                if yes {
-                    self.tell(Step::Edited(self.to, true));
-                    self.tell(Step::ValueInput(self.to));
-                }
-                self.tell(Step::Commit(self.to));
+                self.tell_value(yes);
                 p.at = PressAt::KeyUp;
             },
             // What it types (`edit`): an editing host's by the document's selection, which the bindings read, a text
@@ -1503,7 +1581,10 @@ impl KeyGesture {
                     (true, b) if b & EDIT_PARAGRAPH != 0 => Step::Insert(INSERT_PARAGRAPH, Vec::new()),
                     (true, b) if b & EDIT_LINE_BREAK != 0 => Step::Insert(INSERT_LINE_BREAK, Vec::new()),
                     (true, b) => Step::Delete(forward, b & EDIT_WORD != 0),
-                    (false, b) if b & EDIT_TYPE != 0 => Step::Type(self.to, ch, crate::text_selection::TYPE_AT_CARET),
+                    (false, b) if b & EDIT_TYPE != 0 => {
+                        let over = whole(arena, self.to) && p.sent.as_ref().is_some_and(|sent| sent.first);
+                        Step::Type(self.to, ch, if over { TYPE_OVER } else { TYPE_AT_CARET })
+                    }
                     (false, b) => Step::EditControl(self.to, crate::text_selection::control_edit(forward, b & EDIT_WORD != 0, b & EDIT_LINE != 0)),
                 };
                 p.at = PressAt::Input;
@@ -1512,6 +1593,9 @@ impl KeyGesture {
             PressAt::Input => {
                 if yes {
                     let (input_type, _) = p.edit.expect("an edit");
+                    if whole(arena, self.to) {
+                        arena.pass_temporal_fields(self.to);
+                    }
                     let data = (input_type == "insertText").then(|| p.key.char.clone()).flatten();
                     self.tell(Step::Edited(self.to, true));
                     self.tell(Step::Input { ty: "input", target: self.to, input_type, data, cancelable: false, ranges: Ranges::None });
@@ -1563,7 +1647,12 @@ impl KeyGesture {
             // key's keyup, which goes to the element it focused (Chrome and Firefox).
             PressAt::FocusNavigation => {
                 if !p.blocked && p.plan & FOCUS_NAVIGATION != 0 {
-                    self.tell(Step::FocusNavigation(p.held & SHIFT != 0));
+                    let back = p.held & SHIFT != 0;
+                    let within = (p.plan & FIELDS != 0).then(|| arena.temporal_tab(self.to, back)).flatten();
+                    match within {
+                        Some(edited) => self.tell_value(edited),
+                        None => self.tell(Step::FocusNavigation(back)),
+                    }
                 }
                 let scroll = if p.blocked { 0 } else { scroll_key(arena, self.to, &p.key.key, p.held) };
                 if scroll != 0 {
@@ -1875,7 +1964,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::ComboboxShow(el) => vec![int(scope, COMBOBOX), node(scope, el)],
         Step::Arrow(el, key) => vec![int(scope, ARROW), node(scope, el), crate::dom::utf16_value(scope, &key)],
         Step::OptionKey(el, key, held) => vec![int(scope, OPTION_KEY_STEP), node(scope, el), crate::dom::utf16_value(scope, &key), int(scope, held)],
-        Step::StepValue(el, up) => vec![int(scope, STEP_VALUE), node(scope, el), v8::Boolean::new(scope, up).into()],
+        Step::StepValue(el, key) => vec![int(scope, STEP_VALUE), node(scope, el), int(scope, key as u32)],
         Step::Commit(el) => vec![int(scope, COMMIT), node(scope, el)],
         Step::Activate(el, modifiers) => vec![int(scope, ACTIVATE), node(scope, el), int(scope, modifiers)],
         Step::Submit(form) => vec![int(scope, SUBMIT), node(scope, form)],
@@ -2059,6 +2148,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     // the keyboard's typeahead search taken on)
     let d = crate::dom::dom(scope);
     let mut gesture = gesture;
+    gesture.year = crate::agent_clock::year(d, cid);
     gesture.root = d.arena.top_level_realm(cid);
     gesture.typeahead = d.keyboard.typeahead.take();
     d.keyboard.gestures.push(gesture);
@@ -2095,7 +2185,7 @@ fn key_action(arena: &mut RealmArena, keyboard: &mut Keyboard, cid: i32, down: b
                 let at = keyboard.pressed.iter().position(|(v, _)| *v == value);
                 Phases::Up(at.map_or(Pressed { blocked: true, down: None }, |i| keyboard.pressed.remove(i).1))
             };
-            gesture.jobs.push_back(Job::Press(key, held, phases));
+            gesture.jobs.push_back(Job::Press(key, held, phases, None));
         },
     }
     Some(gesture)
@@ -2216,7 +2306,7 @@ mod tests {
             .into_iter()
             .map(|j| match j {
                 Job::Modifier(ty, k, held) => format!("{ty} {} {held}", String::from_utf16_lossy(&k.key)),
-                Job::Press(k, held, _) => format!("press {} {held}", String::from_utf16_lossy(&k.key)),
+                Job::Press(k, held, ..) => format!("press {} {held}", String::from_utf16_lossy(&k.key)),
                 _ => unreachable!(),
             })
             .collect()

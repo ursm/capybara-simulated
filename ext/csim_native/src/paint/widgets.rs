@@ -10,11 +10,12 @@ use style::values::generics::color::ColorOrAuto;
 
 use super::edges::{Piece, Rounded};
 use super::text::ascent;
-use super::{Cmd, Font, Owner, Painter};
+use super::{font_of, Cmd, Font, Owner, Painter};
 use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
-use crate::input_value::{Attrs, Part};
+use crate::input_value::Attrs;
+use crate::temporal_fields::Part;
 
 // The colours of a control: its lines and its faces, and of a disabled one, whose are fainter; and the accent.
 const LINE: [u8; 3] = [118; 3];
@@ -106,6 +107,54 @@ pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
     let arrow = ARROW * f64::from(s.effective_zoom.value());
     // (…its border on that side with it)
     Some(if s.writing_mode.is_bidi_ltr() { [x, y, w - edges[5] - arrow, h] } else { [x + edges[7] + arrow, y, w - edges[7] - arrow, h] })
+}
+
+// What a press on a control is on besides its text: a half of a number field's spinner, or a part of a date or time
+// control's (`RealmArena::temporal_parts`) — none beside them.
+#[derive(Clone, Copy)]
+pub(crate) enum ControlPart {
+    Spinner { up: bool },
+    Field(Option<usize>),
+}
+// …at the viewport point (`x`, `y`) of the control `el`, as it is laid out. (The spinner at the end of the line, a line
+// high in the middle of the box: Chrome, Firefox — whose shows with no native appearance too.)
+pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Option<ControlPart> {
+    let n = arena.get(el).filter(|n| n.is_html_named("input"))?;
+    let (number, temporal) = (n.input_type() == "number", crate::temporal_fields::is_temporal(n.input_type()));
+    if !number && !temporal {
+        return None;
+    }
+    let s = crate::geometry::box_style(arena, el)?;
+    let ([left, top, w, h], e) = (crate::geometry::rendered_box(arena, el)?, crate::geometry::edges(arena, el)?);
+    let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
+    let ([left, right], [top, bottom]) = ([left + before, left + w - right], [top + over, top + h - under]);
+    let unit = f64::from(s.effective_zoom.value());
+    if number {
+        let (above, below) = ascent(arena, &s)?;
+        let (middle, half) = ((top + bottom) / 2.0, ((above + below) / 2.0).ceil());
+        let wide = crate::walk::NUMBER_SPINNER * unit;
+        let across = if s.writing_mode.is_bidi_ltr() { right - wide..right } else { left..left + wide };
+        let native = !matches!(s.get_box().clone_appearance(), Appearance::None | Appearance::Textfield | Appearance::Base);
+        return (native && across.contains(&x) && (middle - half..middle + half).contains(&y)).then_some(ControlPart::Spinner { up: y < middle });
+    }
+    let font = font_of(arena, &s)?;
+    let mut end = left;
+    let at = arena.temporal_parts(el).iter().position(|part| {
+        end += part_width(font, part, unit);
+        x < end
+    });
+    Some(ControlPart::Field(at.filter(|_| x >= left && (top..bottom).contains(&y))))
+}
+fn label_width(font: Font, text: &str) -> f64 {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    crate::font::with_font(font.face, |fm| fm.measure_run(&units, font.size, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap_or(0.0)
+}
+// How wide a date or time control's part is drawn, a field 1px from what is beside it.
+fn part_width(font: Font, part: &Part, unit: f64) -> f64 {
+    match part {
+        Part::Text(text) => label_width(font, text),
+        Part::Field { now, .. } => label_width(font, now) + 2.0 * unit,
+    }
 }
 
 // Whether a box of style `s` can be resized by its corner (CSS UI 4 §4.1: one that is no visible overflow's).
@@ -316,8 +365,7 @@ impl Painter<'_> {
 
     // How wide `text` is in `font`; and it drawn, from `x`, in the middle of `rect`'s height.
     fn label_width(&self, font: Font, text: &str) -> f64 {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        crate::font::with_font(font.face, |fm| fm.measure_run(&units, font.size, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap_or(0.0)
+        label_width(font, text)
     }
     fn label(&mut self, s: &ComputedValues, font: Font, text: &str, x: f64, [_, y, _, h]: [f64; 4]) {
         let Some(color) = self.color(s.get_inherited_text().color) else { return };
@@ -378,7 +426,7 @@ impl Painter<'_> {
         let Some((node, font)) = self.arena.get(el).zip(self.font(Owner { node: el, element: el, pseudo: None })) else { return };
         let ty = node.input_type();
         let fixed = faint || node.plain_attr("readonly").is_some();
-        let parts = crate::input_value::temporal_parts(ty, &self.arena.sanitized_value(node, ty), &Attrs::of(node));
+        let parts = self.arena.temporal_parts(el);
         let [x, y, w, h] = rect;
         self.within(Rounded::square(rect).rings(), |p| {
             let mut pen = x;
@@ -388,7 +436,7 @@ impl Painter<'_> {
                     Part::Field { now, .. } => (&**now, unit),
                 };
                 p.label(s, font, text, pen + around, rect);
-                pen += p.label_width(font, text) + 2.0 * around;
+                pen += part_width(font, part, unit);
             }
             // (…a glyph as large as the font, at the end)
             if !fixed {
