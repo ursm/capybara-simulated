@@ -297,6 +297,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.
 - A frame whose `src` is still loading keeps its `contentWindow`'s properties and listeners when that window's `location` is
   set, or `open()` navigates it, as it does for the `src`'s own document.
+- **A frame's document opened by `document.open()` or `write()` holds its parent's `load` until it is closed**, or its frame
+  removed.
 
 ## 1.0.0 (2026-12-20)
 

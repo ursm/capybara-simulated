@@ -46,7 +46,7 @@ pub(crate) struct Lifecycle {
     // Its container's document's load waits on what was written into it (`hold_written_load`) — let go of where that is
     // over and the document was not closed (`release_written_load`).
     written_hold: bool,
-    // …and whether for as long as it is open: what a `javascript:` URL's script opened (`hold_opened_load`).
+    // …and whether for as long as it is open (`hold_opened_load`).
     opened_hold: bool,
     // Its DOMContentLoaded's task over: "the end" has only its load left to do.
     content_loaded_over: bool,
@@ -138,6 +138,11 @@ impl Lifecycle {
     // Whether its load has fired, or begun to: nothing more delays it.
     pub(crate) fn is_load_fired(&self) -> bool {
         self.load_fired
+    }
+    // Whether it was written, its container's load to follow its own — its container's document's held by it, a load fired
+    // before "the end"'s task is (a frame removed as its DOMContentLoaded was fired) the container's too.
+    pub(crate) fn owes_container_load(&self) -> bool {
+        self.written_hold && !self.mute_iframe_load && !self.mute_load
     }
     // Whether it is being parsed: loading, its parser not aborted.
     pub(crate) fn is_parsing(&self) -> bool {
@@ -416,7 +421,13 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     let changed = states.lifecycle_mut(doc).open(generation, muted);
     // (…what the document it was held its container's document's load with — a script its parser was paused for, a
     // deferred one "the end" waited on — gone with it)
-    let released = release_written_load(crate::dom::realm(scope, cid), cid, doc);
+    let arena = crate::dom::realm(scope, cid);
+    let mut released = release_written_load(arena, cid, doc);
+    // (…and held from here for as long as this one is open, but where it is opened as that container's own load is fired)
+    if !muted {
+        hold_opened_load(arena, cid, doc);
+        released &= !arena.document_states.lifecycle(doc).opened_hold;
+    }
     let flag = |on: bool, bit: u32| if on { bit } else { 0 };
     let flags = flag(changed, OPENED_READY_CHANGED) | flag(moved, OPENED_URL_MOVED) | flag(streaming, OPENED_STREAMING) | flag(released, OPENED_LOAD_RELEASED);
     rv.set_uint32(flags | parser << OPENED_PARSER_SHIFT);
@@ -639,10 +650,7 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
 // pending parsing-blocking script its parser is paused for, a deferred one "the end" waits on: its container's
 // document's load waits for its own from here (HTML's iframe "delays the load event" of its node document while
 // "anything is delaying the load event" of its content document; Chrome and Firefox `w t100 ext inl fload load`,
-// csim-bench pp15 `p31_parent_load`). The open alone holds nothing: "The document open steps do not affect whether a
-// Document is ready for post-load tasks or completely loaded" — so a document opened, written text and never closed
-// lets its parent's load fire, where Chrome and Firefox both hold it for as long as it is open (rvpp
-// `q04_open_noclose_parent`).
+// csim-bench pp15 `p31_parent_load`).
 // (…not as its own window's `load` is being fired: its container's load for the document that loaded is still to come,
 // and waits for nothing written in that handler — Chrome and Firefox `fw-load1 fload1`, rvpp `z13`)
 pub(crate) fn hold_written_load(arena: &mut crate::dom::RealmArena, cid: i32, doc: NodeId) {
@@ -653,7 +661,9 @@ pub(crate) fn hold_written_load(arena: &mut crate::dom::RealmArena, cid: i32, do
         arena.document_states.lifecycle_mut(doc).written_hold = true;
     }
 }
-// …and what a `javascript:` URL's script opened, which holds it as long as it is open (javascript_urls.rs `done_op`).
+// …and one a script opened, which holds it for as long as it is open (Chrome 159 and Firefox 162: until it is closed, or its
+// container removed), where HTML has it that "the document open steps do not affect whether a Document is ready for
+// post-load tasks or completely loaded".
 pub(crate) fn hold_opened_load(arena: &mut crate::dom::RealmArena, cid: i32, doc: NodeId) {
     if arena.document_states.lifecycle(doc).ready != READY_COMPLETE {
         hold_written_load(arena, cid, doc);
@@ -662,9 +672,8 @@ pub(crate) fn hold_opened_load(arena: &mut crate::dom::RealmArena, cid: i32, doc
     }
 }
 // …and let go of: what was written delays the document's load no more — its script run or dropped, the document not
-// closed, or opened anew — so nothing of it delays its container's document's either, as the open itself does not.
-// (Chrome holds the parent's load for as long as the frame's document is open: `w ext t500:interactive:loading`, rvpp
-// `z01_paused_noclose_parent`.) Whether it was held: the parent's load is the caller's to ask about again.
+// closed, or opened anew — so nothing of it delays its container's document's either, where the open itself does not
+// (`hold_opened_load`). Whether it was held: the parent's load is the caller's to ask about again.
 fn release_written_load(arena: &mut crate::dom::RealmArena, cid: i32, doc: NodeId) -> bool {
     let lc = arena.document_states.lifecycle_mut(doc);
     let held = !lc.opened_hold && std::mem::take(&mut lc.written_hold);

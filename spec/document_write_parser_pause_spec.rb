@@ -239,16 +239,34 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     JS
   end
 
-  # rvpp `q04_open_noclose_parent`: the open alone delays no load — HTML: "The document open steps do not affect whether a
-  # Document is ready for post-load tasks or completely loaded" (Chrome and Firefox both hold the parent's load for as long
-  # as the frame's document is open); what was written delaying the opened document's load does (pp15 `p32`).
-  it "holds the parent's load for what was written, not for the open" do
-    expect(log_of(<<~JS)).to eq('w load t200:complete:loading')
+  # rvpp `q04_open_noclose_parent`: a frame's document opened holds its parent's load until it is closed or its frame
+  # removed — Chrome 159 and Firefox 162, where HTML has "The document open steps do not affect whether a Document is ready
+  # for post-load tasks or completely loaded" — but one opened as its container's load is fired (Chrome; Firefox holds it).
+  {
+    'it is closed'         => ['d.close()', 'w t200:interactive:loading fload load t400:complete:complete'],
+    'its frame is removed' => ['f.remove()', 'w t200:interactive:loading load t400:complete:loading']
+  }.each do |how, (done, log)|
+    it "holds the parent's load until #{how}" do
+      expect(log_of(<<~JS)).to eq(log)
+        window.onload = () => L.push('load');
+        const f = frame(), d = f.contentDocument;
+        f.onload = () => L.push('fload');
+        d.open(); d.write('x'); L.push('w');
+        setTimeout(() => { L.push('t200:' + document.readyState + ':' + d.readyState); #{done}; }, 200);
+        setTimeout(() => { L.push('t400:' + document.readyState + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 400);
+      JS
+    end
+  end
+
+  it "holds no load for one opened as its container's load is fired" do
+    expect(log_of(<<~HTML)).to eq('opened load end:complete:loading')
+      <iframe id=fr src="/selfopen.html"></iframe><script>
       window.onload = () => L.push('load');
-      const f = frame(), d = f.contentDocument;
-      d.open(); d.write('x'); L.push('w');
-      setTimeout(() => { L.push('t200:' + document.readyState + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 200);
-    JS
+      const f = document.getElementById('fr');
+      f.onload = () => { f.onload = null; f.contentDocument.open(); f.contentDocument.write('zz'); L.length = 0; L.push('opened'); };
+      setTimeout(() => { L.push('end:' + document.readyState + ':' + f.contentDocument.readyState); #{PARSER_PAUSE_DONE} }, 400);
+      </script>
+    HTML
   end
 
   # rvpp `q22_onload_write`: a document opened and closed inside its window's `load` handler fires no second `load`
@@ -264,11 +282,9 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     JS
   end
 
-  # rvpp `z01_paused_noclose_parent`: …and once the script the parser paused for has run, the document still open,
-  # nothing written delays its load any more, nor its parent's (Chrome holds the parent's load for as long as the frame's
-  # document is open).
-  it "lets the parent's load go once the script it paused for has run, the document not closed" do
-    expect(log_of(<<~JS)).to eq('w ext load t300:complete:loading')
+  # rvpp `z01_paused_noclose_parent`: …and past the script the parser paused for (Chrome and Firefox).
+  it "holds the parent's load past the script it paused for, the document not closed" do
+    expect(log_of(<<~JS)).to eq('w ext t300:interactive:loading')
       window.onload = () => L.push('load');
       const f = frame(), d = f.contentDocument;
       d.write(slow(100, 'ext') + 'x'); L.push('w');
