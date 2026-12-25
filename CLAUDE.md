@@ -357,6 +357,8 @@ Firefox 162, but for those that give a date:
   `normal`; a table's percentage columns widen nothing of what it asks for inside
   a flex or grid container or a cell; a grid item's `auto` margin is `0px` to
   `getComputedStyle`, not the used one.
+- A percentage margin of a table's row, group, column or cell, which has none, is `0px`
+  to `getComputedStyle`, where a length is reported as itself.
 - A text field's client and scroll boxes leave its inline padding out
   (csswg-drafts#13502), and `scrollIntoView` reads `block` / `inline` in the
   target's writing mode, not its scroller's (csswg-drafts#11796).
