@@ -8607,10 +8607,6 @@ dom/events/scrolling/scrollend-event-fired-to-document.html:
 dom/events/scrolling/scrollend-event-fired-to-window.html:
 - "[harness] TIMEOUT"
 - testing, vertical
-dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html:
-- "[harness] TIMEOUT"
-- scrollend event is fired after repeated Page Down key presses reach the end of the
-  scroll region.
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -8771,12 +8767,6 @@ editing/other/delete-in-last-definition-list-item-when-parent-list-is-editing-ho
 - Delete in "<dl contenteditable><ul><li>{}</li></ul></dl>"
 editing/other/delete.html:
 - '15: "\n<p><tt>x</tt></p><p><tt><br></tt></p><p><tt><br></tt></p>\n" 3,0,0 delete'
-editing/other/double-click-range-selection-in-floating-list-item.html:
-- Double click on one floating list item should not select more than one list item
-- Double click on one floating strong text should not select more than one item
-editing/other/double-click-range-selection-in-list-item.html:
-- Double click on one list item should not select more than one list item
-- Double click on one text item should select only one text item
 editing/other/empty-elements-insertion.html:
 - Insert text into the unstyled inline element
 editing/other/end-key-with-wbr.html:
@@ -8926,8 +8916,6 @@ editing/run/bold.html:
   compare innerHTML'
 - '[["stylewithcss","true"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar]</span>baz"
   queryCommandState("stylewithcss") before'
-editing/run/caretnavigation.html:
-- Move with ArrowLeft to BR following an img
 editing/run/createlink.html:
 - '[["createlink","http://www.google.com/"]] "<a href=otherurl><b>[foobarbaz]</b></a>"
   compare innerHTML'
@@ -9095,11 +9083,7 @@ editing/run/forwarddelete.html:
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
   compare innerHTML'
 - '[["forwarddelete",""]] "<b>foo[] </b> bar" compare innerHTML'
-- '[["forwarddelete",""]] "<div style=display:flex><span>{}<br></span></div><div>abc</div>"
-  compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:grid><span>{}<br></span></div><div>abc</div>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "<div style=display:inline-flex><span>{}<br></span></div><div>abc</div>"
   compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:inline-grid><span>{}<br></span></div><div>abc</div>"
   compare innerHTML'
@@ -11232,29 +11216,13 @@ editing/run/strikethrough.html:
   overline\">[bar]</u>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u>[bar]</u>baz" compare innerHTML'
 editing/run/subscript.html:
-- '[["stylewithcss","false"],["subscript",""]] "<sub>fo[o</sub><span style=vertical-align:sub>b]ar</span>"
-  compare innerHTML'
-- '[["stylewithcss","false"],["subscript",""]] "<sub>fo[o</sub><span style=vertical-align:top>b]ar</span>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["subscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["subscript",""]] "<sub>fo[o</sub><span style=vertical-align:sub>b]ar</span>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["subscript",""]] "<sub>fo[o</sub><span style=vertical-align:top>b]ar</span>"
-  compare innerHTML'
 editing/run/superscript.html:
-- '[["stylewithcss","false"],["superscript",""]] "<sup>fo[o</sup><span style=vertical-align:bottom>b]ar</span>"
-  compare innerHTML'
-- '[["stylewithcss","false"],["superscript",""]] "<sup>fo[o</sup><span style=vertical-align:super>b]ar</span>"
-  compare innerHTML'
 - '[["stylewithcss","false"],["superscript",""]] "foo<sup>[bar]<br></sup>" compare
   innerHTML'
 - '[["stylewithcss","true"],["superscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["superscript",""]] "<sup>fo[o</sup><span style=vertical-align:bottom>b]ar</span>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["superscript",""]] "<sup>fo[o</sup><span style=vertical-align:super>b]ar</span>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["superscript",""]] "foo<sup>[bar]<br></sup>" compare
   innerHTML'
 editing/run/underline.html:

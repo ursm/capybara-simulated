@@ -145,9 +145,17 @@
   // A mouse pointer's action — a move, a press, a release (`phase`: 1, 2, 4) at what is at the pointer — the driver's own
   // gesture, as the engine sequences it (pointer.rs `MousePointer`): the boundary events, the compatibility mouse events a
   // canceled `pointerdown` holds back, the press's focus, `:active`, pointer capture, the click at what the press and the
-  // release share.
+  // release share. A press soon after another of the button at its point is the next click of it, a double click's second
+  // (ChromeDriver, geckodriver).
+  var CLICK_INTERVAL_MS = 500;
+  var lastPress = null, now = W.performance.now.bind(W.performance);
+  function clicksOfPress(x, y, button) {
+    var p = lastPress, next = p && p.x === x && p.y === y && p.button === button && now() - p.time <= CLICK_INTERVAL_MS;
+    lastPress = { x: x, y: y, button: button, time: now(), clicks: next ? p.clicks + 1 : 1 };
+  }
   function mouseAction(phase, target, x, y, button) {
-    W.RustyRacer.steps.pointerAction(phase, target, x || 0, y || 0, button || 0, keysHeld());
+    if (phase === 2) clicksOfPress(x, y, button);
+    W.RustyRacer.steps.pointerAction(phase, target, x || 0, y || 0, button || 0, keysHeld(), lastPress ? lastPress.clicks : 1);
   }
 
   // ---- action replay -------------------------------------------------------
