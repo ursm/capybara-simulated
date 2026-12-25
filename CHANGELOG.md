@@ -287,6 +287,7 @@
   it shows, and the caret's keys work in a read-only control.
 - A click on an empty line of an editor, the first and the last included, places the caret on it.
 - A key that selects text in a field fires `select`.
+- The `beforeinput` of an arrow that steps a number field has the value it steps to, and there is none where it steps to none.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.

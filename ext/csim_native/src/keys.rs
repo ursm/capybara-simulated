@@ -1364,12 +1364,24 @@ impl KeyGesture {
                     p.at = PressAt::KeyUp;
                     return;
                 }
-                // ArrowUp / ArrowDown on a stepped input steps its value: beforeinput, the step, `input` where the value
+                // ArrowUp / ArrowDown on a stepped input steps its value: a number field's beforeinput with the value it is
+                // to have, where it is another (Chrome, Firefox, which fire none for a range or a date; Chrome's
+                // `inputType`, which it can be canceled by), the step, `input` where the value
                 // moved — a plain Event (HTML, Chrome; Firefox's an InputEvent) — and the edit committed: `change` where
                 // it moved since it last was (Chrome, Firefox).
                 if p.plan & STEP != 0 {
-                    p.at = PressAt::StepValue;
-                    self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "", data: None, cancelable: true, ranges: Ranges::None });
+                    let up = is_units(&p.key.key, "ArrowUp");
+                    match crate::input_value::stepped(arena, self.to, up) {
+                        Some(next) => {
+                            p.at = PressAt::StepValue;
+                            let data = Some(next.encode_utf16().collect());
+                            self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "insertText", data, cancelable: true, ranges: Ranges::None });
+                        }
+                        None => {
+                            p.at = PressAt::StepCommit;
+                            self.ask(Step::StepValue(self.to, up));
+                        }
+                    }
                     return;
                 }
                 // Enter on a link, a button or a summary: its activation, a keyboard's click — no pointer, its count 0
