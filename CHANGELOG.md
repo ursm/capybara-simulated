@@ -288,6 +288,9 @@ A page that works in every browser is to work here, so what both engines do goes
   `<textarea>`, an `<audio>` or a `<video>` — and `checkVisibility()` is false of what is in a control and of a drop-down
   select's options, which Capybara goes on finding.
 - `width: fit-content(100px)` is no width: neither browser takes it but in a grid's tracks.
+- An SVG element where it is not rendered (a `<tspan>` in no text, a `<stop>`, an animation, a shape in a `<text>`) is not
+  visible to `checkVisibility()`; an empty `<g>`, `<a>`, `<path>` or `<text>` has a client rect of no size; and
+  `ResizeObserver` and `IntersectionObserver` see what is in a `<defs>`, a `<symbol>` or a `<clipPath>`.
 
 ## 1.0.0 (2026-12-20)
 

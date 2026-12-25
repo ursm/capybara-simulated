@@ -545,6 +545,45 @@ RSpec.describe 'SVG geometry' do
     JS
   end
 
+  # …and none where it is misplaced: what a `<text>`'s content is made of outside one, a shape or a group in one, a filter
+  # primitive outside a filter, what animates, whatever is in a shape (both; a gradient's stops: Chrome).
+  it 'gives a misplaced SVG element no box' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=100 height=100><g><tspan id=a>x</tspan><textPath id=b>x</textPath><animate id=c /><feBlend id=d /><stop id=e /></g>
+      <text id=t y=20>ab<tspan id=u>c<a id=v>d</a></tspan><rect id=f width=5 height=5 /><g id=g></g></text><rect width=5 height=5><set id=h /><tspan id=i>x</tspan></rect>
+      <filter id=w><feMerge id=x></feMerge><rect id=j width=5 height=5 /></filter><defs><text><tspan id=y>d</tspan></text></defs></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("[id]")].filter((e) => e.checkVisibility()).map((e) => e.id)')).to eq(%w[t u v w x y])
+    expect(s.evaluate_script('(b => [b.width, b.height])(j.getBBox())')).to eq([0, 0])
+  end
+
+  # A container with nothing in it, or a shape or a `<use>` of no geometry, has a client rect of no size where its user space
+  # begins (Chrome; at the `<svg>`'s origin in Firefox), and intersects there. What is in a `<defs>` or the like has none —
+  # and both observers see it: its size, and an intersection (at the `<svg>`'s origin: Firefox; Chrome's where it would be).
+  it 'has a rect for an empty container, and shows the observers what is in a `<defs>`' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><body style="margin:0"><svg width=100 height=100 style="display:block;margin:40px 0 0 30px"><g id=g></g><a id=a></a>
+      <g id=m transform="translate(10 20)"></g><path id=p /><use id=u href="#none" /><text id=t></text>
+      <defs id=d><rect id=r x=3 y=4 width=30 height=20 /><g id=e></g><foreignObject id=fo width=5 height=6></foreignObject></defs><symbol id=y><rect id=yr width=9 height=8 /></symbol>
+      <clipPath id=c><rect id=cr width=7 height=6 /></clipPath><g id=x style="display:contents"></g></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("[id]")].map((e) => [e.id, ...[...e.getClientRects()].map((r) => [r.x, r.y, r.width, r.height])])')).to eq([
+      ['g', [30, 40, 0, 0]], ['a', [30, 40, 0, 0]], ['m', [40, 60, 0, 0]], ['p', [30, 40, 0, 0]], ['u', [30, 40, 0, 0]], ['t', [30, 40, 0, 0]],
+      ['d'], ['r'], ['e'], ['fo'], ['y'], ['yr'], ['c'], ['cr'], ['x']
+    ])
+    expect(s.evaluate_script('(b => [b.width, b.height])(fo.getBBox())')).to eq([0, 0])
+    s.execute_script(<<~JS)
+      window.resized = {}; window.crossed = [];
+      const ro = new ResizeObserver((l) => l.forEach((e) => { if (e.contentRect.width) resized[e.target.id] = [e.contentRect.width, e.contentRect.height]; }));
+      const io = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting && e.intersectionRatio === 1) crossed.push(e.target.id); }));
+      document.querySelectorAll('[id]').forEach((e) => { ro.observe(e); io.observe(e); });
+    JS
+    expect(s.evaluate_script('resized')).to eq('r' => [30, 20], 'y' => [9, 8], 'yr' => [9, 8], 'cr' => [7, 6])
+    expect(s.evaluate_script('crossed')).to eq(%w[g a m p u t d r e fo y yr c cr])
+  end
+
   # …nor has an SVG element in a `<foreignObject>`, whose content is CSS boxes, or anything else in an SVG one's content,
   # whose button no user can click.
   it 'gives no box to HTML in SVG content, nor to an SVG element in that of a `<foreignObject>`' do
