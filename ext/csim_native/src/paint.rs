@@ -38,7 +38,7 @@ use style::properties::ComputedValues;
 mod background;
 mod borders;
 mod columns;
-mod edges;
+pub(crate) mod edges;
 mod effects;
 mod gradients;
 mod images;

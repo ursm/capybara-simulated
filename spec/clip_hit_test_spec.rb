@@ -245,6 +245,19 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:0 30px 0 0 / 0 60px 0 0">x</div>))).to eq(map_of(%(<div id="m" style="#{at}#{box}clip-path:inset(0 round 0 30px 0 0 / 0 60px 0 0)">x</div>)))
   end
 
+  # (…each piece of a broken inline box its own: the corners at its start and at its end, or, `clone`d, all four)
+  it 'rounds the corners of the pieces of an inline box broken over lines' do
+    corners = lambda {|css|
+      session = page_session(%(<div style="padding:20px;font:20px/40px 'Liberation Sans'"><span id="m" style="padding:10px;border-radius:20px;#{css}">FOO<br>BAR</span></div>))
+      session.evaluate_script(<<~JS)
+        [...m.getClientRects()].map(r => [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]]
+          .map(([x, y]) => document.elementFromPoint(x, y) === m ? '#' : '.').join(''))
+      JS
+    }
+    expect(corners['']).to eq(['.#.#', '#.#.'])
+    expect(corners['box-decoration-break:clone']).to eq(['....', '....'])
+  end
+
   # (…a box that clips what overflows it clips it to the curve of its padding edge; a native checkbox is its own shape)
   it 'clips what overflows at the corners, and no native checkbox' do
     inside = ->(css) { map_of(%(<div style="width:60px;height:60px;border-radius:50%;#{css}"><div id="m" style="width:60px;height:60px">a</div></div>)) }
