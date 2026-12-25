@@ -439,8 +439,8 @@ pub(crate) fn imported_sheet(store: &mut SheetStore, lock: &SharedRwLock, handle
         let rule = i.read_with(&guard);
         (rule.stylesheet.as_sheet()?.clone(), rule.url.url().map(|u| u.as_str().to_owned()))
     };
-    // (…origin-dirty where the response it was made of is: sheets.rs `import_origin_dirty`)
-    let dirty = url.is_some_and(|url| store.import_origin_dirty(&url));
+    // (…origin-dirty where the response it was made of is, sheets.rs `import_origin_dirty`, and of a URL that doesn't parse)
+    let dirty = url.is_none_or(|url| store.import_origin_dirty(&url));
     let id = store.adopt(DocumentStyleSheet(sheet));
     store.stored_mut(id)?.origin_dirty = dirty;
     Some(id)

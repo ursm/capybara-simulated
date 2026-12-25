@@ -362,9 +362,12 @@ Firefox 162, but for those that give a date:
   target's writing mode, not its scroller's (csswg-drafts#11796).
 - `img.x` / `y` are relative to the viewport, not the initial containing block.
 - `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`,
-  drawn no more than SVG's `none !important` has them.
+  drawn no more than SVG's `none !important` has them, and the observers see what
+  is in one; an SVG element out of its place (a `<tspan>` in no `<text>`) has no
+  box, and an empty container a client rect of no size.
 - A `<link>` or an `@import` whose sheet failed to load has an empty one, in
-  `styleSheets` too, where HTML makes none; a constructed sheet's `href` is null.
+  `styleSheets` too, where HTML makes none, and so has an `@import` whose URL does
+  not parse; a constructed sheet's `href` is null.
 - A `download` link to another origin is followed as any link is, and one to its
   own origin is requested as a navigation (Sec-Fetch-Mode `navigate`), which a
   redirect to another origin makes one the page follows.
@@ -427,6 +430,17 @@ Firefox 162, but for those that give a date:
   returns, where HTML queues a task.
 - A pop-up opened at `about:blank` or at no URL gets a new Window as it navigates,
   where HTML keeps the first one's for a document of its origin.
+- A response of an unknown `text/*` type is shown as text, which HTML has
+  downloaded; one of an unknown `+xml` type is downloaded, HTML's an XML document.
+- `HTMLDocument` is an interface of its own, HTML's an alias of `Document`.
+- A frame's document that a script opened holds its parent's `load` until it is
+  closed or the frame removed, which HTML says an open does not — but not one
+  opened as its container's `load` fires (Chrome's; Firefox holds).
+- `sendBeacon` encodes its URL's query in the document's encoding, Beacon's in
+  UTF-8.
+- A `<wbr>` in a `<nobr>` is `nowrap`; a placeholder takes no pointer events;
+  `bordercolor` colours the cells' borders too; `fit-content(<length>)` is no
+  `width`; what is in a text control or a media element has no computed style.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`

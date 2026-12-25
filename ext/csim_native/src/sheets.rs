@@ -214,7 +214,9 @@ struct PendingImport {
 
 // What a sheet's `@import`s ask while it is parsed: each is answered with a PENDING rule and noted, and the page
 // supplies the sheet by its URL (`SheetStore::import`) — or REFUSED, when the sheet being parsed is among the ones
-// importing it (an import cycle, which loads nothing).
+// importing it (an import cycle, which loads nothing) — or, of a URL that doesn't parse or an empty one (CSS Values: an
+// invalid resource), at once with the empty sheet of a failed fetch, as Chrome and Firefox have it (Chrome none for the
+// empty).
 struct Loader<'a> {
     pending: &'a RefCell<Vec<PendingImport>>,
     chain: Vec<String>,
@@ -234,7 +236,14 @@ impl StylesheetLoader for Loader<'_> {
         let href = url.url().map(|u| u.as_str().to_owned());
         let cycle = href.as_ref().is_some_and(|h| self.chain.contains(h));
         let refused = cycle || supports.as_ref().is_some_and(|s| !s.enabled);
-        let sheet = if refused || href.is_none() { ImportSheet::new_refused() } else { ImportSheet::new_pending() };
+        let sheet = match href {
+            _ if refused => ImportSheet::new_refused(),
+            Some(_) => ImportSheet::new_pending(),
+            None => {
+                let nowhere = UrlExtraData::from(url::Url::parse("about:invalid").unwrap());
+                ImportSheet::new(Arc::new(parse_sheet(lock, "", nowhere, Origin::Author, media.clone(), AllowImportRules::No, None, QuirksMode::NoQuirks)))
+            }
+        };
         let rule = Arc::new(lock.wrap(ImportRule { url, stylesheet: sheet, supports, layer, source_location: location }));
         if let (false, Some(url)) = (refused, href) {
             self.pending.borrow_mut().push(PendingImport { url, referrer: self.referrer.clone(), rule: rule.clone(), media, chain: self.chain.clone(), of: None });

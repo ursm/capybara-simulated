@@ -31,6 +31,51 @@ RSpec.describe 'documents a script makes' do
     JS
   end
 
+  # (…an interface of its own, where HTML §3.1.1 has it another name of Document's: Chrome 159 and Firefox 162, which part
+  # over an `application/xhtml+xml` navigation's alone — an XMLDocument in Chrome — and there the text stands)
+  it 'makes an HTML document an HTMLDocument and an XML one an XMLDocument, but what `new Document()` makes' do
+    expect(read(<<~JS)).to eq([false, true, 'Illegal constructor', %w[HTMLDocument HTMLDocument HTMLDocument HTMLDocument HTMLDocument HTMLDocument], %w[XMLDocument XMLDocument XMLDocument XMLDocument], %w[Document Document]])
+      const of = (...docs) => docs.map((d) => {
+        const name = Object.prototype.toString.call(d).slice(8, -1);
+        return d.constructor.name === name ? name : `${name} made by ${d.constructor.name}`;
+      });
+      const parsed = (type) => new DOMParser().parseFromString('<a/>', type);
+      let refused;
+      try { new HTMLDocument(); } catch (e) { refused = e.message; }
+      return [HTMLDocument === Document, Object.getPrototypeOf(HTMLDocument) === Document, refused.replace(/^.*: /, ''),
+        of(document, document.cloneNode(), document.implementation.createHTMLDocument(), parsed('text/html'), Document.parseHTMLUnsafe(''),
+          document.createElement('template').content.ownerDocument),
+        of(parsed('text/xml'), parsed('application/xhtml+xml'), document.implementation.createDocument(null, 'a'), parsed('text/xml').cloneNode()),
+        of(new Document(), new Document().cloneNode())];
+    JS
+  end
+
+  it "makes the document a navigation loads by its type" do
+    shapes = {
+      'text/html'             => '<p>x',
+      'text/plain'            => 'x',
+      'application/xhtml+xml' => '<html xmlns="http://www.w3.org/1999/xhtml"/>',
+      'text/xml'              => '<a/>',
+      'image/svg+xml'         => '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    }.map {|type, body|
+      s = simulated_session(->(_env) { [200, {'content-type' => type}, [body]] })
+      s.visit '/'
+      s.evaluate_script('[document.constructor.name, document instanceof HTMLDocument]')
+    }
+    expect(shapes).to eq([['HTMLDocument', true]] * 3 + [['XMLDocument', false]] * 2)
+  end
+
+  # (…each engine's clone of its own interface; an XMLDocument has no named properties: both)
+  it "clones a navigation's document of its interface, and finds nothing by name on an XMLDocument" do
+    body = '<html xmlns="http://www.w3.org/1999/xhtml"><form name="ff"/></html>'
+    got = %w[application/xhtml+xml text/xml].map {|type|
+      s = simulated_session(->(_env) { [200, {'content-type' => type}, [body]] })
+      s.visit '/'
+      s.evaluate_script("[document.cloneNode().constructor.name, document.cloneNode().contentType, typeof document.ff, 'ff' in document, Object.keys(document).includes('ff')]")
+    }
+    expect(got).to eq([['HTMLDocument', 'application/xhtml+xml', 'object', true, true], ['XMLDocument', 'text/xml', 'undefined', false, false]])
+  end
+
   it "makes createDocument's content type by its namespace" do
     expect(read(<<~JS)).to eq([%w[application/xhtml+xml a:r true], %w[image/svg+xml null true], %w[application/xml null true]])
       const of = (ns, name) => {

@@ -60,12 +60,14 @@ const INSERTIONS: u32 = 3;
 const GENERATION: u32 = 5;
 // …and the flags (`FLAGS`) that say a document has no browsing context, that a scoped registry initialized it, that it
 // is an XMLDocument (the interface's brand, which is no content type's XML-ness: dom.rs `STATE_XML_DOCUMENT`), that it
-// allows declarative shadow roots (DOM §4.5), and that it is an inert template document (documents.rs).
+// allows declarative shadow roots (DOM §4.5), that it is an inert template document (documents.rs), and that it is an
+// HTMLDocument (neither brand for one of `new Document()`).
 pub(crate) const NO_BROWSING_CONTEXT: u32 = 1;
 const CE_INITIALIZED: u32 = 2;
 pub(crate) const XML_DOCUMENT_BRAND: u32 = 4;
 pub(crate) const ALLOWS_DECLARATIVE: u32 = 8;
 pub(crate) const TEMPLATE_CONTENTS: u32 = 16;
+pub(crate) const HTML_DOCUMENT_BRAND: u32 = 32;
 
 // …its texts, as the bindings number them (`DOC_TEXT_*`): none until set — a document's URL then its realm's, its
 // encoding UTF-8, its content type text/html, its referrer (HTML §3.1.2: the URL of the document that navigated to it,

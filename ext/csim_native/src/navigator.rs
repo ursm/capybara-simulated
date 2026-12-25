@@ -40,14 +40,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "beaconURL", beacon_url_op);
 }
 
-// __dom.beaconURL(url) -> the URL `sendBeacon` posts to (Beacon step 3): `url` parsed by the URL parser — UTF-8, whatever
-// the document's encoding — against the relevant settings object's API base URL, its document's base URL; a TypeError for
-// one that does not parse, or whose scheme is not "http" or "https".
+// __dom.beaconURL(url) -> the URL `sendBeacon` posts to (Beacon step 3): `url` parsed against the document's
+// base URL, its query in the document's encoding (Chrome 159 and Firefox 162, where the text has the URL parser alone,
+// which encodes it in UTF-8); a TypeError for one that does not parse, or whose scheme is not "http" or "https".
 fn beacon_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
-    let base = crate::document_init::api_base_url(scope, cid);
-    let parsed = ada_url::Url::parse(&url, Some(&base)).ok();
+    let arena = crate::dom::realm(scope, cid);
+    let parsed = arena.realm_document(cid).and_then(|doc| arena.parse_document_url(doc, &url));
     let words = match &parsed {
         Some(parsed) if matches!(parsed.protocol(), "http:" | "https:") => return rv.set(crate::subresource_obtain::text(scope, parsed.href())),
         Some(_) => "Beacons are only supported over HTTP(S).",

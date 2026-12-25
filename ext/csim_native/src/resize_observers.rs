@@ -256,10 +256,13 @@ fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> 
         .into_iter()
         .map(|t| {
             let Some(realm) = crate::dom::dom(scope).arena.get(t).map(|n| n.realm) else { return ([0.0; 10], 0.0) };
-            let laid_out = crate::rendered::rendered_in(scope, realm, t, true, false) == Some(true);
+            let svg = crate::dom::dom(scope).arena.get(t).is_some_and(crate::svg_geometry::is_svg);
+            // (…an SVG element's box in a `<defs>` one too, as `checkVisibility()` has it: Chrome and Firefox)
+            let mut rendered = |honour_skips| crate::rendered::rendered_in(scope, realm, t, true, honour_skips) == Some(true);
+            let laid_out = rendered(false) || svg && rendered(true);
             // (…the style engine at hand for a `<use>`'s, whose instance it styles)
             let sizes = match laid_out {
-                true if crate::dom::dom(scope).arena.get(t).is_some_and(crate::svg_geometry::is_svg) => {
+                true if svg => {
                     crate::rendered::measured_in(scope, realm, &Default::default(), |arena| arena.observed_box_sizes(t, ratio))
                 }
                 true => crate::dom::realm(scope, realm).observed_box_sizes(t, ratio),

@@ -1314,7 +1314,7 @@ fn owe_container_load_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
 // The task that fires the calling realm's document's load — "the end"'s, or one a settled delay queued — and then the
 // container's load it owes its parent (bridge.entry.js `fireLoadTask`): __dom.loadTaskOwes(due) -> whether it owes it —
 // a parsed document's (`due` document_lifecycle.rs `DUE_PARSED`, a settled delay's too) where the parent left that to it
-// (`owe_container_load_of`), a written one's (`DUE_WRITTEN`) its container's own, but where it was muted — and
+// (`owe_container_load_of`), a written one's (`DUE_WRITTEN`, or held for it) its container's own, but where it was muted — and
 // __dom.loadTaskPays(owes, fired, due) -> whether it pays it now, the load fired (`fired`) or not: delayed again, the
 // container's left to the load that fires once nothing delays it; a written document's whatever its window's load did,
 // which an earlier load of its fired already.
@@ -1322,7 +1322,11 @@ fn load_task_owes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let due = args.get(0).uint32_value(scope).unwrap_or(crate::document_lifecycle::DUE_PARSED);
     let cid = realm_id(scope);
     rv.set_bool(match due {
-        crate::document_lifecycle::DUE_PARSED => *load_delay_of(scope, cid) == CONTAINER_LOAD_OWED,
+        crate::document_lifecycle::DUE_PARSED => {
+            let owed = *load_delay_of(scope, cid) == CONTAINER_LOAD_OWED;
+            let arena = crate::dom::realm(scope, cid);
+            owed || arena.realm_document(cid).is_some_and(|doc| arena.document_states.lifecycle(doc).owes_container_load())
+        }
         due => due == crate::document_lifecycle::DUE_WRITTEN,
     });
 }
@@ -1607,6 +1611,12 @@ impl RealmArena {
         self.frame_navigation(container).flags &= !(COMMIT_PENDING | BUILD_QUEUED | PROMPT_OWED);
         self.supersede_frame_nav(container);
         true
+    }
+    // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or one the host
+    // plans.
+    pub(crate) fn frame_navigates(&self, cid: i32) -> bool {
+        let Some(nav) = self.live_container(cid).and_then(|c| self.frame_navigations.0.get(&c)) else { return false };
+        nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED) != 0
     }
     // A navigation of the container's navigable to the `javascript:` URL `url`, where the one its attributes began to another
     // has its build to come still: its script held for that build, which runs them in the order they were navigated to until

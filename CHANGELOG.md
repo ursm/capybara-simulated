@@ -276,11 +276,34 @@ A page that works in every browser is to work here, so what both engines do goes
   time keeps the height of the first; a `subgrid` spans one track unless it says more.
 - `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`, and are drawn no more than before. An SVG element in
   no `<svg>`, and HTML in a `<g>` or a `<desc>`, have no box.
-- `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
+- `HTMLDocument` is an interface of its own, an HTML page's `document` one of it and an XML page's an `XMLDocument`; and
+  `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
   `surroundContents` makes a mutation record for each node it moves. `copy` canceled with nothing set leaves the clipboard.
 - What a service worker makes with `new Response()` is `basic`, for a request of another origin too.
 - A buffer that is shared is refused by `Blob`, `XMLHttpRequest`, `WebSocket` and `sendBeacon`; WebAuthn takes a host with
   an underscore and no RP ID with a capital.
+- The computed styles of the elements nobody styles are the browsers': an `<rt>` is half the size of its ruby, a text field
+  is sized by its border box in quirks mode, a placeholder takes no clicks, and MathML has its `math-*` properties. A length
+  is written in six significant digits (`33.3333px`).
+- **What is in no flat tree has no computed style** — a child of a shadow host that no slot takes, of an `<input>`, a
+  `<textarea>`, an `<audio>` or a `<video>` — and `checkVisibility()` is false of what is in a control and of a drop-down
+  select's options, which Capybara goes on finding.
+- `width: fit-content(100px)` is no width: neither browser takes it but in a grid's tracks.
+- An SVG element where it is not rendered (a `<tspan>` in no text, a `<stop>`, an animation, a shape in a `<text>`) is not
+  visible to `checkVisibility()`; an empty `<g>`, `<a>`, `<path>` or `<text>` has a client rect of no size; and
+  `ResizeObserver` and `IntersectionObserver` see what is in a `<defs>`, a `<symbol>` or a `<clipPath>`.
+- **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
+  downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
+- An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.
+- A frame whose `src` is still loading keeps its `contentWindow`'s properties and listeners when that window's `location` is
+  set, or `open()` navigates it, as it does for the `src`'s own document.
+- **A frame's document opened by `document.open()` or `write()` holds its parent's `load` until it is closed**, or its frame
+  removed.
+- `navigator.sendBeacon()` encodes its URL's query in the document's encoding, as an XHR does.
+- A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
+- MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
+- A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and
+  `location.reload()` of a frame whose `src` is still loading leaves that navigation to go on.
 
 ## 1.0.0 (2026-12-20)
 

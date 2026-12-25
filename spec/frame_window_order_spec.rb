@@ -18,6 +18,8 @@ RSpec.describe "the order of a window's frames" do
     'a frame moved to the front'                        => ["B.prepend(at('c'));", abc, 'a,b,c'],
     'a frame inserted where it is'                      => ["B.insertBefore(at('b'), at('b').nextSibling);", abc, 'a,c,b'],
     'a frame `moveBefore` moved, its navigable kept'    => ["B.moveBefore(at('a'), null);", abc, 'a,b,c'],
+    # (…counted where it is now: Firefox keeps the list it had for as long as nothing else changes it, Chrome for good)
+    'a frame `moveBefore` moved into a shadow tree'     => ["B.append(document.createElement('div')); B.lastChild.attachShadow({mode: 'open'}).moveBefore(at('b'), null);", abc, 'a,c'],
     'a frame removed, then inserted'                    => ["const b = at('b'); b.remove(); B.prepend(b);", abc, 'a,c,b'],
     'a fragment of two inserted before the other'       => ["const f = document.createDocumentFragment(); f.append(make('x'), make('y')); B.prepend(f);", '<iframe name=a></iframe>', 'a,x,y'],
     'an element of two moved'                           => ["B.append(document.querySelector('div'));", '<div><iframe name=a></iframe><iframe name=b></iframe></div><iframe name=c></iframe>', 'c,a,b'],

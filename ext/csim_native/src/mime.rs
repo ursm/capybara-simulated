@@ -161,31 +161,77 @@ pub(crate) fn is_json(essence: &str) -> bool {
 }
 
 // What document a navigation response of the MIME type `essence` loads as (HTML "loading a document"): an XML one for an
-// XML MIME type; a text one — the text in a `<pre>`, "convert to a preformatted document" — for `text/css`, `text/plain`,
-// `text/vtt`, a JavaScript or a JSON MIME type; an HTML one for any other a document is made of (`makes_document`).
+// XML MIME type the two engines don't agree on another use for (`XML_DOCUMENTS`); a text one — the text in a `<pre>`, "convert
+// to a preformatted document" — for a JavaScript or a JSON MIME type and for any `text/*` but the few of an application of
+// their own (`HANDED_OFF_TEXT`), where HTML names `text/css`, `text/plain` and `text/vtt` alone; an HTML one for any other
+// a document is made of (`makes_document`).
 // (OPEN: a media document for an image, video or audio type is not modelled; such a response is HTML-parsed.)
 pub(crate) const DOCUMENT_HTML: u32 = 0;
 pub(crate) const DOCUMENT_XML: u32 = 1;
 pub(crate) const DOCUMENT_TEXT: u32 = 2;
 pub(crate) fn document_kind(essence: &str) -> u32 {
-    if is_xml(essence) {
+    if XML_DOCUMENTS.contains(&essence) {
         DOCUMENT_XML
-    } else if matches!(essence, "text/css" | "text/plain" | "text/vtt") || crate::script::is_javascript_mime(essence) || is_json(essence) {
+    } else if is_shown_text(essence) || crate::script::is_javascript_mime(essence) || is_json(essence) {
         DOCUMENT_TEXT
     } else {
         DOCUMENT_HTML
     }
 }
+// The XML MIME types a document is made of: any `+xml` to HTML, but Chrome 159 and Firefox 162 both download one they don't
+// know (`application/soap+xml`) and show a `text/foo+xml` as text. Of these one or the other makes a document, or — a
+// feed's, text to Chrome and a download to Firefox — the two part, and HTML decides.
+const XML_DOCUMENTS: [&str; 9] = [
+    "text/xml",
+    "application/xml",
+    "application/xhtml+xml",
+    "application/vnd.wap.xhtml+xml",
+    "image/svg+xml",
+    "application/atom+xml",
+    "application/rss+xml",
+    "application/mathml+xml",
+    "application/rdf+xml",
+];
+// …and whether text is shown of a `text/*` type: not HTML's, nor one Chrome and Firefox both hand off as a download
+// (Chromium's `kUnsupportedTextTypes`; `text/xsl` as HTML says, the two differing).
+fn is_shown_text(essence: &str) -> bool {
+    const HANDED_OFF_TEXT: [&str; 24] = [
+        "calendar",
+        "x-calendar",
+        "x-vcalendar",
+        "vcalendar",
+        "vcard",
+        "x-vcard",
+        "x-vcf",
+        "directory",
+        "ldif",
+        "qif",
+        "x-qif",
+        "csv",
+        "x-csv",
+        "comma-separated-values",
+        "tab-separated-values",
+        "tsv",
+        "rtf",
+        "ofx",
+        "vnd.sun.j2me.app-descriptor",
+        "x-ms-iqy",
+        "x-ms-odc",
+        "x-ms-rqy",
+        "x-ms-contact",
+        "xsl",
+    ];
+    essence.strip_prefix("text/").is_some_and(|t| !matches!(t, "html" | "pdf" | "xml") && !HANDED_OFF_TEXT.contains(&t))
+}
 // How a navigation's response loads (HTML "load a document"): by its computed MIME type (MIME Sniffing §7.1, `computed`)
-// — a document of an HTML, XML, JavaScript or JSON MIME type, `text/css`, `text/plain`, `text/vtt`,
+// — a document of an HTML, XML, JavaScript or JSON MIME type, a `text/*` one,
 // `multipart/x-mixed-replace`, or a supported image, audio or video type (a media document: the image types the decoder
 // reads, image_decode.rs, and the media types `canPlayType` answers, media.rs); a PDF (`application/pdf`, `text/pdf`)
 // a document for inline content that doesn't have a DOM, its PDF viewer's (`Load::Inline`: "PDF viewer supported" is
 // implementation-defined, and Chrome and Firefox both view PDFs — `navigator.pdfViewerEnabled` true); any other handed
 // off as a download (`Load::Download`). Chrome and Firefox download
 // `application/octet-stream` and `application/zip` alike (measured 2026-11-01), and Chrome an unsupported `image/x-foo`
-// and `text/csv` as HTML says; it renders an unknown `text/*` and downloads `application/atom+xml`, departures of its own
-// from HTML's explicit rule.
+// and `text/csv` as HTML says.
 // …whether the document a type `essence` (a computed one) makes is one.
 pub(crate) fn makes_document(essence: &str) -> bool {
     essence == "text/html"
@@ -402,7 +448,8 @@ mod tests {
         assert_eq!(document_kind("text/html"), DOCUMENT_HTML);
         assert_eq!(document_kind("image/svg+xml"), DOCUMENT_XML);
         assert_eq!(document_kind("text/xml"), DOCUMENT_XML);
-        for text in ["text/plain", "text/css", "text/vtt", "text/javascript", "application/json", "application/ld+json"] {
+        assert_eq!(document_kind("application/vnd.wap.xhtml+xml"), DOCUMENT_XML);
+        for text in ["text/plain", "text/css", "text/vtt", "text/javascript", "application/json", "application/ld+json", "text/markdown", "text/x-foo", "text/foo+xml"] {
             assert_eq!(document_kind(text), DOCUMENT_TEXT, "{text}");
         }
         assert_eq!(document_kind("application/jsonx"), DOCUMENT_HTML);
@@ -421,7 +468,7 @@ mod tests {
         for t in ["text/html; charset=utf-8", "TEXT/HTML", "text/plain;charset=utf-8", "application/xhtml+xml", "image/png", "video/mp4", "application/json"] {
             assert!(doc(Some(t), b"").is_some(), "{t}");
         }
-        for t in ["application/octet-stream", "application/zip", "text/csv", "image/x-foo", "audio/x-nothing"] {
+        for t in ["application/octet-stream", "application/zip", "text/csv", "text/calendar", "image/x-foo", "audio/x-nothing", "application/soap+xml"] {
             assert_eq!(doc(Some(t), b""), None, "{t}");
         }
         // (…none supplied, an invalid one, an unknown one: sniffed — HTML, text, binary)

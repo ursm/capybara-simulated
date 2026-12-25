@@ -646,6 +646,7 @@ const INTERFACES = [
   ['xhr', 'FormData', { shell: true }],
   ['html', 'Storage', { shell: true }],
   ['dom', 'XMLDocument', { classOnly: true }],
+  ['engines', 'HTMLDocument', { classOnly: true }],
   ['webcrypto', 'CryptoKey', { shell: true, platform: 1 }],
   ['webcrypto', 'SubtleCrypto', { shell: true }],
   ['webcrypto', 'Crypto', { shell: true, platform: 0, slots: ['subtle'] }],
@@ -977,6 +978,9 @@ all['chrome-legacy'] = parseIdl(`
     sequence<Element> elementsFromPoint(double x, double y);
     Selection? getSelection();
   };`);
+// …and an interface HTML §3.1.1 has as another name of Document's alone ("for historical reasons", in prose), which Chrome
+// and Firefox make one of its own: an HTML document's.
+all.engines = parseIdl('[Exposed=Window] interface HTMLDocument : Document {};');
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
 // word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
 // an error (below), and the entry goes.
@@ -2876,15 +2880,11 @@ for (const [spec, name, options] of INTERFACES) {
   if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
   else parts.push(code);
 }
-// …and an interface's [LegacyWindowAlias] names — and Document's `HTMLDocument`, which HTML §3.1.1 makes a Window's
-// property "for historical reasons", its value the Document interface object, in prose rather than IDL. (Chrome and
-// Firefox make it an interface of its own, inheriting Document; the spec's alias here.)
-const PROSE_WINDOW_ALIASES = { Document: ['HTMLDocument'] };
+// …and an interface's [LegacyWindowAlias] names.
 const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap((d) => {
   const alias = d.type === 'interface' && (d.extAttrs || []).find((e) => e.name === 'LegacyWindowAlias');
   const names = alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [];
-  const all = [...names, ...(PROSE_WINDOW_ALIASES[d.name] || [])];
-  return all.length ? [[d.name, all]] : [];
+  return names.length ? [[d.name, names]] : [];
 }).sort(([a], [b]) => (a < b ? -1 : 1)));
 // The interfaces of every spec that a global the bindings make — a Window, a worker's scope of each kind — is not
 // [Exposed] in, which it has no interface object of, whoever made it (window.js, worker-globals.js): an interface whose

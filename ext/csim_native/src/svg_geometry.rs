@@ -76,17 +76,58 @@ pub(crate) fn has_css_box(arena: &RealmArena, n: &NodeData) -> bool {
 // The elements whose content is never rendered: their subtrees are templates, resources, metadata.
 pub(crate) const NOT_RENDERED: [&str; 12] =
     ["defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient", "filter", "title", "desc", "metadata"];
-// …whether the element `n` is one, or is where Chrome and Firefox give it no box: an SVG one but an `<svg>` outside an SVG
-// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), and any other in that (a `<div>` in a `<g>` or a `<desc>`).
+// …whether the element `n` is one, or is where Chrome and Firefox give it no box: an SVG one that is `misplaced`, and any
+// other in an SVG one's content (a `<div>` in a `<g>` or a `<desc>`).
 pub(crate) fn unrendered(arena: &RealmArena, n: &NodeData) -> bool {
-    let in_svg = n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && !is_foreign_object(p));
-    if is_svg(n) { NOT_RENDERED.contains(&&*n.local_name) || !in_svg && !is_viewport(n) } else { in_svg }
+    if is_svg(n) {
+        return NOT_RENDERED.contains(&&*n.local_name) || misplaced(arena, n);
+    }
+    n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && !is_foreign_object(p))
+}
+// The elements that are drawn, themselves or by what they hold.
+const DRAWN: [&str; 16] = [
+    "svg", "g", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath", "image",
+];
+// Whether the SVG element `n` is where Chrome and Firefox make it no box, whatever its style: one but an `<svg>` outside an SVG
+// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), any but a `<tspan>`, a `<textPath>` or an `<a>` in a
+// `<text>`'s, either of the first two outside it, a filter primitive anywhere but in a `<filter>`, which holds nothing
+// else, what animates and a gradient's stops (Chrome; a box to Firefox), and all that is in a shape.
+fn misplaced(arena: &RealmArena, n: &NodeData) -> bool {
+    let Some(p) = n.parent.and_then(|p| arena.get(p)).filter(|p| is_svg(p) && !is_foreign_object(p)) else { return !is_viewport(n) };
+    let name = &*n.local_name;
+    let of_text = matches!(name, "tspan" | "textPath");
+    if in_text_content(arena, p) {
+        return !of_text && name != "a";
+    }
+    match &*p.local_name {
+        "filter" => !name.starts_with("fe"),
+        "linearGradient" | "radialGradient" => true,
+        around if CONTAINERS.contains(&around) || NOT_RENDERED.contains(&around) => {
+            of_text || name.starts_with("fe") || matches!(name, "stop" | "animate" | "animateMotion" | "animateTransform" | "set" | "discard" | "mpath")
+        }
+        _ => true,
+    }
+}
+// Whether what is in the SVG element `n` is a `<text>`'s content.
+fn in_text_content(arena: &RealmArena, n: &NodeData) -> bool {
+    match &*n.local_name {
+        "text" | "tspan" | "textPath" => true,
+        "a" => n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && in_text_content(arena, p)),
+        _ => false,
+    }
 }
 // …whether `id` is so, or in one that is, up to the `<svg>` a CSS box is: rendered nowhere itself, whatever its style.
 pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
+    is_or_is_in(arena, id, unrendered)
+}
+// …and whether it is `misplaced`, or in one that is: of no geometry at all, where what a `<defs>` holds has its own.
+fn out_of_place(arena: &RealmArena, id: NodeId) -> bool {
+    is_or_is_in(arena, id, misplaced)
+}
+fn is_or_is_in(arena: &RealmArena, id: NodeId, such: fn(&RealmArena, &NodeData) -> bool) -> bool {
     let mut at = Some(id);
     while let Some(n) = at.and_then(|at| arena.get(at)).filter(|n| is_svg(n) && !has_css_box(arena, n)) {
-        if unrendered(arena, n) {
+        if such(arena, n) {
             return true;
         }
         at = n.parent;
@@ -94,16 +135,13 @@ pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
     false
 }
 // …and whether Chrome and Firefox make it a box no geometry read finds, which `checkVisibility()` answers for (CSSOM View
-// has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor what a
-// gradient or a filter is made of — each shown by its style: the `<svg>` with a CSS box it has it in, where that one is rendered.
+// has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor one
+// `misplaced` — each shown by its style: the `<svg>` with a CSS box it has it in, where that one is rendered.
 pub(crate) fn unseen_box_in(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     const DESCRIBES: [&str; 3] = ["title", "desc", "metadata"];
-    const PAINTS: [&str; 3] = ["linearGradient", "radialGradient", "filter"];
     let mut at = Some(id);
     while let Some((cur, n)) = at.and_then(|at| Some((at, arena.get(at)?))).filter(|(_, n)| is_svg(n) && !has_css_box(arena, n)) {
-        let name = &*n.local_name;
-        let left_out = DESCRIBES.contains(&name) || (cur != id && PAINTS.contains(&name)) || !(renders_children(n) || cur == id || NOT_RENDERED.contains(&name));
-        if left_out || style(arena, cur).is_none_or(|s| undisplayed(arena, cur, n, Some(&s))) {
+        if DESCRIBES.contains(&&*n.local_name) || misplaced(arena, n) || style(arena, cur).is_none_or(|s| undisplayed(arena, cur, n, Some(&s))) {
             return None;
         }
         at = n.parent;
@@ -1412,26 +1450,33 @@ fn union_points(points: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 4]> {
 }
 
 // An SVG element's client rect: its bounding box under the map to the viewport — the outer `<svg>`'s content box and
-// transforms — as `[x, y, w, h]`; None for one outside an outer `<svg>` with a box, or with no geometry.
+// transforms — as `[x, y, w, h]`: at its user space's origin, of no size, for one of no geometry (an empty `<g>`: Chrome,
+// where Firefox has it at the `<svg>`'s); None for one with no box, as no element but the `DRAWN` has (a `<view>`, an unknown one).
 // (An inner `<svg>`'s is its content's, as a `<g>`'s — Chrome — its viewport mapping its children in `local_bbox`.)
 pub(crate) fn client_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     rect_in_viewport(arena, id, false)
 }
 // …and with `stroke`, its stroke bounding box, where it is stroked, in it.
 pub(crate) fn rect_in_viewport(arena: &RealmArena, id: NodeId, stroke: bool) -> Option<[f64; 4]> {
-    let outer = outer_svg(arena, id).filter(|&outer| !undisplayed_in(arena, id, outer) && !style(arena, id).is_some_and(|s| boxless(&s)))?;
+    let outer = outer_svg(arena, id).filter(|&outer| !out_of_place(arena, id) && !undisplayed_in(arena, id, outer) && !style(arena, id).is_some_and(|s| boxless(&s)))?;
     let n = arena.get(id)?;
     let of = if stroke { Extent::STROKED } else { Extent::DRAWN };
     let (m, b) = if &*n.local_name == "svg" {
         let (m, vp) = user_map(arena, n.parent?, outer)?;
         let (own, vp) = into(arena, id, n, style(arena, id).as_deref(), vp);
-        (then(&m, &own), bbox_in(arena, id, vp, of)?)
+        (then(&m, &own), bbox_in(arena, id, vp, of))
     } else {
         // (…a `<tspan>`'s, an `<a>`'s inside a `<text>`, in the user space of the text it is part of)
         let (m, vp) = user_map(arena, text_of(arena, id).unwrap_or(id), outer)?;
-        (m, bbox_in(arena, id, vp, of)?)
+        (m, bbox_in(arena, id, vp, of))
     };
-    in_viewport(arena, outer, &m, b)
+    in_viewport(arena, outer, &m, b.or_else(|| (DRAWN.contains(&&*n.local_name) && !never_drawn(arena, id)).then_some([0.0; 4]))?)
+}
+// …and of an element with a box that no geometry read finds (`unseen_box_in`), what an intersection is computed with: the
+// origin of the `<svg>` it is in (Firefox; Chrome's is its geometry as if it were drawn).
+pub(crate) fn unseen_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let outer = unseen_box_in(arena, id).filter(|_| !style(arena, id).is_some_and(|s| boxless(&s)))?;
+    in_viewport(arena, outer, &IDENTITY, [0.0; 4])
 }
 // Whether a style is a container's whose content is rendered in its place, "any SVG attributes on that element that control
 // layout and visual formatting […] ignored" (`display: contents`: CSS Display 3 Appendix B): it has no geometry of its own —
@@ -2422,8 +2467,8 @@ fn placed(arena: &RealmArena, id: NodeId, zoom: Zoom) -> Option<(Affine, NodeId,
 }
 
 // SVGGraphicsElement `getBBox(options)`: `id`'s bounding box in its user space, `[x, y, w, h]` — its geometry's with
-// `fill`, its stroke's with `stroke` (each shape's where it is stroked), both unioned; a `<svg>`'s its content's in the
-// user space its `viewBox` establishes. None — an empty box — for an element not rendered (`display: none`, or inside
+// `fill`, its stroke's with `stroke` (each shape's where it is stroked), both unioned; a `<svg>`'s and a `<symbol>`'s its
+// content's in the user space its `viewBox` establishes. None — an empty box — for an element not rendered (`display: none`, or inside
 // one: the style engine styles nothing there), one with no box of its own (`boxless`), outside a rendered `<svg>`, of neither, or of no geometry.
 pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> Option<[f64; 4]> {
     if !fill && !stroke {
@@ -2434,10 +2479,11 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
         return None;
     }
     let (_, _, vp) = placed(arena, id, Zoom::Dom).filter(|&(_, outer, _)| !undisplayed_in(arena, id, outer))?;
-    let n = arena.get(id)?;
+    // (…a `<foreignObject>`'s its box's, which nothing in a `<defs>` or the like makes: Chrome and Firefox)
+    let n = arena.get(id).filter(|n| !out_of_place(arena, id) && !(is_foreign_object(n) && never_drawn(arena, id)))?;
     let bounds = |stroke| {
         let of = Extent { stroke, still: true, zoom: Zoom::Dom };
-        if &*n.local_name == "svg" { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }
+        if matches!(&*n.local_name, "svg" | "symbol") { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }
     };
     let b = if stroke { union_boxes(bounds(false).filter(|_| fill), bounds(true)) } else { bounds(false) }?;
     Some([b[0], b[1], b[2] - b[0], b[3] - b[1]])

@@ -11685,13 +11685,17 @@ module Capybara
         return if handle.zero?
         # (…none where its container is gone: no document of it made unsandboxed, as an empty seed would)
         seed = frame_seed(parent, handle, url, doc_origin) or return
+        # (…loaded into the realm of the one it shows where that is the initial about:blank its `src`'s navigation, which this
+        # one ended, was still to replace: its Window kept, as that navigation's document would keep it)
+        policy = Native.document_response(status&.to_i, headers)[1] if headers
+        keeps  = @runtime.realm_call(realm_id, 'keepsWindowFor', url.to_s, policy, seed['init']['origin'])
         # (…the document it shows gone in the order every commit takes, as the page's: `commit_steps` — unloaded, none
         # made where a handler of that removed the frame; then what it owned let go, its realm's with it as the next is
         # made: the bytes a reload of it loads again none but a blob document's, which the container kept as it took them —
         # `takeFrameNavBlob`. Its document state is its traversable's; its controls' state is saved as its unload walk
         # ends, before its realm goes: `frame_document_unloaded`)
         committing = commit_steps(
-          unload:  -> { :abort unless unload_frame_document(parent, realm_id) },
+          unload:  -> { :abort unless unload_frame_document(parent, realm_id, keeps_window: keeps) },
           discard: lambda {
             frame_realm_host_call(parent, 'forgetFrameLoaded', realm_id) unless url.to_s.match?(/\Ablob:/i) && !bytes.to_s.empty?
             frame_realm_host_call(parent, 'hostCommitBegins', handle)
@@ -11710,7 +11714,7 @@ module Capybara
           'headers'      => headers,
           'init'         => seed['init'].merge('content_type' => content_type, 'referrer' => referrer, 'inline' => inline)
         )
-        new_id = @runtime.reload_frame_realm(realm_id, load).to_i
+        new_id = (keeps ? @runtime.reuse_frame_realm(realm_id, load) : @runtime.reload_frame_realm(realm_id, load)).to_i
         return if new_id.zero?
         # (…the entry its navigation began made with it: `with_frame_entry`)
         began&.commit
@@ -11761,8 +11765,8 @@ module Capybara
       # …and, its response in, its document unloaded (pagehide and unload, its frames' after it) while still the frame's
       # — false when a handler of them removed the frame, the response then having nowhere to go: what is left of the old
       # realm disposed.
-      def unload_frame_document(parent, realm_id)
-        return true if frame_realm_host_call(parent, 'tearDownFrameDocument', realm_id) != false
+      def unload_frame_document(parent, realm_id, keeps_window: false)
+        return true if frame_realm_host_call(parent, 'tearDownFrameDocument', realm_id, keeps_window) != false
 
         @runtime.dispose_frame_realm_tree(realm_id)
         false

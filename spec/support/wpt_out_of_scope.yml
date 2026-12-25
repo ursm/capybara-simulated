@@ -66160,6 +66160,14 @@ html/dom/idlharness.any.js:
     on MessagePort.prototype either (measured 2026-10-08); the close-event tests are
     `.tentative`.'
 html/dom/idlharness.https.html:
+- name: 'Document interface: calling parseHTMLUnsafe((TrustedHTML or DOMString), optional
+    ParseHTMLUnsafeOptions) on iframe.contentDocument with too few arguments must
+    throw TypeError'
+  reason: 'Both engines fail it alike (CLAUDE.md rule 1, case 4). The test asks the static operation as an own
+    property of `iframe.contentDocument.constructor`, `Document` where "partial interface
+    Window { typedef Document HTMLDocument; }" makes HTMLDocument another name of
+    Document''s; Chrome 159 and Firefox 162 both have HTMLDocument an interface of its own
+    that inherits the operation, and the driver with them.'
 - name: 'MessagePort interface: attribute onclose'
   reason: 'Withdrawn text (CLAUDE.md rule 1(3)). The test''s interfaces/html.idl still
     has the close event''s attribute: "attribute EventHandler onclose;" in `interface

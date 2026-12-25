@@ -43,6 +43,20 @@ RSpec.describe 'a frame removed that held the load' do
     expect(log_of('<iframe id=f src="/slow"></iframe>', 'document.body.append(f)')).to eq(%w[load complete])
   end
 
+  # (…a written frame's document's, whose container's follows it there and then too: Chrome; Firefox both as `close()` is over)
+  it "lets a written document's go, and its container's, as its DOMContentLoaded listener removes the last frame of it" do
+    write = <<~JS
+      const g = document.body.appendChild(document.createElement('iframe')), e = g.contentDocument;
+      g.onload = () => L.push('container');
+      e.open();
+      g.contentWindow.L = L;
+      e.write('<script>onload = () => L.push("written"); document.addEventListener("DOMContentLoaded", () => k.remove())<\\/script><iframe id=k src="/slow"></iframe>');
+      L.length = 0;
+      e.close()
+    JS
+    expect(log_of('', write)).to eq(%w[written container complete])
+  end
+
   # (…to another document's tree, by that one's method)
   it "lets it go before another realm's method that took it returns" do
     move = "const g = document.body.appendChild(document.createElement('iframe')); g.contentDocument.body.append(f)"

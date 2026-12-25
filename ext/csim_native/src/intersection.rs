@@ -144,10 +144,11 @@ impl RealmArena {
         self.get(id).is_some_and(|n| n.is_html_named("fieldset"))
     }
 
-    // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox).
+    // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox), and
+    // a point for one in a `<defs>` or the like, which intersects as any box does (both).
     fn intersection_bounds(&self, target: NodeId) -> Option<[f64; 4]> {
         match crate::svg_geometry::outer_svg(self, target) {
-            Some(_) => crate::svg_geometry::rect_in_viewport(self, target, true),
+            Some(_) => crate::svg_geometry::rect_in_viewport(self, target, true).or_else(|| crate::svg_geometry::unseen_rect(self, target)),
             None => crate::geometry::rendered_box(self, target),
         }
     }

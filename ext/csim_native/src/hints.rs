@@ -16,10 +16,13 @@ pub(crate) type Hint = (&'static str, String);
 
 // The hints an element's own attributes give it, appended to `out` — and a body's, those of the frame it sits in, where
 // it declares none (`container`: the frame's `marginwidth` / `marginheight`). An SVG element's are its presentation
-// attributes.
+// attributes, a MathML one's MathML Core's.
 pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &mut Vec<Hint>) {
     if node.ns == ns!(svg) {
         return svg_presentation_attributes(node, out);
+    }
+    if node.ns == ns!(mathml) {
+        return mathml_presentation_attributes(node, out);
     }
     if !node.is_html() {
         return;
@@ -285,7 +288,6 @@ pub(crate) fn table_border(node: &NodeData) -> Option<String> {
     node.plain_attr("border").map(|b| pixel_length(b).unwrap_or_else(|| "1px".into()))
 }
 
-// The hints a table cell takes from its TABLE: `cellpadding` pads every cell of it.
 // A customizable combobox's FILTERED option: the UA sheet's `option:filtered { display: none }` (the tentative open-ui
 // combobox), whose `:filtered` stylo's selectors do not know — given as the declaration that rule would give, at the
 // presentational-hint level just above the UA's, where an author's `display` still wins as it does over a UA rule.
@@ -295,6 +297,8 @@ pub(crate) fn filtered_option_hints(arena: &RealmArena, id: NodeId, out: &mut Ve
     }
 }
 
+// The hints a table cell takes from its TABLE: `cellpadding` pads every cell of it, and `bordercolor` colours the border one
+// with a `border` or `rules` gives them (Chrome and Firefox).
 pub(crate) fn cell_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
     let Some(node) = arena.get(id) else { return };
     if !(node.is_html_named("td") || node.is_html_named("th")) {
@@ -309,6 +313,10 @@ pub(crate) fn cell_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
         if &*n.local_name == "table" {
             if let Some(px) = n.plain_attr("cellpadding").and_then(pixel_length) {
                 out.push(("padding", px));
+            }
+            let framed = || n.plain_attr("rules").is_some() || arena.has_nonzero_border(p);
+            if n.plain_attr("bordercolor").is_some() && framed() {
+                out.push(("border-color", "inherit".to_owned()));
             }
             return;
         }
@@ -349,6 +357,27 @@ pub(crate) fn picture_hints(arena: &RealmArena, id: NodeId, media_matches: &dyn 
         _ => "auto".to_owned(),
     };
     out.push(("aspect-ratio", ratio));
+}
+// A MathML element's (MathML Core §2.1): its colours and size as CSS has them, the `displaystyle` and the `scriptlevel` it
+// sets — an integer, or one with a sign a step from the level it is in.
+fn mathml_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
+    for (name, prop) in [("mathcolor", "color"), ("mathbackground", "background-color"), ("mathsize", "font-size")] {
+        // (…a length or a percentage alone a size, none of `font-size`'s keywords)
+        if let Some(v) = node.plain_attr(name).filter(|v| prop != "font-size" || v.contains(|c: char| c.is_ascii_digit())) {
+            out.push((prop, v.to_owned()));
+        }
+    }
+    match node.plain_attr("displaystyle") {
+        Some(v) if v.eq_ignore_ascii_case("true") => out.push(("math-style", "normal".to_owned())),
+        Some(v) if v.eq_ignore_ascii_case("false") => out.push(("math-style", "compact".to_owned())),
+        _ => {}
+    }
+    if let Some(level) = node.plain_attr("scriptlevel") {
+        let digits = level.strip_prefix(['+', '-']).unwrap_or(level);
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            out.push(("math-depth", if digits.len() < level.len() { format!("add({level})") } else { level.to_owned() }));
+        }
+    }
 }
 fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
     const PROPERTIES: &[&str] = &[

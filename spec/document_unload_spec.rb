@@ -552,6 +552,36 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     end
   end
 
+  # Chrome 159 and Firefox 162: a navigated frame's document has no more of its unload's events once a handler of it removed
+  # the frame, or the one that one is in.
+  {
+    'pagehide'         => ['f.remove()', %w[pagehide]],
+    'visibilitychange' => ['f.remove()', %w[pagehide visibilitychange]],
+    'its container’s'  => ['o.remove()', %w[pagehide]]
+  }.each do |where, (remove, fired)|
+    it "ends the unload of a frame removed in it: #{where}" do
+      app = ->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>']] }
+      s = simulated_session(app)
+      s.visit '/'
+      s.evaluate_async_script(<<~JS)
+        window.L = [];
+        const o = document.body.appendChild(document.createElement('iframe')), f = o.contentDocument.createElement('iframe');
+        f.src = '/one';
+        f.onload = () => {
+          f.onload = null;
+          const w = f.contentWindow, on = #{(where == 'visibilitychange' ? where : 'pagehide').to_json};
+          for (const [target, type] of [[w, 'pagehide'], [w.document, 'visibilitychange'], [w, 'unload']]) {
+            target.addEventListener(type, () => { L.push(type); if (type === on) #{remove}; });
+          }
+          w.location = '/two';
+          setTimeout(arguments[0], 200);
+        };
+        o.contentDocument.body.append(f);
+      JS
+      expect(s.evaluate_script('L')).to eq(fired)
+    end
+  end
+
   it 'ends a walk a failed call left open' do
     app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body>#{env['PATH_INFO']}"]] }
     s = simulated_session(app)
