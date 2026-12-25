@@ -52940,15 +52940,17 @@ editing/run/bold.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "<span style="font-weight:900">foobarbaz</span>", as the driver does. CLAUDE.md
-    rule 1, case 4.'
+    "<span style="font-weight:900">foobarbaz</span>", as the driver does. Alike in
+    both (CLAUDE.md rule 1, case 4), and over no text of the draft''s: the page is
+    cut short.'
 - name: '[["bold",""]] "<span style=\"font-weight: 900\">foo[barbaz</span>}" queryCommandState("bold")
     after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    true, as the driver does. CLAUDE.md rule 1, case 4.'
+    true, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["bold",""]] "<span style=\"font-weight: 700\">foo[bar]baz</span>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -52969,7 +52971,8 @@ editing/run/bold.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:600>fo[o</span><span
     style=font-weight:700>b]ar</span>" compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -52990,7 +52993,8 @@ editing/run/bold.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    true, as the driver does. CLAUDE.md rule 1, case 4.'
+    true, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["bold",""]] "{<span style=\"font-weight: 700\">foobar]baz</span>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -53452,7 +53456,8 @@ editing/run/delete.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]]
     "<p>foo<p style=text-decoration:line-through>[]bar" queryCommandValue("defaultparagraphseparator")
     before'
@@ -53460,7 +53465,8 @@ editing/run/delete.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["delete",""]] "<div style=color:blue><p style=color:green>foo</div>[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "Record the values of children, and let values be
@@ -53518,14 +53524,16 @@ editing/run/fontname.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "serif", as the driver does. CLAUDE.md rule 1, case 4.'
+    "serif", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["fontname","sans-serif"]] "fo[o<listing>b]ar</listing>"
     queryCommandValue("fontname") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "serif", as the driver does. CLAUDE.md rule 1, case 4.'
+    "serif", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 editing/run/fontsize.html:
 - name: '[["fontsize","1."]] "foo[bar]baz" compare innerHTML'
   reason: 'The execCommand draft: "If value is not a valid floating point number,
@@ -53603,7 +53611,8 @@ editing/run/fontsize.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "2", as the driver does. CLAUDE.md rule 1, case 4.'
+    "2", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["fontsize","4"]] "<font size=4>foo<font size=1>b[a]r</font>baz</font>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -53629,14 +53638,16 @@ editing/run/forecolor.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "rgb(0, 0, 0)", as the driver does. CLAUDE.md rule 1, case 4.'
+    "rgb(0, 0, 0)", as the driver does. Alike in both (CLAUDE.md rule 1, case 4),
+    and over no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["forecolor","#0000FF"]] "fo[o<font color=brown>bar</font>b]az"
     queryCommandValue("forecolor") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "rgb(0, 0, 0)", as the driver does. CLAUDE.md rule 1, case 4.'
+    "rgb(0, 0, 0)", as the driver does. Alike in both (CLAUDE.md rule 1, case 4),
+    and over no text of the draft''s: the page is cut short.'
 editing/run/formatblock.html:
 - name: '[["defaultparagraphseparator","div"],["formatblock","<div>"]] "<quasit>[foobar]</quasit>"
     queryCommandValue("defaultparagraphseparator") before'
@@ -53658,7 +53669,8 @@ editing/run/formatblock.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "p", as the driver does. CLAUDE.md rule 1, case 4.'
+    "p", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
     queryCommandIndeterm("formatblock") before'
   reason: 'The execCommand draft: "Otherwise, if type does not equal current type,
@@ -53678,7 +53690,8 @@ editing/run/formatblock.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "", as the driver does. CLAUDE.md rule 1, case 4.'
+    "", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
     queryCommandIndeterm("formatblock") before'
   reason: 'The execCommand draft: "Otherwise, if type does not equal current type,
@@ -53691,28 +53704,32 @@ editing/run/formatblock.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "<h1>foo<br>bar</h1>", as the driver does. CLAUDE.md rule 1, case 4.'
+    "<h1>foo<br>bar</h1>", as the driver does. Alike in both (CLAUDE.md rule 1, case
+    4), and over no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
     queryCommandValue("defaultparagraphseparator") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
     queryCommandValue("formatblock") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "h1", as the driver does. CLAUDE.md rule 1, case 4.'
+    "h1", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<listing>[foobar]</listing>"
     queryCommandValue("formatblock") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "", as the driver does. CLAUDE.md rule 1, case 4.'
+    "", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["formatblock","<pre>"]] "<div>[foobar]</div>"
     queryCommandValue("defaultparagraphseparator") before'
   reason: 'The test counts on the one before it having set the separator to "div",
@@ -53727,7 +53744,8 @@ editing/run/forwarddelete.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
     queryCommandValue("defaultparagraphseparator") before'
   reason: 'The test counts on the separator the last test to set one left, and that
@@ -53779,8 +53797,8 @@ editing/run/forwarddelete.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "<ol><li>foo</li><li>bar</li></ol>", as the driver does. CLAUDE.md rule 1, case
-    4.'
+    "<ol><li>foo</li><li>bar</li></ol>", as the driver does. Alike in both (CLAUDE.md
+    rule 1, case 4), and over no text of the draft''s: the page is cut short.'
 - name: '[["forwarddelete",""]] "<ol><li>foo[<li>bar]</ol><ol><li>baz</ol><ol><li>quz</ol>"
     compare innerHTML'
   reason: 'The execCommand draft: "While ancestor and its nextSibling are not both
@@ -54174,7 +54192,8 @@ editing/run/insertorderedlist.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar<li>[baz]</ul><li>quz</ul>"
     compare innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
@@ -54199,15 +54218,17 @@ editing/run/insertparagraph.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "<blockquote><p>foo</p><p>bar</p></blockquote>", as the driver does. CLAUDE.md
-    rule 1, case 4.'
+    "<blockquote><p>foo</p><p>bar</p></blockquote>", as the driver does. Alike in
+    both (CLAUDE.md rule 1, case 4), and over no text of the draft''s: the page is
+    cut short.'
 - name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote><p>foo[]<p>bar</blockquote>"
     queryCommandValue("defaultparagraphseparator") before'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div class=a
     id=x><p class=b id=y>[]foo</div>" queryCommandValue("defaultparagraphseparator")
     before'
@@ -54264,15 +54285,16 @@ editing/run/insertparagraph.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "<ul><li><div>foo</div></li></ul>", as the driver does. CLAUDE.md rule 1, case
-    4.'
+    "<ul><li><div>foo</div></li></ul>", as the driver does. Alike in both (CLAUDE.md
+    rule 1, case 4), and over no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<ul><li><div>foo[]</ul>"
     queryCommandValue("defaultparagraphseparator") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["insertparagraph",""]] "<div contenteditable=false><ul contenteditable><li>{}<br></ul></div>"
     compare innerHTML'
   reason: 'The execCommand draft: "either it has no children or it has a single child
@@ -54288,7 +54310,8 @@ editing/run/insertparagraph.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
     "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandValue("defaultparagraphseparator")
     before'
@@ -54296,7 +54319,8 @@ editing/run/insertparagraph.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
     "<p>foo<span style=color:#aBcDeF>{bar}</span>baz" queryCommandValue("defaultparagraphseparator")
     before'
@@ -54353,7 +54377,8 @@ editing/run/insertunorderedlist.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar<li>baz</ul><li>[quz]</ul>"
     compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -54409,7 +54434,8 @@ editing/run/insertunorderedlist.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>[bar]</ol>baz</ol>" compare
     innerHTML'
   reason: 'The execCommand draft: "For each item in items, normalize sublists of item".
@@ -54661,7 +54687,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
     "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
     queryCommandValue("justifycenter") after'
@@ -54669,7 +54696,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+    "left", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
     "<div style=text-align:center>foo</div>[bar]<div style=text-align:center>baz</div><p>extra"
     compare innerHTML'
@@ -54792,7 +54820,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
     before'
@@ -54800,7 +54829,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<center><p>foo</center> <p>[bar]" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -54857,7 +54887,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
     compare innerHTML'
@@ -54883,7 +54914,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifycenter")
     after'
@@ -54891,7 +54923,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "justify", as the driver does. CLAUDE.md rule 1, case 4.'
+    "justify", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<div style=text-align:left><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55325,7 +55358,8 @@ editing/run/justifycenter.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
     "<table align=center><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" compare
     innerHTML'
@@ -55603,14 +55637,16 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
     "<p>[foo]<p align=justify>bar<p>extra" queryCommandValue("justifyfull") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+    "left", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
     "<p>foo[]bar<p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -55667,7 +55703,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
     after'
@@ -55675,7 +55712,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
     before'
@@ -55683,7 +55721,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div align=center><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -56045,7 +56084,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
     after'
@@ -56053,7 +56093,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyfull")
     after'
@@ -56061,7 +56102,8 @@ editing/run/justifyfull.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "center", as the driver does. CLAUDE.md rule 1, case 4.'
+    "center", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
     "<div style=text-align:justify><p>foo</div> <p>[bar]</p> <div style=text-align:justify><p>baz</div>"
     compare innerHTML'
@@ -56395,7 +56437,8 @@ editing/run/justifyleft.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
     "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
     queryCommandValue("defaultparagraphseparator") before'
@@ -56403,7 +56446,8 @@ editing/run/justifyleft.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
     "<div style=text-align:right><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -56784,14 +56828,16 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
     "<p>[foo]<p align=right>bar<p>extra" queryCommandValue("justifyright") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "left", as the driver does. CLAUDE.md rule 1, case 4.'
+    "left", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
     "<p>foo[]bar<p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -56848,7 +56894,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
     after'
@@ -56856,7 +56903,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
     before'
@@ -56864,7 +56912,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div align=center><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -57234,7 +57283,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
     after'
@@ -57242,7 +57292,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "div", as the driver does. CLAUDE.md rule 1, case 4.'
+    "div", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyright")
     after'
@@ -57250,7 +57301,8 @@ editing/run/justifyright.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "center", as the driver does. CLAUDE.md rule 1, case 4.'
+    "center", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
     "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" compare innerHTML'
   reason: 'The execCommand draft: "New parent instructions are to call createElement("div")
@@ -57548,14 +57600,16 @@ editing/run/multitest.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["subscript",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar"
     queryCommandValue("formatblock") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    "", as the driver does. CLAUDE.md rule 1, case 4.'
+    "", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["subscript",""],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is
@@ -57878,7 +57932,8 @@ editing/run/strikethrough.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    true, as the driver does. CLAUDE.md rule 1, case 4.'
+    true, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[bar]baz</strike>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -57892,7 +57947,8 @@ editing/run/strikethrough.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    true, as the driver does. CLAUDE.md rule 1, case 4.'
+    true, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["strikethrough",""]] "foo<span style=\"text-decoration:
     underline line-through\">b[a]r</span>baz" compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -57908,7 +57964,8 @@ editing/run/underline.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    false, as the driver does. CLAUDE.md rule 1, case 4.'
+    false, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
+    no text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["underline",""]] "<ins>fo[o</ins><u>b]ar</u>" compare
     innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -57944,7 +58001,8 @@ editing/run/underline.html:
     of its return value alone (editing/include/tests.js: "document.execCommand(browserTest[1][i][0],
     false, browserTest[1][i][1])"), and one of those is on the page before; the checks
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
-    true, as the driver does. CLAUDE.md rule 1, case 4.'
+    true, as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
+    text of the draft''s: the page is cut short.'
 - name: '[["stylewithcss","true"],["underline",""]] "foo[<u>b]ar</u>baz" compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
     for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
@@ -78343,24 +78401,6 @@ shadow-dom/reference-target/tentative/reference-target-basics.html:
   reason: 'Tentative shadowrootreferencetarget feature: cross-shadow-boundary ID/label/ARIA
     reference resolution the driver does not model; the property-reflection/label
     tests also depend on the unvendored testdriver automation harness.'
-shadow-dom/untriaged/elements-and-dom-objects/shadowroot-object/shadowroot-methods/test-004.html:
-- name: A_10_01_02_04_T01
-  reason: 'Holds the Shadow DOM v0 draft ("The getSelection() method of the shadow
-    root object must return the current selection in this shadow tree"), withdrawn
-    with v0: the current Selection API ED says addRange() "If the root of the range''s
-    boundary points are not the document associated with this, abort these steps"
-    — so a range in a shadow tree selects nothing, and ShadowRoot has no getSelection
-    in any current spec. Chrome and Firefox (measured) still take the range, but the
-    explicit spec text wins over both (CLAUDE.md rule 1).'
-shadow-dom/untriaged/user-interaction/ranges-and-selections/test-002.html:
-- name: A_07_01_02_T01
-  reason: 'Holds the Shadow DOM v0 draft ("The getSelection() method of the shadow
-    root object must return the current selection in this shadow tree"), withdrawn
-    with v0: the current Selection API ED says addRange() "If the root of the range''s
-    boundary points are not the document associated with this, abort these steps"
-    — so a range in a shadow tree selects nothing, and ShadowRoot has no getSelection
-    in any current spec. Chrome and Firefox (measured) still take the range, but the
-    explicit spec text wins over both (CLAUDE.md rule 1).'
 streams/readable-streams/from.any.js:
 - name: ReadableStream.from accepts a string
   reason: Holds the withdrawn `from(any asyncIterable)` signature, under which a string

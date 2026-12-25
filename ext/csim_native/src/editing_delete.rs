@@ -63,6 +63,11 @@ fn past_island(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, fo
         up = arena.parent_of(up)?;
     }
 }
+// Whether a place is between blocks, on no line.
+fn between_blocks(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+    let mut sides = [false, true].into_iter().filter_map(|forward| nearest(arena, node, offset, forward)).peekable();
+    sides.peek().is_some() && sides.all(|n| inline_level(arena, n) == Some(false))
+}
 // The child a place between children has on the side a step goes: the one after it (forward) or before it.
 fn beside(arena: &RealmArena, (node, offset): (NodeId, u32), forward: bool) -> Option<NodeId> {
     let n = arena.get(node).filter(|n| n.kind == NodeKind::Element)?;
@@ -335,6 +340,7 @@ pub(crate) fn deletion_range(
                 None => beside(arena, to, forward).filter(|&n| block_atom(arena, n)),
             };
             if let Some(mut whole) = whole {
+                let island = whole;
                 // (…a block one with the blocks that hold it and nothing else: `<ul><li contenteditable=false>x</li></ul>`)
                 while !block_atom(arena, whole) && inline_level(arena, whole) == Some(false) {
                     let (up, at) = (arena.parent_of(whole)?, arena.child_index(whole) as u32);
@@ -348,6 +354,11 @@ pub(crate) fn deletion_range(
                 took = if block_atom(arena, whole) {
                     Took::Atom
                 } else if inline_level(arena, whole) == Some(false) {
+                    // (…from between blocks, one right there alone, none in a block beside the place:
+                    // `<blockquote><div contenteditable=false>x</div></blockquote>|`, Chrome, Firefox)
+                    if between_blocks(arena, (sc, so)) && (whole != island || parent != sc) {
+                        return None;
+                    }
                     // (…a block island only where an editable block or a line's content on its far side joins across it:
                     // Chrome)
                     if !past_island(arena, (parent, if forward { at + 1 } else { at }), host, forward).is_some_and(|b| joinable(arena, b) || inline_content(arena, b)) {

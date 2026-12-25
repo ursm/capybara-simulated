@@ -55,9 +55,10 @@
   the table cells a selection spans without removing them. Delete takes a whole user-perceived character.
 - **Backspace in an empty heading, item or quotation at the start of an editor** leaves a plain line, and one that deletes a
   paragraph and up to a list's item leaves the item in its list.
-- What is typed or inserted after the `<br>` that ends a paragraph goes before it, and a style put on a line's last word
-  leaves the line's `<br>` where it is. Text typed at the end of a link is in the styles the link's text has, not in the
-  link.
+- What is typed after the `<br>` that ends a paragraph, and inline markup inserted there, goes before it; a block or an
+  `<hr>` inserted at the end of that line goes after the paragraph, which keeps its `<br>`. A style put on a line's last
+  word leaves the line's `<br>` where it is. Text typed at the end of a link is in the styles the link's text has, not in the
+  link, as in Firefox (Chrome does so where a deletion joined the text there).
 - **A selection in a shadow tree** is one `getSelection()` shows, as in both browsers. `styleWithCSS` and
   `defaultParagraphSeparator` can be set whatever has the focus.
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item

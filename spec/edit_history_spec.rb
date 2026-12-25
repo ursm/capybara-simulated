@@ -305,6 +305,49 @@ RSpec.describe 'Undo and redo', engine_global: true do
     expect(gone.call).to be(true)
   end
 
+  # …a frame's with its document, removed or gone on to another.
+  it 'lets go of the documents of frames edited' do
+    session  = page('')
+    finishes = ['f.remove()', "f.srcdoc = 'x'"]
+    session.execute_script 'window.refs = []'
+    finishes.each do |finish|
+      session.execute_script <<~JS
+        for (let i = 0; i < 4; i++) {
+          const f = document.body.appendChild(document.createElement('iframe'));
+          const d = f.contentDocument;
+          d.body.innerHTML = '<div contenteditable>a</div><input>';
+          d.querySelector('div').focus();
+          d.getSelection().selectAllChildren(d.querySelector('div'));
+          d.execCommand('insertHTML', false, '<b>x</b>');
+          d.querySelector('input').focus();
+          d.execCommand('insertText', false, 'y');
+          refs.push([new WeakRef(d.querySelector('b')), new WeakRef(d.querySelector('input'))]);
+          #{finish};
+        }
+      JS
+    end
+    expect(session.evaluate_script('refs.length')).to eq(8)
+    3.times do
+      session.evaluate_script('1')
+      collect_garbage session
+    end
+    expect(session.evaluate_script('refs.map((pair) => pair.filter((r) => r.deref()).length)')).to eq([0] * 8)
+  end
+
+  # The selection stays where it is where the text the step would put it in is shorter now (Chrome, Firefox).
+  it 'puts the selection in no place a script has taken away' do
+    session = page('<div id=h contenteditable><p id=p>abcdef</p><p id=q>x</p></div>')
+    session.execute_script <<~JS
+      h.focus();
+      getSelection().collapse(p.firstChild, 6);
+      document.execCommand('insertText', false, 'g');
+      p.firstChild.data = 'ab';
+      getSelection().collapse(q.firstChild, 1);
+      document.execCommand('undo');
+    JS
+    expect(session.evaluate_script('seen()')).to end_with('| x:1')
+  end
+
   it 'lets go of the nodes of a page left' do
     session = page('<div id=h contenteditable><p id=p>gone</p></div>')
     nid = session.evaluate_script('__dom.nidOf(p)')

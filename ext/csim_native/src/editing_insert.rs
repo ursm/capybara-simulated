@@ -194,15 +194,12 @@ pub(crate) fn before_line_end(arena: &RealmArena, (node, offset): (NodeId, u32))
     let ends = |&b: &NodeId| arena.get(b).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, b, true) == Edge::Block;
     (node, (k - k.checked_sub(1).and_then(|i| n.children.get(i)).is_some_and(ends) as usize) as u32)
 }
-// The start of the text that starts the line after a `<br>`, in the inline elements that hold it, for the place right after
-// that `<br>`: `a<br>[]<b>c</b>`, typed at, is `a<br><b>xc</b>` (Chrome, Firefox).
-fn line_start(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let children = &arena.get(node).filter(|n| n.kind == NodeKind::Element)?.children;
-    let br = (offset as usize).checked_sub(1).and_then(|k| children.get(k))?;
-    let next = children.get(offset as usize).copied().filter(|_| arena.get(*br).is_some_and(|d| d.is_html_named("br")))?;
+// The start of the text a line begins with, `next` its first node, in the inline elements that hold it: where a line break
+// before it leaves the caret — `a[]<b>c</b>` is `a<br><b>[]c</b>` (Chrome, Firefox).
+fn line_start(arena: &RealmArena, next: NodeId) -> Option<(NodeId, u32)> {
     let within = |&n: &NodeId| side_child(arena, n, true).filter(|_| inline_level(arena, n) == Some(true) && holds_caret(arena, n));
     let first = std::iter::successors(Some(next), within).last()?;
-    arena.get(first).filter(|n| n.kind == NodeKind::Text && first != next).map(|_| (first, 0))
+    arena.get(first).filter(|n| n.kind == NodeKind::Text).map(|_| (first, 0))
 }
 // Where a user's typing at the caret `place` goes: into the end of what is before it —
 // `<b>x</b>`, typed after, is `<b>xT</b>`, and `<p>x</p>` `<p>xT</p>`, Chrome and Firefox — where a script's `insertText` at
@@ -477,7 +474,6 @@ impl<'s> Edit<'s, '_> {
             let end = rest.iter().position(|&u| u == 0x0d || u == 0x0a).unwrap_or(rest.len());
             if end > 0 {
                 let place = if std::mem::take(&mut typing.linked) { beside_text(realm(scope, self.cid), caret) } else { insertion_point(realm(scope, self.cid), caret) };
-                let place = line_start(realm(scope, self.cid), place).unwrap_or(place);
                 if let Some(at) = self.text(scope, place, &rest[..end], pasted, typing.ended) {
                     (caret, inserted) = (at, true);
                     if let Some(settings) = typing.settings.take() {
@@ -593,10 +589,7 @@ impl<'s> Edit<'s, '_> {
         let after = realm(scope, self.cid).sibling(br, 1);
         self.rebalance_beside(scope, parent, after)?;
         let arena = realm(scope, self.cid);
-        Some(match after.filter(|&t| arena.get(t).is_some_and(|n| n.kind == NodeKind::Text)) {
-            Some(text) => (text, 0),
-            None => (parent, arena.child_index(br) as u32 + 1),
-        })
+        Some(after.and_then(|next| line_start(arena, next)).unwrap_or((parent, arena.child_index(br) as u32 + 1)))
     }
 
     // The caret's block split in two at the caret — in a table's cell, an `<address>`, a `<legend>`, a `<button>`, a

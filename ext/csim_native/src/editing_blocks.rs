@@ -601,13 +601,17 @@ impl Draft<'_, '_> {
     }
     // "insertHorizontalRule", the selection's contents deleted.
     pub(crate) fn horizontal_rule(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        self.past_last_line(scope);
+        let ended = self.ended_line(scope);
         let rule = self.element(scope, "hr");
         self.insert_node(scope, rule)?;
         self.fix_disallowed_ancestors(scope, rule)?;
+        self.keep_ended(scope, ended)?;
         self.collapse_after(scope, rule)
     }
     // "insertImage", likewise: outside the elements that style the place, as a fragment is (Chrome, Firefox).
     pub(crate) fn image(&mut self, scope: &mut Scope<'_, '_>, source: &[u16]) -> Option<()> {
+        self.join_last_line(scope);
         self.fill_placeholder(scope)?;
         let image = self.element(scope, "img");
         self.set_attribute(scope, image, "src", Some(source));
@@ -617,11 +621,14 @@ impl Draft<'_, '_> {
         self.insert(scope, parent, image, index)?;
         self.collapse_after(scope, image)
     }
-    // (…the place before the `<br>` that ends its block's last line, as what is typed there — Chrome, Firefox — and the line
-    // breaks after it that hold its line open gone, which what goes in it does then)
-    fn fill_placeholder(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+    // (…the place after the `<br>` that ends its block's last line before it, for what goes on a line, as for what is typed
+    // there: Chrome, Firefox)
+    fn join_last_line(&mut self, scope: &mut Scope<'_, '_>) {
         let place = crate::editing_insert::before_line_end(&crate::dom::dom(scope).arena, self.points[0]);
         self.collapse(place);
+    }
+    // (…the line breaks after the place that hold its line open gone, which what goes in it does then)
+    fn fill_placeholder(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
         let (at, offset) = self.points[0];
         let props = self.ask(scope, |t| {
             if !t.is_block(at) {
@@ -638,7 +645,18 @@ impl Draft<'_, '_> {
     // inserthtml-do-not-preserve-inline-styles.)
     pub(crate) fn fragment(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId], descendants: &[NodeId]) -> Option<()> {
         let mut last;
+        let arena = &crate::dom::dom(scope).arena;
+        let starts = kids.iter().copied().find(|&n| !crate::editing::blank(arena, n));
+        let block = starts.is_some_and(|n| crate::editing::inline_level(arena, n) == Some(false));
+        if block {
+            self.past_last_line(scope);
+        }
+        let after = block && crate::editing::has_content(&crate::dom::dom(scope).arena, self.points[0].0);
+        if !after {
+            self.join_last_line(scope);
+        }
         self.fill_placeholder(scope)?;
+        let ended = if after { self.ended_line(scope) } else { None };
         let (at, offset) = self.points[0];
         let text = Some(at).filter(|&at| self.is_text(scope, at));
         let within = text.is_some() && offset != 0 && offset < self.length(scope, at);
@@ -672,6 +690,7 @@ impl Draft<'_, '_> {
                 last = fixed;
             }
         }
+        self.keep_ended(scope, ended)?;
         // (…whose spaces beside it show as they did, `a&nbsp;<i>z</i>b`: Chrome, Firefox)
         for (text, end) in [(left, true), (right, false)] {
             if let Some(text) = text.filter(|&n| self.parent(scope, n).is_some()) {
@@ -683,6 +702,37 @@ impl Draft<'_, '_> {
             }
         }
         Some(())
+    }
+    // A block inserted at the end of its block's last line goes after that line, which keeps the `<br>` that ends it, where
+    // the draft takes that for one that shows nothing (`<p>a[]<br></p>`, an `<hr>` inserted, is `<p>a<br></p><hr>`: Chrome,
+    // Firefox). The place before that `<br>` past it;
+    fn past_last_line(&mut self, scope: &mut Scope<'_, '_>) {
+        let arena = &crate::dom::dom(scope).arena;
+        let (at, offset) = self.points[0];
+        let Some(n) = arena.get(at) else { return };
+        let (parent, k) = match n.parent {
+            Some(parent) if n.kind == NodeKind::Text && offset as usize == n.data.len() => (parent, arena.child_index(at) as u32 + 1),
+            _ => (at, offset),
+        };
+        let ended = arena.get(parent).is_some_and(|p| (k as usize) < p.children.len()) && crate::editing_insert::before_line_end(arena, (parent, k + 1)).1 == k;
+        if ended && !crate::editing::line_starts_at(arena, (at, offset)) {
+            self.collapse((parent, k + 1));
+        }
+    }
+    // the block and the `<br>` right before the place, where that ends a line of it;
+    fn ended_line(&self, scope: &mut Scope<'_, '_>) -> Option<(NodeId, NodeId)> {
+        let arena = &crate::dom::dom(scope).arena;
+        let (block, offset) = self.points[0];
+        let line = crate::editing_insert::before_line_end(arena, (block, offset)).1;
+        let br = arena.get(block)?.children.get(line as usize).copied()?;
+        (line != offset && crate::editing::has_content(arena, block)).then_some((block, br))
+    }
+    // and that `<br>` back in its block, once the block is split.
+    fn keep_ended(&mut self, scope: &mut Scope<'_, '_>, ended: Option<(NodeId, NodeId)>) -> Option<()> {
+        match ended {
+            Some((block, br)) if self.parent(scope, br).is_none() && self.parent(scope, block).is_some() => self.append(scope, block, br),
+            _ => Some(()),
+        }
     }
     // The place before `before` in the item `item` made one in its list: the item split there, or gone where it shows
     // nothing.

@@ -1699,6 +1699,9 @@ impl RealmArena {
         self.forget_reactions_of(cid);
         self.blob_urls.forget_realm(cid);
         self.obtains.retain(|_, request| !request.of_realm(cid));
+        // (…and what its documents and controls have to undo, whose steps hold the nodes they took out)
+        let slots = &self.slots;
+        self.histories.retain(|&id| live_node_realm(slots, id).is_some_and(|realm| realm != cid));
     }
     // The custom element reactions owed to realm `cid`'s elements — or to a node already freed — let go of
     // (ce_reactions.rs `forget`).

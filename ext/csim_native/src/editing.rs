@@ -312,11 +312,16 @@ fn collapse_line_edge(scope: &mut v8::PinScope<'_, '_>, caller: i32, (node, offs
 // …and about the place a deletion leaves: none of what starts the line before it, or ends the line after it, which showed
 // nothing before the deletion either.
 pub(crate) fn drop_hidden_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let Some((data, at)) = collapsing_text(&crate::dom::dom(scope).arena, place) else { return Some(place) };
-    let hidden = |part: &[u16]| part.iter().all(|&u| crate::rendered::is_collapsible_ws(u));
     let arena = &crate::dom::dom(scope).arena;
-    let from = if hidden(&data[..at]) && line_edge(arena, place.0, false) != Edge::Content { 0 } else { at };
-    let to = if hidden(&data[at..]) && line_edge(arena, place.0, true) != Edge::Content { data.len() } else { at };
+    let Some(n) = arena.get(place.0).filter(|n| n.kind == NodeKind::Text && crate::rendered::collapses_spaces(arena, n.parent)) else { return Some(place) };
+    let (data, at) = (&n.data, (place.1 as usize).min(n.data.len()));
+    // (…a line feed the text shows ends its line: `white-space: pre-line`)
+    let feeds = !crate::rendered::collapses_white_space(arena, n.parent);
+    let space = |&&u: &&u16| crate::rendered::is_collapsible_ws(u) && !(feeds && u == 0x0A);
+    let (from, to) = (at - data[..at].iter().rev().take_while(space).count(), at + data[at..].iter().take_while(space).count());
+    let starts = if from == 0 { line_edge(arena, place.0, false) != Edge::Content } else { feeds && data[from - 1] == 0x0A };
+    let ends = if to == data.len() { line_edge(arena, place.0, true) != Edge::Content } else { feeds && data[to] == 0x0A };
+    let (from, to) = (if starts { from } else { at }, if ends { to } else { at });
     cut(scope, caller, place.0, from, to)?;
     Some((place.0, from as u32))
 }

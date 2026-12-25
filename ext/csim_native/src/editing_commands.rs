@@ -961,11 +961,13 @@ pub(crate) enum Caret {
     Backward(NodeId, u32, NodeId, u32),
 }
 impl Caret {
-    // The selection from `anchor` to `focus` in the document `doc`, each no further than its node's end now — left where it
-    // is where one is in no tree of the document's.
+    // The selection from `anchor` to `focus` in the document `doc` — left where it is where one is in no tree of the
+    // document's, or past its node's end now (Chrome, Firefox).
     pub(crate) fn selecting(arena: &RealmArena, doc: NodeId, anchor: Point, focus: Point) -> Caret {
-        let there = |(node, offset): Point| (arena.shadow_including_root(node) == doc).then(|| (node, offset.min(crate::range_contents::node_length(arena, node))));
-        let (Some(anchor), Some(focus)) = (there(anchor), there(focus)) else { return Caret::Keep };
+        let there = |(node, offset): Point| arena.shadow_including_root(node) == doc && offset <= crate::range_contents::node_length(arena, node);
+        if !there(anchor) || !there(focus) {
+            return Caret::Keep;
+        }
         match crate::ranges::compare_points(arena, anchor, focus) {
             Some(std::cmp::Ordering::Equal) => Caret::Moved(anchor.0, anchor.1),
             Some(std::cmp::Ordering::Greater) => Caret::Backward(focus.0, focus.1, anchor.0, anchor.1),

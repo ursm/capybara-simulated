@@ -487,11 +487,39 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><li>a</li><li contenteditable="false">x</li></ul><p>[]b</p>', [['delete']], '<ul><li>ab</li></ul>', 'C']
   )
   shapes(
+    'takes no island in a block beside a place between blocks',
+    ['<p>a</p><blockquote><div contenteditable="false">x</div></blockquote>{}', [['delete']],
+     '<p>a</p><blockquote><div contenteditable="false">x</div></blockquote>', 'CF'],
+    ['<ul><li>a</li></ul><ul><li contenteditable="false">x</li></ul>{}', [['delete']],
+     '<ul><li>a</li></ul><ul><li contenteditable="false">x</li></ul>', 'CF'],
+    ['<p>a</p><div><div contenteditable="false">x</div></div>{}<p>b</p>', [['delete']],
+     '<p>a</p><div><div contenteditable="false">x</div></div><p>b</p>', 'F'],
+    ['<blockquote>{}<div contenteditable="false">x</div></blockquote><p>b</p>', [['forwardDelete']],
+     '<blockquote><div contenteditable="false">x</div></blockquote><p>b</p>', 'C'],
+    ['<p>a</p><blockquote><div contenteditable="false">x</div></blockquote><p>[]b</p>', [['delete']], '<p>ab</p>', 'C']
+  )
+  shapes(
     'puts what comes after the `<br>` that ends a block before it',
     ['<p>a<br>{}</p>', [['insertText', 'q']], '<p>aq<br></p>', 'C'],
     ['<p>a<br>{}</p>', [['insertHTML', '<i>q</i>']], '<p>a<i>q</i><br></p>', 'C'],
     ['<p>a<br>{}</p>', [['insertImage', 'i']], '<p>a<img src="i"><br></p>', 'C'],
-    ['<p>a<br>{}<b>c</b></p>', [['insertText', 'q']], '<p>a<br><b>qc</b></p>', 'C']
+    ['<p>a<br>{}</p>', [['insertHTML', '<ul><li>q</li></ul>']], '<p>a<br></p><ul><li>q</li></ul>', 'CF'],
+    ['<p>a<br>{}</p>', [['insertHTML', '<hr>']], '<p>a<br></p><hr>', 'CF'],
+    ['<p>a[]<br></p>', [['insertHTML', '<h2>q</h2>']], '<p>a<br></p><h2>q</h2>', 'CF'],
+    ['<p>a[]<br></p>', [['insertHorizontalRule']], '<p>a<br></p><hr>', 'CF'],
+    ['<div>a<br>{}</div>', [['insertHTML', '<p>q</p>']], '<div>a<br><p>q</p></div>', 'F']
+  )
+  shapes(
+    'leaves the caret in the text after a line break',
+    ['<p>a[]<b>c</b></p>', [['insertLineBreak'], ['insertText', 'q']], '<p>a<br><b>qc</b></p>', 'CF'],
+    ['<p>a<br>{}<b>c</b></p>', [['insertText', 'q']], '<p>a<br>q<b>c</b></p>', 'F']
+  )
+  shapes(
+    'drops the hidden spaces of a line a line feed ends',
+    ["<div style=\"white-space: pre-line\">[a] \nb</div>", [['delete']], "<div style=\"white-space: pre-line\">\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c[a] \nb</div>", [['insertText', ' ']], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c\n [a]\nb</div>", [['delete']], "<div style=\"white-space: pre-line\">c\n\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c [a]\nb</div>", [['delete']], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF']
   )
   shapes(
     'leaves the `<br>` that ends a line out of the style beside it',
