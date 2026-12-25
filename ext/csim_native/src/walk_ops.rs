@@ -390,7 +390,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
         anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
-        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
+        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.blanks)));
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if let (Some(painted), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
@@ -445,7 +445,7 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
     for r in rows {
         let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
         let piece = run_texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(start..end)).unwrap_or(&[]);
-        let per = (start < end && piece.contains(&0x20))
+        let per = (start < end && piece.iter().any(|u| matches!(u, 0x20 | 0x09)))
             .then(|| runs.get(run).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(piece, ri.size, ri.ls, ri.ws, r[7], r[8], ri.tab_px, ri.tab_min))))
             .flatten();
         let Some(per) = per else {
@@ -459,7 +459,7 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
         for (k, cp) in crate::font::code_points(piece).enumerate() {
             let step = per.get(k * 3 + 1).copied().unwrap_or(0.0);
             let len = if cp > 0xFFFF { 2 } else { 1 };
-            if cp == 0x20 {
+            if matches!(cp, 0x20 | 0x09) {
                 if let Some((ws, x, w)) = word.take() {
                     let before = if ws == 0 { r[14] } else { r[13] };
                     out.push(word_row(r, [(start + ws) as f64, (start + unit) as f64, across(x, w), w, r[8] + x, before, r[13]]));
@@ -517,7 +517,7 @@ fn space_between(a: &crate::layout::TextRow, b: &crate::layout::TextRow, runs: &
         gap
     } else {
         let own = crate::font::with_font(written.font, |fm| fm.pen_steps(&[0x20], written.size, written.ls, written.ws, 0.0, 0.0, written.tab_px, written.tab_min))?;
-        gap.min(own.get(1).copied().unwrap_or(0.0) + from[7])
+        gap.min(own.get(1).copied().unwrap_or(0.0) + from[crate::layout::TEXT_ROW_SPREAD])
     };
     if !(width > 0.0) {
         return None;
@@ -537,8 +537,7 @@ fn tall_glyphs(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], input
         let is = |k: usize| paint.get(k).is_some_and(|m| m.run == run);
         at = if is(at) { at } else if is(at + 1) { at + 1 } else { paint.binary_search_by_key(&run, |m| m.run).ok()? };
         let mark = &paint[at];
-        let [ascent, height] = mark.content;
-        let top = r[5] - mark.shift - ascent;
+        let (top, height) = (mark.top_of(r), mark.content[1]);
         (top < r[4] || top + height > r[4] + r[9]).then(|| (r[0] as i32, crate::layout::text_row_rect(r, [r[3], top, r[6], height])))
     });
     let mut past = past.collect::<Vec<_>>();

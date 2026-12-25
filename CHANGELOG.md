@@ -131,6 +131,13 @@
   and a `<sub>` or a `<sup>` takes the line height around it.
 - A `white-space: nowrap` label or badge that doesn't fit beside what is before it goes to the next line whole, with the
   elements in it.
+- **Where a line breaks**: at a zero-width space (`&ZeroWidthSpace;`) and after a space of a fixed width (`&emsp;`,
+  `&thinsp;`), which stood in the middle of a word before; at a `<wbr>` at the start of a line; after every space of
+  `white-space: break-spaces`, whose spaces go on to the next line; after an ideographic space (U+3000) and not before
+  one; and after a wrapping element's space inside a `nowrap` one. A newline beside a zero-width space is no space.
+- **The rectangles of text** (`getClientRects()` of an element or a `Range`): one of no width for a line break alone on
+  its line, in a `pre` or by a `<br>`, a line of vertical text in one piece, and the words of a justified line where the
+  spaces before them leave them.
 - A table cell aligned on the baseline that holds no text lines up by the bottom of its content; a cell of a vertical
   writing mode is as wide as its `width`, `min-width` and `max-width` say, its content aligned across it and as tall as
   its row.

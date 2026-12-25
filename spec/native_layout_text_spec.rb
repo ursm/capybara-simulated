@@ -135,39 +135,17 @@ RSpec.describe 'native layout L2 text-block' do
       )
     end
   end
-  # `break-spaces` lays a LINE out exactly as `pre-wrap` does — the line layout asks whether the mode preserves
-  # and whether it wraps, and both answer the same for the two — and parts from it only in the INTRINSIC measure, where
-  # every preserved space is content that never hangs and carries a break after it. So the LINE layout reads it
-  # as `pre-wrap`, and `text_intrinsic`'s mode table measures it by its own rule (since 2026-09-23; the measure
-  # was refused before, the disagreement fenced off where it lives rather than a whole mode refused for it).
-  # It was refused outright before 2026-09-22, and not by name: `WS_MODE` simply had no entry, so the walk
-  # declined without naming itself and the shape landed in `unsupported subtree` — 1,230 of the 1,782 that
-  # reason covered, found only by censusing which of the walk's 155 refusal sites had fired.
-  # KNOWN DIVERGENCE: `break-spaces` also breaks AFTER EVERY SPACE and lets none of them hang, so Chrome 153
-  # carries two of them onto the second line and puts the marker at 57.609375 where native puts it at 38.4 — the
-  # answer `pre-wrap` gives. That is what "lays a line out as pre-wrap" costs; the arm asserts native's answer and
-  # names Chrome's beside it.
-  it 'lays a break-spaces line out as pre-wrap, which is all native distinguishes' do
+  # `break-spaces` breaks AFTER EVERY SPACE and lets none hang (CSS Text 3 §4.1.3): two of the six stand on the second line,
+  # before the word, and the marker after it — where `pre-wrap` hangs all six at the first one's end.
+  it 'carries the spaces of a break-spaces line onto the next one, where pre-wrap hangs them' do
     bs = '<div style="width:80px;font:16px monospace;white-space:break-spaces">aaaa      bbbb' \
          '<i id="m" style="display:inline-block;width:4px;height:4px"></i></div>'
-    # …through `shared_x`, not `chrome_x`: 38.4 is what native says and Chrome 153 says 57.609375.
-    expect_layout(bs, shared_x: 38.4, shared_x_chrome: 57.609375, chrome_y: 35)
-    # …and it really is `pre-wrap`'s answer and not a coincidence: the same shape in `pre-wrap` is the same x,
-    # and THERE it is Chrome's own, so it goes through `chrome_x`.
+    expect_layout(bs, 57.609375, chrome_y: 35)
     expect_layout(bs.sub('break-spaces', 'pre-wrap'), 38.40625, chrome_y: 35)
   end
 
-  # …and THAT arm pins nothing about native, which is worth stating because it took an A/B to find out. The
-  # only native code this increment changes is `line_layout`'s mode table gaining 5 as a PRESERVING mode, and
-  # the shape above cannot see it: at 80px the collapsed reading (`aaaa bbbb`, 86.4) overflows and wraps at
-  # its one space, so preserve and collapse put the marker on the same line at the same x. Dropping 5 from the
-  # table left all 136 examples in this file green — a fourth vacuous guard, caught before it shipped.
-  # This is the shape that sees it. At 120px the preserved reading (14 chars, 134.4) does not fit and the
-  # collapsed one (9 chars, 86.4) does, so the BLOCK is two lines or one — and the block's height moves every
-  # box after it and every box around it. With 5 dropped from the table the page was 26 tall against 48:
-  # five boxes off, `<html>` included.
-  # Chrome AGREES here (the marker's y is 44 in both), so this one is a plain `chrome_y` — the divergence
-  # the arm above records needs the spaces to fall at a wrap, and here they do not.
+  # …and the same spaces decide how many lines the block has: at 120px the preserved reading (14 chars, 134.4) does not
+  # fit and the collapsed one (9 chars, 86.4) does.
   it 'preserves a break-spaces run, which decides the line COUNT and so the block height' do
     bs = '<div style="width:120px;font:16px monospace;white-space:break-spaces">aaaa      bbbb</div>' \
          '<div id="m" style="height:4px"></div>'
@@ -653,23 +631,18 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 35
     )
   end
-  # …while a space the flow NEVER placed is no content at all, however it is carried: a non-wrapping
-  # white-space run at a line start collapses away and leaves only its hard barrier behind (a zero-width
-  # pending space), and when a later edge put the line down and a `<wbr>` made it breakable, counting that
-  # phantom as content broke before the atomic.
-  # Chrome breaks at the `<wbr>` in both this shape and the one after it, and native keeps the atomic
-  # beside the edge: an opportunity after an edge-only line is one native does not take. Shared, recorded.
+  # A `<wbr>` is an opportunity after an edge alone, and after one around a collapsed space.
   {
     'a collapsed non-wrapping space, then an edge'  =>
       '<span style="padding-right:6px"><span style="white-space:nowrap"> </span></span><wbr>',
     'an opening edge alone'                         =>
       '<span style="padding-left:6px"></span><wbr>'
   }.each do |name, head|
-    it "keeps an atomic beside an edge-only line across a <wbr>: #{name}" do
+    it "breaks before an atomic at a <wbr> after an edge-only line: #{name}" do
       expect_layout(
         %(<div style="width:6px;font:16px monospace">#{head}<b id="m" style="display:inline-block;width:4px;height:4px"></b></div>),
-        shared_y:        13,
-        shared_y_chrome: 35
+        0,
+        chrome_y: 35
       )
     end
   end
@@ -1206,16 +1179,13 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout(body, chrome_x, chrome_y: chrome_y)
     end
   end
-  # …and one that placement makes a SHARED divergence: a negative closing margin pulls the line's end back past
-  # the real gap before it, and a line that ends in content (the atomic) has no hang to cut its gaps at by
-  # order, so they are cut by coordinate and nothing is spread (24; Chrome 96). Putting the space down AFTER
-  # the edge agreed with Chrome here, by accident. Recorded.
-  it 'spreads nothing when a negative closing margin pulls the line end back past a gap (shared)' do
+  # …and a gap before what a negative closing margin pulls back spreads all the same: which gaps come before the line's end
+  # is their order, not where it is.
+  it 'spreads a gap a negative closing margin pulls the line end back past' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;text-align:justify">aaaa <span style="margin-right:-24px"> </span>' \
       '<b id="m" style="display:inline-block;width:4px;height:4px"></b>bbbbbbbb end</div>',
-      shared_x:        24,
-      shared_x_chrome: 96
+      96
     )
   end
   # A non-wrapping run that cannot fit breaks the line FIRST, and the collapsed space still pending goes down

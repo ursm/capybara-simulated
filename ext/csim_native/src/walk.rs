@@ -427,6 +427,13 @@ pub(crate) struct PaintMark {
     pub(crate) sources: std::rc::Rc<[Source]>,
     pub(crate) placeholder: bool,
 }
+impl PaintMark {
+    // Where across its line, in the frame of a piece of the run, the run's content box starts there.
+    pub(crate) fn top_of(&self, piece: &crate::layout::TextRow) -> f64 {
+        let [ascent, h] = self.content;
+        crate::layout::text_row_top(piece, self.shift + ascent, h)
+    }
+}
 // Where a part of a run's text, from its `offset` in the run on, came from: a text node's data — less what the walk took
 // out of it (`STRIPPED_CR_FF`, `STRIPPED_SHY`) — or a form control's shown value (`CONTROL_VALUE`), `node` the control.
 #[derive(Clone, Copy)]
@@ -2188,7 +2195,7 @@ const WS_NOWRAP: u8 = 1;
 const WS_PRE: u8 = 2;
 const WS_PRE_WRAP: u8 = 3;
 pub(crate) const WS_PRE_LINE: u8 = 4;
-const WS_BREAK_SPACES: u8 = 5;
+pub(crate) const WS_BREAK_SPACES: u8 = 5;
 
 // The elements HTML gives a formatting context of their own whatever their `display`: the widgets and the replaced
 // elements.

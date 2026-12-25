@@ -18,6 +18,202 @@ RSpec.describe 'layout as Chrome and Firefox have it' do
   # A block of 16px monospace, whose characters are 9.6px wide.
   def lines(css, content) = %(<div style="font:16px monospace;#{css}">#{content}</div>)
 
+  describe 'where a line breaks' do
+    it 'breaks at a zero-width space and after a space of a fixed width' do
+      expect_layouts(
+        lines('width:30px', 'aaa&#8203;bbb'),
+        lines('width:50px', 'aaa&#8195;bbb'),
+        lines('width:40px', 'aaa&#8202;&#8201;bbb'),
+        lines('width:30px;text-align:right', 'aaa&#8195;bbb'),
+        lines('width:min-content', 'aaa&#8195;bbb'),
+        lines('width:min-content', 'aaa&#8203;bbb'),
+        lines('width:40px;overflow-wrap:anywhere', 'aaaaaa&#8203;bbb'),
+        # …but not before one, whatever ended there
+        lines('width:20px', 'aa-<i>&#8203;aa</i>'),
+        lines('width:20px', 'aa-<i>&#8195;aa</i>'),
+        # …an atomic's own opportunity aside, which only a zero-width one takes away
+        lines('width:20px', '<b style="display:inline-block;width:20px;height:5px"></b>&#8195;aa'),
+        lines('width:20px', '<b style="display:inline-block;width:15px;height:5px"></b>&#8203;aa')
+      )
+    end
+
+    it 'breaks at a <wbr> wherever the line is' do
+      expect_layouts(
+        lines('width:6px', '<wbr>aaa'),
+        lines('width:6px', 'x<br><wbr><b style="display:inline-block;width:10px;height:4px"></b>'),
+        lines('width:6px', '<span style="padding-left:3px"><wbr>aaa</span>'),
+        lines('width:6px', '<wbr> aaa'),
+        lines('width:6px;overflow-wrap:anywhere', '<wbr>aa'),
+        lines('width:70px', 'aaa <span style="padding-left:30px"><wbr>b</span>'),
+        lines('width:min-content', '<span style="padding-left:3px"></span><wbr>aaa')
+      )
+    end
+
+    it 'breaks after every space of a break-spaces line, and hangs none' do
+      expect_layouts(
+        lines('width:60px;white-space:break-spaces', 'aaaa      bbbb'),
+        lines('width:60px;white-space:break-spaces', 'aaaaaa bb          '),
+        lines('width:60px;white-space:break-spaces', 'aaaaaaa bb'),
+        lines('width:60px;white-space:break-spaces;text-align:right', 'aaaa      bbbb'),
+        lines('width:60px;white-space:break-spaces', 'aa <b>    </b>  bbbb'),
+        lines('width:60px;white-space:break-spaces', 'aa  <i style="display:inline-block;width:30px;height:4px"></i>   b'),
+        lines('width:100px;white-space:break-spaces;text-align:justify', 'aa bb   cc dd ee ff gg hh ii')
+      )
+    end
+
+    it 'breaks before a break-spaces space the line has no room for, where something gives it the opportunity' do
+      editor = 'white-space:break-spaces;overflow-wrap:anywhere'
+      expect_layouts(
+        # …an emergency break, but not in the word before it
+        lines("width:30px;#{editor}", 'ccc dd'),
+        lines("width:48px;#{editor}", 'a hello b'),
+        lines("width:48px;#{editor}", 'hello world again'),
+        lines("width:6px;#{editor}", 'ccc  - ee'),
+        # …an atomic's or a <wbr>'s
+        lines('width:30px;white-space:break-spaces', '<i style="display:inline-block;width:30px;height:5px"></i>  a'),
+        lines('width:6px;white-space:break-spaces', ' bb<wbr>  bb'),
+        # …and with the edges that close after it
+        lines('width:40px;white-space:break-spaces', '<span style="padding-right:12px">bb  </span> bb'),
+        # (…a tab as wide as the line it starts makes it)
+        lines('width:min-content;white-space:break-spaces', "ccc \tbb "),
+        lines('width:min-content;white-space:break-spaces', "aaaa bb\tcc"),
+        lines('width:100px;white-space:break-spaces;text-align:justify', "aaaa\tbbbb cccc"),
+        lines('width:50px;white-space:break-spaces', '「東」   &amp;'),
+        lines('width:60px;white-space:nowrap', 'foo <span style="white-space:break-spaces">東 a</span>'),
+        lines('width:35px;white-space:break-spaces', 'aa&#x3000; bb cc')
+      )
+    end
+
+    it 'breaks after an ideographic space, which hangs, and never before one' do
+      expect_layouts(
+        lines('width:6px', 'a&#x3000;b'),
+        lines('width:min-content', 'aa bb&#x3000;cc'),
+        lines('width:min-content', '漢&#x3000;字&#x3000;&#x3000;漢'),
+        lines('width:48px', '漢字漢&#x3000;字'),
+        lines('width:16px', '漢<b>&#x3000;</b>字'),
+        lines('width:20px;overflow-wrap:anywhere', 'aaa&#x3000;b'),
+        lines('width:20px;word-break:break-all', 'aaa&#x3000;b'),
+        lines('width:60px;white-space:break-spaces', '漢字漢&#x3000;b'),
+        lines('width:50px', 'aaaa &#x3000;。bb'),
+        lines('width:60px', 'aaaa &#x3000;。bb'),
+        lines('width:50px', '漢漢&#x3000;。漢'),
+        lines('width:min-content', '漢&#x3000;。漢')
+      )
+    end
+
+    # CSS Text 3 §4.1.3
+    it 'removes a newline beside a zero-width space' do
+      expect_layouts(
+        lines('width:6px', "a\n&#8203;a"),
+        lines('float:left', "aa\n&#8203;bb"),
+        lines('float:left', "aa&#8203; \n bb"),
+        lines('float:left;white-space:nowrap', "aa\n&#8203;bb"),
+        lines('float:left', 'aa &#8203;bb'),
+        lines('width:80px;text-align:justify', "&#8203;\n&#8203;a bb ccc dd"),
+        lines('width:min-content', "aa&#8203;\nbb cc"),
+        %(<table style="width:10px;font:16px monospace"><tr><td>foo/&#8203;\nbar</td></tr></table>)
+      )
+    end
+
+    it 'breaks after a wrapping run\'s space in a block that does not wrap' do
+      expect_layouts(
+        lines('width:80px;white-space:nowrap', '<span style="white-space:normal">a </span>x<span style="white-space:normal">bbbbbbbb</span>'),
+        lines('width:80px;white-space:pre', '<span style="white-space:pre-wrap">a </span><span style="white-space:pre">x</span><span style="white-space:normal">bbbbbbbb</span>'),
+        lines('width:80px', '<span style="white-space:pre-wrap">a </span><span style="white-space:nowrap">x</span>bbbbbbbb')
+      )
+    end
+
+    it 'takes the end of an overflow-wrap word along with what is glued to it' do
+      expect_layouts(
+        lines('width:50px;overflow-wrap:anywhere', 'aaaa<span style="white-space:nowrap">bb cc</span>dd'),
+        lines('width:min-content;overflow-wrap:anywhere', 'aaaa<span style="white-space:nowrap">bb cc</span>dd'),
+        lines('width:min-content', '<span style="overflow-wrap:anywhere">aaaa</span><span style="white-space:nowrap">bb</span>'),
+        # …which what is before a hyphen or a zero-width space in it is not
+        lines('width:50px;overflow-wrap:anywhere', 'x aa-b<span style="white-space:nowrap">cccc</span>'),
+        lines('width:50px;overflow-wrap:break-word', 'x aa&#8203;b<span style="white-space:nowrap">cccc</span>')
+      )
+    end
+
+    # (The last two part: Chrome has the edges with the text before them, Firefox — as here — with none.)
+    it 'counts an empty inline box after a space as a word of the min-content width' do
+      expect_layouts(
+        lines('width:min-content', 'aaa <span style="padding:0 5px"></span>bbbb'),
+        lines('width:min-content', 'aaa <span style="margin:0 5px"></span>bbbb'),
+        lines('width:min-content', 'aaa <b><span style="padding:0 5px"></span>bbbb</b>'),
+        lines('width:min-content', '<span style="padding-left:3px">   </span><b style="display:inline-block;width:4px;height:4px"></b>'),
+        lines('width:min-content', 'aaa <span style="padding:0 25px"></span>bbbb'),
+        lines('width:min-content', 'aaa <span style="padding:0 5px"></span><span style="padding:0 5px"></span>bbbb'),
+        # …and one beside an out-of-flow box as none
+        lines('width:min-content', 'aaa <span style="padding:0 5px"><i style="position:absolute">q</i></span>bbbb'),
+        lines('width:min-content', 'aaa <i style="position:absolute">q</i><span style="padding:0 5px"></span>bbbb')
+      )
+    end
+  end
+
+  describe 'what stands on a line' do
+    it 'gives the box around a <br> its line, as tall as its text' do
+      expect_layouts(
+        '<div style="width:300px"><span style="line-height:40px">a<br><br></span></div>',
+        lines('', '<span><br>a</span>'),
+        lines('', '<span><b><br></b>a</span>'),
+        lines('', 'x <span><br>a</span>')
+      )
+    end
+
+    it 'has a rectangle of no width for a preserved newline alone on its line' do
+      expect_layouts(
+        lines('width:200px;white-space:pre;text-align:center', "a<b>\n</b>\n<i>\nc</i>"),
+        lines('width:60px;white-space:pre-wrap', "aaaa <b>\nx</b>"),
+        lines('white-space:pre', "a<img style=\"width:5px;height:5px\">\nb"),
+        lines('width:60px;white-space:pre-wrap', 'aaaa <b>    </b>bbbb'),
+        %(<div dir="rtl" style="font:16px monospace;white-space:pre;width:160px">aaaa<b>\nx</b></div>)
+      )
+    end
+
+    it 'has one rectangle for a line of vertical text' do
+      expect_layouts(
+        lines('writing-mode:vertical-lr;height:60px', 'aa bb cc dd'),
+        lines('writing-mode:vertical-lr;height:60px;text-align:justify', 'aa bb cc dd'),
+        '<div style="writing-mode:vertical-lr;width:200px;height:150px"><div style="font-size:24px">Ag</div></div>',
+        '<div style="writing-mode:vertical-lr;width:200px;height:150px"><span style="font-size:24px">Ag</span>x</div>'
+      )
+    end
+
+    it 'gives a box of white space hanging off a line that reorders its width' do
+      expect_layouts(
+        lines('width:60px;white-space:pre-wrap', "aa<b>  </b><i>  </i>\u05D0\u05D1 \u05D2\u05D3"),
+        lines('width:60px;white-space:pre-wrap', "<u>\t</u>\u05D0\u05D1 x")
+      )
+    end
+
+    it 'spreads a justified line over the gaps before each piece, not the ones left of it' do
+      expect_layouts(
+        lines('width:100px;text-align:justify', 'aa&nbsp;<b>bb</b> cc dd <i>ee</i> ff gg&nbsp;hh ii'),
+        lines('width:100px;text-align:justify', 'aa <b style="display:inline-block;width:5px;height:5px"></b> bb cc dd ee'),
+        lines('width:100px;text-align:justify;word-spacing:-9.6px', 'aa bb cc dd ee ff gg hh ii jj kk'),
+        lines('width:100px;text-align:justify', 'aaaa<span style="white-space:pre"> </span> bbbb bbbb end')
+      )
+    end
+
+    it 'raises a line for the face an ideographic or an ogham space is set in' do
+      expect_layouts(
+        '<div style="width:400px;font:20px Arial">a&#x3000;b</div>',
+        '<div style="width:400px;font:20px serif">a&#x1680;b</div>',
+        '<div style="width:400px;font:20px serif">a&#x2003;b</div>'
+      )
+    end
+
+    it 'puts an out-of-flow box of a line of nothing beside the floats at its top alone' do
+      floats = '<div style="float:right;width:60px;height:5px"></div><div style="float:left;width:60px;height:30px"></div>'
+      expect_layouts(
+        %(<div style="position:relative;width:100px">#{floats}<span style="position:absolute;width:10px;height:10px"></span></div>),
+        %(<div style="position:relative;width:100px"><div>x</div>#{floats}<i style="position:absolute;width:10px;height:10px"></i><div>x</div></div>),
+        %(<div style="position:relative;width:100px"><span></span>#{floats}<i style="position:absolute;width:10px;height:10px"></i></div>),
+        %(<div style="position:relative;width:100px;direction:rtl"><div style="float:left;width:60px;height:5px"></div><div style="float:right;width:60px;height:30px"></div><i style="position:absolute;width:10px;height:10px"></i></div>)
+      )
+    end
+  end
+
   describe 'tables' do
     def row(*cells, table: 'border-spacing:0')
       %(<table style="#{table}"><tr>#{cells.map {|css, content| %(<td style="#{css}">#{content}</td>) }.join}</tr></table>)
