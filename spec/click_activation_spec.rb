@@ -94,8 +94,8 @@ RSpec.describe 'click activation' do
   end
 
   # Capybara's check / uncheck / choose click the control as a user's pointer does (Selenium's), a checkbox only
-  # where that changes it; a required checkbox the user unchecked matches :user-invalid (Chrome, two real clicks). A disabled one a
-  # user clicks gets no click at all (Chrome).
+  # where that changes it; a required checkbox the user unchecked matches :user-invalid (Chrome, two real clicks). A
+  # disabled one a user clicks gets no click at all (Chrome).
   it 'checks and unchecks with a pointer click, and clicks no disabled control' do
     s = page_session('/' => <<~HTML)
       <!DOCTYPE html><form><label>C <input type=checkbox id=c required></label><label>R <input type=radio name=r id=r></label>

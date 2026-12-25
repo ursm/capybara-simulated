@@ -409,7 +409,8 @@ impl FetchPlan {
     }
 
     // #select(cache, now) -> how the hop's request is answered, the stored response it matches being `cache` ([status,
-    // fresh, age, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
+    // fresh, age, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache
+    // runs on:
     // - ['error', message] — a network error (`message` one the host raises with, nil for none);
     // - ['serve_cache', tainted] — the stored response is the answer;
     // - ['cache_follow', from] — a stored redirect followed from the cache (`from` the hop it was of, for the trace);
@@ -571,8 +572,8 @@ impl FetchPlan {
         ))
     }
 
-    // #time_hop(headers) -> whether the hops so far let its client time them, the last one's response headers `headers`:
-    // Fetch's "TAO check", each response's.
+    // #time_hop(headers) -> whether the hops so far let its client time them, the last one's response headers
+    // `headers`: Fetch's "TAO check", each response's.
     fn time_hop(&self, headers: Value) -> Result<bool, Error> {
         let mut st = self.st.borrow_mut();
         if let Some(origin) = st.timed_as.clone().filter(|_| st.timed) {
@@ -582,9 +583,9 @@ impl FetchPlan {
         Ok(st.timed)
     }
     // #timing(headers, redirected, responded) -> what the entry of the fetch is told of its chain of hops, ended in the
-    // response whose headers are `headers` (resource_timing.rs `Chain`): [whether its client may time it, whether it left
-    // its client's origin, whether it was redirected, how long its redirects took its servers and how long its last response's headers did after them,
-    // in milliseconds].
+    // response whose headers are `headers` (resource_timing.rs `Chain`): [whether its client may time it, whether it
+    // left its client's origin, whether it was redirected, how long its redirects took its servers and how long its
+    // last response's headers did after them, in milliseconds].
     fn timing(&self, headers: Value, redirected: f64, responded: f64) -> Result<(bool, bool, bool, f64, f64), Error> {
         let timed = self.time_hop(headers)?;
         Ok((timed, self.st.borrow().tainted, self.redirected(), redirected, responded))

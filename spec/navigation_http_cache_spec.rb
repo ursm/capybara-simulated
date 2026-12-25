@@ -121,6 +121,105 @@ RSpec.describe 'a navigation the HTTP cache answers', :app_answers_every_host do
     expect([docs, navigation[1]]).to eq([2, 0])
   end
 
+  # (…where Chrome and Firefox, whose caches outlive Capybara's reset, show the page the last example had: here what an
+  # example sees goes by no other's — http_cache.rs `lookup_page`)
+  describe 'after a reset' do
+    let(:frame) { "document.body.append(Object.assign(document.createElement('iframe'), {src: '#{FRESH}'}))" }
+
+    def fetched(url) = session.evaluate_async_script('const done = arguments[1]; fetch(arguments[0]).then((r) => r.text()).then(done)', url)
+
+    it 'asks again for a page, once' do
+      session.reset!
+      expect { 2.times { session.visit FRESH } }.to change { docs }.by(1)
+    end
+
+    it 'asks again for a redirect' do
+      session.visit '/moved'
+      session.reset!
+      session.visit '/moved'
+      expect(requests.count('GET /moved')).to eq(2)
+    end
+
+    it 'asks again for a page in a frame and in a pop-up' do
+      session.reset!
+      session.visit '/other'
+      session.execute_script(frame)
+      session.within_frame(0) { expect(session).to have_text('/doc') }
+      expect(docs).to eq(2)
+      session.reset!
+      session.visit '/other'
+      popup = session.window_opened_by { session.execute_script("open('#{FRESH}')") }
+      session.within_window(popup) { expect(session).to have_text('/doc') }
+      expect(docs).to eq(3)
+    end
+
+    it 'asks again for a page a script had fetched before it, and for none a script fetched since' do
+      fetched('/doc?max-age=700')
+      session.reset!
+      session.visit '/other'
+      fetched('/doc?max-age=700')   # (…a script's still answered by what it was given then)
+      expect(docs).to eq(2)
+      session.visit '/doc?max-age=700'
+      expect(docs).to eq(3)
+      fetched('/doc?max-age=800')
+      expect { session.visit '/doc?max-age=800' }.not_to change { docs }
+    end
+
+    it "asks again for a page a service worker's fetch of the navigation's request is for" do
+      worker = "self.addEventListener('install', () => skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(clients.claim())); self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)))"
+      s      = simulated_session(->(env) {
+        requests << "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
+        next [200, {'content-type' => 'text/javascript'}, [worker]] if env['PATH_INFO'] == '/sw.js'
+
+        [200, {'content-type' => 'text/html', 'cache-control' => 'max-age=600'}, ['<!doctype html><body>']]
+      })
+      visits = -> {
+        s.visit 'https://www.example.com/other'
+        s.evaluate_async_script("const done = arguments[0]; navigator.serviceWorker.register('/sw.js'); navigator.serviceWorker.ready.then(() => done())")
+        expect(poll_until { s.evaluate_script('!!navigator.serviceWorker.controller') }).to be(true)
+        2.times { s.visit 'https://www.example.com/controlled' }
+        expect(s.evaluate_script('!!navigator.serviceWorker.controller')).to be(true)
+        requests.count('GET /controlled')
+      }
+      expect(visits.()).to eq(1)
+      s.reset!
+      expect(visits.()).to eq(2)
+    end
+
+    # (…a request the reset did not wait out: it gives those under way so long)
+    it 'asks for a page whose request was under way as it came' do
+      during = nil
+      s = simulated_session(->(env) {
+        requests << env['PATH_INFO']
+        during&.call if env['PATH_INFO'] == '/page'
+        [200, {'content-type' => 'text/html', 'cache-control' => 'max-age=600'}, ['<!doctype html><body>']]
+      })
+      s.visit '/'
+      during = -> { s.driver.instance_variable_get(:@http_cache).session_reset }
+      s.evaluate_async_script("const done = arguments[0]; fetch('/page').then((r) => r.text()).then(done)")
+      during = nil
+      s.visit '/page'
+      s.visit '/page'
+      expect(requests.count('/page')).to eq(2)
+    end
+
+    it 'has a script and a sheet it had before' do
+      s = simulated_session(->(env) {
+        requests << "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
+        case env['PATH_INFO']
+        when '/a.js' then [200, {'content-type' => 'text/javascript', 'cache-control' => 'max-age=600'}, ['window.ran = 1']]
+        when '/a.css' then [200, {'content-type' => 'text/css', 'cache-control' => 'max-age=600'}, ['body { color: red }']]
+        else [200, {'content-type' => 'text/html', 'cache-control' => 'max-age=600'}, ['<!doctype html><link rel=stylesheet href=/a.css><script src=/a.js></script><body>']]
+        end
+      })
+      s.visit '/page'
+      s.reset!
+      s.visit '/page'
+      expect(s.evaluate_script('[window.ran, getComputedStyle(document.body).color]')).to eq([1, 'rgb(255, 0, 0)'])
+      expect(requests.tally.values_at('GET /page', 'GET /a.js', 'GET /a.css')).to eq([2, 1, 1])
+    end
+  end
+
   # (…a cache is partitioned by the page's site, and what a document of another origin was given opaquely is not its:
   # WPT preload/prefetch-document)
   it "asks for a page another origin's document had fetched" do

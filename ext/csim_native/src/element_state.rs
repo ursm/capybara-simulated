@@ -318,8 +318,9 @@ impl RealmArena {
         });
         group
     }
-    // The insertion steps of the elements among `nodes` and their shadow-including descendants: the radio buttons', and, in
-    // a document that has loaded, those of the `<svg>`s that begin a timeline (svg_timelines.rs) — found on one walk.
+    // The insertion steps of the elements among `nodes` and their shadow-including descendants: the radio buttons',
+    // and, in a document that has loaded, those of the `<svg>`s that begin a timeline (svg_timelines.rs) — found on one
+    // walk.
     pub(crate) fn element_insertion_steps(&mut self, nodes: &[NodeId]) {
         let loaded = self.loaded_at.is_some();
         let (mut radios, mut svgs) = (Vec::new(), Vec::new());
@@ -340,10 +341,11 @@ impl RealmArena {
         self.radio_insertion_steps(&radios);
         self.begin_svg_timelines(&svgs);
     }
-    // The radio buttons' insertion steps (HTML §4.10.5.1.15: a checked one that "becomes connected" or whose "form owner
-    // changes" unchecks the rest of its group), of the checked `radios` inserted: each unchecks the checked others of its
-    // group, the last in tree order winning — each is visited in reverse tree order, and one an earlier visit unchecked is
-    // passed by. One neither connected nor with a form owner has no group to uncheck. (Each unchecking a state write: `set_state` moves what it moves.)
+    // The radio buttons' insertion steps (HTML §4.10.5.1.15: a checked one that "becomes connected" or whose "form
+    // owner changes" unchecks the rest of its group), of the checked `radios` inserted: each unchecks the checked
+    // others of its group, the last in tree order winning — each is visited in reverse tree order, and one an earlier
+    // visit unchecked is passed by. One neither connected nor with a form owner has no group to uncheck. (Each
+    // unchecking a state write: `set_state` moves what it moves.)
     fn radio_insertion_steps(&mut self, radios: &[NodeId]) {
         for &r in radios {
             self.note_radio(r);
@@ -1327,14 +1329,13 @@ impl RealmArena {
         let Some(parent) = self.parent_of(id).and_then(|p| self.get(p)).filter(|p| p.is_html_named("details")) else { return false };
         parent.children.iter().find(|&&c| self.get(c).is_some_and(|c| c.is_html_named("summary"))) == Some(&id)
     }
-    // Is `id` INERT (HTML §6.6.2)? An element in the flat tree under an HTML one with the `inert` attribute, which SVG and
-    // MathML have none of (Chrome and Firefox: a `<g inert>` is hit and focused) (up through the slot a
-    // node is assigned to, and from a shadow root to its host: Chrome and Firefox, measured — an `inert` around the slot
-    // makes its assigned content inert), or one a modal dialog
-    // blocks: the topmost one shown, where `id` is no flat-tree inclusive descendant of it — the rest of its document is
-    // "blocked by a modal dialog". (…a fullscreen element blocks as one does, a popover shown above it too: Chrome and
-    // Firefox, measured 2026-12-24, where the Fullscreen API says nothing.) An inert node is as if absent to the hit test
-    // and focus.
+    // Is `id` INERT (HTML §6.6.2)? An element in the flat tree under an HTML one with the `inert` attribute, which SVG
+    // and MathML have none of (Chrome and Firefox: a `<g inert>` is hit and focused) — up through the slot a node is
+    // assigned to, and from a shadow root to its host (Chrome and Firefox, measured: an `inert` around the slot makes
+    // its assigned content inert) — or one a modal dialog blocks: the topmost one shown, where `id` is no flat-tree
+    // inclusive descendant of it — the rest of its document is "blocked by a modal dialog". (…a fullscreen element
+    // blocks as one does, a popover shown above it too: Chrome and Firefox, measured 2026-12-24, where the Fullscreen
+    // API says nothing.) An inert node is as if absent to the hit test and focus.
     pub(crate) fn is_inert(&self, id: NodeId) -> bool {
         let up = |c: &NodeId| self.get(*c).and_then(|n| n.assigned_slot.filter(|&s| self.get(s).is_some()).or(n.parent).or(n.host));
         let modal = self.topmost_modal();

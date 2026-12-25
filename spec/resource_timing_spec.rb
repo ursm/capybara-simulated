@@ -399,7 +399,8 @@ RSpec.describe 'resource timing', :app_answers_every_host do
 
   # …and where the client followed redirects the worker answered with (its own chain of hops), the entry is
   # redirected, of the URL it ended at: a same-origin chain's timings shown, one through another origin answering no
-  # Timing-Allow-Origin hidden — but its body's size, which its CORS lets the page read. (A redirect the worker followed inside its answer is none of the entry's.)
+  # Timing-Allow-Origin hidden — but its body's size, which its CORS lets the page read. (A redirect the worker followed
+  # inside its answer is none of the entry's.)
   it "reports the redirects a client followed through its worker's answers" do
     worker = <<~JS
       self.addEventListener('install', () => self.skipWaiting());

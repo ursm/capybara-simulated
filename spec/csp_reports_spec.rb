@@ -305,9 +305,9 @@ RSpec.describe "A Content Security Policy's reports" do
     end
   end
 
-  # A script's hash (§4.1.4), which its directive's 'report-sha256' and the like ask for. Chrome 159 sends the same for what the
-  # first two examples have, but reports no worker and no `data:` URL, and a preload once whatever script takes it, where
-  # the text has each; Firefox 162 has none of it.
+  # A script's hash (§4.1.4), which its directive's 'report-sha256' and the like ask for. Chrome 159 sends the same for
+  # what the first two examples have, but reports no worker and no `data:` URL, and a preload once whatever script takes
+  # it, where the text has each; Firefox 162 has none of it.
   describe "of a script's hash" do
     js = {'content-type' => 'text/javascript', 'access-control-allow-origin' => '*'}
 

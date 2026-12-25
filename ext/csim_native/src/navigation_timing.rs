@@ -7,8 +7,8 @@
 //
 // The driver's network is instantaneous, so the steps before the document was made have places in its clock's first
 // millisecond (`REDIRECT_START` …), and what its servers took of their own between them (`Fetched`): its time origin is
-// that long before it — and as long again as the `unload` of the document it replaced ran — so that a page reads what a browser's reads, a `responseStart` past 0 and before its
-// `performance.now()`, the same every run.
+// that long before it — and as long again as the `unload` of the document it replaced ran — so that a page reads what a
+// browser's reads, a `responseStart` past 0 and before its `performance.now()`, the same every run.
 
 use crate::dom::{dom, realm, realm_id, register, Dom, NodeId};
 use crate::resource_timing::{content_encoding, minimize_mime, server_timing, set_fields, timing_allowed, Field};
@@ -78,9 +78,9 @@ const NAVIGATION_MS: f64 = 1.0;
 
 // How the response a document is made of came: its status, how many redirects its request was made by — those its entry
 // may show (`redirects`), and whether all were of its own origin, which Level 1 and the unload of the document it
-// replaces ask — its body's size on the wire and decoded, its Content-Encoding and Server-Timing fields, and how long, in
-// milliseconds, its redirects took their servers, its last response's headers after them, and its body after those; and
-// whether it came of a cache, the HTTP cache's or its session history entry's, none of it over the wire.
+// replaces ask — its body's size on the wire and decoded, its Content-Encoding and Server-Timing fields, and how long,
+// in milliseconds, its redirects took their servers, its last response's headers after them, and its body after those;
+// and whether it came of a cache, the HTTP cache's or its session history entry's, none of it over the wire.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Fetched {
     pub(crate) status: u32,
@@ -121,8 +121,8 @@ pub(crate) fn redirects_shown(urls: &[String], allow: &[Option<String>], unrefer
 }
 
 // `navigated`, what the host hands `documentInit` of how a navigation came to its document: `[type]` one of no fetch,
-// `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing, the three times
-// its servers took, whether the HTTP cache had it]` a response's.
+// `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing, the three
+// times its servers took, whether the HTTP cache had it]` a response's.
 pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: NavigationType, fetched: Option<&Fetched>) -> v8::Local<'s, v8::Value> {
     let mut items = vec![text(scope, kind.name())];
     if let Some(f) = fetched {
@@ -197,9 +197,9 @@ impl NavigationTiming {
     pub(crate) fn time(&self, at: usize) -> f64 {
         self.times.get(at).copied().filter(|_| at != RESPONSE_END || !self.receiving()).unwrap_or(0.0)
     }
-    // Whether its response's body is still coming, as its document sees it: one its server took time over, until its parser
-    // is through with it — the driver has the whole of it before it parses any. (…Chrome 159: `responseEnd` and the body's
-    // sizes 0 until then; Firefox 162 the sizes alone, its `responseEnd` the `responseStart`)
+    // Whether its response's body is still coming, as its document sees it: one its server took time over, until its
+    // parser is through with it — the driver has the whole of it before it parses any. (…Chrome 159: `responseEnd` and
+    // the body's sizes 0 until then; Firefox 162 the sizes alone, its `responseEnd` the `responseStart`)
     fn receiving(&self) -> bool {
         self.times[DOM_INTERACTIVE] == 0.0 && self.fetched.as_ref().is_some_and(|f| f.took[2] > 0.0)
     }
@@ -303,8 +303,8 @@ pub(crate) fn document_left(d: &mut Dom, walk: u32) {
 }
 
 // The document of realm `cid`, at `url`, made — `navigated` how its navigation came to it (`navigated_of`) — its timing
-// begun: its realm's time origin as much before now as its navigation took (`NAVIGATION_MS`, its servers' time), but where its Window is an
-// earlier document's, whose origin was taken then.
+// begun: its realm's time origin as much before now as its navigation took (`NAVIGATION_MS`, its servers' time), but
+// where its Window is an earlier document's, whose origin was taken then.
 pub(crate) fn created(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, navigated: Option<v8::Local<'_, v8::Array>>, content_type: Option<String>) {
     let (kind, fetched) = navigated.map_or_else(Default::default, |facts| navigated_of(scope, facts));
     let d = dom(scope);

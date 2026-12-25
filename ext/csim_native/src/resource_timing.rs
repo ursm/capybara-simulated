@@ -131,10 +131,11 @@ pub(crate) fn timing_allowed(tao: &str, origin: &str) -> bool {
     crate::headers::decode_split(tao).iter().any(|v| v == "*" || (!v.is_empty() && v == origin))
 }
 
-// What a resource's entry is told of the hops its response came through (`FetchPlan#timing`, `NavigationFetch::timing`):
-// whether the document may time them — every response's "TAO check" passed, that of one at another origin, or of any
-// after it, by its `Timing-Allow-Origin` — whether one was at another origin than the document's, and how long, in
-// milliseconds, the redirects took their servers and the last response's headers did after them.
+// What a resource's entry is told of the hops its response came through (`FetchPlan#timing`,
+// `NavigationFetch::timing`): whether the document may time them — every response's "TAO check" passed, that of one at
+// another origin, or of any after it, by its `Timing-Allow-Origin` — whether one was at another origin than the
+// document's, and how long, in milliseconds, the redirects took their servers and the last response's headers did after
+// them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Chain {
     pub(crate) allowed: bool,
@@ -193,13 +194,13 @@ pub(crate) struct Facts {
     pub(crate) render_blocking: bool,
     pub(crate) failed: bool,
 }
-// …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its `transferSize` and its
-// `Server-Timing`; a status, a type, a coding and a body's sizes not exposed — an opaque response's, one of another
+// …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its `transferSize` and
+// its `Server-Timing`; a status, a type, a coding and a body's sizes not exposed — an opaque response's, one of another
 // origin's to a frame's document or a no-cors element load — too (Fetch: the response body info a CORS check gives, the
-// timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start and
-// the time its servers took after it (the network the driver models is instantaneous): a redirect's, then the last
-// response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was; its `transferSize` the body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a
-// revalidation.
+// timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start
+// and the time its servers took after it (the network the driver models is instantaneous): a redirect's, then the last
+// response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was; its `transferSize` the
+// body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a revalidation.
 const REDIRECT_MS: f64 = 0.1;
 pub(crate) enum Field {
     Number(f64),
@@ -372,8 +373,8 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
 // of no network scheme, or that the page files no more. `desc` what the fetch tells of it: `{ name, kind, nid, plan,
 // initiatorType, startTime, endTime, resp, answer, body, renderBlocking, noCors, cached, encoded, decoded, status,
 // headers, type, redirected, broken }`, `resp` a response hash (status / headers / bytes / encoded / cached / redirected / type /
-// url / tao / timing / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of its times
-// alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body, status, type,
+// url / tao / timing / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of
+// its times alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body, status, type,
 // contentType, headers}`, `{blocked[, status]}` for none that is a response, sw-client.js), `body` a text body of the
 // asset cache's that sizes one with no hash — its
 // end now, where no `endTime` says. The document's origin is the calling realm's.
@@ -612,7 +613,8 @@ mod tests {
         assert_eq!(of(&[("a", None), ("a", None)]), (true, false));
         assert_eq!(of(&[("b", None)]), (false, true));
         assert_eq!(of(&[("a", None), ("b", own)]), (true, true));
-        // (…back at its own origin from another, tainted: by a header still, and no longer by its name — Chrome and Firefox)
+        // (…back at its own origin from another, tainted: by a header still, and no longer by its name — Chrome and
+        // Firefox)
         assert_eq!(of(&[("b", any), ("a", None)]), (false, true));
         assert_eq!(of(&[("a", None), ("b", None), ("a", any)]), (false, true));
         assert_eq!(of(&[("a", None), ("b", any), ("a", any)]), (true, true));

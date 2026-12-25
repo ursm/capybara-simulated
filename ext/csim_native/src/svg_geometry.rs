@@ -1045,9 +1045,9 @@ fn empty(sh: &Shape) -> bool {
 // symbol's 100% each where the `<use>` has none, an `<svg>`'s its own — fitted by its `viewBox` (§5.6.3, both). The
 // referenced subtree is rendered as the `<use>`'s clone of it is, wherever it is (`in_use_instance`: a `<symbol>`'s, a
 // `<defs>`'s content), styled as its clone is (`instance_style`): a referenced element of `display: none`, or one in
-// it, renders none of it. None for a reference to nothing, or a circular one, which is in error and never rendered: to an
-// element being expanded, or to a shadow-including ancestor of the `<use>` — of the ones whose instances it is in, too
-// (§5.5; Chrome: two `<g>`s whose `<use>`s reference each other each draw the other's shapes once).
+// it, renders none of it. None for a reference to nothing, or a circular one, which is in error and never rendered: to
+// an element being expanded, or to a shadow-including ancestor of the `<use>` — of the ones whose instances it is in,
+// too (§5.5; Chrome: two `<g>`s whose `<use>`s reference each other each draw the other's shapes once).
 thread_local! {
     static EXPANDING: std::cell::RefCell<Vec<Expansion>> = const { std::cell::RefCell::new(Vec::new()) };
     // (…and every instance a top-level `<use>`'s expansion has made: past `USE_INSTANCES`, none of the rest — `<use>`s
@@ -1057,8 +1057,7 @@ thread_local! {
 }
 const USE_INSTANCES: u32 = 10_000;
 // What is being taken: a `<use>`'s instance of `root`, inheriting from the `<use>`'s style — or a resource's content, its
-// elements in place (`inherits` none) — and its elements'
-// styles as each is resolved, let go with it.
+// elements in place (`inherits` none) — and its elements' styles as each is resolved, let go with it.
 #[derive(Clone)]
 struct Expansion {
     root: NodeId,
@@ -1756,8 +1755,8 @@ fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f
             continue;
         }
         if &*n.local_name == "use" {
-            // (…most of a sheet's icons nowhere near the point, which their boxes tell: an instance's elements are styled each
-            // time it is taken)
+            // (…most of a sheet's icons nowhere near the point, which their boxes tell: an instance's elements are
+            // styled each time it is taken)
             let elsewhere = || !instance && match (instance_box(arena, id, n, vp), invert(&m)) {
                 (Some(b), Some(inv)) => outside(b, apply(&inv, px, py)),
                 _ => true,
@@ -1780,7 +1779,8 @@ fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f
     }
     found
 }
-// What of the user space of the `<use>` `id`, in no instance itself, its instance may take a point in: None for nothing.
+// What of the user space of the `<use>` `id`, in no instance itself, its instance may take a point in: None for
+// nothing.
 fn instance_box(arena: &RealmArena, id: NodeId, n: &NodeData, vp: [f64; 2]) -> Option<[f64; 4]> {
     kept_box(arena, id, || use_bbox(arena, id, n, style(arena, id).as_ref(), vp, Extent::HIT))
 }
@@ -2008,9 +2008,9 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
     Some(region.map(&mapped(m)))
 }
 
-// Which of its fill area and its stroke area an element of the style `s` takes a point in, by its `pointer-events`: each
-// where it is painted (`visiblePainted`, `painted`), or whatever its paint (`visibleFill`, `fill`, …); visible or not as
-// the value asks; none for `none`.
+// Which of its fill area and its stroke area an element of the style `s` takes a point in, by its `pointer-events`:
+// each where it is painted (`visiblePainted`, `painted`), or whatever its paint (`visibleFill`, `fill`, …); visible or
+// not as the value asks; none for `none`.
 fn areas_taking(s: &ComputedValues) -> (bool, bool) {
     use style::computed_values::pointer_events::T as PE;
     use style::values::generics::svg::GenericSVGPaintKind as Paint;
@@ -2046,8 +2046,8 @@ fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f6
     let half = half_stroke(s, vp);
     (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
 }
-// …and the element whose character of the `<text>` `id` has the point in its cell and takes it, the topmost: its fill and
-// its stroke are the whole cell (SVG 2 §13.7).
+// …and the element whose character of the `<text>` `id` has the point in its cell and takes it, the topmost: its fill
+// and its stroke are the whole cell (SVG 2 §13.7).
 fn text_at(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> Option<NodeId> {
     // (…most of a chart's labels nowhere near it)
     let elsewhere = || kept_box(arena, id, || text_bbox(arena, id, None, vp)).is_none_or(|b| outside(b, p));

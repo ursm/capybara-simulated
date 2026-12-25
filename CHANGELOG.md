@@ -215,8 +215,9 @@
 
 - **A page the HTTP cache has fresh is shown with no request**, a `visit`'s, a link's and a frame's alike, as in Chrome and
   Firefox: an action whose response allows it (`expires_in`, `Cache-Control: max-age`) no longer runs again on the next
-  visit — but for a reload, a POST's redirect to it and its own `<meta http-equiv=refresh>`.
-  `page.driver.clear_http_cache` empties the cache.
+  visit — but for a reload, a POST's redirect to it and its own `<meta http-equiv=refresh>`. No page is kept from one test
+  for the next: after `Capybara.reset_sessions!` each is asked of the app again, where the browsers would still show it
+  (a service worker's own `fetch` and `cache.add` are answered by the HTTP cache as any script's are).
 - **Going back to a page a form's POST made shows the response it had**, with no request, as in both browsers; it was an
   empty page. One sent with `Cache-Control: no-store` still is.
 - **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
@@ -578,7 +579,7 @@ frames).
 - **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
   to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
   it was, instead of showing the body as the page.
-- **The HTTP cache is per session and keeps more across `reset!`**: any response still fresh by its own
+- **The HTTP cache is per session and keeps more across `reset!`**: any response but a page still fresh by its own
   `Cache-Control` / `Expires` is reused, where 0.11 kept only immutable responses, scripts, style sheets and fonts. A
   test whose app serves new bytes at a URL it served as cacheable calls `page.driver.clear_http_cache` (or
   `Capybara::Simulated.clear_http_cache` from a hook).

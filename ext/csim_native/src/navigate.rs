@@ -993,7 +993,8 @@ impl Navigation {
     }
     // #next(answer, now) -> its next step for the host, `[name, *payload]`, which answered the last with `answer` — nil
     // once it is done (`Machine::advance`):
-    // - ['flush'] -> whether the page's tasks, run, planned a reload of it (navigation_plan.rs `flushedReload`), nil where none ran or it goes on whatever they planned; ['prompt'] -> whether its document may be unloaded;
+    // - ['flush'] -> whether the page's tasks, run, planned a reload of it (navigation_plan.rs `flushedReload`), nil
+    //   where none ran or it goes on whatever they planned; ['prompt'] -> whether its document may be unloaded;
     // - ['wait_sw', url, site] -> whether the worker it waits on activated ("stalled": false); ['defer']: parked — #next
     //   again, once the worker activated or died, goes on with it where it is still its navigable's ongoing navigation;
     //   ['deferred'] (a container's): none — its build parks it;
@@ -1003,10 +1004,11 @@ impl Navigation {
     // - ['awaited'] -> what is planned that no number records yet (navigation_plan.rs `navigationAwaited`);
     // - ['sw_fetch', url, request] -> a worker's response [status, headers] (its body the host's), nil none (the network
     //   next), false a network error; ['network', url, method, headers, body, content type, cookie context,
-    //   whether the HTTP cache may answer it, whether it is a frame's under another site's page] -> [status, headers], nil a network error; ['kept', status, headers, body]: the
-    //   response its entry kept of a POST, answered as the network's; ['read_body'] -> the response's body, its content codings undone — false where they fail to
-    //   decode; ['coop_facts'] -> [origin, initial about:blank, popup
-    //   sandboxing flags] of the document it leaves; ['report', reports]: a frame's response's own reports (`ancestors_reports`);
+    //   whether the HTTP cache may answer it, whether it is a frame's under another site's page] -> [status, headers],
+    //   nil a network error; ['kept', status, headers, body]: the response its entry kept of a POST, answered as the
+    //   network's; ['read_body'] -> the response's body, its content codings undone — false where they fail to decode;
+    //   ['coop_facts'] -> [origin, initial about:blank, popup sandboxing flags] of the document it leaves; ['report',
+    //   reports]: a frame's response's own reports (`ancestors_reports`);
     //   ['discard_client', id]: a reserved client let go;
     // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob, made] (the step:
     //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]; what a top-level one's document is made of
@@ -1052,15 +1054,16 @@ impl Navigation {
     fn coop_switch(&self) -> bool {
         self.0.borrow().fetch.as_ref().is_some_and(NavigationFetch::coop_switch)
     }
-    // #timing(redirected, responded): what the entry a frame's container's document files of it is told of its hops, whose
-    // servers took so long (resource_timing.rs `Chain`), as a subresource's plan tells it (`FetchPlan#timing`).
+    // #timing(redirected, responded): what the entry a frame's container's document files of it is told of its hops,
+    // whose servers took so long (resource_timing.rs `Chain`), as a subresource's plan tells it (`FetchPlan#timing`).
     fn timing(&self, redirected: f64, responded: f64) -> (bool, bool, bool, f64, f64) {
         let chain = self.0.borrow().fetch.as_ref().map(NavigationFetch::timing).unwrap_or_default();
         (chain.allowed, chain.crossed, self.redirected(), redirected, responded)
     }
-    // #navigated(fetched, encoded, decoded, took, cached): how the navigation came to the document it makes, as the document's timing
-    // reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its body's sizes on the wire
-    // and decoded, `took` how long its servers did, `cached` whether it came of a cache (`Fetched`).
+    // #navigated(fetched, encoded, decoded, took, cached): how the navigation came to the document it makes, as the
+    // document's timing reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its
+    // body's sizes on the wire and decoded, `took` how long its servers did, `cached` whether it came of a cache
+    // (`Fetched`).
     fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {

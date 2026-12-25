@@ -202,12 +202,13 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
     expect(session.evaluate_script('document.body.textContent')).to eq('r')
   end
 
-  # …and a traversal forward to it alike: no request at all, the response the POST had shown again, whatever its status and
-  # its freshness (Chrome 159 and Firefox 162, measured 2026-12-25, their caches keeping it for its entry). One sent
-  # `Cache-Control: no-store` or `Vary: *` is kept by neither: an error document at its URL (HTML "apply the history step":
-  # allowPOST is its reload pending, false, so "attempt to populate the history entry's document" fetches no POST
+  # …and a traversal forward to it alike: no request at all, the response the POST had shown again, whatever its status
+  # and its freshness (Chrome 159 and Firefox 162, measured 2026-12-25, their caches keeping it for its entry). One sent
+  # `Cache-Control: no-store` or `Vary: *` is kept by neither: an error document at its URL (HTML "apply the history
+  # step": allowPOST is its reload pending, false, so "attempt to populate the history entry's document" fetches no POST
   # resource, and a navigable with no navigation params gets a document for inline content — an error document; Chrome's
-  # "Confirm Form Resubmission" page, Firefox's "Document Expired"). No resubmission prompt to answer: the text has none.
+  # "Confirm Form Resubmission" page, Firefox's "Document Expired"). No resubmission prompt to answer: the text has
+  # none.
   {
     [200, {}]                                 => 'done',
     [422, {}]                                 => 'done',

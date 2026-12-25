@@ -690,8 +690,8 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     // which changes nothing: the same resource, Chrome 155 keeps the sheet and fetches no preload again — and of those a
     // `<link>`'s that may name another resource or ask for it another way: its `rel`, its `href`, its `crossorigin`, its
     // `type` — which obtains it a new sheet, made as its fetch is processed again (HTML: "when the type attribute … is set
-    // or changed") — its `disabled` removed — but a prefetch's `crossorigin`, which asks for it no more than once: Chrome
-    // 159 and Firefox 162)
+    // or changed") — its `disabled` removed — but a prefetch's `crossorigin`, which asks for it no more than once:
+    // Chrome 159 and Firefox 162)
     // (…a sheet owner's: an HTML or SVG `<style>`, an HTML `<link>`)
     let owner = crate::sheet_owners::is_sheet_owner(n);
     let link_sheet = owner

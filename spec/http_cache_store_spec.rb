@@ -9,7 +9,24 @@ require_relative 'support/session_teardown'
 # was made of a response.
 RSpec.describe Capybara::Simulated::Native::HttpCache do
   def store(cache, url, cache_control)
-    cache.store(url, 200, nil, {'content-type' => 'application/javascript', 'cache-control' => cache_control}, 'body', nil, {}, false)
+    cache.store(url, 200, nil, {'content-type' => 'application/javascript', 'cache-control' => cache_control}, 'body', nil, {}, false, 0)
+  end
+
+  # A navigation is answered by nothing of before the session's last reset, whatever came of it after.
+  it 'has no page for a navigation that was asked for before a reset' do
+    cache  = described_class.new
+    fields = {'cache-control' => 'max-age=60'}
+    put    = ->(resets) { cache.store('http://app/p', 200, nil, fields, 'body', nil, {}, false, resets) }
+    before = cache.resets
+    put.(before)
+    expect(cache.lookup_page('http://app/p')).not_to be_nil
+    cache.session_reset
+    expect(cache.lookup_page('http://app/p')).to be_nil
+    put.(before)
+    cache.refresh('http://app/p', cache.lookup('http://app/p'), {}, {}, before)
+    expect([cache.lookup_page('http://app/p'), cache.lookup('http://app/p').body]).to eq([nil, 'body'])
+    cache.refresh('http://app/p', cache.lookup('http://app/p'), {}, {}, cache.resets)
+    expect(cache.lookup_page('http://app/p')).not_to be_nil
   end
 
   # What is made of a response is kept WITH it (http_cache.rs `Derived`): answered while each response its fetch went
@@ -63,7 +80,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   it 'keeps 256 MB of responses, the least recently used going first' do
     cache = described_class.new
     body  = 'x' * (4 << 20)
-    put   = ->(n) { cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil, {}, false) }
+    put   = ->(n) { cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil, {}, false, 0) }
     put.call(0)
     put.call(1)
     expect(cache.keep_source('k1', 'text', nil, nil, ['http://app/1'])).to be(true)
@@ -75,8 +92,8 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(kept).to include(0, 64)
     expect(kept).not_to include(1)
     expect(cache.source('k1')).to be_nil
-    expect(cache.store('http://app/bundle', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (20 << 20), nil, {}, false)).to be(true)
-    expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (33 << 20), nil, {}, false)).to be(false)
+    expect(cache.store('http://app/bundle', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (20 << 20), nil, {}, false, 0)).to be(true)
+    expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (33 << 20), nil, {}, false, 0)).to be(false)
   end
 
   # (…the bytes it keeps counted as they stand: a 304's fields with the response they refresh, a source with the response
@@ -85,14 +102,14 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     body   = 'x' * (4 << 20)
     filled = lambda {|count|
       cache = described_class.new
-      count.times {|n| cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil, {}, false) }
+      count.times {|n| cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil, {}, false, 0) }
       cache
     }
     kept = ->(cache, count) { (0...count).count {|n| cache.lookup("http://app/#{n}") } }
 
     refreshed = filled.call(60)
-    refreshed.refresh('http://app/0', refreshed.lookup('http://app/0'), {'x-big' => 'y' * (20 << 20)}, {})
-    refreshed.store('http://app/tiny', 200, nil, {'cache-control' => 'max-age=60'}, 'x', nil, {}, false)
+    refreshed.refresh('http://app/0', refreshed.lookup('http://app/0'), {'x-big' => 'y' * (20 << 20)}, {}, 0)
+    refreshed.store('http://app/tiny', 200, nil, {'cache-control' => 'max-age=60'}, 'x', nil, {}, false, 0)
     expect(kept.call(refreshed, 60)).to be < 60
 
     sourced = filled.call(40)
@@ -114,7 +131,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   # (…a browser's cache, a private one: `private` keeps a response from a shared cache alone, §5.2.2.7)
   it 'stores a private response' do
     cache = described_class.new
-    cache.store('http://app/me.json', 200, nil, {'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => 'W/"1"'}, 'body', nil, {}, false)
+    cache.store('http://app/me.json', 200, nil, {'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => 'W/"1"'}, 'body', nil, {}, false, 0)
     entry = cache.lookup('http://app/me.json')
     expect([entry.fresh?, entry.revalidation_headers]).to eq([false, {'If-None-Match' => 'W/"1"'}])
   end
@@ -124,7 +141,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   it 'stores no partial response' do
     cache = described_class.new
     fields = {'cache-control' => 'max-age=60', 'content-range' => 'bytes 0-3/10'}
-    expect(cache.store('http://app/a.bin', 206, nil, fields, '0123', nil, {}, false)).to be(false)
+    expect(cache.store('http://app/a.bin', 206, nil, fields, '0123', nil, {}, false, 0)).to be(false)
     expect(cache.lookup('http://app/a.bin')).to be_nil
   end
 
@@ -133,7 +150,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   it 'revalidates at every use a response that came with Pragma: no-cache' do
     cache = described_class.new
     put   = lambda {|url, pragma|
-      cache.store(url, 200, nil, {'cache-control' => 'max-age=60', 'pragma' => pragma, 'etag' => '"1"'}, 'body', nil, {}, false)
+      cache.store(url, 200, nil, {'cache-control' => 'max-age=60', 'pragma' => pragma, 'etag' => '"1"'}, 'body', nil, {}, false, 0)
       entry = cache.lookup(url)
       [entry.fresh?, entry.no_cache?]
     }
@@ -142,7 +159,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(put.call('http://app/c', 'x')).to eq([true, false])
     # (…and what a 304 that brings one makes of a stored response)
     entry = cache.lookup('http://app/c')
-    cache.refresh('http://app/c', entry, {'pragma' => 'no-cache'}, {})
+    cache.refresh('http://app/c', entry, {'pragma' => 'no-cache'}, {}, 0)
     expect([entry.fresh?, entry.no_cache?]).to eq([false, true])
   end
 
@@ -179,7 +196,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect([cache.lookup('http://app/a.svg'), cache.lookup('http://app/a.svg#two')]).to all(be_fresh)
     expect(cache.keep_source('k', 'text', nil, nil, ['http://app/a.svg#two'])).to be(true)
     entry = cache.lookup('http://app/a.svg#two')
-    cache.refresh('http://app/a.svg#three', entry, {'cache-control' => 'max-age=0'}, {})
+    cache.refresh('http://app/a.svg#three', entry, {'cache-control' => 'max-age=0'}, {}, 0)
     expect(cache.lookup('http://app/a.svg')).not_to be_fresh
     cache.invalidate('http://app/a.svg#four', 'POST', 200)
     expect(cache.lookup('http://app/a.svg#one')).to be_nil
@@ -196,9 +213,9 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   # at all, an ETag revalidated as it was given)
   it 'reads Array fields as one' do
     cache = described_class.new
-    cache.store('http://app/n', 200, nil, {'cache-control' => ['no-store'], 'etag' => '"x"'}, 'body', nil, {}, false)
+    cache.store('http://app/n', 200, nil, {'cache-control' => ['no-store'], 'etag' => '"x"'}, 'body', nil, {}, false, 0)
     expect(cache.lookup('http://app/n')).to be_nil
-    cache.store('http://app/e', 200, nil, {'cache-control' => 'no-cache', 'etag' => ['"v1"'], 'content-length' => '4'}, 'body', nil, {}, false)
+    cache.store('http://app/e', 200, nil, {'cache-control' => 'no-cache', 'etag' => ['"v1"'], 'content-length' => '4'}, 'body', nil, {}, false, 0)
     entry = cache.lookup('http://app/e')
     expect(entry.revalidation_headers).to eq('If-None-Match' => '"v1"')
   end
@@ -207,20 +224,20 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   # but for those describing a content it carries none of, and the driver's own: RFC 9111 §3.2, §4.3.4)
   it 'updates what is stored from a 304' do
     cache = described_class.new
-    cache.store('http://app/e', 200, nil, {'cache-control' => 'no-cache', 'etag' => '"v1"', 'content-length' => '4', 'set-cookie' => 'a=1'}, 'body', nil, {}, false)
+    cache.store('http://app/e', 200, nil, {'cache-control' => 'no-cache', 'etag' => '"v1"', 'content-length' => '4', 'set-cookie' => 'a=1'}, 'body', nil, {}, false, 0)
     entry = cache.lookup('http://app/e')
     before = entry.headers
-    cache.refresh('http://app/e', entry, {'etag' => '"v2"', 'content-length' => '0', 'set-cookie' => 'b=2'}, {})
+    cache.refresh('http://app/e', entry, {'etag' => '"v2"', 'content-length' => '0', 'set-cookie' => 'b=2'}, {}, 0)
     expect(entry.revalidation_headers).to eq('If-None-Match' => '"v2"')
     expect(entry.headers.slice('content-length', 'set-cookie')).to eq('content-length' => '4')
     expect([entry.no_cache?, before['etag']]).to eq([true, '"v1"'])
     # (…a new Date shortening an Expires; and a 304 that forbids storing it dropping the entry)
     now = Time.now
-    cache.store('http://app/x', 200, nil, {'date' => (now - 50).httpdate, 'expires' => (now + 10).httpdate}, 'body', nil, {}, false)
+    cache.store('http://app/x', 200, nil, {'date' => (now - 50).httpdate, 'expires' => (now + 10).httpdate}, 'body', nil, {}, false, 0)
     expiring = cache.lookup('http://app/x')
-    cache.refresh('http://app/x', expiring, {'date' => now.httpdate}, {})
+    cache.refresh('http://app/x', expiring, {'date' => now.httpdate}, {}, 0)
     expect(expiring.fresh?(now + 30)).to be(false)
-    cache.refresh('http://app/e', entry, {'cache-control' => 'no-store'}, {})
+    cache.refresh('http://app/e', entry, {'cache-control' => 'no-store'}, {}, 0)
     expect(cache.lookup('http://app/e')).to be_nil
   end
 
@@ -230,24 +247,24 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   it 'answers a varying response to the requests that present what it varies on alike' do
     cache   = described_class.new
     headers = {'cache-control' => 'max-age=60', 'vary' => 'Origin, accept-language'}
-    cache.store('http://app/v', 200, nil, headers, 'body', nil, {'HTTP_ACCEPT_LANGUAGE' => 'en', 'HTTP_COOKIE' => 'a=1'}, false)
+    cache.store('http://app/v', 200, nil, headers, 'body', nil, {'HTTP_ACCEPT_LANGUAGE' => 'en', 'HTTP_COOKIE' => 'a=1'}, false, 0)
     entry = cache.lookup('http://app/v')
     expect(entry.varies?).to be(true)
     expect(entry.answers?({'HTTP_ACCEPT_LANGUAGE' => ' en ', 'HTTP_COOKIE' => 'b=2'})).to be(true)
     expect(entry.answers?({'HTTP_ACCEPT_LANGUAGE' => 'en', 'HTTP_ORIGIN' => 'http://other'})).to be(false)
     expect(entry.answers?({'HTTP_ACCEPT_LANGUAGE' => 'ja'})).to be(false)
     expect(entry.answers?({})).to be(false)
-    cache.refresh('http://app/v', entry, {'vary' => 'Content-Type'}, {'CONTENT_TYPE' => 'text/plain', 'HTTP_ACCEPT_LANGUAGE' => 'en'})
+    cache.refresh('http://app/v', entry, {'vary' => 'Content-Type'}, {'CONTENT_TYPE' => 'text/plain', 'HTTP_ACCEPT_LANGUAGE' => 'en'}, 0)
     expect(entry.answers?({'CONTENT_TYPE' => 'text/plain'})).to be(true)
     expect(entry.answers?({'HTTP_ACCEPT_LANGUAGE' => 'en'})).to be(false)
-    expect(cache.store('http://app/any', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Origin, *'}, 'body', nil, {}, false)).to be(false)
+    expect(cache.store('http://app/any', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Origin, *'}, 'body', nil, {}, false, 0)).to be(false)
     # (…one that varies on nothing, or on nothing the host sends — Accept-Encoding — answering any; a Vary given in two
     # cases — a Rack 2 app's — read as one)
-    cache.store('http://app/plain', 200, nil, {'cache-control' => 'max-age=60', 'vary' => ''}, 'body', nil, {'HTTP_ORIGIN' => 'x'}, false)
+    cache.store('http://app/plain', 200, nil, {'cache-control' => 'max-age=60', 'vary' => ''}, 'body', nil, {'HTTP_ORIGIN' => 'x'}, false, 0)
     expect(cache.lookup('http://app/plain').varies?).to be(false)
-    cache.store('http://app/gz', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Accept-Encoding'}, 'body', nil, {'HTTP_ACCEPT_ENCODING' => 'gzip'}, false)
+    cache.store('http://app/gz', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Accept-Encoding'}, 'body', nil, {'HTTP_ACCEPT_ENCODING' => 'gzip'}, false, 0)
     expect(cache.lookup('http://app/gz').varies?).to be(false)
-    cache.store('http://app/two', 200, nil, {'cache-control' => 'max-age=60', 'Vary' => 'Origin', 'vary' => 'Cookie'}, 'body', nil, {'HTTP_COOKIE' => 'a=1', 'HTTP_ORIGIN' => 'o'}, false)
+    cache.store('http://app/two', 200, nil, {'cache-control' => 'max-age=60', 'Vary' => 'Origin', 'vary' => 'Cookie'}, 'body', nil, {'HTTP_COOKIE' => 'a=1', 'HTTP_ORIGIN' => 'o'}, false, 0)
     expect(cache.lookup('http://app/two').answers?({'HTTP_COOKIE' => 'a=1'})).to be(false)
     expect(cache.lookup('http://app/two').answers?({'HTTP_COOKIE' => 'a=1', 'HTTP_ORIGIN' => 'o'})).to be(true)
   end
@@ -255,8 +272,8 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   # (…and what is made of it kept by its URL alone where it varies on no field the host sends: Accept-Encoding)
   it 'keeps no source of a response that varies on a field the host sends' do
     cache = described_class.new
-    cache.store('http://app/o.js', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Origin'}, 'body', nil, {}, false)
-    cache.store('http://app/e.js', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Accept-Encoding'}, 'body', nil, {}, false)
+    cache.store('http://app/o.js', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Origin'}, 'body', nil, {}, false, 0)
+    cache.store('http://app/e.js', 200, nil, {'cache-control' => 'max-age=60', 'vary' => 'Accept-Encoding'}, 'body', nil, {}, false, 0)
     expect(cache.keep_source('o', 'text', nil, nil, ['http://app/o.js'])).to be(false)
     expect(cache.keep_source('e', 'text', nil, nil, ['http://app/e.js'])).to be(true)
   end
@@ -266,9 +283,9 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   it 'counts the age a response came with, the first max-age, and an invalid Expires as stale' do
     cache = described_class.new
     now   = Time.now
-    cache.store('http://app/aged', 200, nil, {'cache-control' => 'max-age=60', 'age' => '50'}, 'body', nil, {}, false)
-    cache.store('http://app/twice', 200, nil, {'cache-control' => 'max-age=60, max-age=1'}, 'body', nil, {}, false)
-    cache.store('http://app/expired', 200, nil, {'expires' => '0', 'etag' => '"e"'}, 'body', nil, {}, false)
+    cache.store('http://app/aged', 200, nil, {'cache-control' => 'max-age=60', 'age' => '50'}, 'body', nil, {}, false, 0)
+    cache.store('http://app/twice', 200, nil, {'cache-control' => 'max-age=60, max-age=1'}, 'body', nil, {}, false, 0)
+    cache.store('http://app/expired', 200, nil, {'expires' => '0', 'etag' => '"e"'}, 'body', nil, {}, false, 0)
     expect(cache.lookup('http://app/aged').fresh?(now + 20)).to be(false)
     expect(cache.lookup('http://app/aged').fresh?(now + 5)).to be(true)
     expect(cache.lookup('http://app/twice').fresh?(now + 30)).to be(true)

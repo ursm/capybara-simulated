@@ -15,9 +15,10 @@ RSpec.describe "SVG's small members" do
 
   def js(source) = @session.evaluate_script("(() => { #{source} })()")
 
-  # Both, but where the two part: an inner `<svg>` is on its fragment's timeline, which it neither pauses nor seeks, as SVG
-  # Animations §5.8 and Firefox have it (Chrome gives it its own); a time set before a timeline has begun is where it
-  # begins, as the text and Chrome have it (Firefox forgets it). No time passes in a script, so a paused one's is exact.
+  # Both, but where the two part: an inner `<svg>` is on its fragment's timeline, which it neither pauses nor seeks, as
+  # SVG Animations §5.8 and Firefox have it (Chrome gives it its own); a time set before a timeline has begun is where
+  # it begins, as the text and Chrome have it (Firefox forgets it). No time passes in a script, so a paused one's is
+  # exact.
   it 'pauses and seeks the timeline of an SVG document fragment by its outermost svg' do
     session '<svg id=o><svg id=i></svg></svg><script>early = o.getCurrentTime()</script>'
     expect(js('return [early, typeof o.getCurrentTime(), o.animationsPaused()]')).to eq([0, 'number', false])
@@ -108,8 +109,8 @@ RSpec.describe "SVG's small members" do
     expect(js("return 'inert' in SVGElement.prototype")).to be(false)
   end
 
-  # SVG 2 §5.5: a `<use>` whose target is a shadow-including ancestor of it is in error, and draws nothing. (Boxes: Chrome;
-  # Firefox's, and the hits, the same but for `out`, 70 wide, whose one level more is of the clones'.)
+  # SVG 2 §5.5: a `<use>` whose target is a shadow-including ancestor of it is in error, and draws nothing. (Boxes:
+  # Chrome; Firefox's, and the hits, the same but for `out`, 70 wide, whose one level more is of the clones'.)
   it 'draws nothing for a use in a reference cycle' do
     session <<~HTML
       <svg width=100 height=100 id=u style="display: block">

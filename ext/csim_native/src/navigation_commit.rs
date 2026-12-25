@@ -275,8 +275,9 @@ impl Commit {
     }
     // Whether it sends no POST again: a traversal's (HTML "apply the history step": allowPOST its entry's reload pending,
     // false — no fetch, an error document but where its entry kept the response, `posted`; Chrome 159 and Firefox 162
-    // re-POST none, an error page where no cache has the response) — a reload's re-posts. (…the reload's by the text's evident
-    // intent, not its literal order: the step sets reload pending to false before allowPOST reads it, whatwg/html#12760)
+    // re-POST none, an error page where no cache has the response) — a reload's re-posts. (…the reload's by the text's
+    // evident intent, not its literal order: the step sets reload pending to false before allowPOST reads it,
+    // whatwg/html#12760)
     pub(crate) fn posts_none(&self) -> bool {
         matches!(self.handling, Handling::Traverse(..)) || self.traverses
     }
@@ -286,8 +287,8 @@ impl Commit {
         let id = self.replayed().filter(|_| self.posts_none())?;
         self.history.replayed(id)?.1.posted().cloned()
     }
-    // …and the response a POST it sends came to (`Data::posted`, none one not to be kept), its entry's: the one it makes,
-    // or a reload's again.
+    // …and the response a POST it sends came to (`Data::posted`, none one not to be kept), its entry's: the one it
+    // makes, or a reload's again.
     pub(crate) fn keep_posted(&mut self, posted: Option<Posted>) {
         match self.replayed() {
             _ if self.posts_none() => {}

@@ -5,10 +5,10 @@ require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/every_host_local'
 
-# What a Resource Timing entry shows of a chain of requests: its times by the Timing-Allow-Origin of each response (Fetch
-# "TAO check", asked of every one, a redirect's too), its body's sizes by whether its CORS exposes the body, and how long
-# its servers took — an app's `sleep` — before each step. What each example expects is what Chrome 159 and Firefox 162
-# both have, unless it says otherwise.
+# What a Resource Timing entry shows of a chain of requests: its times by the Timing-Allow-Origin of each response
+# (Fetch "TAO check", asked of every one, a redirect's too), its body's sizes by whether its CORS exposes the body, and
+# how long its servers took — an app's `sleep` — before each step. What each example expects is what Chrome 159 and
+# Firefox 162 both have, unless it says otherwise.
 RSpec.describe 'the resource timing of a chain of requests', :app_answers_every_host do
   OWN   = 'http://www.example.com'
   OTHER = 'http://other.test'
@@ -110,7 +110,8 @@ RSpec.describe 'the resource timing of a chain of requests', :app_answers_every_
     JS
   end
 
-  # CSSOM's "origin-clean": what a sheet the page may not read asks for, it is not told of. (…its font Firefox 162 lists)
+  # CSSOM's "origin-clean": what a sheet the page may not read asks for, it is not told of. (…its font Firefox 162
+  # lists)
   it "has none of what another origin's sheet asks for, but where the page may read the sheet" do
     listed = ->(url, crossorigin) {
       session.evaluate_async_script(<<~JS, url, crossorigin)

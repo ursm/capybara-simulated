@@ -1657,8 +1657,9 @@ module Capybara
 
       # A click, a `set` or typing refused before anything was dispatched — nil or anything else where it is not: the
       # point covered by an unrelated element, or the element of no size or clipped away there, not displayed, inert or
-      # disabled (WebDriver "element click intercepted" / "element not interactable"). Retryable (invalid_element_errors):
-      # Capybara re-finds and does it again until the overlay goes or the element shows, as with a real driver.
+      # disabled (WebDriver "element click intercepted" / "element not interactable"). Retryable
+      # (invalid_element_errors): Capybara re-finds and does it again until the overlay goes or the element shows, as
+      # with a real driver.
       private def raise_if_refused(r)
         case r.is_a?(Hash) && r['kind']
         when 'intercepted'
@@ -3681,9 +3682,9 @@ module Capybara
         @runtime.call('agentExcuse', slept)
         server_slept_ms(slept)
       end
-      # How long the servers of the requests made on this thread have slept, in ms: a fetch's between two points of it is what
-      # its hops took, which its entry in the timeline tells apart (resource_timing.rs) — as counted where they are, else as
-      # they ran on the event loop.
+      # How long the servers of the requests made on this thread have slept, in ms: a fetch's between two points of it
+      # is what its hops took, which its entry in the timeline tells apart (resource_timing.rs) — as counted where they
+      # are, else as they ran on the event loop.
       def server_slept = Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || @server_slept
       # A request the app answers on this thread inside the block, its server's sleeps counted rather than run on the event
       # loop (`SleepHook`'s thread variable): its answer, a Hash, with how long they came to, `'slept'` (none for none) — a
@@ -4341,8 +4342,8 @@ module Capybara
         end
         events.size
       end
-      # The size of the body of a response that is no event stream: what the app gave whole, else what its fields say — one
-      # that may never end is not read.
+      # The size of the body of a response that is no event stream: what the app gave whole, else what its fields say —
+      # one that may never end is not read.
       private def refused_stream_size(headers, body)
         return body.to_ary.sum(&:bytesize) if body.respond_to?(:to_ary)
 
@@ -4429,8 +4430,8 @@ module Capybara
         end
       end
 
-      # …what its connection's entry in the page's timeline is made of besides the size of what came of its body, which each
-      # event says as of then (`bytes`): the facts of its response (event-source.js `fileConnection`).
+      # …what its connection's entry in the page's timeline is made of besides the size of what came of its body, which
+      # each event says as of then (`bytes`): the facts of its response (event-source.js `fileConnection`).
       private def event_stream_facts(status, headers, url, redirected, timing)
         wire = Native.response_wire(status.to_i, headers, '', url, redirected: redirected) or return nil
         Native.resource_timing_meta(wire.merge!('timing' => timing))
@@ -7213,9 +7214,10 @@ module Capybara
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
       # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`), its body's size as the
-      # server sent it (`encoded_size`) and how long the navigation's servers had slept (`server_slept`) as its first request
-      # was made, as its last was, and as that one's response came (`began_at`, `asked_at`, `answered_at`) — whether it came
-      # of a cache (`cached`), and what a GET sent to the network presented, which the HTTP cache stores its response by.
+      # server sent it (`encoded_size`) and how long the navigation's servers had slept (`server_slept`) as its first
+      # request was made, as its last was, and as that one's response came (`began_at`, `asked_at`, `answered_at`) —
+      # whether it came of a cache (`cached`), and what a GET sent to the network presented, which the HTTP cache stores
+      # its response by.
       NavigationHop = Struct.new(
         :status,
         :headers,
@@ -7345,11 +7347,13 @@ module Capybara
         hop.status, hop.headers, hop.document, url = answer
         [hop.status, hop.headers, url]
       end
+      # The destinations of a navigation's request, as a service worker that makes it again has them.
+      NAVIGATION_DESTINATIONS = %w[document iframe frame embed object].freeze
       # …and to the network (`network`): its response `[status, headers]`, its body held unread — nil a network error (a
       # host the app does not serve one by default: `dispatched`).
       # (…one the HTTP cache has fresh its answer where it may be, `cacheable` — any but a reload's and one that
-      # began as a POST: Chrome 159 and Firefox 162, a page a prefetch or a script fetched as one navigated to before, a `visit`'s too;
-      # `embedded` a frame's under another site's page)
+      # began as a POST: Chrome 159 and Firefox 162, a page a prefetch or a script fetched as one navigated to before, a
+      # `visit`'s too; `embedded` a frame's under another site's page)
       private def navigation_network_hop(hop, target, method, headers, body, content_type, cookie_context, cacheable, embedded)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = nil
@@ -7369,17 +7373,19 @@ module Capybara
         app_served(target) if reaches_app?(target)
         # (…a redirect stored as it is followed, no body of its own read)
         if hop.presented && hop.status.between?(300, 399) && Native.http_fresh(hop.status, hop.headers)
-          @http_cache.store(target, hop.status, hop.status_text, hop.headers, '', nil, hop.presented, embedded)
+          @http_cache.store(target, hop.status, hop.status_text, hop.headers, '', nil, hop.presented, embedded, @http_cache.resets)
         end
         [hop.status, hop.headers]
       end
-      # What the HTTP cache has of `target` that answers the GET of `hop` with no request — its status, fields, body, the size
-      # that had on the wire and its reason phrase — none where it is stale: the page is asked for again whole — nor where
-      # another site's page asked for one of the two and not for the other (http_cache.rs `Stored::embedded`). (…OPEN: Chrome and Firefox ask with its validators)
+      # What the HTTP cache has of `target` that answers the GET of `hop` with no request — its status, fields, body,
+      # the size that had on the wire and its reason phrase — none of before the session's last reset (http_cache.rs
+      # `lookup_page`), nor one stale: the page is asked for again whole — nor where another site's page asked for one
+      # of the two and not for the other (http_cache.rs `Stored::embedded`). (…OPEN: Chrome and Firefox ask with its
+      # validators)
       private def cached_document(target, hop)
         return if network_refused?(target)
 
-        kept = @http_cache.lookup(target) or return
+        kept = @http_cache.lookup_page(target) or return
         return unless kept.fresh? && kept.embedded? == hop.embedded && (!kept.varies? || kept.answers?(hop.presented))
 
         [kept.status, kept.headers, kept.body.dup, kept.encoded, kept.status_text]
@@ -7392,7 +7398,7 @@ module Capybara
       private def store_document(target, hop)
         return unless hop.document && hop.presented && !hop.rack_body.is_a?(CutShortBody) && Native.http_fresh(hop.status.to_i, hop.headers)
 
-        @http_cache.store(target, hop.status.to_i, hop.status_text, hop.headers, hop.document.dup, hop.encoded_size, hop.presented, hop.embedded)
+        @http_cache.store(target, hop.status.to_i, hop.status_text, hop.headers, hop.document.dup, hop.encoded_size, hop.presented, hop.embedded, @http_cache.resets)
       end
       # …its Rack body read: its content codings undone, nil where they fail to decode — the bytes as they came kept as its
       # body, which a download its sniffing found saves as one the response declared does (`save_downloaded_response`),
@@ -10535,6 +10541,8 @@ module Capybara
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         began = redirected_at = responded_at = server_slept
+        # (…what it stores is of before a reset that comes while it is under way: http_cache.rs `lookup_page`)
+        resets = @http_cache.resets
         loop do
           return nil if block_given? && plan.redirected? && http_url?(plan.target) && !yield(plan.target)
 
@@ -10551,8 +10559,12 @@ module Capybara
           # response varies, and for the network, a response that varies on nothing answering any.
           # (…none for a request the session refuses: a stored response is the network's, which another session — one that
           # allows it — put there)
-          facts = env = presented = nil
-          cache_entry = network_refused?(target) ? nil : @http_cache.lookup(target)
+          facts = env = presented = cache_entry = nil
+          # (…and, for a navigation's request a service worker makes, none a navigation is not answered by:
+          # `cached_document`)
+          unless network_refused?(target)
+            cache_entry = NAVIGATION_DESTINATIONS.include?(nav_dest) ? @http_cache.lookup_page(target) : @http_cache.lookup(target)
+          end
           if cache_entry&.varies?
             facts          = plan.request_facts
             env, presented = hop_request(facts, body, dest)
@@ -10627,7 +10639,7 @@ module Capybara
           when 'revalidated'
             trace_network(method, target, cache_entry.status, hop_headers, body, cache_headers, nil, t0, false)
             close_rack_body(resp_body)
-            @http_cache.refresh(target, cache_entry, resp_headers, presented)
+            @http_cache.refresh(target, cache_entry, resp_headers, presented, resets)
             cache_headers = cache_entry.headers
             # The cache stores the RAW response headers, so a cross-origin cached entry must
             # be re-filtered through the CORS exposed-header set on the way back to script —
@@ -10642,7 +10654,7 @@ module Capybara
             # it before the redirect is handled)
             unless store_redirect.nil?
               trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-              @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented, embedded_request?(env)) if store_redirect
+              @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented, embedded_request?(env), resets) if store_redirect
             end
             close_rack_body(resp_body)
             raise StandardError, message if message
@@ -10660,7 +10672,7 @@ module Capybara
             # cacheable 3xx with freshness) BEFORE following it, so a later only-if-cached / force-cache request can follow
             # the chain from the cache (request-cache "uses cached … redirects").
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-            @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented, embedded_request?(env)) if store_redirect
+            @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented, embedded_request?(env), resets) if store_redirect
             body = nil if to_get
             close_rack_body(resp_body)
             plan.time_hop(resp_headers)
@@ -10681,9 +10693,9 @@ module Capybara
           # (response-method HEAD; response-null-body).
           body_str = '' if null_body
           # The UA transparently decodes a Content-Encoding'd body; the header stays, the bytes are inflated
-          # (response-data-gzip / -deflate), and one that fails to decode fails as it is read, as one cut short does — the
-          # response has come by then: a `fetch()` resolves, a load fails (Chrome 159 and Firefox 162). The size on the wire
-          # is what Resource Timing's `encodedBodySize` reports.
+          # (response-data-gzip / -deflate), and one that fails to decode fails as it is read, as one cut short does —
+          # the response has come by then: a `fetch()` resolves, a load fails (Chrome 159 and Firefox 162). The size on
+          # the wire is what Resource Timing's `encodedBodySize` reports.
           encoded_size = body_str.bytesize
           decoded      = decode_content_encoding(body_str, resp_headers)
           cut_short  ||= decoded.nil?
@@ -10692,7 +10704,7 @@ module Capybara
           # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set.
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
-          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented, embedded_request?(env)) if store && !cut_short
+          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented, embedded_request?(env), resets) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           if kind == 'opaque'
@@ -12829,8 +12841,8 @@ module Capybara
       # request the asset cache and `subresource_fetch` make takes them: a no-cors one none — the mode-less request an
       # element's load always was, of no response tainting of its own — but a CORS one's, a plugin's navigation.
       # (…and its destination — subresource_plan.rs `destination` — '' for the empty one: a prefetch's, a `fetch()`'s — and
-      # its headers: its `Accept`, a prefetch's a document's with the purpose Fetch has "HTTP-network-or-cache fetch" say of
-      # it, which no CORS preflight asks about)
+      # its headers: its `Accept`, a prefetch's a document's with the purpose Fetch has "HTTP-network-or-cache fetch"
+      # say of it, which no CORS preflight asks about)
       PREFETCH_HEADERS = %w[Sec-Purpose].freeze
       private_constant :PREFETCH_HEADERS
       private def request_of_plan(plan)
@@ -12847,10 +12859,10 @@ module Capybara
         [mode == 'cors', credentials, pinned_client(client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer, opaque: opaque))]
       end
 
-      # A navigation's hop's request as its Rack env — to `url` by method `method`, of `body` (nil none) and `content_type` —
-      # carrying the headers its navigation gives it (navigation_fetch.rs `hop`: its Fetch metadata, Referer, Origin and
-      # cookies, as Rack env pairs; `extra_headers` beside them: the navigation preload marker) and those the user agent
-      # sets of itself.
+      # A navigation's hop's request as its Rack env — to `url` by method `method`, of `body` (nil none) and
+      # `content_type` — carrying the headers its navigation gives it (navigation_fetch.rs `hop`: its Fetch metadata,
+      # Referer, Origin and cookies, as Rack env pairs; `extra_headers` beside them: the navigation preload marker) and
+      # those the user agent sets of itself.
       # (…`cookie_context` the hop's where a service worker could answer it first, whose headers carry no Cookie: the jar's
       # read now, as the request is made — Fetch's "HTTP-network-or-cache fetch" — after the worker's leg)
       private def navigation_hop_env(url, method, headers, body: nil, content_type: nil, extra_headers: nil, cookie_context: nil)
@@ -12868,8 +12880,8 @@ module Capybara
         extra_headers&.each {|k, v| env[k] = v }
         env
       end
-      # …sent over the network: its response [status, headers, body], its status an Integer, or nil for a network error; the
-      # caller has the engine judge it (`response`), its Set-Cookie with it.
+      # …sent over the network: its response [status, headers, body], its status an Integer, or nil for a network error;
+      # the caller has the engine judge it (`response`), its Set-Cookie with it.
       private def dispatch_navigation_hop(url, env, method, body: nil)
         response = dispatch_rack_or_http(url, env, method: method, body: body) or return nil
         response[0] = response[0].to_i
@@ -12974,7 +12986,8 @@ module Capybara
           return nil if remote == :network_error
         end
         status, headers, body, reason = remote || [*app_call(env, deferring: !transport.nil?, own_host: own), said_reason_phrase(env)]
-        # (…how long the servers had slept as its headers came, its last member: its body may be read here, `framed_response`)
+        # (…how long the servers had slept as its headers came, its last member: its body may be read here,
+        # `framed_response`)
         answered = server_slept
         response = framed_response(method, status, headers, body)
         # (…the app's body the caller's own from here, which a cancel while it was framed left to the reader: app_call)

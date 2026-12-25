@@ -219,9 +219,10 @@ pub(crate) fn fresh(stored_at: f64, max_age: Option<f64>, no_cache: bool, now: f
     !no_cache && max_age.is_some_and(|m| m > 0.0 && now - stored_at < m)
 }
 // §5.2.1: whether a request of the header fields `sent` takes a fresh response `age` seconds old as it is, or has it
-// validated first: its `Cache-Control`'s `no-cache`, a `max-age` it has reached — `Pragma: no-cache` read where there is no
-// `Cache-Control` (§5.4). (…Chrome 159 and Firefox 162 both have `max-age=0` and `no-cache` go to the network and serve
-// `max-age=5` and `only-if-cached` from the cache; its `min-fresh`, a preference, Firefox honours and Chrome doesn't)
+// validated first: its `Cache-Control`'s `no-cache`, a `max-age` it has reached — `Pragma: no-cache` read where there
+// is no `Cache-Control` (§5.4). (…Chrome 159 and Firefox 162 both have `max-age=0` and `no-cache` go to the network and
+// serve `max-age=5` and `only-if-cached` from the cache; its `min-fresh`, a preference, Firefox honours and Chrome
+// doesn't)
 pub(crate) fn taken_as_is<K: AsRef<[u8]>, V: AsRef<[u8]>>(sent: &[(K, V)], age: f64) -> bool {
     let field = |name: &str| {
         let values = sent.iter().filter(|(k, _)| k.as_ref().eq_ignore_ascii_case(name.as_bytes()));
@@ -267,11 +268,13 @@ const MAX_BYTES: usize = 256 << 20;
 const MAX_ENTRY_BYTES: usize = MAX_BYTES / 8;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
-// it is kept with: when it was stored, the policy its fields give (`Policy`), and what the request it answered presented
-// of the fields its `Vary` nominates (`Varied`).
+// it is kept with: when it was stored or refreshed, the policy its fields give (`Policy`), and what the request it
+// answered presented of the fields its `Vary` nominates (`Varied`).
 struct Kept {
     headers: Vec<(String, Vec<u8>)>,
     stored_at: f64,
+    // …and how many resets the session had had as the request it answered was made (`HttpCache::resets`).
+    resets: u64,
     policy: Policy,
     varied: Varied,
 }
@@ -353,9 +356,10 @@ struct Stored {
     status_text: Option<Vec<u8>>,
     body: Opaque<RString>,
     encoded: Option<u64>,
-    // Whether a document of another origin than its own asked for it, as a script, a prefetch …, or a page of another site
-    // for a frame of it: it answers no navigation but such a frame's, which nothing else answers — a browser's cache is partitioned by the site of the page, and gives a page none of what its opaque
-    // response blocking held back (WPT preload/prefetch-document)
+    // Whether a document of another origin than its own asked for it, as a script, a prefetch …, or a page of another
+    // site for a frame of it: it answers no navigation but such a frame's, which nothing else answers — a browser's
+    // cache is partitioned by the site of the page, and gives a page none of what its opaque response blocking held
+    // back (WPT preload/prefetch-document)
     embedded: bool,
     kept: RwLock<Arc<Kept>>,
     // (…the bytes it counts against `MAX_BYTES` — its URL's, body's and fields', as a 304 leaves them, and those of the
@@ -421,18 +425,18 @@ pub(crate) fn no_store_for_ruby(headers: Value) -> Result<bool, Error> {
     Ok(directives(control.as_deref()).no_store)
 }
 
-// Native.http_fresh(status, headers) -> whether a response of `status` and header map `headers` come now is one the cache
-// stores and answers from without asking again: a document's kept for the next navigation to it (browser.rb).
+// Native.http_fresh(status, headers) -> whether a response of `status` and header map `headers` come now is one the
+// cache stores and answers from without asking again: a document's kept for the next navigation to it (browser.rb).
 pub(crate) fn fresh_for_ruby(status: u32, headers: Value) -> Result<bool, Error> {
     let at = now();
     let policy = Kept::policy_of(&header_fields(headers)?, |f| storable(status, f, at));
     Ok(policy.is_some_and(|p| fresh(at, p.max_age, p.no_cache, at)))
 }
 
-// A POST's response as its session history entry keeps it (session_history.rs `Data`), for a traversal back to it, which
-// posts none again: its status, its fields but its cookies — set as it came — and its body, decoded. (…any status's, whatever its
-// Cache-Control has a cache revalidate, but for a `no-store` or a `Vary: *`: Chrome 159 and Firefox 162 alike, a traversal to a
-// response they have not an error document)
+// A POST's response as its session history entry keeps it (session_history.rs `Data`), for a traversal back to it,
+// which posts none again: its status, its fields but its cookies — set as it came — and its body, decoded. (…any
+// status's, whatever its Cache-Control has a cache revalidate, but for a `no-store` or a `Vary: *`: Chrome 159 and
+// Firefox 162 alike, a traversal to a response they have not an error document)
 #[derive(Debug, PartialEq)]
 pub(crate) struct Posted {
     pub(crate) status: u32,
@@ -456,8 +460,8 @@ impl Posted {
     }
 }
 
-// The fields of a response's headers, by `combine`, each name lowercased (a Rack 2 app's may be mixed-case) — a Hash, or
-// the pairs a Rack 2 app may answer with.
+// The fields of a response's headers, by `combine`, each name lowercased (a Rack 2 app's may be mixed-case) — a Hash,
+// or the pairs a Rack 2 app may answer with.
 fn header_fields(headers: Value) -> Result<Vec<(String, Vec<u8>)>, Error> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut add = |k: Value, v: Value| -> Result<(), Error> {
@@ -530,6 +534,8 @@ pub(crate) struct HttpCache {
     // (…a font's file is on disk, no bytes of the store's)
     bytes: AtomicUsize,
     clock: AtomicU64,
+    // How often its session was reset, which parts what may answer a navigation from what may not (`lookup_page`).
+    resets: AtomicU64,
 }
 
 impl DataTypeFunctions for HttpCache {
@@ -564,7 +570,7 @@ impl DataTypeFunctions for Entry {
 
 impl HttpCache {
     fn new() -> Self {
-        HttpCache { entries: Mutex::default(), derived: Mutex::default(), bytes: AtomicUsize::new(0), clock: AtomicU64::new(0) }
+        HttpCache { entries: Mutex::default(), derived: Mutex::default(), bytes: AtomicUsize::new(0), clock: AtomicU64::new(0), resets: AtomicU64::new(0) }
     }
     fn lock(&self) -> MutexGuard<'_, HashMap<Vec<u8>, Arc<Stored>>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
@@ -597,6 +603,22 @@ impl HttpCache {
         let stored = self.lock().get(&url).cloned()?;
         self.touch(&stored);
         Some(Entry(stored))
+    }
+    // #lookup_page(url) -> …for a navigation, of the page or of a frame: none stored, nor refreshed by a 304, before
+    // the session's last reset, whatever asked for it then. Chrome 159 and Firefox 162 keep a fresh page across
+    // Capybara's reset, and show it; here it would have what an example sees go by which ran before it, of rows rolled
+    // back since. What a page loads and a script fetches stays: assets, the app's to version.
+    fn lookup_page(&self, url: RString) -> Option<Entry> {
+        self.lookup(url).filter(|entry| entry.0.kept().resets == self.resets())
+    }
+    // #resets -> how often the session was reset: read as a request is made, and handed to `store` or `refresh` with its
+    // response, which may come after a reset the request was made before.
+    fn resets(&self) -> u64 {
+        self.resets.load(Ordering::Relaxed)
+    }
+    // #session_reset: what it has is of before the session's last reset from here on.
+    fn session_reset(&self) {
+        self.resets.fetch_add(1, Ordering::Relaxed);
     }
     // The stored responses a fetch through `url_list` was answered by, where each is there and answers by its URL
     // (`derivable`) — the hops what is derived from that fetch is kept with. None where one is not: an uncacheable
@@ -701,13 +723,14 @@ impl HttpCache {
         derived.fonts.insert(key, font);
         Ok(true)
     }
-    // #store(url, status, status_text, headers, body, encoded, request, embedded) -> whether it was stored: the response
-    // `rack_fetch` got for `url` (`status_text` its reason phrase's bytes, nil for none), its
+    // #store(url, status, status_text, headers, body, encoded, request, embedded, resets) -> whether it was stored: the
+    // response `rack_fetch` got for `url` (`status_text` its reason phrase's bytes, nil for none), its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
     // (`storable`); `encoded` its body's size on the wire, `request` the Rack env of the request it answers,
-    // `embedded` whether a document of another origin asked for it (`Stored::embedded`).
+    // `embedded` whether a document of another origin asked for it (`Stored::embedded`), `resets` the session's as it
+    // was made (`resets`).
     #[allow(clippy::too_many_arguments)]
-    fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: Value, body: RString, encoded: Option<u64>, request: RHash, embedded: bool) -> Result<bool, Error> {
+    fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: Value, body: RString, encoded: Option<u64>, request: RHash, embedded: bool, resets: u64) -> Result<bool, Error> {
         let url = target_uri(url);
         let mut headers = header_fields(headers)?;
         headers.retain(|(k, _)| k != "set-cookie");
@@ -724,7 +747,7 @@ impl HttpCache {
             body: RString::new_frozen(body).into(),
             encoded,
             embedded,
-            kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy, varied })),
+            kept: RwLock::new(Arc::new(Kept { headers, stored_at, resets, policy, varied })),
             size: AtomicUsize::new(size),
             used: AtomicU64::new(0),
         });
@@ -784,7 +807,8 @@ impl HttpCache {
             self.bytes.store(self.bytes.load(Ordering::Relaxed) - stored.size(), Ordering::Relaxed);
         }
     }
-    // #invalidate(url, method, status): the response stored for `url` let go (`forget`) where a response of `status` to a request of `method` for it invalidates it (`invalidates`) — the next request of it the network's.
+    // #invalidate(url, method, status): the response stored for `url` let go (`forget`) where a response of `status` to
+    // a request of `method` for it invalidates it (`invalidates`) — the next request of it the network's.
     fn invalidate(&self, url: RString, method: RString, status: u32) {
         if !invalidates(&crate::fetch_rules::ruby_bytes(method), status) {
             return;
@@ -806,16 +830,16 @@ impl HttpCache {
             self.prune();
         }
     }
-    // #refresh(url, entry, headers, request): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
-    // refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated ETag
-    // or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), its
-    // freshness and no-cache read again off the fields as they now are (a bare 304 keeps the stored
-    // Cache-Control, a new Date shortens an Expires), and what it varies on now presented as `request`, the Rack env of
-    // the request that revalidated it, presents it. Where they now forbid storing it — `no-store`, `Vary: *` — it is
+    // #refresh(url, entry, headers, request, resets): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for
+    // `url` refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated
+    // ETag or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), its
+    // freshness and no-cache read again off the fields as they now are (a bare 304 keeps the stored Cache-Control, a new
+    // Date shortens an Expires), and what it varies on now presented as `request`, the Rack env of the request that
+    // revalidated it, presents it. Where they now forbid storing it — `no-store`, `Vary: *` — it is
     // dropped, though this request is still answered from it.
     // (…the 304's fields read before the entry is locked, so two refreshing it at once each merge into the other's — and
     // the request's, read off the fields as they stand then)
-    fn refresh(&self, url: RString, entry: &Entry, headers: Value, request: RHash) -> Result<(), Error> {
+    fn refresh(&self, url: RString, entry: &Entry, headers: Value, request: RHash, resets: u64) -> Result<(), Error> {
         let url = target_uri(url);
         let fresh_fields = header_fields(headers)?;
         let (dropped, grown) = loop {
@@ -842,7 +866,7 @@ impl HttpCache {
             let dropped = policy.is_none();
             let policy = policy.unwrap_or(Policy { max_age: None, no_cache: false });
             let grown = fields_size(&merged) as isize - fields_size(&kept.headers) as isize;
-            *kept = Arc::new(Kept { headers: merged, stored_at, policy, varied });
+            *kept = Arc::new(Kept { headers: merged, stored_at, resets, policy, varied });
             break (dropped, grown);
         };
         if dropped {
@@ -1100,15 +1124,18 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     let class = native.define_class("HttpCache", ruby.class_object())?;
     class.define_singleton_method("new", function!(HttpCache::new, 0))?;
     class.define_method("lookup", method!(HttpCache::lookup, 1))?;
+    class.define_method("lookup_page", method!(HttpCache::lookup_page, 1))?;
+    class.define_method("resets", method!(HttpCache::resets, 0))?;
+    class.define_method("session_reset", method!(HttpCache::session_reset, 0))?;
     class.define_method("clear", method!(HttpCache::clear, 0))?;
     class.define_method("source", method!(HttpCache::source, 1))?;
     class.define_method("keep_source", method!(HttpCache::keep_source, 5))?;
     class.define_method("font", method!(HttpCache::font, 1))?;
     class.define_method("keep_font", method!(HttpCache::keep_font, 4))?;
-    class.define_method("store", method!(HttpCache::store, 8))?;
+    class.define_method("store", method!(HttpCache::store, 9))?;
     class.define_method("invalidate", method!(HttpCache::invalidate, 3))?;
     class.define_method("forget", method!(HttpCache::forget, 1))?;
-    class.define_method("refresh", method!(HttpCache::refresh, 4))?;
+    class.define_method("refresh", method!(HttpCache::refresh, 5))?;
     let font_files = native.define_class("FontFiles", ruby.class_object())?;
     font_files.define_singleton_method("new", function!(FontFiles::new, 0))?;
     font_files.define_method("[]", method!(FontFiles::get, 1))?;

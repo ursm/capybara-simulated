@@ -7,7 +7,8 @@ require_relative 'support/session_teardown'
 # focused, as its focus handlers left it: an input one made a checkbox is clicked,
 # an element one made read-only, or focused instead of it, is not written. An element of another namespace named `input`
 # in an editing host is the host's content, typed into a key at a time as the host's — not given a value.
-# A checkbox is clicked, not focused first: one its focus handler checks, the click unchecks (Chrome 159 and Firefox 162).
+# A checkbox is clicked, not focused first: one its focus handler checks, the click unchecks (Chrome 159 and Firefox
+# 162).
 RSpec.describe 'Element#set' do
   def session_for(body)
     html = "<!DOCTYPE html><meta charset=\"utf-8\"><body>#{body}<script>window.log = []; " \

@@ -510,9 +510,10 @@ pub(crate) fn fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<
     }
     Ok(sheet)
 }
-// Whether the page may see that the sheet at `location` fetched what it names: its origin-clean flag is set (CSS Values 4
-// "fetch a style resource": "If sheet's origin-clean flag is set, set req's initiator type to "css"" — a request of none
-// files no entry: another origin's no-cors sheet says nothing of what is in it). The document's own, None, always is.
+// Whether the page may see that the sheet at `location` fetched what it names: its origin-clean flag is set (CSS Values
+// 4 "fetch a style resource": "If sheet's origin-clean flag is set, set req's initiator type to "css"" — a request of
+// none files no entry: another origin's no-cors sheet says nothing of what is in it). The document's own, None, always
+// is.
 pub(crate) fn tells_of_fetches(arena: &crate::dom::RealmArena, cid: i32, location: Option<&str>) -> bool {
     location.is_none_or(|at| arena.realm_state(cid).is_none_or(|s| !s.sheet_fetches.unclean.contains(at)))
 }

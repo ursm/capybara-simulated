@@ -199,8 +199,8 @@ impl Policy {
     fn governing(&self, effective: &str) -> Option<&Directive> {
         fallback_list(effective).iter().find_map(|name| self.directive(name))
     }
-    // The algorithm a script-like request's response is reported by the hash of, of the directive that has it: the last of
-    // `HASHES` it names.
+    // The algorithm a script-like request's response is reported by the hash of, of the directive that has it: the last
+    // of `HASHES` it names.
     fn reported_hash(&self, destination: &str) -> Option<(&'static str, Hash)> {
         let directive = effective_directive(destination).filter(|_| script_like(destination))?;
         let d = self.governing(directive).filter(|d| directive == "script-src-elem" || d.name == "script-src")?;
@@ -786,15 +786,15 @@ impl Csp {
     }
 }
 
-// What a policy finds of a request's response, kept for its document's thread: a violation, or the hash of a script it asks
-// to have reported.
+// What a policy finds of a request's response, kept for its document's thread: a violation, or the hash of a script it
+// asks to have reported.
 #[derive(Debug)]
 enum Finding {
     Violation(Violation),
     Hash(HashReport),
 }
-// A "csp hash report" (§5) of the request for `url`, of `destination`: `hash` '' of a response that is not CORS-same-origin
-// — to the endpoint named `endpoint`.
+// A "csp hash report" (§5) of the request for `url`, of `destination`: `hash` '' of a response that is not
+// CORS-same-origin — to the endpoint named `endpoint`.
 #[derive(Debug)]
 struct HashReport {
     endpoint: String,
@@ -816,11 +816,11 @@ impl HashReport {
     }
 }
 // "Potentially report hash" (§4.1.4) of the response to the request for `url`, of `destination`, by each policy whose
-// directive runs the script directives' post-request check on it (§6.7.1.2) — a worker's `script-src` alone, any other that
-// governs it running worker-src's — `body` its body's bytes, none for a response that is not CORS-same-origin. A policy with no
-// `report-to` reports none. (Chrome 159 reports no worker's and no `data:` URL's, which the text does; Firefox 162 has no
-// such expression. A classic script of a failed status, whose body the host lets go of, is reported by neither Chrome nor
-// this driver)
+// directive runs the script directives' post-request check on it (§6.7.1.2) — a worker's `script-src` alone, any other
+// that governs it running worker-src's — `body` its body's bytes, none for a response that is not CORS-same-origin. A
+// policy with no `report-to` reports none. (Chrome 159 reports no worker's and no `data:` URL's, which the text does;
+// Firefox 162 has no such expression. A classic script of a failed status, whose body the host lets go of, is reported
+// by neither Chrome nor this driver)
 fn hashes(policies: &[Policy], url: &str, destination: &str, body: impl FnOnce() -> Option<Vec<u8>>) -> Vec<Finding> {
     let asking = |p: &Policy| {
         let Delivery::To(endpoint) = &p.delivery else { return None };
@@ -1036,8 +1036,9 @@ impl RequestCheck {
 pub(crate) fn request_blocked_for_ruby(number: Option<u64>, url: String, destination: String) -> bool {
     number.and_then(request_check).is_some_and(|check| check.blocks(&url, &destination))
 }
-// Native.csp_response_hashed(number, url, destination, integrity, body) — `hashes` of the response of `body` to a CORS-same-origin
-// request the host made, by the check numbered `number` (nil none); of one its integrity metadata refuses, none.
+// Native.csp_response_hashed(number, url, destination, integrity, body) — `hashes` of the response of `body` to a
+// CORS-same-origin request the host made, by the check numbered `number` (nil none); of one its integrity metadata
+// refuses, none.
 pub(crate) fn response_hashed_for_ruby(number: Option<u64>, url: String, destination: String, integrity: String, body: magnus::RString) {
     let Some(check) = number.and_then(request_check) else { return };
     // (…read at once, nothing of Ruby's running meanwhile)

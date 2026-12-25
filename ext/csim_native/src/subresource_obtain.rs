@@ -1284,8 +1284,8 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
 fn reports_hash(scope: &mut v8::PinScope<'_, '_>, r: &Request) -> bool {
     crate::csp::reports_hash(realm(scope, r.client.unwrap_or(r.cid)), "script")
 }
-// …which is reported, of the response of `facts` from `source` and its body's bytes `bytes`: a network error's is not, nor a response
-// its integrity metadata refuses.
+// …which is reported, of the response of `facts` from `source` and its body's bytes `bytes`: a network error's is not,
+// nor a response its integrity metadata refuses.
 fn report_hash(scope: &mut v8::PinScope<'_, '_>, r: &Request, facts: &crate::subresource_judge::Facts, source: u32, bytes: &[u8]) {
     let cross_origin = facts.tainted || facts.response_type == "opaque";
     let refused = facts.network_error || source & crate::subresource_judge::S_NO_BODY != 0 || crate::integrity::integrity_refuses(bytes, &r.integrity, cross_origin);

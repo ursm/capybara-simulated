@@ -836,8 +836,8 @@ fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> 
     }
     Ok(())
 }
-// Whether what a `data:` or a `blob:` URL answered is the module `key`'s (`module_response`), its hash reported where a Content
-// Security Policy asks for it.
+// Whether what a `data:` or a `blob:` URL answered is the module `key`'s (`module_response`), its hash reported where a
+// Content Security Policy asks for it.
 fn scheme_module_response(scope: &mut v8::PinScope<'_, '_>, cid: i32, local: &Local, key: &Key, integrity: &str) -> bool {
     if key.1 == ModuleType::JavaScript && !crate::integrity::integrity_refuses(&local.bytes, integrity, false) {
         crate::csp::response_hashed(scope, cid, &key.0, "script", || Some(local.bytes.to_vec()));

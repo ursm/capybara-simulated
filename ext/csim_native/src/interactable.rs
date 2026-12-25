@@ -1,15 +1,16 @@
 // Whether an element takes what a driver does to it, as Selenium says of it in Chrome and Firefox alike (WebDriver's
-// "element not interactable"): the keys `send_keys` types, and what Capybara's `set` does to it by what it is — types over
-// it, clears it, clicks it, or has a script write it.
+// "element not interactable"): the keys `send_keys` types, and what Capybara's `set` does to it by what it is — types
+// over it, clears it, clicks it, or has a script write it.
 
 use crate::dom::{NodeId, RealmArena};
 use crate::keys::{SET_CLICK, SET_KIND, SetValue};
 use crate::rendered::with_engine_in;
 
-// Why keys can't be typed at `id`, in the driver's words; None where they can: at a focusable area, at the root element or
-// the body, inert as they are behind a modal dialog, and at a file input, which takes its files hidden or not. (…at a color input, Chrome's a file one's like;
-// Firefox refuses)
-// (…at what is displayed and takes no focus the two refuse them too, where the driver hands them on: keys.rs `send_target`)
+// Why keys can't be typed at `id`, in the driver's words; None where they can: at a focusable area, at the root element
+// or the body, inert as they are behind a modal dialog, and at a file input, which takes its files hidden or not. (…at
+// a color input, as at a file one: Chrome's; Firefox refuses)
+// (…at what is displayed and takes no focus the two refuse them too, where the driver hands them on: keys.rs
+// `send_target`)
 fn keys_refusal(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<&'static str> {
     if with_engine_in(scope, cid, |engine, arena, now| crate::focus::focusable(engine, arena, id, now)) != Some(false) {
         return None;
@@ -36,11 +37,11 @@ enum Way {
     // …types over what it holds — or, given nothing, clears it (WebDriver's Element Clear)…
     Type,
     Clear,
-    // …clicks it: a checkbox the value changes, a radio button to be checked, an editing host or whatever is no field, which it
-    // clicks to focus…
+    // …clicks it: a checkbox the value changes, a radio button to be checked, an editing host or whatever is no field,
+    // which it clicks to focus…
     Click,
-    // …or does what no hidden element refuses: a file input takes its files, a range, a color, or a date given as one is
-    // written by a script.
+    // …or does what no hidden element refuses: a file input takes its files, a range, a color, or a date given as one
+    // is written by a script.
     Whatever,
 }
 fn way_of(arena: &RealmArena, id: NodeId, value: &SetValue, dated: bool) -> Way {
@@ -68,9 +69,9 @@ fn keys_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         rv.set(why.into());
     }
 }
-// __dom.setRefusal(nid, value, dated) -> why the element can't be `set` to the value (`dated`: given as a date or a time):
-// undefined where it can — one that left the page too, in whose place another may have come (keys.rs `SET`) — true where
-// that is for its click to say (hit_test.rs `clickRefusal`).
+// __dom.setRefusal(nid, value, dated) -> why the element can't be `set` to the value (`dated`: given as a date or a
+// time): undefined where it can — one that left the page too, in whose place another may have come (keys.rs `SET`) —
+// true where that is for its click to say (hit_test.rs `clickRefusal`).
 fn set_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(value) = crate::keys::set_value_arg(scope, args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope);

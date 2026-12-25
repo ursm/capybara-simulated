@@ -624,17 +624,17 @@ impl NavigationFetch {
     // URL that matches about:blank (url_ops.rs `matches_about_blank`), a document made of none, whatever its method —
     // `blob` — a GET of a `blob:` URL, its blob's document — `fail` — a network error: any other `about:` URL
     // (`about:BLANK` too: Fetch "scheme fetch" answers about:blank alone), any request but a GET to a URL no HTTP(S) one
-    // (a `blob:` URL is fetched by a GET alone), a traversal's of an entry a POST made (`Commit::posts_none`) that kept no
-    // response of it (`posted`) — `data` —
-    // a `data:` URL, its own response (`data_navigation`) — or `fetch`, its hops to make (`hop`).
+    // (a `blob:` URL is fetched by a GET alone), a traversal's of an entry a POST made (`Commit::posts_none`) that kept
+    // no response of it (`posted`) — `data` — a `data:` URL, its own response (`data_navigation`) — or `fetch`, its hops
+    // to make (`hop`).
     pub(crate) fn start(&self) -> &'static str {
         let posts_none = self.commit.borrow().as_ref().is_some_and(|c| c.posts_none() && c.posted().is_none());
         let st = self.st.borrow();
         if posts_none && st.chain.method == "POST" { "fail" } else { start(&st.chain.target, &st.chain.method, false) }
     }
 
-    // The response a traversal's POST came to as its entry kept it, which answers it (`Commit::posted`); and the one a POST
-    // sent now does, its entry's to keep.
+    // The response a traversal's POST came to as its entry kept it, which answers it (`Commit::posted`); and the one a
+    // POST sent now does, its entry's to keep.
     pub(crate) fn posted(&self) -> Option<std::sync::Arc<Posted>> {
         self.commit.borrow().as_ref().filter(|_| self.request_method() == "POST").and_then(Commit::posted)
     }

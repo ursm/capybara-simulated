@@ -481,10 +481,11 @@ pub(crate) fn set_plan(arena: &RealmArena, id: NodeId, value: &SetValue) -> (u32
                     SetValue::Text(t) if is_units(t, "false") => Some(false),
                     SetValue::Text(_) => None,
                 };
+                // (…a radio button's click made whether it is checked already or not, as Selenium's is)
+                let clicked = if kind == "radio" { want == Some(true) } else { want != Some(arena.is_checked(id)) };
                 match want {
                     None => SET_VALUE_ATTRIBUTE,
-                    // (…a radio button's click made whether it is checked already or not, as Selenium's is)
-                    Some(want) if if kind == "radio" { want } else { want != arena.is_checked(id) } => SET_CLICK,
+                    Some(_) if clicked => SET_CLICK,
                     Some(_) => SET_UNCHANGED,
                 }
             },

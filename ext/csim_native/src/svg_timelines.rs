@@ -1,10 +1,10 @@
-// The timeline of an SVG document fragment (SVG Animations §5.8), which its outermost `<svg>` pauses and seeks and every
-// `<svg>` in it reads: `getCurrentTime()`, `setCurrentTime()`, `animationsPaused()`, `pauseAnimations()`. No SMIL
+// The timeline of an SVG document fragment (SVG Animations §5.8), which its outermost `<svg>` pauses and seeks and
+// every `<svg>` in it reads: `getCurrentTime()`, `setCurrentTime()`, `animationsPaused()`, `pauseAnimations()`. No SMIL
 // animation is modelled, so nothing runs on one but its time — the event loop's, as every other timeline's is.
 //
 // An inner `<svg>` "is not the outermost svg element", so what it pauses or seeks does nothing: Firefox's, where Chrome
-// gives each its own timeline (measured 2026-12-26). One that has not begun reads 0, and is seeked as it begins: Chrome's,
-// where Firefox's forgets the seek.
+// gives each its own timeline (measured 2026-12-26). One that has not begun reads 0, and is seeked as it begins:
+// Chrome's, where Firefox's forgets the seek.
 
 use crate::dom::{dom, nid_arg, register, NodeId, RealmArena};
 
@@ -58,8 +58,8 @@ impl RealmArena {
             }
         }
     }
-    // The timeline of the outermost `<svg>` `svg`, begun at its document's load where that is over ("the exact time at which
-    // the `svg` element's load event is triggered") — one that came later began as it was inserted.
+    // The timeline of the outermost `<svg>` `svg`, begun at its document's load where that is over ("the exact time at
+    // which the `svg` element's load event is triggered") — one that came later began as it was inserted.
     fn svg_timeline(&mut self, svg: NodeId) -> &mut SvgTimeline {
         let doc = self.shadow_including_root(svg);
         let loaded = self.get(doc).map(|n| n.realm).filter(|&cid| self.realm_document(cid) == Some(doc)).and_then(|cid| self.realm_state(cid)?.loaded_at);
