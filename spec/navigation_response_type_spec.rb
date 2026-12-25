@@ -27,6 +27,7 @@ RSpec.describe 'a navigation response by its type' do
       when '/t.txt' then [200, {'content-type' => 'text/plain;charset=utf-8'}, ["\na\u0000b\r\nc<d>&amp;\n"]]
       when '/img' then [200, {'content-type' => 'image/x-foo'}, ['abc']]
       when '/x.csv' then [200, {'content-type' => 'text/csv'}, ["a,b\n"]]
+      when '/typed' then [200, {'content-type' => env['QUERY_STRING']}, ['<b>x</b>']]
       else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><title>start</title><p id=start>start']]
       end
     })
@@ -48,6 +49,21 @@ RSpec.describe 'a navigation response by its type' do
       session.visit path
       expect([session.current_path, session.evaluate_script('document.contentType'), Dir.children(@downloads)]).to eq([path, type, []])
     end
+  end
+
+  # …any `text/*` that is no type of HTML's, XML's or a handed-off file's is text, and an XML type of none the engines
+  # show is a download — text all the same as a `text/*` — which HTML would make an XML document: Chrome 159 and Firefox 162.
+  it 'shows a text type it does not know as text, and downloads an XML type it does not know' do
+    got = %w[text/x-foo text/markdown text/yaml text/foo+xml text/xml application/soap+xml image/foo+xml text/calendar text/vcard application/x-foo].map {|type|
+      session.visit '/'
+      session.visit "/typed?#{type}"
+      session.evaluate_script('[location.search.slice(1), document.contentType, document.documentElement.localName, document.querySelectorAll("pre").length]')
+    }
+    expect(got).to eq(
+      %w[text/x-foo text/markdown text/yaml text/foo+xml].map {|type| [type, type, 'html', 1] } +
+        [['text/xml', 'text/xml', 'b', 0]] + ([['', 'text/html', 'html', 0]] * 5)
+    )
+    expect(Dir.children(@downloads)).to eq(['typed'])
   end
 
   # A text document is its text in a `<pre>`, every character of it (HTML "load a text document"): no markup, a U+0000
