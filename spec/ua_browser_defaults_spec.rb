@@ -84,6 +84,40 @@ RSpec.describe 'UA stylesheet: the defaults Chrome and Firefox share' do
     expect(computed(s, 'mfrac', 'paddingLeft')).to eq('1px')
   end
 
+  # …and MathML's presentational attributes are hints: over that sheet, under the page's.
+  it "gives MathML what its presentational attributes say" do
+    s = page(<<~HTML)
+      <style>.own { color: green; math-depth: 7 }</style>
+      <math display=block displaystyle=false scriptlevel=2></math>
+      <math><mfrac displaystyle=true><mstyle scriptlevel="+1"><mi>a</mi></mstyle><mi displaystyle=TRUE scriptlevel="-1">b</mi></mfrac>
+      <mover accent=true><mi mathcolor=red mathbackground=lime mathsize=30px>a</mi><mi class=own mathcolor=red scriptlevel=1>b</mi></mover>
+      <mrow scriptlevel=" 2" displaystyle=x mathsize=big mathcolor=nope></mrow></math>
+    HTML
+    expect(s.evaluate_script(<<~JS)).to eq(
+      [...document.querySelectorAll('math, math *')].map((e) => {
+        const s = getComputedStyle(e);
+        return [e.localName, s.mathDepth, s.mathStyle, s.mathShift, s.color, s.backgroundColor].join(' ').replaceAll('rgba(0, 0, 0, 0)', '-').replaceAll('rgb(0, 0, 0)', '-');
+      })
+    JS
+      [
+        'math 2 compact normal - -',
+        'math 0 compact normal - -',
+        'mfrac 0 normal normal - -',
+        'mstyle 1 compact normal - -',
+        'mi 1 compact normal - -',
+        'mi -1 normal compact - -',
+        'mover 0 compact normal - -',
+        'mi 0 compact compact rgb(255, 0, 0) rgb(0, 255, 0)',
+        'mi 7 compact normal rgb(0, 128, 0) -',
+        'mrow 0 compact normal - -'
+      ]
+    )
+    expect(computed(s, '[mathsize="30px"]', 'fontSize')).to eq('30px')
+    expect(computed(s, '[mathsize=big]', 'fontSize')).to eq('16px')
+    s.execute_script("document.querySelector('mrow').setAttribute('scriptlevel', '3')")
+    expect(computed(s, 'mrow', 'mathDepth')).to eq('3')
+  end
+
   # A length is written in six significant digits, whatever is before its point.
   it 'writes a length in six significant digits' do
     s = page('<div id=d></div>')

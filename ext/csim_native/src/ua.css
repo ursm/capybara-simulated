@@ -151,7 +151,8 @@ nobr { white-space: nowrap; }
 mathml|*[dir=ltr i] { direction: ltr; }
 mathml|*[dir=rtl i] { direction: rtl; }
 /* MathML Core's user-agent sheet, as far as the style engine has its values (`font-size: math` it has not, so that a
- * script is as large as its base): `math` resets what text styling would
+ * script is as large as its base; `displaystyle`, `scriptlevel` and the like are hints.rs's; a script under or over
+ * its base is a level down, as the sheet and Chrome have it, where Firefox leaves the level alone): `math` resets what text styling would
  * otherwise reach its glyphs through, `display=block` math is a block of its own (MathML Core: `block math` — `math` is no
  * display the style engine has, so a MathML element is otherwise the inline its initial value makes it, its row laid out
  * along the line), a table is a table, a phantom keeps its room unseen, and only the FIRST child of a `semantics` or an
@@ -162,8 +163,6 @@ mathml|math {
   math-style: compact; math-shift: normal; math-depth: 0;
 }
 mathml|math[display=block i] { display: block; math-style: normal; }
-mathml|*[displaystyle=true i] { math-style: normal; }
-mathml|*[displaystyle=false i] { math-style: compact; }
 mathml|mfrac { padding-inline: 1px; }
 mathml|mfrac > *|* { math-depth: auto-add; math-style: compact; }
 mathml|mfrac > *|*:nth-child(2) { math-shift: compact; }
@@ -177,6 +176,7 @@ mathml|mover > *|*:not(:first-child), mathml|munderover > *|*:not(:first-child) 
 mathml|msub > *|*:nth-child(2), mathml|msubsup > *|*:nth-child(2), mathml|mmultiscripts > *|*:nth-child(even),
 mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(odd) { math-shift: compact; }
 mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(even) { math-shift: inherit; }
+mathml|mover[accent=true i] > *|*:first-child, mathml|munderover[accent=true i] > *|*:first-child { math-shift: compact; }
 mathml|mtable { display: inline-table; }
 mathml|mtr { display: table-row; }
 mathml|mtd { display: table-cell; text-align: center; padding: 0.5ex 0.4em; }

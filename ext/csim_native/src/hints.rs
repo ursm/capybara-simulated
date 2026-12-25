@@ -16,10 +16,13 @@ pub(crate) type Hint = (&'static str, String);
 
 // The hints an element's own attributes give it, appended to `out` — and a body's, those of the frame it sits in, where
 // it declares none (`container`: the frame's `marginwidth` / `marginheight`). An SVG element's are its presentation
-// attributes.
+// attributes, a MathML one's MathML Core's.
 pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &mut Vec<Hint>) {
     if node.ns == ns!(svg) {
         return svg_presentation_attributes(node, out);
+    }
+    if node.ns == ns!(mathml) {
+        return mathml_presentation_attributes(node, out);
     }
     if !node.is_html() {
         return;
@@ -349,6 +352,27 @@ pub(crate) fn picture_hints(arena: &RealmArena, id: NodeId, media_matches: &dyn 
         _ => "auto".to_owned(),
     };
     out.push(("aspect-ratio", ratio));
+}
+// A MathML element's (MathML Core §2.1): its colours and size as CSS has them, the `displaystyle` and the `scriptlevel` it
+// sets — an integer, or one with a sign a step from the level it is in.
+fn mathml_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
+    for (name, prop) in [("mathcolor", "color"), ("mathbackground", "background-color"), ("mathsize", "font-size")] {
+        // (…a length or a percentage alone a size, none of `font-size`'s keywords)
+        if let Some(v) = node.plain_attr(name).filter(|v| prop != "font-size" || v.contains(|c: char| c.is_ascii_digit())) {
+            out.push((prop, v.to_owned()));
+        }
+    }
+    match node.plain_attr("displaystyle") {
+        Some(v) if v.eq_ignore_ascii_case("true") => out.push(("math-style", "normal".to_owned())),
+        Some(v) if v.eq_ignore_ascii_case("false") => out.push(("math-style", "compact".to_owned())),
+        _ => {}
+    }
+    if let Some(level) = node.plain_attr("scriptlevel") {
+        let digits = level.strip_prefix(['+', '-']).unwrap_or(level);
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            out.push(("math-depth", if digits.len() < level.len() { format!("add({level})") } else { level.to_owned() }));
+        }
+    }
 }
 fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
     const PROPERTIES: &[&str] = &[
