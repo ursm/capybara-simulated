@@ -483,7 +483,13 @@ Firefox 162, but for those that give a date:
   matrix, and `removeItem` writes the attribute; the `value` of an `SVGLength` of
   no element in %, em, ex or rem throws, SVG 2's by a basis of 100 and the initial
   font size; an `SVGPoint`'s and an `SVGMatrix`'s numbers must be finite.
-- An SVG value set to what it already is makes no mutation record; the two numbers
+- `SVGPoint`, `SVGRect` and `SVGMatrix` are interfaces of their own, which no page
+  constructs or clones, where the Geometry Interfaces have them aliases of `DOMPoint`,
+  `DOMRect` and `DOMMatrix`; `getBBox()`, `viewBox` and `getCTM()` answer them.
+- An inner `<svg>`'s and a `<symbol>`'s `x`, `y`, `width` and `height`, and a `<use>`'s
+  last two, are the attributes', whatever CSS says, where SVG 2 has them properties.
+- An SVG value set to what it already is makes no mutation record (and leaves the
+  attribute as it is spelled: Firefox's, Chrome writing it again untold); the two numbers
   of a pair (`stdDeviation`, `order`) are written once where they are equal, by
   `setStdDeviation(3, 3)` too; `value` set on an `SVGLength` or an `SVGAngle` keeps
   its unit; a marker's `orientType` set to an angle leaves an angle as it is, and
