@@ -8958,11 +8958,6 @@ editing/other/typing-around-link-element-after-joining-paragraphs.html:
   style="color:rgb(255, 0, 0)">bar</span></p>"
 - Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b><br></a></p><span
   style="color:rgb(255, 0, 0)">bar</span>"
-editing/other/undo-insertparagraph-after-moving-split-nodes.html:
-- Undo insertParagraph after moving left node into the right node
-- Undo insertParagraph after moving left node to different paragraph
-- Undo insertParagraph after moving right node into the left node
-- Undo insertParagraph after moving right node to different paragraph
 editing/plaintext-only/insertText.html:
 - Typing "a" when <p><b>A[]</b></p><p>B</p> and execCommand("delete") and move caret
   to the following paragraph temporarily
@@ -11820,56 +11815,6 @@ editing/run/underline.html:
   after'
 - '[["underline",""]] "fo[o<span style=text-decoration:underline>b]ar</span>baz" compare
   innerHTML'
-editing/run/undo-redo-after-mutation.html:
-- Redo for execCommand("insertLineBreak") after appending new child with DOM API after
-  undoing
-- Redo for execCommand("insertLineBreak") after inserting new child with DOM API after
-  undoing
-- Redo for execCommand("insertLineBreak") after removing <i> element following the
-  container with DOM API after undoing
-- Redo for execCommand("insertLineBreak") after removing its container with DOM API
-  after undoing
-- Redo for execCommand("insertLineBreak") after removing prior sibling with DOM API
-  after undoing
-- Redo for execCommand("insertLineBreak") between <b> and <i> after after removing
-  following <i> element with DOM API after undoing
-- Redo for execCommand("insertLineBreak") between <b> and <i> after removing preceding
-  <b> element with DOM API after undoing
-editing/run/undo-redo.html:
-- delete at start of second paragraph - first redo
-- delete at start of second paragraph - first undo
-- delete at start of second paragraph ending with a non editable item - first redo
-- delete at start of second paragraph ending with a non editable item - first undo
-- delete at start of second paragraph starting with an emoji - first redo
-- delete at start of second paragraph starting with an emoji - first undo
-- forwarddelete at end of first paragraph - first redo
-- forwarddelete at end of first paragraph - first undo
-- forwarddelete at end of first paragraph ending with an emoji - first redo
-- forwarddelete at end of first paragraph ending with an emoji - first undo
-- insertLineBreak at end of a listitem - first redo
-- insertLineBreak at end of a listitem - first undo
-- insertLineBreak at end of a paragraph - first redo
-- insertLineBreak at end of a paragraph - first undo
-- insertLineBreak at middle of a listitem - first redo
-- insertLineBreak at middle of a listitem - first undo
-- insertLineBreak at middle of a paragraph - first redo
-- insertLineBreak at middle of a paragraph - first undo
-- insertLineBreak at start of a listitem - first redo
-- insertLineBreak at start of a listitem - first undo
-- insertLineBreak at start of a paragraph - first redo
-- insertLineBreak at start of a paragraph - first undo
-- insertParagraph at end of a listitem - first redo
-- insertParagraph at end of a listitem - first undo
-- insertParagraph at end of a paragraph - first redo
-- insertParagraph at end of a paragraph - first undo
-- insertParagraph at middle of a listitem - first redo
-- insertParagraph at middle of a listitem - first undo
-- insertParagraph at middle of a paragraph - first redo
-- insertParagraph at middle of a paragraph - first undo
-- insertParagraph at start of a listitem - first redo
-- insertParagraph at start of a listitem - first undo
-- insertParagraph at start of a paragraph - first redo
-- insertParagraph at start of a paragraph - first undo
 editing/run/unlink.html:
 - '[["stylewithcss","false"],["unlink",""]] "[foo<a href=https://example.com style=font-weight:bold>bar</a>baz]"
   compare innerHTML'
@@ -11885,8 +11830,6 @@ editing/whitespaces/forwarddelete-chars-following-collapsible-white-space.html:
 - Backspace when <p>abc []d<br></p>
 - Ctrl+Delete when "<p>abc []def<br></p>"
 - Delete when <p>abc []d<br></p> after extending selection forward
-editing/whitespaces/keep-typed-collapsible-white-space-visible-after-muation.html:
-- Undoing should remove the white-space
 encoding/streams/realms.window.js:
 - the output chunks when write is called with a pending read should come from the
   same realm as the constructor of TextEncoderStream
@@ -14599,11 +14542,6 @@ input-events/input-events-spin-button-click-on-number-input-prevent-default.html
   default prevented
 input-events/input-events-spin-button-click-on-number-input.html:
 - Number input should fire beforeinput event before the input and change event
-input-events/input-events-typing.html:
-- It triggers beforeinput and input events on typing Undo and Redo key combinations
-  with an existing history
-- It triggers beforeinput and input events on typing Undo and Redo key combinations
-  without an existing history
 # IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
 # Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
 # containing block of target", and only "If container has a content clip or a css clip-path property, update

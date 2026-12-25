@@ -225,7 +225,12 @@ impl RealmArena {
             return;
         }
         let mut histories = std::mem::take(&mut self.histories);
-        let gone = |id: NodeId| removed.iter().any(|&r| self.shadow_including_ancestor(r, id));
+        // (…each asked about its ancestors, and those of them alone about `removed` that may be of it: a page empties lists of
+        // thousands)
+        let gone = |id: NodeId| {
+            std::iter::successors(Some(id), |&n| self.shadow_including_parent(n))
+                .any(|n| self.shadow_including_parent(n).is_none_or(|p| p == parent) && removed.contains(&n))
+        };
         histories.controls.retain(|&id, _| !gone(id));
         histories.documents.retain(|_, history| {
             let mut hosts: Vec<NodeId> = Vec::new();
@@ -300,7 +305,8 @@ impl RealmArena {
 }
 
 // An edit of the editing host the selection from `anchor` to `focus` edits (editing.rs `selection_host`), recorded: a step
-// of its document's history, or more of the last where `part` follows that and the selection is the caret it left.
+// of its document's history, or more of the last where `part` follows that and the selection is the caret it left. (…markup's
+// wherever that is: nothing of the page's runs between the two)
 pub(crate) fn recorded<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, (anchor, focus): Range, part: Part, edit: impl FnOnce(&mut v8::PinScope<'s, 'i>)) {
     let Some((host, _)) = crate::editing::selection_host(&crate::dom::dom(scope).arena, anchor, focus) else { return edit(scope) };
     let doc = crate::dom::node_document(scope, host);
@@ -310,7 +316,7 @@ pub(crate) fn recorded<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, (anchor, focus)
     let (Some(mut recording), Some(doc)) = (histories.recording.take(), doc) else { return };
     let after = recording.after.unwrap_or((anchor, focus));
     match histories.documents.get_mut(&doc).and_then(History::last) {
-        Some(last) if part.follows(last.part) && last.host == host && last.after == (anchor, focus) => {
+        Some(last) if part.follows(last.part) && last.host == host && (part == Part::Markup || last.after == (anchor, focus)) => {
             if !recording.changes.is_empty() {
                 last.add(recording.changes);
                 last.held.append(&mut recording.held);

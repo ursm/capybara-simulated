@@ -56,6 +56,11 @@
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
   becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
   APIs throw an `InvalidStateError`.
+- **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
+  `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
+  `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
+  cut and paste another; an edit whose `beforeinput` a page cancels leaves none, and a `value` a script sets clears the
+  field's history.
 
 ### Layout
 
