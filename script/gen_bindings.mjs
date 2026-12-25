@@ -1940,7 +1940,7 @@ function generateInterface(def, options = {}) {
   // (…what makes its class, where the binding does — `install<Name>` puts its members on a hand-written one, `iface`)
   const classOf = options.shell ? shellClass : options.classOnly ? onlyClass : options.made ? madeClass : isElementInterface(def) ? elementClass : null;
   if (def.inheritance && !options.install && !options.event) throw new Error(`${name}: an inherited interface is not generated yet`);
-  const members = [], constants = [], body = [], statics = [], unforgeables = [], checks = new Set(), unscopables = [], handlers = [], preamble = [];
+  const members = [], constants = [], body = [], statics = [], unforgeables = [], checks = new Set(), unscopables = [], handlers = [], lenientHandlers = [], preamble = [];
   // (…and of its `incumbent` members, the setters' steps and the operations' names)
   const incumbentSetters = [], incumbentOperations = [];
   const takesIncumbent = (m, label, out) => {
@@ -2027,8 +2027,8 @@ function generateInterface(def, options = {}) {
       continue;
     }
     if (m.type === 'attribute' && EVENT_HANDLER_TYPES.has(m.idlType.idlType)) {
-      // (…[LegacyLenientThis] or not: the installing class's accessors answer any `this`)
       handlers.push(m.name);
+      if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientThis')) lenientHandlers.push(m.name);
       continue;
     }
     if (m.type === 'attribute' && m.special === 'static') {
@@ -2220,7 +2220,7 @@ function generateInterface(def, options = {}) {
     // interface's; and a value iterator's members %Array.prototype%'s, NodeList's)
     if (setlike) setlike.declared = memberList.filter((o) => o.type === 'operation' && ['add', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     if (maplike) maplike.declared = memberList.filter((o) => o.type === 'operation' && ['set', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
-    const installed = installInterface(def, classOf ? name : 'iface', { body, statics, unforgeables, incumbentSetters, incumbentOperations, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
+    const installed = installInterface(def, classOf ? name : 'iface', { body, statics, unforgeables, incumbentSetters, incumbentOperations, checks, unscopables, constructors, constants, handlers, lenientHandlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
     const made = classOf ? classOf(def, constructors, installed, checks, legacy !== null) : handWrittenClassInstall(def, constructors, installed, checks);
     return legacy ? `${legacy}\n${made}` : made;
   }
@@ -2328,7 +2328,7 @@ function generateNamespace(def, options) {
 // event handler content attributes is made from (`rustSource`).
 const EVENT_HANDLERS_OF = new Map();
 function isGlobal(def) { return (def.extAttrs || []).some((e) => e.name === 'Global'); }
-function installInterface(def, iface, { body, statics, unforgeables, incumbentSetters, incumbentOperations, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
+function installInterface(def, iface, { body, statics, unforgeables, incumbentSetters, incumbentOperations, unscopables, constructors, constants, handlers, lenientHandlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
   const name = def.name;
   EVENT_HANDLERS_OF.set(name, handlers);
   const global = isGlobal(def);
@@ -2338,7 +2338,7 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   if (global) lines.push(`  const members = {};`);
   if (body.length) lines.push(`  class Members {`, ...body, `  }`, `  installMembers(${holder}, Members.prototype);`);
   if (statics.length) lines.push(`  class Statics {`, ...statics, `  }`, `  installMembers(${iface}, Statics.prototype);`);
-  if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, IS_SELF);`);
+  if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, IS_SELF${lenientHandlers.length ? `, ${JSON.stringify(lenientHandlers)}` : ''});`);
   if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', (self) => impl.pairs(self), IS_SELF);`);
   if (valueIterator) lines.push(`  defineValueIterator(${iface}.prototype);`);
   else if (indexed) lines.push(`  defineIndexedIterator(${iface}.prototype);`);
