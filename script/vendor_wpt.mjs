@@ -82,8 +82,9 @@ const TREES = [
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
   'navigation-timing',                 // PerformanceNavigationTiming and Level 1's `performance.timing` /
                                        // `performance.navigation`: a document's own navigation, its load's steps
-  'svg/types/scripted',                // The SVG DOM's values: SVGPointList, SVGTransformList, SVGLengthList … and
-                                       // their items, live with the attributes they reflect
+  'svg',                               // SELECTED files only (`SELECTED_FILES`): the SVG DOM's interfaces, and its
+                                       // values — SVGPointList, SVGTransformList, SVGLength, SVGAngle … — live with
+                                       // the attributes they reflect
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
   'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
                                        // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
@@ -499,6 +500,7 @@ const SUPPORT_FILES = [
   'css/reference/ref-filled-greenish-100px-square.html',
   'css/reference/pass_if_square_96px_black.html',
   'css/reference/pass_if_pass_below.html',
+  'svg/struct/reftests/reference/green-100x100.html', // svg/coordinate-systems/viewBox-baseVal-change-invalid.html's
   'css/support/60x60-green.png',
   'css/support/cat.png',
   // The class libraries css/css-grid's harness tests are written in: `grid.css` (`.grid` is `display: grid`, the
@@ -580,6 +582,12 @@ const SELECTED_FILES = {
     || /^css\/css-fonts\/variations\/resources\/csstest-weights-[^/]*\.ttf$/.test(path)
     || /^css\/css-fonts\/font-face-(range-order|style-normal)\.html$/.test(path)
     || path === 'css/css-fonts/support/font-family-keywords.js',
+  'svg': (path) => path.startsWith('svg/types/scripted/')
+    || path === 'svg/idlharness.window.js'
+    || /^svg\/coordinate-systems\/(svgtransformlist-replaceitem|viewBox-baseVal-change-invalid)\.html$/.test(path)
+    || /^svg\/geometry\/svg-(baseval-in-display-none|length-convert-to-percentage-precision)\.html$/.test(path)
+    || path === 'svg/painting/scripted/SVGMarkerElement-orientType-synchronization.html'
+    || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
   'css/css-shadow': (path) => path.startsWith('css/css-shadow/part/') || /^css\/css-shadow\/host-has-[^/]*$/.test(path)
 };
 

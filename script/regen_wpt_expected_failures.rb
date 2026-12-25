@@ -170,16 +170,6 @@ IN_SCOPE_NOTES = {
     'the item\'s flex base size if the item is not shrinkable", 300 in all. The driver has 250, as Chrome 159, which leaves ' \
     '"the larger of" out; Firefox 162, which leaves the floor out too, 100. The two differ, so the text decides, and no ' \
     'browser follows it (measured 2026-12-24).',
-  'url/javascript-urls.window.js' =>
-    'IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run ' \
-    '("Property is ... once the navigation happened" after a second `anchor.click()` to `javascript:globalThis.verify()`). ' \
-    'Current HTML "navigate" sets the ongoing navigation before its `javascript:` branch (step 20: "Set the ongoing ' \
-    'navigation for navigable to navigationId."; step 21: "If url\'s scheme is "javascript", then: ... Queue a global ' \
-    'task ... to navigate to a javascript: URL"), and "navigate to a javascript: URL" step 2 returns: "If ' \
-    'targetNavigable\'s ongoing navigation is no longer navigationId, then return." So the second ends the first, which ' \
-    'runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only cancel pending js url navigations ' \
-    'in form submission", are open); the user ruled for the text over Chrome and ' \
-    'Firefox. Re-check when the test or the text changes.',
   'service-workers/cache-storage/crashtests/cache-response-clone.https.html' =>
     'IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took has ' \
     'been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body\'s stream. ' \

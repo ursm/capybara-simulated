@@ -702,11 +702,11 @@ fn styled_element(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Va
 fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
     read_style(scope, canvas, false, |_, _, s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color)).unwrap_or_else(|| "black".into())
 }
-// …its font, which the relative units of a `font` — and of an SVGLength (svg_values.rs) — resolve against (`FontBase`): its size, and its line height and the
-// metrics of its face as the style engine computes `lh`, `ex`, `ch`, `cap` and `ic` by, with their fallbacks
-// (style_fonts.rs: `normal` the line box's, `cap` the ascent, `ic` 1em). Where it has none — an element not rendered, an
-// OffscreenCanvas, and for that its root too — the default font, 10px sans-serif (HTML §4.12.5.1.4), measured the same
-// way by the face its text would be drawn in.
+// …its font, which the relative units of a `font` — and of an SVGLength (svg_values.rs) — resolve against (`FontBase`):
+// its size, and its line height and the metrics of its face as the style engine computes `lh`, `ex`, `ch`, `cap` and `ic`
+// by, with their fallbacks (style_fonts.rs: `normal` the line box's, `cap` the ascent, `ic` 1em). Where it has none — an
+// OffscreenCanvas, an element of no style, and for that its root too — the default font, 10px sans-serif (HTML
+// §4.12.5.1.4), measured the same way by the face its text would be drawn in.
 pub(crate) fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
     use style::values::computed::font::QueryFontMetricsFlags;
     let read = |scope: &mut v8::PinScope<'_, '_>| {
@@ -726,6 +726,7 @@ pub(crate) fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, 
                 ch: px(metrics.zero_advance_measure_or_default(length, false)),
                 cap: px(metrics.cap_height_or_default()),
                 ic: px(metrics.ic_width_or_default(length)),
+                zoom: f64::from(style.effective_zoom.value()),
             })
         })
     };
@@ -752,9 +753,10 @@ fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
             ch: m.zero_advance() * SIZE,
             cap: m.cap_height().unwrap_or(vertical.asc) * SIZE,
             ic: m.ideographic_advance().unwrap_or(1.0) * SIZE,
+            zoom: 1.0,
         })
     });
-    measured.flatten().unwrap_or(FontBase { size: SIZE, line: SIZE * 1.2, ex: SIZE * 0.5, ch: SIZE * 0.5, cap: f64::NAN, ic: SIZE })
+    measured.flatten().unwrap_or(FontBase { size: SIZE, line: SIZE * 1.2, ex: SIZE * 0.5, ch: SIZE * 0.5, cap: f64::NAN, ic: SIZE, zoom: 1.0 })
 }
 // …and whether its direction is right-to-left, which `direction: inherit` takes — read again only where the element's
 // realm, or its generations, have moved since (rendered.rs `ANSWER_KEY`), or its style engine is owed

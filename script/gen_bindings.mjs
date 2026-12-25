@@ -548,12 +548,22 @@ const INTERFACES = [
   ['SVG', 'SVGAnimatedString'],
   ['SVG', 'SVGNumber', { asAsked: true }],
   ['SVG', 'SVGLength', { asAsked: true }],
+  ['SVG', 'SVGAngle', { asAsked: true }],
+  ['SVG', 'SVGPreserveAspectRatio', { asAsked: true }],
   ['SVG', 'SVGTransform', { asAsked: true }],
   ['SVG', 'SVGNumberList', { asAsked: true }],
   ['SVG', 'SVGLengthList', { asAsked: true }],
   ['SVG', 'SVGPointList', { asAsked: true }],
   ['SVG', 'SVGTransformList', { asAsked: true }],
   ['SVG', 'SVGStringList', { asAsked: true }],
+  ['SVG', 'SVGAnimatedBoolean', { asAsked: true }],
+  ['SVG', 'SVGAnimatedEnumeration', { asAsked: true }],
+  ['SVG', 'SVGAnimatedInteger', { asAsked: true }],
+  ['SVG', 'SVGAnimatedNumber', { asAsked: true }],
+  ['SVG', 'SVGAnimatedLength', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedAngle', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedRect', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedPreserveAspectRatio', { asAsked: true, slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGAnimatedNumberList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGAnimatedLengthList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGAnimatedTransformList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
@@ -995,8 +1005,19 @@ all['chrome-legacy'] = parseIdl(`
     Selection? getSelection();
   };`);
 // …and an interface HTML §3.1.1 has as another name of Document's alone ("for historical reasons", in prose), which Chrome
-// and Firefox make one of its own: an HTML document's.
-all.engines = parseIdl('[Exposed=Window] interface HTMLDocument : Document {};');
+// and Firefox make one of its own: an HTML document's; and what SVG's specs left out of their IDL as they gave an element
+// an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
+// `<feComposite>`'s `lighter`, which Firefox and the WPT have; and a `<filter>`'s `href`, which both engines do.
+all.engines = parseIdl(`
+  [Exposed=Window] interface HTMLDocument : Document {};
+  partial interface SVGTextPathElement {
+    const unsigned short TEXTPATH_SIDETYPE_UNKNOWN = 0;
+    const unsigned short TEXTPATH_SIDETYPE_LEFT = 1;
+    const unsigned short TEXTPATH_SIDETYPE_RIGHT = 2;
+    [SameObject] readonly attribute SVGAnimatedEnumeration side;
+  };
+  SVGFilterElement includes SVGURIReference;
+  partial interface SVGFECompositeElement { const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7; };`);
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
 // word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
 // an error (below), and the entry goes.
@@ -1669,20 +1690,6 @@ function interfaceOptions(name) {
   return (entry && entry[2]) || {};
 }
 
-// The types whose objects the bindings make none of — SVG's animated values of one value each, its angles and aspect
-// ratios, which no attribute of an SVG element is reflected as here (a string is, SVGAnimatedString, and its lists are:
-// svg-values.js) — each why. A member that takes or answers one is left out wherever it is, as the IDL coverage gap
-// it is (spec/support/idl_known_gaps.yml).
-const UNMODELLED_SVG_VALUES = 'SVG DOM values of one value — an animated length, number, angle, rectangle or enumeration — are not implemented';
-const UNMODELLED_TYPES = new Map([
-  'SVGAnimatedBoolean', 'SVGAnimatedEnumeration', 'SVGAnimatedInteger', 'SVGAnimatedNumber', 'SVGAnimatedLength',
-  'SVGAnimatedAngle', 'SVGAnimatedRect', 'SVGAnimatedPreserveAspectRatio', 'SVGAngle', 'SVGPreserveAspectRatio'
-].map((t) => [t, UNMODELLED_SVG_VALUES]));
-// …every type a member names: an attribute's, an operation's return and arguments', a union's and a generic's members.
-const typeNames = (t) => (t == null ? [] : typeof t === 'string' ? [t] : Array.isArray(t) ? t.flatMap(typeNames) : typeNames(t.idlType));
-const memberTypes = (m) => [...typeNames(m.idlType), ...(m.arguments || []).flatMap((a) => typeNames(a.idlType))];
-const takesUnmodelled = (m) => memberTypes(m).some((t) => UNMODELLED_TYPES.has(t));
-
 function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   const omitted = new Set();
   // (…the members a partial exposed in a Window alone adds — one a service worker alone has none of, `URL`'s object URLs,
@@ -1724,7 +1731,7 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
       omitted.add(m.name);
       return false;
     }
-    return !takesUnmodelled(m);
+    return true;
   });
   const unknown = [...Object.keys(omit), ...Object.keys(omitMembers)].filter((k) => !omitted.has(k));
   if (unknown.length) throw new Error(`${def.name}: omits ${unknown.join(', ')}, which nothing adds to it`);
@@ -3019,15 +3026,15 @@ ${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inh
   return { __proto__: null, ${eagerElementInterfaces.map((d) => d.name).join(', ')} };
 }
 // …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
-// \`Parent\`, as \`defineElementInterfaces\` makes the others.
+// \`Parent\`, as \`defineElementInterfaces\` makes the others, \`members\` its own.
 export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
 // (…with them the interfaces that are no element's a realm makes so — \`asAsked\` — whose maker is their own module's)
 export const LAZY_INTERFACES = ${JSON.stringify(INTERFACES.filter(([, , options]) => options?.asAsked).map(([, name]) => name))};
-export function defineLazyElementInterface(name, Parent, construct, members) {
+export function defineLazyElementInterface(name, Parent, construct, members = NO_MEMBERS) {
   switch (name) {
 ${lazyElementInterfaces.map((d) => `    case '${d.name}': {
 ${lazyParts.get(d.name).replace(/^export /gm, '').replace(/^(?=.)/gm, '      ')}
-      return define${d.name}(Parent, construct, members.${d.name} ?? NO_MEMBERS);
+      return define${d.name}(Parent, construct, members);
     }`).join('\n')}
   }
   throw new Error(name + ': no element interface made as it is needed');

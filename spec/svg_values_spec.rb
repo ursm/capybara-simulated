@@ -1,0 +1,394 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+
+# The values of the SVG DOM an attribute has one of (SVG 2 §4.5, §4.6): `rect.width.baseVal`, `svg.viewBox.baseVal`, a
+# marker's `orientType` and `orientAngle`, an enumeration, a filter primitive's numbers. What Chrome 159 and Firefox 162 both
+# answer, but where an example says which of the two parts from the text (measured 2026-12-25).
+RSpec.describe 'SVG DOM values' do
+  let(:session) {
+    simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><body><svg width="200" height="100" style="font-size: 20px"></svg>
+      <script>
+        const S = document.querySelector('svg');
+        const make = (tag, attrs = {}) => {
+          const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+          for (const k in attrs) e.setAttribute(k, attrs[k]);
+          return e;
+        };
+        const add = (tag, attrs) => S.appendChild(make(tag, attrs));
+        const name = (f) => { try { f(); return 'none'; } catch (e) { return e.name; } };
+        const round = (n) => +n.toFixed(3);
+        const length = (l) => [l.valueAsString, l.unitType, round(l.valueInSpecifiedUnits), round(l.value)];
+        const angle = (a) => [a.valueAsString, a.unitType, round(a.valueInSpecifiedUnits), round(a.value)];
+        const box = (r) => [r.x, r.y, r.width, r.height];
+      </script>
+    HTML
+  }
+
+  before do
+    session.visit '/'
+  end
+
+  # …a third as a `float` has it.
+  let(:third) { [1.0 / 3].pack('e').unpack1('e') }
+
+  def js(body)
+    session.evaluate_script("(() => { #{body} })()")
+  end
+
+  describe 'a length' do
+    it 'reads in each unit, a percentage along its axis' do
+      expect(js(<<~JS)).to eq([['5', 1, 5, 5], ['10%', 2, 10, 20], ['10%', 2, 10, 10], ['10%', 2, 10, 15.811], ['2em', 3, 2, 40], ['1in', 8, 1, 96], ['10vw', 0, 10, 102.4]])
+        const r = add('rect', {x: ' 5 ', width: '10%', height: '10%', rx: '2EM', ry: '1in', y: '10vw'});
+        return [r.x, r.width, r.height, add('circle', {r: '10%'}).r, r.rx, r.ry, r.y].map((l) => length(l.baseVal));
+      JS
+    end
+
+    it 'writes the attribute, and follows it' do
+      expect(js(<<~JS)).to eq([[true, true, false], '7', '7em', '140em', '50px', ['25%', 2, 25, 50], '3cm', 9, 'NotSupportedError', 'SyntaxError', 'TypeError'])
+        const r = add('rect', {width: '5'}), l = r.width.baseVal, out = [];
+        const text = () => out.push(r.getAttribute('width'));
+        out.push([r.width === r.width, l === r.width.baseVal, l === r.width.animVal]);
+        l.value = 7; text();
+        l.valueAsString = '7em'; text();
+        l.valueInSpecifiedUnits = 140; text();
+        l.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PX, 50); text();
+        l.convertToSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PERCENTAGE);
+        out.push(length(l));
+        l.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_CM, 3); text();
+        r.setAttribute('width', '9');
+        out.push(l.value, name(() => l.newValueSpecifiedUnits(0, 1)), name(() => { l.valueAsString = '5 px'; }), name(() => { l.value = NaN; }));
+        return out;
+      JS
+    end
+
+    it 'has the initial value of its attribute where that says none' do
+      expect(js(<<~JS)).to eq([%w[0 0 0 0], %w[0 0 100% 100%], %w[-10% -10% 120% 120%], %w[0% 0% 100% 100%], %w[0% 0% 100% 0%], %w[50% 50% 50% 50% 50% 0%], %w[0 0 3 3]])
+        const texts = (tag, ...members) => members.map((m) => make(tag)[m].baseVal.valueAsString);
+        const boxes = ['x', 'y', 'width', 'height'];
+        return [texts('rect', ...boxes), texts('svg', ...boxes), texts('filter', ...boxes), texts('feFlood', ...boxes),
+                texts('linearGradient', 'x1', 'y1', 'x2', 'y2'), texts('radialGradient', 'cx', 'cy', 'r', 'fx', 'fy', 'fr'),
+                texts('marker', 'refX', 'refY', 'markerWidth', 'markerHeight')];
+      JS
+    end
+
+    # (…Firefox's and the spec's: Chrome keeps a negative one)
+    it 'takes no attribute that is not of its grammar, nor a negative size, but the number it is set to' do
+      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5']])
+        const texts = ['5,', '5;6', '5.', '5 px', '1e39', 'auto'].map((width) => make('rect', {width}).width.baseVal.valueAsString);
+        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect');
+        set.width.baseVal.value = -5;
+        return [texts, [negative.width.baseVal.valueAsString, negative.x.baseVal.valueAsString],
+                [set.getAttribute('width'), set.width.baseVal.value, set.width.animVal.valueAsString]];
+      JS
+    end
+
+    # (…Chrome's and CSS Values', but that Chrome drops a percentage beside a length: Firefox takes none)
+    it 'may be a math function' do
+      expect(js(<<~JS)).to eq([[0, 3.4028234663852886e+38], ['calc(50% + 10px)', 0, 0, 110], ['min(1em, 5px)', 0, 0, 5], ['0', 1, 0, 0], ['0', 1, 0, 0], '30', ['calc(2em)', 0, 0, 40], ['2em', 3, 2, 40], ['110', '110 3']])
+        const of = (width) => add('rect', {width}).width.baseVal, r = add('rect', {width: 'calc(50% + 10px)'}), l = r.width.baseVal, out = [];
+        out.push(['calc(NaN * 1px)', 'calc(infinity * 1em)'].map((width) => of(width).value));
+        out.push(length(l), length(of('min(1em, 5px)')), length(of('calc(1px + 2deg)')), length(of('var(--x)')));
+        l.value = 30;
+        out.push(r.getAttribute('width'));
+        l.valueAsString = 'calc(2em)';
+        out.push(length(l));
+        l.convertToSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_EMS);
+        out.push(length(l));
+        // (…a copy of it in a list, whose lengths are none, its user units)
+        const text = add('text', {x: '3'}), copy = text.x.baseVal.insertItemBefore(of('calc(50% + 10px)'), 0);
+        out.push([copy.valueAsString, text.getAttribute('x')]);
+        return out;
+      JS
+    end
+
+    # (…Chrome's: Firefox takes a percentage or an em of nothing for one all the same)
+    it 'is of no size with nothing to be relative to, and of none in no document' do
+      expect(js(<<~JS)).to eq([0, 0, 32, 'NotSupportedError', 'NotSupportedError', 96, '0%'])
+        const hidden = document.body.appendChild(document.createElement('div'));
+        hidden.style.display = 'none';
+        const r = hidden.appendChild(make('svg', {width: 100, height: 100})).appendChild(make('rect', {width: '50%'}));
+        const em = r.parentNode.appendChild(make('rect', {width: '2em'}));
+        const lone = document.body.appendChild(make('rect', {width: '50%'}));
+        const out = [r.width.baseVal.value, lone.width.baseVal.value, em.width.baseVal.value, name(() => make('rect', {width: '50%'}).width.baseVal.value),
+                     name(() => make('rect', {width: '2em'}).width.baseVal.value), make('rect', {width: '1in'}).width.baseVal.value];
+        r.width.baseVal.value = 5;
+        return [...out, r.getAttribute('width')];
+      JS
+    end
+
+    # (…an outer `<svg>`'s own with a `viewBox` Chrome's: Firefox takes a percentage of that)
+    it 'is a percentage of the viewport its element is in' do
+      expect(js(<<~JS)).to eq([24, 10, 50, 100, 24])
+        const outer = document.body.appendChild(make('svg', {viewBox: '0 0 20 20'}));
+        outer.style.cssText = 'width: 24px; height: 24px';
+        const inner = outer.appendChild(make('svg', {width: '50%', viewBox: '0 0 100 200'}));
+        const of = (parent, tag, attrs) => parent.appendChild(make(tag, attrs)), half = {width: '50%', height: '50%'};
+        const rect = of(inner, 'rect', half);
+        return [outer.width.baseVal.value, inner.width.baseVal.value, rect.width.baseVal.value, rect.height.baseVal.value,
+                of(outer, 'filter').width.baseVal.value];
+      JS
+    end
+
+    # (…the spec's and Chrome's: Firefox's is 0)
+    it 'is a text\'s advance of a `textLength` there is none of' do
+      expect(js(<<~JS)).to eq([true, true, '50'])
+        const t = add('text'), l = t.textLength.baseVal, same = () => round(l.value) === round(t.getComputedTextLength()) && l.value > 0;
+        t.textContent = 'hello';
+        const out = [same()];
+        t.textContent = 'hello, world';
+        out.push(same());
+        l.value = 50;
+        return [...out, t.getAttribute('textLength')];
+      JS
+    end
+  end
+
+  it 'refuses a change to the animated value' do
+    expect(js(<<~JS)).to eq([*['NoModificationAllowedError'] * 5, '5', 5, 5])
+      const s = make('svg', {viewBox: '0 0 1 1', width: '5'}), m = make('marker');
+      const out = [name(() => { s.width.animVal.value = 1; }), name(() => s.width.animVal.convertToSpecifiedUnits(0)), name(() => { s.viewBox.animVal.x = 1; }),
+                   name(() => { s.preserveAspectRatio.animVal.align = 0; }), name(() => m.orientAngle.animVal.newValueSpecifiedUnits(0, 1))];
+      // (…a primitive's no setter at all)
+      const g = make('path', {pathLength: '5'});
+      g.pathLength.animVal = 9;
+      return [...out, s.getAttribute('width'), s.width.animVal.value, g.pathLength.animVal];
+    JS
+  end
+
+  it 'reads and sets a view box' do
+    expect(js(<<~JS)).to eq([[0, 0, 0, 0], [1, 2, 30, 40], '1 2 30 5.5', true, [9, 9, 9, 9], [0, 0, 0, 0], [0, 0, 0, 0], 'TypeError', [0, 0, 7, 0], '0 0 7 0'])
+      const s = make('svg'), b = s.viewBox.baseVal, out = [box(b)];
+      s.setAttribute('viewBox', '1,2 30 40');
+      out.push(box(b));
+      b.height = 5.5;
+      out.push(s.getAttribute('viewBox'), b === s.viewBox.baseVal);
+      s.setAttribute('viewBox', '9 9 9 9'); out.push(box(s.viewBox.animVal));
+      s.setAttribute('viewBox', '1 2 -3 4'); out.push(box(b));
+      s.setAttribute('viewBox', '1 2 3'); out.push(box(b), name(() => { b.x = Infinity; }));
+      b.width = 7;
+      return [...out, box(b), s.getAttribute('viewBox')];
+    JS
+  end
+
+  it 'reads and sets an aspect ratio' do
+    expect(js(<<~JS)).to eq([[6, 1], [2, 2], [1, 2], [6, 1], 'xMaxYMax meet', 'none slice', 'TypeError', 'TypeError'])
+      const s = make('svg'), p = s.preserveAspectRatio.baseVal, read = () => [p.align, p.meetOrSlice], out = [read()];
+      for (const text of [' xMinYMin  slice ', 'none slice', 'xminymin']) {
+        s.setAttribute('preserveAspectRatio', text);
+        out.push(read());
+      }
+      p.align = SVGPreserveAspectRatio.SVG_PRESERVEASPECTRATIO_XMAXYMAX;
+      out.push(s.getAttribute('preserveAspectRatio'));
+      p.align = SVGPreserveAspectRatio.SVG_PRESERVEASPECTRATIO_NONE;
+      p.meetOrSlice = SVGPreserveAspectRatio.SVG_MEETORSLICE_SLICE;
+      out.push(s.getAttribute('preserveAspectRatio'), name(() => { p.align = 0; }), name(() => { p.meetOrSlice = 3; }));
+      return out;
+    JS
+  end
+
+  it 'reads and sets a marker\'s orient as a type and an angle' do
+    expect(js(<<~JS)).to eq([
+      const m = make('marker'), a = m.orientAngle.baseVal, type = m.orientType, out = [];
+      const read = () => out.push([type.baseVal, ...angle(a)]);
+      const text = () => out.push(m.getAttribute('orient'));
+      read();
+      for (const orient of ['auto', 'auto-start-reverse', '10DEG', '100grad', '0.5turn', ' auto ']) {
+        m.setAttribute('orient', orient);
+        read();
+      }
+      m.setOrientToAuto(); text();
+      type.baseVal = SVGMarkerElement.SVG_MARKER_ORIENT_ANGLE; text();
+      type.baseVal = 3; text();
+      const own = S.createSVGAngle();
+      own.newValueSpecifiedUnits(SVGAngle.SVG_ANGLETYPE_DEG, 90);
+      m.setOrientToAngle(own); text();
+      own.value = 5;
+      out.push(a.value);
+      a.convertToSpecifiedUnits(SVGAngle.SVG_ANGLETYPE_GRAD); text();
+      out.push(name(() => { type.baseVal = 0; }), name(() => { a.valueAsString = '10px'; }), name(() => a.convertToSpecifiedUnits(5)), name(() => m.setOrientToAngle({})));
+      return out;
+    JS
+      [2, '0', 1, 0, 0], [1, '0', 1, 0, 0], [3, '0', 1, 0, 0], [2, '10deg', 2, 10, 10], [2, '100grad', 4, 100, 90], [2, '0.5turn', 0, 0.5, 180],
+      [2, '0', 1, 0, 0], 'auto', '0', 'auto-start-reverse', '90deg', 90, '100grad', 'TypeError', 'SyntaxError', 'NotSupportedError', 'TypeError'
+    ])
+  end
+
+  it 'reads and sets enumerations' do
+    expect(js(<<~JS)).to eq([[2, 1, 2, 2, 4, 2, 1], [1, 7, 11, 2], 'userSpaceOnUse', 2, 'TypeError', 'TypeError', 'userSpaceOnUse'])
+      const initial = [['linearGradient', 'gradientUnits'], ['linearGradient', 'spreadMethod'], ['marker', 'markerUnits'], ['feTurbulence', 'type'],
+                       ['feDisplacementMap', 'xChannelSelector'], ['textPath', 'spacing'], ['textPath', 'side']].map(([tag, m]) => make(tag)[m].baseVal);
+      const read = [['linearGradient', 'spreadMethod', 'PAD'], ['feComposite', 'operator', 'lighter'], ['feBlend', 'mode', 'difference'],
+                    ['textPath', 'side', 'right']].map(([tag, m, v]) => make(tag, {[m]: v})[m].baseVal);
+      const g = make('linearGradient'), units = g.gradientUnits;
+      units.baseVal = SVGUnitTypes.SVG_UNIT_TYPE_USERSPACEONUSE;
+      const out = [initial, read, g.getAttribute('gradientUnits')];
+      units.baseVal = 65538;
+      out.push(units.animVal, name(() => { units.baseVal = 0; }), name(() => { units.baseVal = 3; }));
+      units.baseVal = 1;
+      return [...out, g.getAttribute('gradientUnits')];
+    JS
+  end
+
+  it 'reads and sets numbers, integers and booleans' do
+    expect(js(<<~JS)).to eq([0.5, 0, 0.25, '0.1', [1, 1], [3, 1], [2147483647, 1], '1234567', [false, true, false], 'false', 'TypeError'])
+      const offset = (offset) => make('stop', {offset}).offset.baseVal, stop = make('stop'), out = [offset('50%'), offset('5px'), offset('.25')];
+      stop.offset.baseVal = 0.1;
+      out.push(stop.getAttribute('offset'), [make('feFuncR').slope.baseVal, make('feConvolveMatrix').divisor.baseVal]);
+      const octaves = (numOctaves) => make('feTurbulence', {numOctaves}).numOctaves.baseVal;
+      out.push([octaves('3'), octaves('3.5')], [octaves('99999999999'), octaves('1e1')]);
+      const turbulence = make('feTurbulence');
+      turbulence.numOctaves.baseVal = 1234567;
+      out.push(turbulence.getAttribute('numOctaves'));
+      const alpha = (preserveAlpha) => make('feConvolveMatrix', {preserveAlpha}).preserveAlpha.baseVal, c = make('feConvolveMatrix');
+      out.push([alpha('TRUE'), alpha('true'), alpha('')]);
+      c.preserveAlpha.baseVal = false;
+      return [...out, c.getAttribute('preserveAlpha'), name(() => { stop.offset.baseVal = NaN; })];
+    JS
+  end
+
+  it 'reads and sets the two numbers of an attribute' do
+    expect(js(<<~JS)).to eq([[5, 5], [1, 2], '1 7', '7', '3', '1 4', [2, 2], [3, 3], [3, 3], '-2 4', [-2, 4]])
+      const b = make('feGaussianBlur', {stdDeviation: '5'}), blur = () => [b.stdDeviationX.baseVal, b.stdDeviationY.baseVal], out = [blur()];
+      const text = () => out.push(b.getAttribute('stdDeviation'));
+      b.setAttribute('stdDeviation', '1, 2'); out.push(blur());
+      b.stdDeviationY.baseVal = 7; text();
+      // (…written once where the two are one: both engines')
+      b.stdDeviationX.baseVal = 7; text();
+      b.setStdDeviation(3, 3); text();
+      b.setStdDeviation(1, 4); text();
+      const shadow = make('feDropShadow');
+      out.push([shadow.stdDeviationX.baseVal, shadow.dx.baseVal]);
+      const orders = (c) => [c.orderX.baseVal, c.orderY.baseVal], c = make('feConvolveMatrix');
+      out.push(orders(make('feConvolveMatrix', {order: '0 5'})), orders(c));
+      c.orderX.baseVal = -2;
+      c.orderY.baseVal = 4;
+      return [...out, c.getAttribute('order'), orders(c)];
+    JS
+  end
+
+  it 'keeps the numbers a method sets, to the precision of a float' do
+    expect(js(<<~JS)).to eq([third, 16_777_216, '0.333333 1.67772e+07', third, '0.333333'])
+      const b = make('feGaussianBlur'), m = make('marker'), a = S.createSVGAngle();
+      b.setStdDeviation(1 / 3, 16777217);
+      a.value = 1 / 3;
+      m.setOrientToAngle(a);
+      return [b.stdDeviationX.baseVal, b.stdDeviationY.baseVal, b.getAttribute('stdDeviation'), m.orientAngle.baseVal.value, m.getAttribute('orient')];
+    JS
+  end
+
+  # The greatest `float`, as Chrome clamps one to a limit of its own; Firefox throws, or writes `Infinitydeg`.
+  it 'writes no value past the range of a number' do
+    expect(js(<<~JS)).to eq(['3.40282e+38px', true, '3.40282e+38deg', true])
+      const l = make('rect', {width: '3e38cm'}).width.baseVal, a = make('marker', {orient: '3e38rad'}).orientAngle.baseVal;
+      l.convertToSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PX);
+      a.convertToSpecifiedUnits(SVGAngle.SVG_ANGLETYPE_DEG);
+      return [l.valueAsString, Number.isFinite(l.value), a.valueAsString, Number.isFinite(a.value)];
+    JS
+  end
+
+  it 'answers every member of every element' do
+    expect(js(<<~JS)).to eq([[], 'a', 1, '#f'])
+      const failed = [];
+      for (const name of Object.getOwnPropertyNames(window).filter((n) => /^SVG.+Element$/.test(n))) {
+        const { prototype } = window[name];
+        const of = name.slice(3, -7), tag = of.startsWith('FE') ? 'fe' + of.slice(2) : of[0].toLowerCase() + of.slice(1);
+        const element = [tag, of.toLowerCase(), tag + 'R'].map((t) => make(t)).find((e) => e instanceof window[name]) ?? make('path');
+        if (!(element instanceof window[name])) continue;
+        for (const [member, { get }] of Object.entries(Object.getOwnPropertyDescriptors(prototype))) {
+          try { if (get) get.call(element); } catch (e) { failed.push(`${name}.${member}: ${e.message}`); }
+        }
+      }
+      return [failed, make('feImage', {crossorigin: 'a'}).crossOrigin.baseVal, make('clipPath', {transform: 'scale(2)'}).transform.baseVal.length,
+        make('filter', {href: '#f'}).href.baseVal];
+    JS
+  end
+
+  it 'lays the page out for a percentage alone', engine_global: true do
+    expect(js(<<~JS)).to eq([0, 0, 0, 1])
+      const r = add('rect'), passes = () => RustyRacer.steps.layoutPasses();
+      return ['5px', '2em', '10vw', '10%'].map((width) => {
+        r.setAttribute('width', width);
+        const before = passes();
+        r.width.baseVal.value;
+        return passes() - before;
+      });
+    JS
+  end
+
+  it 'has no value for a relative length of no element, and a clone of a view box as it is now' do
+    expect(js(<<~JS)).to eq(['NotSupportedError', 'NotSupportedError', [5, 6, 7, 8]])
+      const l = S.createSVGLength(), svg = make('svg', {viewBox: '1 2 3 4'}), b = svg.viewBox.baseVal, out = [];
+      for (const text of ['2vw', '2em']) {
+        l.valueAsString = text;
+        out.push(name(() => l.value));
+      }
+      svg.setAttribute('viewBox', '5 6 7 8');
+      return [...out, box(structuredClone(b))];
+    JS
+  end
+
+  it 'reads as it does under a page that changes the prototype of objects' do
+    expect(js(<<~JS)).to eq([5, 3, 4])
+      Object.prototype.primitive = 77;
+      Object.prototype[2] = 'x';
+      const got = [make('rect', {width: '5px'}).width.baseVal.value, make('svg', {viewBox: '1 2 3 4'}).viewBox.baseVal.width,
+        make('polygon', {points: '4 5'}).points.getItem(0).x];
+      delete Object.prototype.primitive;
+      delete Object.prototype[2];
+      return got;
+    JS
+  end
+
+  # Where both engines depart from the text.
+  it 'keeps the unit of a value set, an angle that is one, and takes `auto` for one' do
+    expect(js(<<~JS)).to eq(['2.5em', '1grad', '10deg', 'auto', 1, ['width'], %w[left right]])
+      const r = add('rect', {width: '1em'}), m = make('marker', {orient: '100grad'}), a = m.orientAngle.baseVal;
+      r.width.baseVal.value = 50;
+      a.value = 0.9;
+      const out = [r.getAttribute('width'), m.getAttribute('orient')];
+      m.setAttribute('orient', '10deg');
+      m.orientType.baseVal = SVGMarkerElement.SVG_MARKER_ORIENT_ANGLE;
+      out.push(m.getAttribute('orient'));
+      a.valueAsString = 'auto';
+      out.push(m.getAttribute('orient'), m.orientType.baseVal);
+      // (…a value set to what it is no mutation)
+      const seen = new MutationObserver(() => {});
+      seen.observe(r, {attributes: true});
+      r.width.baseVal.value = 60;
+      r.width.baseVal.value = 60;
+      const p = make('polygon', {points: '1,2'}), none = make('polygon', {points: 'x'});
+      seen.observe(p, {attributes: true});
+      seen.observe(none, {attributes: true});
+      p.points.getItem(0).x = 1;
+      none.points.clear();
+      out.push(seen.takeRecords().map((record) => record.attributeName));
+      const path = make('textPath'), sides = [SVGTextPathElement.TEXTPATH_SIDETYPE_LEFT, SVGTextPathElement.TEXTPATH_SIDETYPE_RIGHT];
+      return [...out, sides.map((side) => { path.side.baseVal = side; return path.getAttribute('side'); })];
+    JS
+  end
+
+  it 'makes an angle of an `auto` one a marker is set to' do
+    expect(js(<<~JS)).to eq(['0', 2])
+      const m = make('marker', {orient: 'auto'});
+      m.setOrientToAngle(m.orientAngle.baseVal);
+      return [m.getAttribute('orient'), m.orientType.baseVal];
+    JS
+  end
+
+  it 'makes a value of the realm its element is of' do
+    expect(js(<<~JS)).to eq([true, true, 5, true])
+      const frame = document.body.appendChild(document.createElement('iframe')), theirs = frame.contentWindow;
+      const r = frame.contentDocument.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('width', '5');
+      document.body.appendChild(r);
+      const width = Object.getOwnPropertyDescriptor(SVGRectElement.prototype, 'width').get.call(r);
+      const m = frame.contentDocument.createElementNS('http://www.w3.org/2000/svg', 'marker');
+      SVGMarkerElement.prototype.setOrientToAuto.call(m);
+      return [width instanceof theirs.SVGAnimatedLength, width === r.width, width.baseVal.value, m.orientAngle.baseVal instanceof theirs.SVGAngle];
+    JS
+  end
+end
