@@ -574,6 +574,15 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script('crossed')).to eq(%w[e])
   end
 
+  # …nor an element SVG draws nothing for, by itself or by what it holds (both).
+  it 'gives an SVG element that is not drawn no client rect' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=100 height=100><view /><foo></foo><g transform="translate(9 9)"><bar>t</bar></g><font></font></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("view, foo, g, bar, font")].map((e) => e.getClientRects().length)')).to eq([0, 0, 1, 0, 0])
+  end
+
   # A container with nothing in it, or a shape or a `<use>` of no geometry, has a client rect of no size where its user space
   # begins (Chrome; at the `<svg>`'s origin in Firefox), and intersects there. What is in a `<defs>` or the like has none —
   # and both observers see it: its size, and an intersection (at the `<svg>`'s origin: Firefox; Chrome's where it would be).

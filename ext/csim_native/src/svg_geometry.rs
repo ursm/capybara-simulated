@@ -84,6 +84,10 @@ pub(crate) fn unrendered(arena: &RealmArena, n: &NodeData) -> bool {
     }
     n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && !is_foreign_object(p))
 }
+// The elements that are drawn, themselves or by what they hold.
+const DRAWN: [&str; 16] = [
+    "svg", "g", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath", "image",
+];
 // Whether the SVG element `n` is where Chrome and Firefox make it no box, whatever its style: one but an `<svg>` outside an SVG
 // one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), any but a `<tspan>`, a `<textPath>` or an `<a>` in a
 // `<text>`'s, either of the first two outside it, a filter primitive anywhere but in a `<filter>`, which holds nothing
@@ -1447,7 +1451,7 @@ fn union_points(points: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 4]> {
 
 // An SVG element's client rect: its bounding box under the map to the viewport — the outer `<svg>`'s content box and
 // transforms — as `[x, y, w, h]`: at its user space's origin, of no size, for one of no geometry (an empty `<g>`: Chrome,
-// where Firefox has it at the `<svg>`'s); None for one with no box.
+// where Firefox has it at the `<svg>`'s); None for one with no box, as no element but the `DRAWN` has (a `<view>`, an unknown one).
 // (An inner `<svg>`'s is its content's, as a `<g>`'s — Chrome — its viewport mapping its children in `local_bbox`.)
 pub(crate) fn client_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     rect_in_viewport(arena, id, false)
@@ -1466,7 +1470,7 @@ pub(crate) fn rect_in_viewport(arena: &RealmArena, id: NodeId, stroke: bool) -> 
         let (m, vp) = user_map(arena, text_of(arena, id).unwrap_or(id), outer)?;
         (m, bbox_in(arena, id, vp, of))
     };
-    in_viewport(arena, outer, &m, b.or_else(|| (!never_drawn(arena, id)).then_some([0.0; 4]))?)
+    in_viewport(arena, outer, &m, b.or_else(|| (DRAWN.contains(&&*n.local_name) && !never_drawn(arena, id)).then_some([0.0; 4]))?)
 }
 // …and of an element with a box that no geometry read finds (`unseen_box_in`), what an intersection is computed with: the
 // origin of the `<svg>` it is in (Firefox; Chrome's is its geometry as if it were drawn).
