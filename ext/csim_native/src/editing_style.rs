@@ -175,7 +175,29 @@ impl Draft<'_, '_> {
             }
             (ancestors, propagated)
         });
-        for k in (0..ancestors.len()).rev() {
+        let mut left = ancestors.len();
+        while let Some(k) = left.checked_sub(1) {
+            left = k;
+            // (…those that say it and no more, each all the next one holds, gone at once: what is in them moved out of one
+            // after the other, a word in three hundred `<b>`s took seconds)
+            let nest = self.ask(scope, |t| {
+                let spent = |t: &mut Terms<'_>, j: usize| {
+                    let held = j.checked_sub(1).map_or(node, |j| ancestors[j]);
+                    let ancestor = ancestors[j];
+                    t.children(ancestor) == [held] && t.is_simple_modifiable(ancestor) && t.specified_value(ancestor, style).is_some() && t.is_editable(ancestor) && t.is_inline(ancestor)
+                };
+                (0..=k).rev().take_while(|&j| spent(t, j)).count()
+            });
+            if nest > 1 {
+                let inner = k + 1 - nest;
+                propagated = self.ask(scope, |t| t.specified_value(ancestors[inner], style));
+                let held = inner.checked_sub(1).map_or(node, |j| ancestors[j]);
+                let (parent, index) = (self.parent(scope, ancestors[k])?, self.index(scope, ancestors[k]));
+                self.move_to(scope, held, parent, index)?;
+                self.remove(scope, ancestors[k])?;
+                left = inner;
+                continue;
+            }
             let (ancestor, next) = (ancestors[k], k.checked_sub(1).map(|k| ancestors[k]));
             let (own, simple) = self.ask(scope, |t| (t.specified_value(ancestor, style), t.is_simple_modifiable(ancestor)));
             // (…no value to take from it, nor to give the rest of it)
