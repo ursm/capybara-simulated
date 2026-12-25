@@ -9,9 +9,18 @@ use crate::style::StyleEngine;
 
 pub(crate) const CARET_VOID_TAGS: [&str; 11] = ["audio", "br", "canvas", "embed", "hr", "iframe", "img", "input", "object", "svg", "video"];
 
+// Whether an element is one of them: an `<object>` that shows its fallback is its content instead (`<object>abc</object>`,
+// taken back from after it, is `<object>ab</object>`: Chrome, Firefox).
+pub(crate) fn caret_void(arena: &RealmArena, n: &NodeData) -> bool {
+    CARET_VOID_TAGS.contains(&&*n.local_name) && !(n.is_html_named("object") && crate::rendered::renders_object_fallback(arena, n))
+}
+
 // A replaced element or a control, whose content is no text of the page's.
 fn is_widget_tag(tag: &str) -> bool {
     CARET_VOID_TAGS.contains(&tag) || matches!(tag, "select" | "textarea" | "meter" | "progress")
+}
+fn is_widget(arena: &RealmArena, n: &NodeData) -> bool {
+    is_widget_tag(&n.local_name) && (caret_void(arena, n) || !n.is_html_named("object"))
 }
 fn is_text(n: &NodeData) -> bool {
     n.kind == NodeKind::Text
@@ -448,10 +457,10 @@ impl Walk<'_> {
                 // is in: a `contenteditable=false` span — a stop the caret passes whole, before it or after it; Chrome
                 // and Firefox, WPT selection/caret/move-around-contenteditable-false. A block island stays lines a step
                 // crosses, as a deletion's joins take it: editing_delete.rs)
-                NodeKind::Element if is_widget_tag(&c.local_name) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
+                NodeKind::Element if is_widget(arena, c) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
                     let parent = self.at;
                     self.index = past;
-                    let island = !is_widget_tag(&c.local_name);
+                    let island = !is_widget(arena, c);
                     return Some((Pass::Atom { parent, from, to, island }, false));
                 }
                 NodeKind::Element => {

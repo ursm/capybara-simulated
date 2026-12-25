@@ -471,6 +471,84 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<b>x{</b><p>a]</p>', [['insertText', 'q']], '<b>xq</b>', 'CF']
   )
 
+  shapes(
+    'takes a block selected whole before an item with it, and leaves the item in its list',
+    ['<p>[a</p><ul><li>]b</li></ul>', [['delete']], '<ul><li>b</li></ul>', 'CF'],
+    ['<ol><li>a</li></ol><p>[b</p><ol><li>]c</li></ol>', [['delete']], '<ol><li>a</li></ol><ol><li>c</li></ol>', 'CF'],
+    ['<dl><dt>x</dt><dt>[a</dt></dl><ul><li>]b</li></ul>', [['delete']], '<dl><dt>x</dt></dl><ul><li>b</li></ul>', 'C'],
+    ['<dl><dd>[a</dd></dl><ul><li>]b</li></ul>', [['delete']], '<dl><dd>b</dd></dl>', 'C'],
+    ['<ul><li>[a</li></ul><div>b]</div>', [['delete']], '<ul><li><br></li></ul>', 'CF']
+  )
+  shapes(
+    'takes back an empty block that nothing is before, its line left',
+    ['<h1>{}<br></h1>', [['delete']], '<br>', 'F'],
+    ['<ul><li>{}<br></li><li>b</li></ul>', [['delete']], '<br><ul><li>b</li></ul>', 'F'],
+    ['{a}<p>b</p>', [['delete']], '<br><p>b</p>', 'CF'],
+    ['<ul><li>a</li><li contenteditable="false">x</li></ul><p>[]b</p>', [['delete']], '<ul><li>ab</li></ul>', 'C']
+  )
+  shapes(
+    'puts what comes after the `<br>` that ends a block before it',
+    ['<p>a<br>{}</p>', [['insertText', 'q']], '<p>aq<br></p>', 'C'],
+    ['<p>a<br>{}</p>', [['insertHTML', '<i>q</i>']], '<p>a<i>q</i><br></p>', 'C'],
+    ['<p>a<br>{}</p>', [['insertImage', 'i']], '<p>a<img src="i"><br></p>', 'C'],
+    ['<p>a<br>{}<b>c</b></p>', [['insertText', 'q']], '<p>a<br><b>qc</b></p>', 'C']
+  )
+  shapes(
+    'leaves the `<br>` that ends a line out of the style beside it',
+    ['<p><b>a</b>[b]<br>c</p>', [['bold']], '<p><b>ab</b><br>c</p>', 'CF'],
+    ['<p><b>a</b>[b]<br></p>', [['bold']], '<p><b>ab</b><br></p>', 'CF'],
+    ['<p>[b]<br><b>c</b></p>', [['bold']], '<p><b>b</b><br><b>c</b></p>', 'CF'],
+    ['<p><b>a</b>[b<br>c]</p>', [['bold']], '<p><b>ab<br>c</b></p>', 'CF'],
+    ['<p><b>a</b>{}<br>c</p>', [['bold'], ['insertText', 'q']], '<p><b>aq</b><br>c</p>', 'F']
+  )
+  shapes(
+    "types beside a link in the styles it holds the caret's text in",
+    ['<p><a href="u"><b>a[]</b></a></p>', [['insertText', 'q']], '<p><a href="u"><b>a</b></a><b>q</b></p>', 'F'],
+    ['<p><a href="u"><b id="i">a[b</b></a>c]d</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b id="i">a</b></a><b>q</b>d</p>', 'CF']
+  )
+  shapes(
+    'splits a span round what loses one of its lines',
+    ['<span style="text-decoration: underline line-through">a[b]c</span>', [['underline']],
+     '<span style="text-decoration: underline line-through">a</span><span style="text-decoration: line-through;">b</span><span style="text-decoration: underline line-through">c</span>', 'F'],
+    ['<span style="font-weight: bold">[abc]</span>', [['bold']], 'abc', 'CF']
+  )
+  shapes(
+    'sets the size a value starts with',
+    ['a[b]c', [%w[fontSize 15px]], 'a<font size="7">b</font>c', 'CF'],
+    ['a[b]c', [%w[fontSize 2em]], 'a<font size="2">b</font>c', 'CF'],
+    ['a[b]c', [%w[fontSize x]], 'abc', 'CF']
+  )
+  shapes(
+    'puts a paragraph round an <xmp>, and in the place of an <hgroup>',
+    ['<xmp>[a]</xmp>', [%w[formatBlock p]], '<p><xmp>a</xmp></p>', 'CF'],
+    ['<hgroup>[a]</hgroup>', [%w[formatBlock p]], '<p>a</p>', 'CF']
+  )
+  shapes(
+    'leaves the white space round the items of a list, and gives a list the direction of its blocks',
+    ['<ol><li>a</li><li>[b]</li> <li>c</li></ol>', [['indent']], '<ol><li>a</li><ol><li>b</li></ol> <li>c</li></ol>', 'CF'],
+    ['<ol> <li>a</li> <li>[b]</li></ol>', [['outdent']], '<ol> <li>a</li> </ol>b', 'CF'],
+    ['<p dir="rtl">[a</p><p dir="rtl">b]</p>', [['insertOrderedList']], '<ol dir="rtl"><li>a</li><li>b</li></ol>', 'F']
+  )
+
+  # A word in many elements of the style it loses leaves them all at once: what moves doesn't grow with the nest.
+  it 'takes a word out of nested elements of one style in one move' do
+    records = session.evaluate_script(<<~JS)
+      [20, 80].map((depth) => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<b>'.repeat(depth) + 'abc' + '</b>'.repeat(depth);
+        const text = document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode();
+        e.focus();
+        getSelection().setBaseAndExtent(text, 1, text, 2);
+        const seen = new MutationObserver(() => {});
+        seen.observe(e, {childList: true, subtree: true});
+        document.execCommand('bold');
+        return [seen.takeRecords().length, e.innerHTML];
+      })
+    JS
+    expect(records.map(&:last)).to eq(['<b>a</b>b<b>c</b>'] * 2)
+    expect(records.map(&:first).uniq.size).to eq(1)
+  end
+
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in
   # the block that holds its list (Chrome 159, Firefox 162, web-platform-tests).
   it 'names the block a selection is in' do

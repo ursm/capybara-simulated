@@ -139,9 +139,12 @@ fn command_support_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // element_state.rs `editing_root` — a `contenteditable=true` nested in an editable element no root of its own, the
 // body in design mode), its kind deciding — a `plaintext-only` one takes the text commands alone (`TARGET_HOST`). None
 // for no range at all, and for `cut` with one that selects nothing (Chrome has `unlink` so too, the Editing draft and
-// Firefox not). `selectAll` selects in any focused text control, a readonly or disabled one's too (Chrome), and in no host
-// the document's body — its document element where it has none, and none at all (`TARGET_HOST` with no node: the selection
-// emptied) where it has no document element either (the Editing draft's selectAll; Chrome).
+// Firefox not). `selectAll` selects in any focused text control, a readonly or disabled one's too (Chrome), with no range
+// in the host that has the focus (Chrome, Firefox), and in no host the document's body — its document element where it has
+// none, and none at all (`TARGET_HOST` with no node: the selection emptied) where it has no document element either (the
+// Editing draft's selectAll; Chrome). A command that sets how the others work (`Action::Setting`) is enabled whatever has
+// the focus, and acts on nothing (the Editing draft's "always enabled"; Chrome, and Firefox in a page that has an editing
+// host).
 const TARGET_NONE: u32 = 0;
 const TARGET_CONTROL: u32 = 1;
 const TARGET_HOST: u32 = 2;
@@ -151,6 +154,9 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
     let cut = name.eq_ignore_ascii_case("cut");
     let history = ["undo", "redo"].iter().position(|c| name.eq_ignore_ascii_case(c)).map(|k| k == 1);
     let arena = realm(scope, cid);
+    if command(name).is_some_and(|(_, _, _, action)| matches!(action, Action::Setting(_))) {
+        return (TARGET_HOST, None);
+    }
     if let Some(control) = typed_control(arena, active) {
         let n = arena.get(control).expect("filtered above");
         let refused = support != 1 || (!select_all && (n.is_read_only() || arena.is_actually_disabled(control)));
@@ -172,7 +178,10 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
         let arena = realm(scope, cid);
         (TARGET_HOST, arena.relative(doc, crate::dom::RELATIVE_BODY).or_else(|| arena.get(doc)?.children.iter().copied().find(|&c| arena.is_element(c))))
     };
-    let Some((anchor, collapsed)) = crate::selection::document_anchor(scope, cid, selection) else { return page(scope) };
+    let Some((anchor, collapsed)) = crate::selection::document_anchor(scope, cid, selection) else {
+        let host = active.filter(|_| select_all).and_then(|a| realm(scope, cid).editing_root(a));
+        return if host.is_some() { (TARGET_HOST, host) } else { page(scope) };
+    };
     if cut && collapsed {
         return (TARGET_NONE, None);
     }
@@ -1370,15 +1379,12 @@ fn paste_removals_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 
 // The `fontSize` command's value as the legacy font size it sets (execCommand draft, "The fontSize command"): "If value
 // is not a valid floating point number, and would not be a valid floating point number if a single leading "+"
-// character were stripped, return false." — then its sign taken off as the mode, "the rules for parsing non-negative
-// integers" applied to the rest (none for ".5", which begins with no digit: Chrome and Firefox do nothing either),
-// relative to 3 where it was signed, held to 1–7.
+// character were stripped, return false." — which Chrome and Firefox don't ask: "15px" is 15 to them, as it is to the
+// `size` attribute — then its sign taken off as the mode, "the rules for parsing non-negative integers" applied to the
+// rest (none for ".5", which begins with no digit), relative to 3 where it was signed, held to 1–7.
 pub(crate) fn legacy_font_size(value: &str) -> Option<i64> {
     let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
-    if !valid_float(value) && !value.strip_prefix('+').is_some_and(valid_float) {
-        return None;
-    }
-    let (relative, rest) = match value.as_bytes()[0] {
+    let (relative, rest) = match value.as_bytes().first()? {
         b'+' => (1, &value[1..]),
         b'-' => (-1, &value[1..]),
         _ => (0, value),
@@ -1387,31 +1393,6 @@ pub(crate) fn legacy_font_size(value: &str) -> Option<i64> {
     let number = if digits.is_empty() { return None } else { digits.parse::<i64>().unwrap_or(i64::from(i32::MAX)) };
     Some(if relative == 0 { number } else { 3 + relative * number }.clamp(1, 7))
 }
-// HTML's "valid floating-point number": an optional "-", digits with an optional fraction or a fraction alone, an
-// optional exponent.
-fn valid_float(s: &str) -> bool {
-    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
-    let s = s.strip_prefix('-').unwrap_or(s);
-    let whole = digits(s);
-    let mut rest = &s[whole..];
-    if let Some(fraction) = rest.strip_prefix('.') {
-        let n = digits(fraction);
-        if n == 0 {
-            return false;
-        }
-        rest = &fraction[n..];
-    } else if whole == 0 {
-        return false;
-    }
-    match rest.strip_prefix(['e', 'E']) {
-        Some(exponent) => {
-            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-            !exponent.is_empty() && digits(exponent) == exponent.len()
-        }
-        None => rest.is_empty(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,7 +10,7 @@ use crate::editing_terms::{Point, Range, Terms};
 
 type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
 
-const LISTS: [&str; 2] = ["ol", "ul"];
+pub(crate) const LISTS: [&str; 2] = ["ol", "ul"];
 // The blocks an alignment is put on, rather than round.
 const ALIGNED: [&str; 9] = ["div", "h1", "h2", "h3", "h4", "h5", "h6", "p", "table"];
 // "A formattable block name": those `formatBlock` takes.
@@ -208,20 +208,32 @@ impl Draft<'_, '_> {
             return if self.ask(scope, |t| t.is_editable(first)) { self.undo_list(scope, first) } else { Some(()) };
         }
         let list = self.run(scope, nodes, |d, scope, _, next| !d.is_html(scope, next, &[tag]));
-        let values = self.record_values(scope, &list);
-        self.split_parent(scope, &list)?;
-        self.unlist(scope, &list)?;
+        self.take_out(scope, &list)
+    }
+    // The nodes of a list, items and what is between them, out of it.
+    fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        let items = self.without_space(scope, nodes);
+        if items.is_empty() {
+            return Some(());
+        }
+        let values = self.record_values(scope, items);
+        self.split_parent(scope, items)?;
+        self.unlist(scope, items)?;
         self.restore_values(scope, &values)
     }
     fn enable_list(&mut self, scope: &mut Scope<'_, '_>, nodes: &mut VecDeque<NodeId>, tag: &'static str, other: &str) -> Option<()> {
         let mut items: Vec<NodeId> = Vec::new();
+        let mut directed: Vec<(NodeId, Option<Vec<u16>>)> = Vec::new();
         while let Some(&next) = nodes.front() {
             if items.last().is_some_and(|&last| self.sibling(scope, last, 1) != Some(next)) {
                 break;
             }
             if self.is_html(scope, next, &["p", "div"]) {
                 nodes.pop_front();
-                items.push(self.set_tag_name(scope, next, "li")?);
+                let item = self.set_tag_name(scope, next, "li")?;
+                let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
+                directed.push((item, dir));
+                items.push(item);
             } else if self.is_html(scope, next, &["li", "ol", "ul"]) {
                 nodes.pop_front();
                 items.push(next);
@@ -247,13 +259,17 @@ impl Draft<'_, '_> {
             self.wrap(scope, &items, is_tag, |d, scope| Some(Some(d.element(scope, tag))))?;
             return self.restore_values(scope, &values);
         }
+        let mut fresh = false;
         let list = self.wrap(scope, &items, is_tag, |d, scope| {
             // (…a list in an indentation element, after a list of the kind: a sublist of that one)
             let before = d.ask(scope, |t| {
                 let parent = t.arena.parent_of(first).filter(|&p| t.is_editable(p) && t.is_indentation(p))?;
                 t.arena.sibling(parent, -1).filter(|&s| t.is_editable(s) && t.is_html(s, &[tag]))
             });
-            let Some(list) = before else { return Some(Some(d.element(scope, tag))) };
+            let Some(list) = before else {
+                fresh = true;
+                return Some(Some(d.element(scope, tag)));
+            };
             if let Some(&last) = d.children(scope, list).last() {
                 d.normalize_sublists(scope, last)?;
             }
@@ -267,18 +283,40 @@ impl Draft<'_, '_> {
             Some(Some(made))
         })?;
         if let Some(list) = list {
+            // (…a list of its own in the direction of the first block it is made of, and its items in no other: Firefox —
+            // Chrome puts the list in that block)
+            if fresh {
+                for (item, _) in directed.iter().filter(|(_, dir)| dir.is_some()) {
+                    self.set_attribute(scope, *item, "dir", None);
+                }
+                if let Some((_, Some(dir))) = directed.first().filter(|&&(item, _)| item == first) {
+                    self.set_attribute(scope, list, "dir", Some(dir));
+                }
+            }
             self.fix_disallowed_ancestors(scope, list)?;
         }
         Some(())
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+    // The nodes of a list a command takes, but for the white space before the first item and after the last, which stays
+    // where it is (Chrome, Firefox).
+    fn without_space<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId]) -> &'n [NodeId] {
+        self.ask(scope, |t| {
+            let item = |&n: &NodeId| !t.is_text(n) || !t.is_blank(n);
+            match (nodes.iter().position(item), nodes.iter().rposition(item)) {
+                (Some(first), Some(last)) => &nodes[first..=last],
+                _ => &[],
+            }
+        })
+    }
     // "To indent a list node list of consecutive sibling nodes, …"
     fn indent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let Some(&first) = nodes.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if let Some(tag) = LISTS.into_iter().find(|&tag| self.is_html(scope, parent, &[tag])) {
-            return self.wrap(scope, nodes, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
+            let items = self.without_space(scope, nodes);
+            return self.wrap(scope, items, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
         }
         // (…in one of its own, beside another too: Chrome, Firefox)
         let quote = self.wrap_in(scope, nodes, "blockquote")?;
@@ -385,10 +423,7 @@ impl Draft<'_, '_> {
                 continue;
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
-            let values = self.record_values(scope, &items);
-            self.split_parent(scope, &items)?;
-            self.unlist(scope, &items)?;
-            self.restore_values(scope, &values)?;
+            self.take_out(scope, &items)?;
         }
         Some(())
     }
@@ -582,8 +617,11 @@ impl Draft<'_, '_> {
         self.insert(scope, parent, image, index)?;
         self.collapse_after(scope, image)
     }
-    // (…the line breaks after the place that hold its line open, which what goes in it does then)
+    // (…the place before the `<br>` that ends its block's last line, as what is typed there — Chrome, Firefox — and the line
+    // breaks after it that hold its line open gone, which what goes in it does then)
     fn fill_placeholder(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let place = crate::editing_insert::before_line_end(&crate::dom::dom(scope).arena, self.points[0]);
+        self.collapse(place);
         let (at, offset) = self.points[0];
         let props = self.ask(scope, |t| {
             if !t.is_block(at) {

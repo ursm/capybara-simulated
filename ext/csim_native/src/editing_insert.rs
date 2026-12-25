@@ -122,7 +122,11 @@ pub(crate) fn insertion<'s>(
             caret = at;
         }
     }
-    let linked = typing.linked && matches!(kind, TEXT | PASTED_TEXT);
+    let typed = matches!(kind, TEXT | PASTED_TEXT);
+    let linked = typing.linked && typed;
+    if typed && !linked {
+        caret = edit.leave_link(scope, caret)?;
+    }
     let place = if linked { beside_text(realm(scope, cid), caret) } else { insertion_point(realm(scope, cid), caret) };
     let caret = crate::editing::collapse_space(scope, caller, place)?;
     let caret = match kind {
@@ -172,11 +176,7 @@ fn insertion_point(arena: &RealmArena, place: (NodeId, u32)) -> (NodeId, u32) {
 // …but for the link: the place in it.
 fn beside_text(arena: &RealmArena, (node, offset): (NodeId, u32)) -> (NodeId, u32) {
     let Some(n) = arena.get(node).filter(|n| n.kind == NodeKind::Element) else { return (node, offset) };
-    let mut k = (offset as usize).min(n.children.len());
-    let br = |c: NodeId| arena.get(c).is_some_and(|d| d.is_html_named("br"));
-    if k.checked_sub(1).and_then(|i| n.children.get(i).copied()).is_some_and(|b| br(b) && line_edge(arena, b, true) == Edge::Block) {
-        k -= 1;
-    }
+    let k = before_line_end(arena, (node, offset)).1 as usize;
     let text = |c: Option<NodeId>| c.filter(|&c| arena.get(c).is_some_and(|d| d.kind == NodeKind::Text));
     let before = k.checked_sub(1).and_then(|i| n.children.get(i).copied());
     if let Some(t) = text(before) {
@@ -186,6 +186,23 @@ fn beside_text(arena: &RealmArena, (node, offset): (NodeId, u32)) -> (NodeId, u3
         return (t, 0);
     }
     (node, k as u32)
+}
+// The place before the `<br>` that ends its block's last line, for the one after it.
+pub(crate) fn before_line_end(arena: &RealmArena, (node, offset): (NodeId, u32)) -> (NodeId, u32) {
+    let Some(n) = arena.get(node).filter(|n| n.kind == NodeKind::Element) else { return (node, offset) };
+    let k = (offset as usize).min(n.children.len());
+    let ends = |&b: &NodeId| arena.get(b).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, b, true) == Edge::Block;
+    (node, (k - k.checked_sub(1).and_then(|i| n.children.get(i)).is_some_and(ends) as usize) as u32)
+}
+// The start of the text that starts the line after a `<br>`, in the inline elements that hold it, for the place right after
+// that `<br>`: `a<br>[]<b>c</b>`, typed at, is `a<br><b>xc</b>` (Chrome, Firefox).
+fn line_start(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
+    let children = &arena.get(node).filter(|n| n.kind == NodeKind::Element)?.children;
+    let br = (offset as usize).checked_sub(1).and_then(|k| children.get(k))?;
+    let next = children.get(offset as usize).copied().filter(|_| arena.get(*br).is_some_and(|d| d.is_html_named("br")))?;
+    let within = |&n: &NodeId| side_child(arena, n, true).filter(|_| inline_level(arena, n) == Some(true) && holds_caret(arena, n));
+    let first = std::iter::successors(Some(next), within).last()?;
+    arena.get(first).filter(|n| n.kind == NodeKind::Text && first != next).map(|_| (first, 0))
 }
 // Where a user's typing at the caret `place` goes: into the end of what is before it —
 // `<b>x</b>`, typed after, is `<b>xT</b>`, and `<p>x</p>` `<p>xT</p>`, Chrome and Firefox — where a script's `insertText` at
@@ -229,7 +246,7 @@ const NO_CARET_INSIDE: [&str; 26] = [
 ];
 fn holds_caret(arena: &RealmArena, id: NodeId) -> bool {
     let Some(d) = arena.get(id).filter(|d| d.kind == NodeKind::Element) else { return false };
-    !crate::caret::CARET_VOID_TAGS.contains(&&*d.local_name)
+    !crate::caret::caret_void(arena, d)
         && !NO_CARET_INSIDE.iter().any(|t| (*d.local_name).eq_ignore_ascii_case(t))
         && !crate::editing::table_part(arena, id)
         && arena.editing_host(id).is_some()
@@ -267,7 +284,7 @@ fn side_child(arena: &RealmArena, node: NodeId, first: bool) -> Option<NodeId> {
 // atom or a link.
 fn innermost(arena: &RealmArena, block: NodeId, first: bool) -> NodeId {
     let into = |c: NodeId| {
-        arena.get(c).is_some_and(|d| d.kind == NodeKind::Element && !crate::caret::CARET_VOID_TAGS.contains(&&*d.local_name) && !d.is_html_named("a"))
+        arena.get(c).is_some_and(|d| d.kind == NodeKind::Element && !crate::caret::caret_void(arena, d) && !d.is_html_named("a"))
             && arena.editing_host(c).is_some()
             && !crate::rendered::is_atomic_inline(arena, c)
     };
@@ -426,6 +443,30 @@ impl<'s> Edit<'s, '_> {
         Some(copy)
     }
 
+    // The place text typed at the caret goes at where that is at the edge of a link: beside it, in copies of the elements in
+    // the link that hold the caret, which style what is typed all the same (`<a><b>foo[]</b></a>`, typed at, is
+    // `<a><b>foo</b></a><b>x</b>`: Firefox, and Chrome once two blocks are joined there).
+    fn leave_link(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32)) -> Option<(NodeId, u32)> {
+        let arena = realm(scope, self.cid);
+        let Some(((parent, index), link)) = out_of_link(arena, caret).zip(link_of(arena, caret.0)) else { return Some(caret) };
+        let before = arena.get(parent)?.children.get(index as usize).copied();
+        let holders: Vec<NodeId> = std::iter::successors(Some(caret.0), |&n| arena.parent_of(n)).take_while(|&n| n != link).filter(|&n| arena.is_element(n)).collect();
+        let mut place = (parent, index);
+        let mut outer = None;
+        for holder in holders {
+            let copy = self.copy_after(scope, holder)?;
+            match outer {
+                Some(inner) => self.insert(scope, copy, &[inner], None)?,
+                None => place = (copy, 0),
+            }
+            outer = Some(copy);
+        }
+        if let Some(outer) = outer {
+            self.insert(scope, parent, &[outer], before)?;
+        }
+        Some(place)
+    }
+
     // Text of lines: each line at the caret, a paragraph's break between them (CR LF, CR or LF — Enter's); where one
     // inserts nothing the next goes where the caret was. Where the caret goes, none where nothing went in or a copy's
     // shadow root threw.
@@ -436,6 +477,7 @@ impl<'s> Edit<'s, '_> {
             let end = rest.iter().position(|&u| u == 0x0d || u == 0x0a).unwrap_or(rest.len());
             if end > 0 {
                 let place = if std::mem::take(&mut typing.linked) { beside_text(realm(scope, self.cid), caret) } else { insertion_point(realm(scope, self.cid), caret) };
+                let place = line_start(realm(scope, self.cid), place).unwrap_or(place);
                 if let Some(at) = self.text(scope, place, &rest[..end], pasted, typing.ended) {
                     (caret, inserted) = (at, true);
                     if let Some(settings) = typing.settings.take() {
@@ -462,6 +504,7 @@ impl<'s> Edit<'s, '_> {
     fn styled(&mut self, scope: &mut v8::PinScope<'_, '_>, typed: Range, settings: &Settings) -> Option<(NodeId, u32)> {
         let mut draft = self.draft(typed, settings);
         draft.restore_overrides(scope, &settings.overrides)?;
+        draft.free_line_end(scope)?;
         Some(draft.range().1)
     }
 
@@ -731,7 +774,7 @@ impl<'s> Edit<'s, '_> {
         }
         let last = arena.get(block).and_then(|n| if first { n.children.first() } else { n.children.last() }.copied());
         let emptied = last.filter(|&c| {
-            arena.get(c).is_some_and(|d| d.kind == NodeKind::Element && !crate::caret::CARET_VOID_TAGS.contains(&&*d.local_name))
+            arena.get(c).is_some_and(|d| d.kind == NodeKind::Element && !crate::caret::caret_void(arena, d))
                 && inline_level(arena, c) == Some(true)
                 && !has_content(arena, c)
         });
@@ -791,10 +834,11 @@ pub(crate) enum Child<'a> {
     Node(NodeId),
     Name(&'a str),
 }
-pub(crate) const PROHIBITED_PARAGRAPH_CHILDREN: [&str; 50] = [
+// (…an `xmp` none of those the draft has: Chrome and Firefox put a block round one)
+pub(crate) const PROHIBITED_PARAGRAPH_CHILDREN: [&str; 49] = [
     "address", "article", "aside", "blockquote", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl", "dt", "fieldset",
     "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "menu", "nav", "ol", "p",
-    "plaintext", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul", "xmp", "main", "search", "dialog",
+    "plaintext", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul", "main", "search", "dialog",
 ];
 pub(crate) const INLINE_CONTENTS: [&str; 44] = [
     "a", "abbr", "b", "bdi", "bdo", "cite", "code", "dfn", "em", "h1", "h2", "h3", "h4", "h5", "h6", "i", "kbd", "mark", "p", "pre", "q", "rp", "rt", "ruby",
@@ -852,7 +896,8 @@ pub(crate) fn allowed_child(arena: &RealmArena, child: Child<'_>, parent: NodeId
         "tr" => return ["td", "th"].contains(&child),
         "dl" => return ["dt", "dd"].contains(&child),
         "dir" | "ol" | "ul" => return ["dir", "li", "ol", "ul"].contains(&child),
-        "hgroup" => return heading,
+        // (…any block a command makes in one, but the rule that divides it: Firefox, where Chrome takes that too)
+        "hgroup" => return child != "hr",
         _ => {}
     }
     if ["body", "caption", "col", "colgroup", "frame", "frameset", "head", "html", "tbody", "td", "tfoot", "th", "thead", "tr"].contains(&child) {

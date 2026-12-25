@@ -889,14 +889,14 @@ impl Terms<'_> {
     }
     // Whether what a style says of `style` is put on the element `id`, all of whose content it is of: one that is alone in
     // its block and holds more than one element, or, where the selection is `inside`, a `span` or `font` with attributes.
-    // (…a decoration on none that has another)
     pub(crate) fn takes_style(&mut self, id: NodeId, style: Style, inside: bool) -> bool {
         if self.children(id).is_empty() {
             return false;
         }
+        // (…a decoration by a `<u>` or a `<strike>` on none of its own; one of a `span`'s style with it there)
         let decorates = style.property().is_none() && [Style::Underline, Style::Strike].into_iter().any(|s| self.specified_value(id, s).is_some());
         if decorates {
-            return false;
+            return inside && self.is_html(id, &["span"]) && self.is_modifiable(id);
         }
         if inside && self.is_html(id, &["font", "span"]) && self.arena.get(id).is_some_and(|n| !n.attributes.is_empty()) {
             return true;
@@ -905,9 +905,10 @@ impl Terms<'_> {
         let alone = self.children(block).to_vec().into_iter().all(|c| c == id || !self.is_visible(c));
         alone && !matches!(self.children(id), &[only] if self.arena.is_element(only))
     }
-    // "A non-list single-line container …", and "a single-line container": one of those, an `li`, a `dt` or a `dd`.
+    // "A non-list single-line container …", and "a single-line container": one of those, an `li`, a `dt` or a `dd`. (…no
+    // `xmp`, which Chrome and Firefox put a block round)
     pub(crate) fn is_non_list_single_line_container(&self, id: NodeId) -> bool {
-        self.is_html(id, &["address", "div", "h1", "h2", "h3", "h4", "h5", "h6", "listing", "p", "pre", "xmp"])
+        self.is_html(id, &["address", "div", "h1", "h2", "h3", "h4", "h5", "h6", "listing", "p", "pre"])
     }
     pub(crate) fn is_single_line_container(&self, id: NodeId) -> bool {
         self.is_non_list_single_line_container(id) || self.is_html(id, &["li", "dt", "dd"])
@@ -1114,6 +1115,12 @@ impl Terms<'_> {
     // A `font` with no attributes but those that say a font's.
     pub(crate) fn is_plain_font(&self, id: NodeId) -> bool {
         self.is_html(id, &["font"]) && self.is_modifiable(id) && self.arena.get(id).is_some_and(|n| n.plain_attr("style").is_none())
+    }
+    // Whether an element that says more than a command's value is split round what the command takes of it, the rest left as
+    // the page wrote it: one with no attributes but those of a style (`<span style="color: red; font-size: 9px">`), Chrome,
+    // Firefox, where the draft puts the new value in it.
+    pub(crate) fn is_split_round(&self, id: NodeId) -> bool {
+        self.is_plain_font(id) || (self.is_html(id, &["span"]) && self.is_modifiable(id))
     }
     // "A simple modifiable element is an HTML element for which at least one of the following holds: …" — a modifiable one
     // with no attribute, or one that says one thing alone.

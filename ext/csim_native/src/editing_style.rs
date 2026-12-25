@@ -92,18 +92,13 @@ impl Draft<'_, '_> {
             let lines = self.ask(scope, |t| t.inline_value(element, "text-decoration-line"));
             let line = style.activated()[0];
             let kept: Vec<&str> = lines.split(' ').filter(|&l| l != line).collect();
-            if kept.is_empty() {
-                self.set_style(scope, element, "text-decoration", None);
-            } else if kept.len() != lines.split(' ').count() {
-                self.set_style(scope, element, "text-decoration-line", Some(&kept.join(" ")));
+            // (…the other line without the colour and the style they shared: Chrome, Firefox)
+            if kept.len() != lines.split(' ').count() {
+                self.set_style(scope, element, "text-decoration", Some(&kept.join(" ")).filter(|_| !kept.is_empty()).map(|kept| kept.as_str()));
             }
         }
         if let Style::Sub | Style::Super = style {
             self.set_style(scope, element, "vertical-align", None);
-            // (…a `span` that said nothing else gone: Chrome, Firefox and the draft's tests)
-            if self.ask(scope, |t| t.is_html(element, &["span"]) && t.arena.get(element).is_some_and(|n| n.attributes.is_empty())) {
-                return self.unwrap(scope, element).map(|_| ());
-            }
         }
         if let Some(property) = style.property() {
             self.set_style(scope, element, property, None);
@@ -117,6 +112,10 @@ impl Draft<'_, '_> {
         };
         if self.is_html(scope, element, &[if style == Style::Link { "a" } else { "font" }]) && !attribute.is_empty() {
             self.set_attribute(scope, element, attribute, None);
+        }
+        // (…a `span` that said nothing else gone: Chrome, Firefox and the draft's tests)
+        if self.ask(scope, |t| t.is_html(element, &["span"]) && t.arena.get(element).is_some_and(|n| n.attributes.is_empty())) {
+            return self.unwrap(scope, element).map(|_| ());
         }
         // (…a link that said its style too, no link: `<a href style>` is `<span style>`, Chrome, Firefox and the draft's
         // tests — and one with other attributes gone with them: Chrome, Firefox)
@@ -166,7 +165,7 @@ impl Draft<'_, '_> {
                 if !matches!(style, Style::Color | Style::Font | Style::Size) {
                     return (Vec::new(), None);
                 }
-                let kept = ancestors.iter().position(|&a| t.specified_value(a, style).is_some() && !t.is_simple_modifiable(a) && !t.is_plain_font(a));
+                let kept = ancestors.iter().position(|&a| t.specified_value(a, style).is_some() && !t.is_simple_modifiable(a) && !t.is_split_round(a));
                 ancestors.truncate(kept.unwrap_or(ancestors.len()));
                 while ancestors.last().is_some_and(|&a| t.specified_value(a, style).is_none()) {
                     ancestors.pop();
@@ -180,14 +179,16 @@ impl Draft<'_, '_> {
             left = k;
             // (…those that say it and no more, each all the next one holds, gone at once: what is in them moved out of one
             // after the other, a word in three hundred `<b>`s took seconds)
-            let nest = self.ask(scope, |t| {
+            let alone = self.children(scope, ancestors[k]) == [k.checked_sub(1).map_or(node, |j| ancestors[j])];
+            let spent_from = |t: &mut Terms<'_>| {
                 let spent = |t: &mut Terms<'_>, j: usize| {
                     let held = j.checked_sub(1).map_or(node, |j| ancestors[j]);
                     let ancestor = ancestors[j];
                     t.children(ancestor) == [held] && t.is_simple_modifiable(ancestor) && t.specified_value(ancestor, style).is_some() && t.is_editable(ancestor) && t.is_inline(ancestor)
                 };
                 (0..=k).rev().take_while(|&j| spent(t, j)).count()
-            });
+            };
+            let nest = if alone { self.ask(scope, spent_from) } else { 0 };
             if nest > 1 {
                 let inner = k + 1 - nest;
                 propagated = self.ask(scope, |t| t.specified_value(ancestors[inner], style));
@@ -208,8 +209,8 @@ impl Draft<'_, '_> {
             if let Some(own) = own {
                 propagated = Some(own);
                 let target = next.unwrap_or(node);
-                // (…a font that says more too, and a link, whatever else it has, split round it: Chrome, Firefox)
-                if !simple && (style == Style::Link || self.ask(scope, |t| t.is_plain_font(ancestor))) {
+                // (…a font or a `span` that says more too, and a link, whatever else it has, split round it: Chrome, Firefox)
+                if !simple && (style == Style::Link || self.ask(scope, |t| t.is_split_round(ancestor))) {
                     let part = self.isolate(scope, ancestor, target)?;
                     self.clear_value(scope, part, style)?;
                     continue;
@@ -270,7 +271,7 @@ impl Draft<'_, '_> {
                 let specified = t.specified_value(n, style);
                 t.is_html(n, &[tag]) && t.is_simple_modifiable(n) && t.equivalent(style, specified.as_deref(), Some(value)) && holds(t, n)
             };
-            self.wrap(scope, &[node], says, |_, _| Some(None))?;
+            self.wrap_beside(scope, node, says)?;
         }
         if self.ask(scope, |t| !t.is_visible(node) || holds(t, node)) {
             return Some(());
@@ -334,7 +335,14 @@ impl Draft<'_, '_> {
         });
         match (holder, said.1) {
             (Some(font), Some((attribute, said))) => self.set_text_attribute(scope, font, attribute, &said),
-            (Some(holder), None) => self.set_style(scope, holder, style.property().unwrap_or("text-decoration"), Some(value)),
+            (Some(holder), None) => match style.property() {
+                Some(property) => self.set_style(scope, holder, property, Some(value)),
+                None => {
+                    let decorated = self.ask(scope, |t| t.inline_value(holder, "text-decoration-line"));
+                    let lines = ["underline", "line-through"].into_iter().filter(|line| *line == value || decorated.split(' ').any(|l| l == *line));
+                    self.set_style(scope, holder, "text-decoration", Some(&lines.collect::<Vec<_>>().join(" ")));
+                }
+            },
             _ => return false,
         }
         true
@@ -664,6 +672,25 @@ impl Draft<'_, '_> {
         }
         recorded.add(&self.overrides().clone(), range);
         recorded
+    }
+    // The `<br>` right after the text typed at the end of the range out of the elements that style the rest of the line, which
+    // it was in before the text was put out of them: `<b>ab[]<br></b>`, `c` typed in no bold, is `<b>ab</b>c<br>` (Chrome).
+    pub(crate) fn free_line_end(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let end = self.range().1 .0;
+        let rest = self.sibling(scope, end, 1);
+        let br = self.ask(scope, |t| {
+            let first = |&n: &NodeId| t.children(n).first().copied().filter(|_| t.is_modifiable(n));
+            std::iter::successors(rest, first).last().filter(|&n| Some(n) != rest && t.is_html(n, &["br"]))
+        });
+        let Some(br) = br else { return Some(()) };
+        let mut emptied = self.parent(scope, br)?;
+        self.insert_before(scope, br, rest?)?;
+        while self.children(scope, emptied).is_empty() {
+            let parent = self.parent(scope, emptied)?;
+            self.remove(scope, emptied)?;
+            emptied = parent;
+        }
+        Some(())
     }
     // "To restore states and values specified by a list overrides …": the commands carried out for what differs — or, with
     // nothing there to format, those overrides the selection's.

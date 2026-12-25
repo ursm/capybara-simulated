@@ -41,6 +41,22 @@ RSpec.describe 'deleting in an editing host' do
     JS
   end
 
+  # A deletion that has nothing to take tells its `beforeinput` the caret's own range (Chrome 159, Firefox 162).
+  it 'names the caret as what a deletion with nothing to delete would remove' do
+    session.execute_script(<<~JS)
+      e.innerHTML = '<p>ab</p>';
+      window.seen = [];
+      e.addEventListener('beforeinput', (ev) => seen.push([ev.inputType, ev.getTargetRanges().map((r) => [r.startContainer.data, r.startOffset, r.endOffset])]));
+      e.focus();
+      getSelection().collapse(e.firstChild.firstChild, 0);
+    JS
+    editor = session.find(:css, '#e')
+    editor.send_keys(:backspace)
+    session.execute_script('getSelection().collapse(e.firstChild.firstChild, 2)')
+    editor.send_keys(:delete)
+    expect(session.evaluate_script('seen')).to eq([['deleteContentBackward', [['ab', 0, 0]]], ['deleteContentForward', [['ab', 2, 2]]]])
+  end
+
   it 'deletes a character, back or forward, past an inline edge, an image, a line break and a surrogate pair' do
     expect([
       delete('abcdef', 't0', 3, :backspace),

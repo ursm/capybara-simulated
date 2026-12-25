@@ -184,8 +184,9 @@ struct Selected {
     start: (NodeId, u32),
     end: (NodeId, u32),
     backward: bool,
-    // Whether the range is in the document's own tree — not in a shadow tree, nor out of the document (its two points
-    // are in one tree, so its start says): whether it counts.
+    // Whether the range is in the document (its two points are in one tree, so its start says): whether it counts. In a
+    // shadow tree of it too, where the Selection API answers no range, no anchor and no focus: Chrome and Firefox show a
+    // script the range there, a closed tree's as well.
     counted: bool,
 }
 
@@ -205,7 +206,7 @@ impl Selected {
 fn selected(scope: &mut v8::PinScope<'_, '_>, cid: i32, sel: &SelectionHandle) -> Option<Selected> {
     let range = sel.range(scope)?;
     let [start, end] = points(scope, range.into())?;
-    let counted = Some(realm(scope, cid).root_of(start.0)) == sel.document.get();
+    let counted = in_document(realm(scope, cid), sel, start.0);
     Some(Selected { start, end, backward: sel.direction.get() == BACKWARD, counted })
 }
 
@@ -348,8 +349,7 @@ fn check_point(arena: &RealmArena, (nid, offset): (NodeId, u32)) -> Option<u32> 
     })
 }
 // The anchor of the selection `value` states — its node, and whether its range is collapsed — where its range is in its
-// document (a shadow tree's too, which the Selection's members do not show): what `execCommand` acts by
-// (editing_commands.rs `commandTarget`); none for no such range.
+// document (a shadow tree's too): what `execCommand` acts by (editing_commands.rs `commandTarget`); none for no such range.
 pub(crate) fn document_anchor(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Option<(NodeId, bool)> {
     let sel = handle(scope, value)?;
     let s = selected(scope, cid, sel)?;
@@ -473,7 +473,7 @@ fn selection_base_and_extent(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 }
 
 // __dom.selectionSelectChildren(selection, fresh, node, nid) -> what it came to: the range around the node's children —
-// a text node's are none, whatever its length — where it is in the document's own tree.
+// a text node's are none, whatever its length — where it is in the document.
 fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(fresh), Some(node)) = (handle(scope, args.get(0)), object_arg(&args, 1), object_arg(&args, 2)) else { return };
     let Some(nid) = nid_arg(scope, &args, 3) else { return };
@@ -482,7 +482,7 @@ fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     if arena.get(nid).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE) {
         return rv.set_uint32(DOCTYPE);
     }
-    if Some(arena.root_of(nid)) != sel.document.get() {
+    if !in_document(arena, sel, nid) {
         return rv.set_uint32(IGNORED);
     }
     let count = arena.child_count(nid, false);
@@ -490,14 +490,14 @@ fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     rv.set_uint32(outcome);
 }
 
-// __dom.selectionAddRange(selection, range) -> what it came to: the range selected, by reference — a range of the
-// document's own tree, and none where the selection has one that counts already.
+// __dom.selectionAddRange(selection, range) -> what it came to: the range selected, by reference — a range in the
+// document, a shadow tree's too (Chrome, Firefox: the Selection API takes the document's own tree's alone), and none
+// where the selection has one that counts already.
 fn selection_add_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(range)) = (handle(scope, args.get(0)), object_arg(&args, 1)) else { return };
     let Some([start, _]) = points(scope, range.into()) else { return };
     let cid = realm_id(scope);
-    let foreign = Some(realm(scope, cid).root_of(start.0)) != sel.document.get();
-    if foreign || selected(scope, cid, sel).is_some_and(|s| s.counted) {
+    if !in_document(realm(scope, cid), sel, start.0) || selected(scope, cid, sel).is_some_and(|s| s.counted) {
         return rv.set_uint32(IGNORED);
     }
     sel.select(scope, Some(range), FORWARD);
@@ -516,14 +516,14 @@ fn selection_remove_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 
 // __dom.selectionContains(selection, nid, allowPartialContainment) -> whether the range holds all of the node — starts
 // at or before its first boundary point, (node, 0), and ends at or after its last, (node, length) — or, allowing partial
-// containment, any of it; false where either is out of the document's own tree.
+// containment, any of it; false where the node is in another tree than the range.
 fn selection_contains(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(nid)) = (handle(scope, args.get(0)), nid_arg(scope, &args, 1)) else { return };
     let partial = args.get(2).boolean_value(scope);
     let cid = realm_id(scope);
     let Some(s) = selected(scope, cid, sel).filter(|s| s.counted) else { return rv.set_bool(false) };
     let arena = realm(scope, cid);
-    if Some(arena.root_of(nid)) != sel.document.get() {
+    if arena.root_of(nid) != arena.root_of(s.start.0) {
         return rv.set_bool(false);
     }
     let length = node_length(arena, nid);

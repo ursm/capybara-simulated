@@ -53,6 +53,13 @@
 - **Backspace and Delete between blocks** join two of the same kind whole and otherwise the first line alone, keep the
   `white-space` and styles of what they move, delete a run of collapsed spaces as the one space it shows as, and empty
   the table cells a selection spans without removing them. Delete takes a whole user-perceived character.
+- **Backspace in an empty heading, item or quotation at the start of an editor** leaves a plain line, and one that deletes a
+  paragraph and up to a list's item leaves the item in its list.
+- What is typed or inserted after the `<br>` that ends a paragraph goes before it, and a style put on a line's last word
+  leaves the line's `<br>` where it is. Text typed at the end of a link is in the styles the link's text has, not in the
+  link.
+- **A selection in a shadow tree** is one `getSelection()` shows, as in both browsers. `styleWithCSS` and
+  `defaultParagraphSeparator` can be set whatever has the focus.
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
   becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
   APIs throw an `InvalidStateError`.
@@ -301,6 +308,8 @@ A page that works in every browser is to work here, so what both engines do goes
   time keeps the height of the first; a `subgrid` spans one track unless it says more.
 - `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`, and are drawn no more than before. An SVG element in
   no `<svg>`, and HTML in a `<g>` or a `<desc>`, have no box.
+- `getSelection()` shows a range, an anchor and a focus in a shadow tree. `execCommand('fontSize')` takes a value by the
+  number it starts with (`15px`), and a deletion that has nothing to delete has the caret as its target range.
 - `HTMLDocument` is an interface of its own, an HTML page's `document` one of it and an XML page's an `XMLDocument`; and
   `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
   `surroundContents` makes a mutation record for each node it moves. `copy` canceled with nothing set leaves the clipboard.
