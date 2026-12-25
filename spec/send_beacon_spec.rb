@@ -68,18 +68,17 @@ RSpec.describe 'navigator.sendBeacon' do
     expect(out).to eq('TypeError')
   end
 
-  # Its URL is parsed by the URL parser (Beacon step 3: "the URL parser steps with url and base"), which encodes a query
-  # in UTF-8 whatever the document's encoding is. (Chrome and Firefox use the document's: `%E9` here.)
-  it "encodes its URL's query in UTF-8 on a page of another encoding" do
+  # Chrome 159 and Firefox 162, where Beacon's step 3 ("the URL parser steps with url and base") would encode it in UTF-8.
+  it "encodes its URL's query in the document's encoding" do
     queries = []
     session = simulated_session(lambda {|env|
       queries << env['QUERY_STRING'] if env['PATH_INFO'] == '/beacon'
       [200, {'content-type' => 'text/html; charset=windows-1252'}, ['<!doctype html><meta charset=windows-1252><p>x']]
     })
     session.visit '/'
-    session.execute_script("navigator.sendBeacon('/beacon?q=\\u00e9', 'x')")
+    session.execute_script("navigator.sendBeacon('/beacon?q=\\u00e9\\u3042', 'x')")
     deadline = Time.now + 2
     sleep 0.01 until queries.any? || Time.now > deadline
-    expect(queries).to eq(['q=%C3%A9'])
+    expect(queries).to eq(['q=%E9%26%2312354%3B'])
   end
 end
