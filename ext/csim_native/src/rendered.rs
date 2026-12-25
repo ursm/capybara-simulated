@@ -868,9 +868,10 @@ pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
         matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
     })
 }
-// Is `id` floated or absolutely positioned?
+// Is `id` floated — a flex or grid item is not, whatever its `float` — or absolutely positioned?
 pub(crate) fn leaves_flow(arena: &RealmArena, id: NodeId) -> bool {
-    out_of_flow(arena, id) || primary_style(arena, id).is_some_and(|s| s.get_box().clone_float() != style::computed_values::float::T::None)
+    let floated = || primary_style(arena, id).is_some_and(|s| s.get_box().clone_float() != style::computed_values::float::T::None);
+    out_of_flow(arena, id) || floated() && !arena.parent_of(id).is_some_and(|p| holds_items(arena, p))
 }
 // Is `id`'s parent a flex container?
 pub(crate) fn is_flex_item(arena: &RealmArena, id: NodeId) -> bool {

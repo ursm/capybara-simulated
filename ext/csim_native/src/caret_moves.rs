@@ -149,7 +149,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
             } else if let Some([start, end]) = range.filter(|[s, e]| host && s != e) {
                 let root = editing_host?;
                 let backward = focus == Some(start);
-                let (Some((from, first)), Some((to, last))) = (end_direction(scope, cid, root, start, backward, laid_out), end_direction(scope, cid, root, end, !backward, laid_out)) else {
+                let Some([(from, first), (to, last)]) = end_directions(scope, cid, root, [start, end], backward, laid_out) else {
                     return Some(Move::TextWanted);
                 };
                 Some(if from == to { from } else if backward { first } else { last })
@@ -165,7 +165,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                         let mut text = shown_text(before, false, false);
                         let at = text.len();
                         text.push_str(&shown_text(after, false, false));
-                        direction_at(&text, at, 0..text.len(), focus, own)
+                        if crate::bidi::runs_one_way(&text, own) { own } else { direction_at(&text, at, 0..text.len(), focus, own) }
                     });
                     if from == to { from } else { own }
                 })
@@ -181,7 +181,8 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                     return Some(Move::Point(if forward { end } else { start }, None, false, REVEAL));
                 }
                 let to = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
-                    if word { arena.caret_word_step(engine, now, focus.0, focus.1, forward, true) } else { arena.caret_step(engine, now, focus.0, focus.1, forward, true) }
+                    let from = arena.between_blocks(engine, now, focus.0, focus.1).unwrap_or(focus);
+                    if word { arena.caret_word_step(engine, now, from.0, from.1, forward, true) } else { arena.caret_step(engine, now, from.0, from.1, forward, true) }
                 })?;
                 // (…a word's too where there is no word to go, to its focus: Chrome, Firefox)
                 return to.or(held.map(|_| focus)).map(|to| Move::Point(to, None, false, REVEAL));
@@ -208,10 +209,13 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 let page = if paged { crate::scroll_into_view::page_box(realm(scope, cid), root).1 } else { 0.0 };
                 let (at, x, upstream) = crate::text_geometry::line_over(scope, cid, root, focus.0, focus.1, up, page, Some(edge))?;
                 let arena = &dom(scope).arena;
-                // (…a page past the text's edge, the caret there already, the scroll of the key: Chrome, Firefox)
-                if paged && at == focus {
-                    return Some(Move::Scroll(SCROLL_PAGE | if up { 0 } else { SCROLL_FORWARD }));
-                }
+                // (…a page past the text's edge, the caret there already, the scroll of the key — a range's focus there the
+                // edge: Chrome, Firefox)
+                let at = match range {
+                    _ if !paged || at != focus => at,
+                    Some([start, end]) if start != end && extend == 0 => edge,
+                    _ => return Some(Move::Scroll(SCROLL_PAGE | if up { 0 } else { SCROLL_FORWARD })),
+                };
                 let element = if arena.is_element(at.0) { Some(at.0) } else { arena.parent_of(at.0) };
                 return (element.and_then(|e| arena.editing_host(e)) == Some(root)).then_some(Move::Point(at, x, upstream, KEEP | REVEAL | if paged { PAGED } else { 0 }));
             }
@@ -239,29 +243,40 @@ fn textarea_ends(scope: &mut v8::PinScope<'_, '_>, cid: i32, n: NodeId) -> (u32,
     if sel.direction == Direction::Backward { (sel.start, sel.end) } else { (sel.end, sel.start) }
 }
 
-// The direction (right-to-left: true) the text runs at `place`, an end of a selection in the editing host `root`, its focus or
-// its anchor, and that of its block — none where it takes the lines the text is laid out in, and it isn't (`laid_out`).
-fn end_direction(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, place: (NodeId, u32), focus: bool, laid_out: bool) -> Option<(bool, bool)> {
+// The direction (right-to-left: true) the text runs at each of `ends`, a selection's in the editing host `root` with its focus
+// at the first (`backward`) or the last, and that of its block — none where it takes the lines the text is laid out in, and
+// it isn't (`laid_out`).
+fn end_directions(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, ends: [(NodeId, u32); 2], backward: bool, laid_out: bool) -> Option<[(bool, bool); 2]> {
     let arena = realm(scope, cid);
     // (…one before a block at the start of that)
     let into = |&(node, offset): &(NodeId, u32)| {
         let child = arena.get(node)?.children.get(offset as usize).copied().filter(|&c| arena.is_element(c))?;
         (crate::editing::inline_level(arena, child) == Some(false)).then_some((child, 0))
     };
-    let place = std::iter::successors(Some(crate::editing::beside_leaf(arena, place)), into).last()?;
-    let block = crate::editing::block_of(arena, place.0, root);
-    let own = runs_left(arena, block);
-    let (text, _) = text_around(arena, block, [Some(place)]);
-    if !own && !text.contains(crate::bidi::rtl_char) {
-        return Some((false, own));
-    }
-    if !laid_out {
+    let places = ends.map(|place| std::iter::successors(Some(crate::editing::beside_leaf(arena, place)), into).last().unwrap_or(place));
+    let blocks = places.map(|(node, _)| crate::editing::block_of(arena, node, root));
+    let one_way = |i: usize| {
+        let own = runs_left(arena, blocks[i]);
+        crate::bidi::runs_one_way(&text_around(arena, blocks[i], [Some(places[i])]).0, own).then_some((own, own))
+    };
+    // (…asked of a long paragraph once, where both ends are in one text of it)
+    let first = one_way(0);
+    let last = if places[0].0 == places[1].0 { first } else { one_way(1) };
+    if !laid_out && (first.is_none() || last.is_none()) {
         return None;
     }
+    let [from, to] = [(first, backward), (last, !backward)];
+    let mut on_line = |i: usize, focus: bool| line_direction(scope, cid, root, blocks[i], places[i], focus);
+    Some([from.0.unwrap_or_else(|| on_line(0, from.1)), to.0.unwrap_or_else(|| on_line(1, to.1))])
+}
+// …at `place`, in `block`, by the line it is on, which holds text of both directions.
+fn line_direction(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, block: NodeId, place: (NodeId, u32), focus: bool) -> (bool, bool) {
     let [start, end] = [false, true].map(|end| crate::text_geometry::line_edge(scope, cid, root, place.0, place.1, end).map(|(at, _)| at));
-    let (_, [at, from, to]) = text_around(realm(scope, cid), block, [Some(place), start, end]);
+    let arena = realm(scope, cid);
+    let own = runs_left(arena, block);
+    let (text, [at, from, to]) = text_around(arena, block, [Some(place), start, end]);
     let line = from.unwrap_or(0)..to.unwrap_or(text.len());
-    Some((at.map_or(own, |at| direction_at(&text, at, line, focus, own)), own))
+    (at.map_or(own, |at| direction_at(&text, at, line, focus, own)), own)
 }
 // The text of `block` as its directions are resolved — an atom an object replacement character, a line break the only
 // newline, the white space `shown_text`'s — and where in it each of `places` is, the caret's first.
@@ -363,8 +378,26 @@ fn key_move_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let motion = args.get(1).uint32_value(scope).unwrap_or(0);
     let host = args.get(2).is_true();
     let laid_out = args.get(4).is_true();
-    let Some(answer) = key_move(scope, &args, n, motion, host, laid_out) else { return };
+    let Some(mut answer) = key_move(scope, &args, n, motion, host, laid_out) else { return };
     let cid = realm_id(scope);
+    // (…a caret that stays where it is shown nowhere: Chrome, and Firefox by the arrows — by Home, or a word, it shows it
+    // all the same, and both do in a textarea with no text, or by a page)
+    match &mut answer {
+        Move::Point(at, _, false, flags) => {
+            let (focus, range) = crate::selection::caret_points(scope, cid, args.get(3));
+            if focus == Some(*at) && (motion & MOVE_EXTEND != 0 || range.is_none_or(|[start, end]| start == end)) {
+                *flags &= !REVEAL;
+            }
+        }
+        Move::Value(anchor, offset, _, false, flags) if motion & MOVE_PAGE == 0 => {
+            let (focus, _) = textarea_ends(scope, cid, n);
+            let arena = realm(scope, cid);
+            if focus == *offset && (motion & MOVE_EXTEND != 0 || focus == *anchor) && arena.get(n).is_some_and(|e| arena.relevant_value_len(e) > 0) {
+                *flags &= !REVEAL;
+            }
+        }
+        _ => {}
+    }
     fn x<'s>(scope: &mut v8::PinScope<'s, '_>, x: Option<f64>) -> v8::Local<'s, v8::Value> {
         match x {
             Some(x) => v8::Number::new(scope, x).into(),
