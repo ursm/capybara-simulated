@@ -8024,10 +8024,7 @@ fn flex_row_sizes(
                 }
             }
         }
-        let inner: Vec<f64> = line.iter().map(|&p| {
-            let k = item(p);
-            (base[p] - if k.border_box { 0.0 } else { k.edges_x() }).max(0.0)
-        }).collect();
+        let inner: Vec<f64> = line.iter().map(|&p| (base[p] - item(p).edges_x()).max(0.0)).collect();
         let grow: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
         let shrink: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
         let line_clamp = |j: usize, size: f64| clamp_with(&floors, line[j], size);
@@ -8066,11 +8063,13 @@ struct Measure {
 // A flex COLUMN's main size: its content height where that is `definite` — a declared or imposed one, not that of a column
 // measured for its content height (`item_auto_height`), whose main size is its content whatever it declares — else a
 // min-height FLOOR (NaN = none) and a max-height `cap` (NaN = none), never below the min-height: where the two conflict the
-// minimum wins, CSS 2.2 §10.7. Its lines break against the definite height or the cap.
+// minimum wins, CSS 2.2 §10.7. Its lines break against the definite height or the cap. (A definite one its ratio makes is
+// no less than its automatic minimum, `floored`: for a column that wraps, its tallest item — CSS Sizing 4 §4.3.)
 #[derive(Clone, Copy)]
 struct ColumnMain {
     size: f64,
     definite: bool,
+    floored: bool,
     cap: f64,
 }
 impl ColumnMain {
@@ -8080,6 +8079,7 @@ impl ColumnMain {
         ColumnMain {
             size:     n.content_h_or_floor(),
             definite: n.definite_content_h().is_some(),
+            floored:  n.height_is_floor,
             cap:      if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { content(n.max_h).max(least) },
         }
     }
@@ -8103,7 +8103,7 @@ fn flex_column_sizes(
     lines: &mut Vec<Vec<usize>>,
     line_crosses: &mut Vec<f64>,
     content_w: f64,
-    ColumnMain { size: main, definite: height_definite, cap }: ColumnMain,
+    ColumnMain { size, definite: height_definite, floored, cap }: ColumnMain,
     percentage_h: f64,
     gap: f64,
     cross_gap: f64,
@@ -8120,12 +8120,10 @@ fn flex_column_sizes(
     let cnt = kids.len();
     // (…an item read the way the column runs, an orthogonal one's inline size its main size: `Input::outer`)
     let item = |p: usize| inputs[kids[p]].get().outer();
-    let floor = if height_definite { f64::NAN } else { main };
-    let capacity = if height_definite { main } else { cap };
+    let floor = if height_definite { f64::NAN } else { size };
     // A MULTI-LINE container is one that SAYS `wrap` (its items shrink to fit and its line is as wide as its
     // widest item, `align-content` placing it); it BREAKS only against a definite capacity with more than one item.
     let multiline = wrap;
-    let breaks = multiline && !is_auto(capacity) && flow.len() > 1;
     let mut width = vec![0.0f64; cnt];
     let mut decl_h = vec![f64::NAN; cnt]; // the declared border-box height, NaN = auto
     for &p in flow {
@@ -8184,7 +8182,7 @@ fn flex_column_sizes(
         if measured[p].is_none() {
             let c = kids[p];
             let k = item(p);
-            let w = if k.aspect > 0.0 && !k.flex_stretch { own_width(p, width)? } else { width[p] };
+            let w = if k.aspect > 0.0 && (!k.flex_stretch || multiline) { own_width(p, width)? } else { width[p] };
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, MEASURE_AUTO_HEIGHT, inputs, runs, run_texts, grids, children, boxes, failed);
             // (…except a table's, whose cells' percentages are of the rows it came to by itself)
@@ -8232,7 +8230,9 @@ fn flex_column_sizes(
     for &p in flow {
         let k = item(p);
         let extra = if k.border_box { 0.0 } else { k.sized_edges_y() };
-        let basis = k.flex_basis_at(percentage_h);
+        let own = inputs[kids[p]].get();
+        let basis = k.flex_basis_at(if own.orthogonal && !k.replaced && is_auto(percentage_h) { own.orthogonal_room(own.orth_room) } else { percentage_h });
+        // (…an item whose lines run down the column has room there, whatever the column has: Chrome and Firefox)
         // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3 — and
         // `auto` in an inline size, which is of its content only to become definite)
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
@@ -8251,6 +8251,9 @@ fn flex_column_sizes(
             measure_of(p, &width, &mut measured, boxes)?
         };
     }
+    // The height an item declares, as its automatic minimum is no more than that — but that of a ratio's `min-height:
+    // min-content`, whose height is the one the ratio makes (Chrome and the text; Firefox caps it where the height is a length).
+    let caps_min = |p: usize| if matches!(item(p).height_bound_kw[0], 1..=3) { f64::NAN } else { decl_h[p] };
     // The automatic minimum: the item's min-content height (zero when it scrolls down), memoised in `auto_min`.
     let mut auto_min: Vec<Option<f64>> = vec![None; cnt];
     let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> Option<f64> {
@@ -8274,7 +8277,7 @@ fn flex_column_sizes(
                     own_height(p, width)?
                 };
                 // (…of a declared height, a compressible one's percentage against zero)
-                let declared = if k.compressible[1] && !is_auto(decl_h[p]) { compressed_height(&k, decl_h[p] - k.edges_y()) + k.edges_y() } else { decl_h[p] };
+                let declared = if k.compressible[1] && !is_auto(decl_h[p]) { compressed_height(&k, decl_h[p] - k.edges_y()) + k.edges_y() } else { caps_min(p) };
                 if is_auto(declared) { m } else { declared.min(m) }
             });
         }
@@ -8287,7 +8290,7 @@ fn flex_column_sizes(
     // lazily, where a line SHRINKS it, so a column of fixed-height rows costs one layout per item.
     for &p in flow {
         if item(p).has_automatic_min_h() {
-            let known = if base_measured[p] { measured[p].map(|m| m.h) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
+            let known = if base_measured[p] { measured[p].map(|m| m.h) } else { Some(caps_min(p)).filter(|&h| !is_auto(h)) };
             if known.map_or(true, |kn| base[p] < kn) {
                 auto_min_of(p, &width, &mut measured, &mut auto_min, boxes)?;
             }
@@ -8297,7 +8300,7 @@ fn flex_column_sizes(
         let k = item(p);
         let mut out = size;
         if k.has_automatic_min_h() {
-            let known = if base_measured[p] { measured[p].map(|m| m.h) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
+            let known = if base_measured[p] { measured[p].map(|m| m.h) } else { Some(caps_min(p)).filter(|&h| !is_auto(h)) };
             if known.map_or(true, |kn| size < kn) {
                 out = out.max(floors[p].unwrap_or(0.0));
             }
@@ -8313,15 +8316,25 @@ fn flex_column_sizes(
     };
     // A base-measured item's hypothetical size is at least its base, a declared one's is its declaration:
     // no unmeasured floor is consulted by the line breaker.
-    // §9.3 down the block axis: lines broken on the hypothetical outer heights against the capacity.
-    if breaks {
-        let clamp_of = |p: usize, size: f64| clamp_with(&auto_min, &measured, p, size);
+    let hypothetical = |p: usize| {
+        let k = item(p);
+        clamp_with(&auto_min, &measured, p, base[p]) + Input::m(k.mt) + Input::m(k.mb)
+    };
+    let main = if height_definite && floored {
+        let tallest = flow.iter().map(|&p| hypothetical(p)).fold(size, f64::max);
+        if is_auto(cap) { tallest } else { tallest.min(cap) }
+    } else {
+        size
+    };
+    let capacity = if height_definite { size } else { cap };
+    // §9.3 down the block axis: lines broken on the hypothetical outer heights against the capacity — of a height an aspect
+    // ratio gave, that one, whatever an item taller than it makes of the container (Chrome and Firefox).
+    if multiline && !is_auto(capacity) && flow.len() > 1 {
         let mut ls: Vec<Vec<usize>> = Vec::new();
         let mut cur: Vec<usize> = Vec::new();
         let mut used = 0.0;
         for &p in flow {
-            let k = item(p);
-            let outer = clamp_of(p, base[p]) + Input::m(k.mt) + Input::m(k.mb);
+            let outer = hypothetical(p);
             if !cur.is_empty() && used + gap + outer > capacity + LINE_FIT_EPS {
                 ls.push(std::mem::take(&mut cur));
                 used = 0.0;
@@ -8337,11 +8350,7 @@ fn flex_column_sizes(
     // …and the main size of a container of several, where it has no definite one: the longest of them between its
     // `min-height` and its `max-height`, which each flexes to (§9.2 step 4; Chrome and Firefox).
     let main = if !height_definite && lines.len() > 1 {
-        let outer = |p: usize| {
-            let k = item(p);
-            clamp_with(&auto_min, &measured, p, base[p]) + Input::m(k.mt) + Input::m(k.mb)
-        };
-        let longest = lines.iter().map(|line| line.iter().map(|&p| outer(p)).sum::<f64>() + gap * (line.len() - 1) as f64).fold(0.0, f64::max);
+        let longest = lines.iter().map(|line| line.iter().map(|&p| hypothetical(p)).sum::<f64>() + gap * (line.len() - 1) as f64).fold(0.0, f64::max);
         Some(clamp_min_max(longest, floor, cap))
     } else {
         height_definite.then_some(main)
@@ -8355,10 +8364,7 @@ fn flex_column_sizes(
             taken += Input::m(k.mt) + Input::m(k.mb);
         }
         let bases: Vec<f64> = line.iter().map(|&p| base[p]).collect();
-        let inner: Vec<f64> = line.iter().map(|&p| {
-            let k = item(p);
-            k.declared_height(base[p]).max(0.0)
-        }).collect();
+        let inner: Vec<f64> = line.iter().map(|&p| (base[p] - item(p).edges_y()).max(0.0)).collect();
         let grow_f: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
         let shrink_f: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
         let available = main.map(|main| (main - taken).max(0.0));

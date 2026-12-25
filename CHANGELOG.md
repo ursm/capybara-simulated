@@ -131,6 +131,9 @@
   and a `<sub>` or a `<sup>` takes the line height around it.
 - A `white-space: nowrap` label or badge that doesn't fit beside what is before it goes to the next line whole, with the
   elements in it.
+- A flex item of `box-sizing: border-box` shrinks by its content's size, a vertical one's percentage `flex-basis` is of the
+  room it has, one of an `aspect-ratio` in a wrapping column keeps its ratio, and such a column is no shorter than its
+  tallest item.
 - **Pseudo-elements** are styled as elements are: a container query and `@starting-style` reach `::before` and `::after`,
   `::slotted(…)::before` matches, and a container style query follows an animated custom property. A `::before` whose
   `content` becomes `none` ends its animations.
