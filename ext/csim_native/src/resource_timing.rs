@@ -127,7 +127,7 @@ pub(crate) fn content_encoding(header: &str) -> String {
 
 // Fetch's "TAO check" for a cross-origin response: its `Timing-Allow-Origin` values, comma-separated, one `*` or the
 // requesting document's origin serialized.
-fn timing_allowed(tao: &str, origin: &str) -> bool {
+pub(crate) fn timing_allowed(tao: &str, origin: &str) -> bool {
     crate::headers::decode_split(tao).iter().any(|v| v == "*" || (!v.is_empty() && v == origin))
 }
 
@@ -490,7 +490,13 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     set(scope, "startTime", start);
     let initiator = text(scope, &initiator);
     set(scope, "initiatorType", initiator);
-    for (k, field) in entry_fields(&facts) {
+    set_fields(scope, out, entry_fields(&facts));
+    rv.set(out.into());
+}
+
+// The attributes `fields` of an entry set on `out`, the record the bindings make it of.
+pub(crate) fn set_fields(scope: &mut v8::PinScope<'_, '_>, out: v8::Local<'_, v8::Object>, fields: Vec<(&'static str, Field)>) {
+    for (k, field) in fields {
         let value: v8::Local<v8::Value> = match field {
             Field::Number(n) => v8::Number::new(scope, n).into(),
             Field::Text(t) => text(scope, &t),
@@ -504,9 +510,10 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
                 v8::Array::new_with_elements(scope, &items).into()
             }
         };
-        set(scope, k, value);
+        if let Some(k) = key(scope, k) {
+            out.create_data_property(scope, k.into(), value);
+        }
     }
-    rv.set(out.into());
 }
 
 #[cfg(test)]

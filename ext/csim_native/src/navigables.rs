@@ -753,6 +753,14 @@ impl RealmArena {
     pub(crate) fn linked_frame_realms(&self) -> Vec<i32> {
         self.navigables.containers.keys().copied().filter(|&r| self.live_container(r).is_some()).collect()
     }
+    // The navigable realm `realm`'s document is, or was, the active one of, as its next document's realm names it too.
+    pub(crate) fn navigable_of(&self, realm: i32) -> crate::navigation_timing::Navigable {
+        use crate::navigation_timing::Navigable;
+        match self.navigables.navigable_ids.get(&realm) {
+            Some(&id) => Navigable::Frame(id),
+            None => Navigable::Window(self.window_key(realm)),
+        }
+    }
     // The key of realm `realm`'s window: its own, for a realm that is no window's or its first document's.
     fn window_key(&self, realm: i32) -> i32 {
         self.navigables.window_keys.get(&realm).copied().unwrap_or(realm)
@@ -1989,6 +1997,8 @@ fn set_frame_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let realm = args.get(1).int32_value(scope).filter(|&r| r >= 0);
     let cid = realm_id(scope);
     rv.set_int32(crate::dom::realm(scope, cid).set_frame_realm(container, realm).unwrap_or(-1));
+    // (…an `<object>`'s navigable made with its first document)
+    crate::window_indices::reflect(scope, container);
 }
 
 // __dom.frameRealm(containerNid) -> the realm the container's navigable's active document is in, or -1.

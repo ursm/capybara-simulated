@@ -1180,6 +1180,8 @@ pub(crate) struct RealmArena {
     pub(crate) task_keys: crate::timers::TaskKeys,
     // …and the agent's event loop, which runs them — its clock, the order its tasks were queued in (timers.rs).
     pub(crate) event_loop: crate::timers::EventLoop,
+    // The document a navigable left last, whose next one's timing has the times of its unload (navigation_timing.rs).
+    pub(crate) left_document: Option<crate::navigation_timing::Left>,
     // The selects whose `<selectedcontent>` waits for an update at the agent's next microtask, whichever realm's they are
     // (selected_content.rs).
     pub(crate) pending_selected_content: Vec<NodeId>,
@@ -1317,6 +1319,8 @@ pub(crate) struct RealmState {
     pub(crate) javascript_due: u32,
     // …and the work it waits for that is a task of its own (load_gates.rs).
     pub(crate) load_gates: crate::load_gates::LoadGates,
+    // …and the frames its global shows as its own properties (window_indices.rs).
+    pub(crate) window_indices: crate::window_indices::WindowIndices,
     // Its window viewport and its resize steps' (viewport.rs).
     pub(crate) window_viewport: crate::viewport::Viewport,
     // What its navigator says of the user agent (navigator.rs).
@@ -3145,7 +3149,7 @@ pub(crate) struct Dom {
     // that gives V8 a finalizer to run at teardown, as rusty_racer's `id_of_context` says.)
     realm_key: Option<v8::Global<v8::Private>>,
     // Each live realm's context, by its id, as it was installed: what `retire_context` marks as its document goes.
-    realm_contexts: rustc_hash::FxHashMap<i32, v8::Global<v8::Context>>,
+    pub(crate) realm_contexts: rustc_hash::FxHashMap<i32, v8::Global<v8::Context>>,
     // …and the one it carries its engine ops under (`engine_of`): another realm's code holding the window reaches them so.
     engine_key: Option<v8::Global<v8::Private>>,
     // The ids of the snapshot's script as each realm's deserialized it — the bindings' and the vendor bundle's one script,
@@ -3371,6 +3375,10 @@ unsafe extern "C" {
 pub(crate) fn retire_context(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     if let Some(context) = dom(scope).realm_contexts.remove(&cid) {
         mark_retired(scope, &context);
+    }
+    // (…whose function the state would keep it alive by)
+    if let Some(state) = dom(scope).arena.realm_state_mut(cid) {
+        state.window_indices = Default::default();
     }
 }
 fn mark_retired(scope: &mut v8::PinScope<'_, '_>, context: &v8::Global<v8::Context>) {
@@ -3766,6 +3774,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::collections::install(scope, ns, context_id);
     crate::mutation_observers::install(scope, ns);
     crate::navigables::install(scope, ns);
+    crate::window_indices::install(scope, ns);
     crate::unload_walks::install(scope, ns);
     crate::frame_navigation::install(scope, ns);
     crate::frame_response::install(scope, ns);
@@ -3788,6 +3797,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::geolocation::install(scope, ns);
     crate::resize_observers::install(scope, ns);
     crate::perf_timeline::install(scope, ns);
+    crate::navigation_timing::install(scope, ns);
     crate::xhr_state::install(scope, ns);
     crate::element_flags::install(scope, ns);
     crate::foreign_observations::install(scope, ns);
@@ -3941,6 +3951,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::character_data::install(scope, ns);
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
+    crate::svg_values::install(scope, ns);
     crate::cloning::install(scope, ns);
     crate::range_contents::install(scope, ns);
     crate::editing_commands::install(scope, ns);

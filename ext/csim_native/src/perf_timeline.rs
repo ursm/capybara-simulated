@@ -12,6 +12,7 @@
 // and a frame removed keeps a timeline that works, as Chrome's does, its objects going with the frame's.
 
 use crate::dom::{realm_id, utf16_arg};
+use crate::navigation_timing::{NavigationTiming, PERFORMANCE_TIMING_NAMES};
 
 // The entry types the timeline buffers and observers observe, as the bindings name them — a bit each, as an observer's
 // types are kept.
@@ -20,11 +21,13 @@ enum Kind {
     Mark = 1,
     Measure = 2,
     Resource = 4,
+    Navigation = 8,
 }
 
 impl Kind {
     // …each by its name, in alphabetical order: PerformanceObserver's supportedEntryTypes (§6.4).
-    const NAMED: [(&'static str, Kind); 3] = [("mark", Kind::Mark), ("measure", Kind::Measure), ("resource", Kind::Resource)];
+    const NAMED: [(&'static str, Kind); 4] =
+        [("mark", Kind::Mark), ("measure", Kind::Measure), ("navigation", Kind::Navigation), ("resource", Kind::Resource)];
     fn of(name: &str) -> Option<Kind> {
         Kind::NAMED.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
     }
@@ -60,6 +63,9 @@ pub(crate) struct PerfTimeline {
     next_serial: u32,
     last_entry_id: Option<u64>,
     navigation_id: Option<u64>,
+    // The timing of each document the realm had, its Window's now the last (navigation_timing.rs): a Window kept for a
+    // second document keeps the first's entry readable where a script has it.
+    pub(crate) navigations: Vec<NavigationTiming>,
     observers: Vec<Observer>,
     next_observer: u32,
     // Each observer's type, as its first observe() fixed it — whether it observes by `entryTypes` ('multiple') — kept
@@ -81,6 +87,7 @@ impl Default for PerfTimeline {
             next_serial: 0,
             last_entry_id: None,
             navigation_id: None,
+            navigations: Vec::new(),
             observers: Vec::new(),
             next_observer: 0,
             observer_types: rustc_hash::FxHashMap::default(),
@@ -103,6 +110,24 @@ impl PerfTimeline {
         *id += 1;
         *id
     }
+    // The document's navigation id, drawn when it is first asked for: its navigation's entry's id too.
+    pub(crate) fn navigation_id(&mut self) -> u64 {
+        match self.navigation_id {
+            Some(id) => id,
+            None => {
+                let id = self.generate_id();
+                *self.navigation_id.insert(id)
+            }
+        }
+    }
+    pub(crate) fn next_serial(&mut self) -> u32 {
+        self.next_serial += 1;
+        self.next_serial
+    }
+    // The registered observers of entries of `kind`.
+    fn observing(&self, kind: Kind) -> Vec<u32> {
+        self.observers.iter().filter(|o| o.types & kind as u8 != 0).map(|o| o.id).collect()
+    }
     fn can_add_resource(&self) -> bool {
         self.primary.len() < self.size as usize
     }
@@ -112,13 +137,15 @@ impl PerfTimeline {
         self.primary.extend(self.secondary.drain(..room));
     }
     // "Filter buffer map by name and type" (§2.1): the serials of the buffered entries of the type, named the name, in
-    // start time order — those that start together as they were recorded, the marks and measures before the resources.
+    // start time order — those that start together as they were recorded, the marks and measures before the resources — but
+    // its document's navigation's first, whose start is 0 and which no buffer lets go of.
     fn filtered(&self, kind: Option<Kind>, name: Option<&[u16]>) -> Vec<u32> {
         let mut found: Vec<&Entry> =
             self.entries.iter().chain(&self.primary).filter(|e| kind.is_none_or(|k| e.kind == k) && name.is_none_or(|n| e.name == n)).collect();
         // (…no start is NaN — `perf_record` makes one 0 — so this is a total order, and `-0` starts with `0`)
         found.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-        found.into_iter().map(|e| e.serial).collect()
+        let navigation = self.navigations.last().filter(|n| kind.is_none_or(|k| k == Kind::Navigation) && name.is_none_or(|name| n.url == name));
+        navigation.map(|n| n.serial).into_iter().chain(found.into_iter().map(|e| e.serial)).collect()
     }
     // The task calling the observers back queued, unless it is: what the bindings are left to queue.
     fn queue_observer_task(&mut self) -> u32 {
@@ -139,12 +166,31 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "perfSetResourceBufferSize", perf_set_resource_buffer_size);
     crate::dom::register(scope, ns, "perfOverflow", perf_overflow);
     crate::dom::register(scope, ns, "perfCopyOverflow", perf_copy_overflow);
+    crate::dom::register(scope, ns, "perfNavigationQueued", perf_navigation_queued);
     crate::dom::register(scope, ns, "poCreate", po_create);
     crate::dom::register(scope, ns, "poForget", po_forget);
     crate::dom::register(scope, ns, "poObserve", po_observe);
     crate::dom::register(scope, ns, "poDisconnect", po_disconnect);
     crate::dom::register(scope, ns, "poTask", po_task);
     crate::dom::register(scope, ns, "poDroppedEntries", po_dropped_entries);
+}
+
+// Whether realm `cid`'s document's navigation is observed as its load ends, its entry not queued yet: what the bindings
+// queue it for (`perfNavigationQueued`).
+pub(crate) fn navigation_observed(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+    let t = &crate::dom::realm(scope, cid).perf_timeline;
+    t.navigations.last().is_some_and(|n| !n.queued) && !t.observing(Kind::Navigation).is_empty()
+}
+// __dom.perfNavigationQueued() -> `[serial, tasks, observer…]`: the calling realm's document's navigation timing entry
+// queued ("queue the navigation timing entry", as its load ended) — its serial, the observers' task (`perfRecord`'s 2)
+// where the bindings are to queue it, and the observers it goes to.
+fn perf_navigation_queued(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let t = timeline(scope);
+    let Some(navigation) = t.navigations.last_mut() else { return rv.set_null() };
+    navigation.queued = true;
+    let serial = navigation.serial;
+    let (tasks, observers) = (t.queue_observer_task(), t.observing(Kind::Navigation));
+    rv.set(serials(scope, [serial, tasks].into_iter().chain(observers)));
 }
 
 fn timeline<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut PerfTimeline {
@@ -175,25 +221,17 @@ fn perf_record(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let start = args.get(2).number_value(scope).filter(|s| !s.is_nan()).unwrap_or(0.0);
     let with_navigation = args.get(3).is_true();
     let t = timeline(scope);
-    let navigation = match (with_navigation, t.navigation_id) {
-        (false, _) => 0,
-        (true, Some(id)) => id,
-        (true, None) => {
-            let id = t.generate_id();
-            *t.navigation_id.insert(id)
-        }
-    };
+    let navigation = if with_navigation { t.navigation_id() } else { 0 };
     let id = t.generate_id();
     let mut tasks = 0;
     let mut serial = 0;
     let mut observers = Vec::new();
     if let Some(kind) = kind {
-        observers.extend(t.observers.iter().filter(|o| o.types & kind as u8 != 0).map(|o| o.id));
+        observers = t.observing(kind);
         if !observers.is_empty() {
             tasks |= t.queue_observer_task();
         }
-        t.next_serial += 1;
-        serial = t.next_serial;
+        serial = t.next_serial();
         let entry = Entry { serial, kind, name, start };
         if kind != Kind::Resource {
             t.entries.push(entry);
@@ -227,17 +265,9 @@ fn perf_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set(serials(scope, found));
 }
 
-// The PerformanceTiming interface's attribute names (User Timing §3.2): what a mark may not be named in a Window, and
-// what a measure reads as a navigation timestamp — Navigation Timing is not modelled, so every one but navigationStart
-// is an event that "hasn't happened yet".
-const PERFORMANCE_TIMING_NAMES: [&str; 21] = [
-    "navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "fetchStart",
-    "domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart", "requestStart",
-    "responseStart", "responseEnd", "domLoading", "domInteractive", "domContentLoadedEventStart",
-    "domContentLoadedEventEnd", "domComplete", "loadEventStart", "loadEventEnd",
-];
-fn performance_timing_name(name: &[u16]) -> bool {
-    PERFORMANCE_TIMING_NAMES.iter().any(|n| n.encode_utf16().eq(name.iter().copied()))
+// The PerformanceTiming attribute named `name`, by its place (User Timing §3.2).
+fn performance_timing_name(name: &[u16]) -> Option<usize> {
+    PERFORMANCE_TIMING_NAMES.iter().position(|n| n.encode_utf16().eq(name.iter().copied()))
 }
 
 // What "convert a mark to a timestamp" refuses (User Timing §3.1), each its error: a negative number (a TypeError), a
@@ -249,8 +279,8 @@ const MARK_TIMING_EMPTY: f64 = -3.0;
 const MARK_NONE: f64 = -4.0;
 
 // "Convert a mark to a timestamp" (User Timing §3.1) of `mark`, in a window or not: a number itself; a PerformanceTiming
-// name navigation's (§3.2: navigationStart 0, every other an event not yet happened); any other name the start time of
-// the most recent mark of it — or, refused, one of the `MARK_*` codes (each below 0, which no timestamp is).
+// name its document's navigation's time of it (§3.2: navigationStart 0, any other 0 an event not yet happened, or none of
+// its business); any other name the start time of the most recent mark of it — or, refused, one of the `MARK_*` codes (each below 0, which no timestamp is).
 fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, mark: v8::Local<'_, v8::Value>, in_window: bool) -> f64 {
     if mark.is_number() {
         // (…a number that is none no timestamp either — the bindings' conversion lets none through)
@@ -258,22 +288,22 @@ fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, mark: v8::Local<'_, v8::Valu
         return if at < 0.0 || at.is_nan() { MARK_NEGATIVE } else { at };
     }
     let name = utf16_arg(scope, mark);
-    if performance_timing_name(&name) {
-        return if !in_window {
-            MARK_TIMING_IN_WORKER
-        } else if name == "navigationStart".encode_utf16().collect::<Vec<u16>>() {
-            0.0
-        } else {
-            MARK_TIMING_EMPTY
+    let t = timeline(scope);
+    if let Some(at) = performance_timing_name(&name) {
+        return match t.navigations.last().map_or(0.0, |n| n.time(at)) {
+            _ if !in_window => MARK_TIMING_IN_WORKER,
+            0.0 if at != 0 => MARK_TIMING_EMPTY,
+            time => time,
         };
     }
-    let t = timeline(scope);
     t.entries.iter().rev().find(|e| e.kind == Kind::Mark && e.name == name).map_or(MARK_NONE, |e| e.start)
 }
 
-// __dom.perfEntryTypes() -> the entry types the timeline supports, by name (`Kind::NAMED`).
-fn perf_entry_types(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let names: Vec<v8::Local<v8::Value>> = Kind::NAMED.iter().filter_map(|(n, _)| v8::String::new(scope, n)).map(Into::into).collect();
+// __dom.perfEntryTypes(inWindow) -> the entry types the timeline supports, by name (`Kind::NAMED`): a worker's no
+// navigation's, whose interface it has none of.
+fn perf_entry_types(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let in_window = args.get(0).is_true();
+    let names: Vec<v8::Local<v8::Value>> = Kind::NAMED.iter().filter(|(_, k)| in_window || *k != Kind::Navigation).filter_map(|(n, _)| v8::String::new(scope, n)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &names).into());
 }
 
@@ -342,7 +372,7 @@ fn perf_measure(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.perfTimingName(name) -> whether `name` is a PerformanceTiming attribute's name (User Timing §3.2).
 fn perf_timing_name(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let name = utf16_arg(scope, args.get(0));
-    rv.set_bool(performance_timing_name(&name));
+    rv.set_bool(performance_timing_name(&name).is_some());
 }
 
 // __dom.perfClear(type, name) -> the serials of the entries let go of: the buffered marks or measures (`type`) named

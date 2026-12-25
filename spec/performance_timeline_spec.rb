@@ -7,11 +7,6 @@ require_relative 'support/session_teardown'
 # noticing until it takes the wrong branch: the interface really extends EventTarget (its IDL says
 # `interface Performance : EventTarget`, and hr-time dispatches an event at it), and
 # `crossOriginIsolated` answers `false` rather than `undefined`.
-#
-# NOT covered here — three known gaps, each built and withdrawn today, each with its diagnosis in
-# platform-globals.js: sub-millisecond `performance.now()`, Navigation Timing L1 (`timing` /
-# `navigation` / `toJSON`, withdrawn as a partial API worse than its absence), and the time ORIGIN,
-# which is the snapshot BUILD time rather than the navigation's.
 RSpec.describe 'the Performance surface' do
   def session
     @session ||= begin

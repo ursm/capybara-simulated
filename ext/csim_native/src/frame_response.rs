@@ -11,6 +11,7 @@ use crate::font_files::Terminated;
 use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW, ERROR_LOADED, LOAD_FIRED, RESOURCE_NAV};
 use crate::dom::member;
 use crate::frame_navigation::ErrorDocument;
+use crate::navigation_timing::{navigated_of, navigated_value, Fetched, NavigationType};
 use crate::subresource_obtain::{call, now, text, text_or_null, H_FILE, H_FRAME_NAVIGATION, H_LOAD_BLOCKER_SETTLED};
 
 // What a build makes of the response (`frameResponse`'s first item): the document it answers; none yet, its navigation
@@ -92,6 +93,8 @@ struct Response<'s> {
     language: Option<String>,
     reporting_endpoints: Option<String>,
     status: Option<u32>,
+    // How it came, as the document's timing has it (navigation_timing.rs) — none a document of no fetch.
+    fetched: Option<Fetched>,
     // (…a network error's: no response, its document an error document of a new opaque origin — HTML "create a document
     // for inline content", as a top-level one's is — and a PDF's, its viewer's document made by those steps too)
     opaque: bool,
@@ -127,7 +130,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     }
     let (source, reload) = if initial { (FrameSource::None, false) } else { realm(scope, cid).frame_source(container, doc) };
     let empty = v8::String::empty(scope).into();
-    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), supplied: None, javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, status: None, opaque: false, came: Came::Document, later: 0.0 };
+    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), supplied: None, fetched: None, javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, status: None, opaque: false, came: Came::Document, later: 0.0 };
     let (carried, srcdoc) = (matches!(source, FrameSource::Navigation(_)), matches!(source, FrameSource::Srcdoc(_)));
     let mut error_document: Option<ErrorDocument> = None;
     // (…a `data:` or `blob:` URL's this document's Content Security Policy blocks a network error, as one the host fetches
@@ -143,6 +146,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         // (…a scripted navigation's: its response's as it carried it)
         FrameSource::Navigation(content) => {
             r.url = String::from_utf16_lossy(&content.url);
+            r.fetched = Some(Fetched::local(content.bytes.len()));
             r.body = crate::dom::u8_array(scope, content.bytes);
             let content_type = String::from_utf16_lossy(&content.content_type);
             if !content_type.is_empty() {
@@ -189,6 +193,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             }
             parsed => {
                 if let Some((mime, bytes)) = parsed {
+                    r.fetched = Some(Fetched::local(bytes.len()));
                     r.body = crate::dom::u8_array(scope, bytes);
                     r.supplied = Some(mime.clone());
                     r.content_type = mime;
@@ -201,6 +206,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         FrameSource::Blob(url) => {
             let response = crate::subresource_obtain::scheme_response(scope, host, &url)?;
             if let Some((bytes, content_type)) = response {
+                r.fetched = Some(Fetched::local(bytes.len()));
                 let content_type = if content_type.is_empty() { "text/html".to_owned() } else { content_type };
                 let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
                 let content = Content { url: units(&url), bytes: bytes.clone(), content_type: units(&content_type), referrer: Vec::new(), policy: Vec::new(), csp: Vec::new() };
@@ -347,7 +353,13 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         }
         None => v8::null(scope).into(),
     };
+    let kind = match &restores {
+        _ if reload => NavigationType::Reload,
+        Some(_) => NavigationType::BackForward,
+        None => NavigationType::Navigate,
+    };
     let init = [
+        ("navigated", navigated_value(scope, kind, r.fetched.as_ref())),
         ("content_type", text(scope, &r.content_type)),
         ("origin", text_or_null(scope, created.document.as_deref())),
         ("location_origin", text_or_null(scope, created.location)),
@@ -535,6 +547,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         return Ok(FRAME_BUILD);
     };
     let string = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, resp, k).map(|v| v.to_rust_string_lossy(scope)).filter(|s| !s.is_empty());
+    r.fetched = member(scope, resp, "navigated").and_then(|facts| v8::Local::<v8::Array>::try_from(facts).ok()).and_then(|facts| navigated_of(scope, facts).1);
     r.status = member(scope, resp, "status").and_then(|v| v.uint32_value(scope));
     r.client_id = string(scope, "resulting_client_id");
     r.referrer = string(scope, "referrer");

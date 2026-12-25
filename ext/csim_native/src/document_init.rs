@@ -293,7 +293,8 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 // - `url`, `response` its response's fields (`[Content-Type, Content-Security-Policy, Referrer-Policy, Refresh,
 //   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language,
 //   Reporting-Endpoints, status]`, response_headers.rs `document_response`, frame_response.rs),
-//   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `origin`, `location_origin`, `about_base`; the
+//   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `navigated` how its navigation came to it
+//   (navigation_timing.rs `navigated_of`); `origin`, `location_origin`, `about_base`; the
 //   policy containers `[referrer policy, csp]` `container`, `initiator`;
 // and what the isolate has of it, read here:
 // - `entry` `[traversable, entry]`, the session history entry it is made with (`frame_entry` a frame realm, its
@@ -453,6 +454,10 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         }
     }
     let out = init_value(scope, init);
+    // (…and how its navigation came to it, which `documentCreate` reads: navigation_timing.rs)
+    if let (Some(k), Some(navigated)) = (v8::String::new(scope, "navigated"), member(scope, params, "navigated")) {
+        out.set(scope, k.into(), navigated);
+    }
     rv.set(out.into());
 }
 
@@ -576,6 +581,8 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let arena = realm(scope, cid);
     arena.reporting = crate::reporting::Reporting::of(endpoints, &url);
     arena.response_status = status;
+    let (navigated, content_type) = (list(scope, init, "navigated"), text(scope, "contentType"));
+    crate::navigation_timing::created(scope, cid, &url, navigated, content_type);
     // (…and no compile of the driver's left over from a script a navigation cut short)
     let dom = crate::dom::dom(scope);
     dom.trusted_compiles = 0;

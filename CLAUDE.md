@@ -279,7 +279,12 @@ a 400 s timer's answer is still taken, where Chrome gives up at about 300 s and 
 answers, a 12 s one doesn't, Chrome and Firefox allow about 60 s) is ended for good: nothing restarts
 it on demand, so its registration's `active.state` stays `activated`, the next page has no controller and
 no Soft Update, its timer died with it, until a client's `update()` brings the registration back: the
-alternative is asynchronous navigation fetches and "Run Service Worker". List and justify these
+alternative is asynchronous navigation fetches and "Run Service Worker". And a window's
+frame indices are, to its own scripts, ordinary configurable properties of its global, so a `delete
+window[0]`, a `defineProperty` of one or a write past the last takes effect until
+the window's next frame comes or goes, where a WindowProxy refuses them: refusing
+takes an indexed handler on the template the snapshot's global is made of,
+rusty_racer's to give (`window_indices.rs`). List and justify these
 explicitly; don't let them multiply.
 
 ### When the spec and the engines disagree
@@ -443,6 +448,13 @@ Firefox 162, but for those that give a date:
 - A `<wbr>` in a `<nobr>` is `nowrap`; a placeholder takes no pointer events;
   `bordercolor` colours the cells' borders too; `fit-content(<length>)` is no
   `width`; what is in a text control or a media element has no computed style.
+- An initial `about:blank` has a navigation timing entry, which HTML makes none
+  of, and its unload gives the next document no unload times; a same-origin
+  redirect that leads on to another origin counts as none in that document.
+- An SVG transform list is written as its functions, SVG 2's as each item's
+  matrix, and `removeItem` writes the attribute; the `value` of an `SVGLength` of
+  no element in %, em, ex or rem throws, SVG 2's by a basis of 100 and the initial
+  font size; an `SVGPoint`'s and an `SVGMatrix`'s numbers must be finite.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`

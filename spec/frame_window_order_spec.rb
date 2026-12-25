@@ -2,12 +2,14 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+require_relative 'support/garbage'
 require_relative 'support/poll_until'
 
 # `window[n]`, `window.length` and the window a name chooses among several of it, in the order the frames' navigables were
 # made — over HTML on purpose, whose document-tree child navigables are "sorted in tree order" (navigables.rs
 # `child_navigable_containers`). Every row what both Chrome 159 and Firefox 162 answer, measured 2026-12-24.
-RSpec.describe "the order of a window's frames" do
+RSpec.describe "the order of a window's frames", engine_global: true do
   let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']] }).tap {|s| s.visit '/' } }
 
   abc = '<iframe name=a></iframe><iframe name=b></iframe><iframe name=c></iframe>'
@@ -61,5 +63,84 @@ RSpec.describe "the order of a window's frames" do
     expect(session.evaluate_script('chosen()')).to eq(%w[first first first])
     session.execute_script("document.body.append(document.getElementById('first'))")
     expect(session.evaluate_script('chosen()')).to eq(%w[second second second])
+  end
+
+  # (…the window's own: enumerable and read-only, first among its keys, as Chrome 159 and Firefox 162 have them)
+  it "has them as the window's own properties" do
+    session.execute_script(<<~JS)
+      window.own = () => Object.keys(window).filter((k) => /^\\d+$/.test(k)).join();
+      window.add = () => document.body.appendChild(document.createElement('iframe'));
+    JS
+    expect(session.evaluate_script(<<~JS)).to eq(['', false, '0,1', [true, false], [true, true, false, true], '0', true, 1, '0,1', 'TypeError', '', nil])
+      (() => {
+        const out = [own(), '0' in window], a = add(), b = add();
+        const d = Object.getOwnPropertyDescriptor(window, '0');
+        out.push(own(), ['1' in window, '2' in window], [d.value === a.contentWindow, d.enumerable, d.writable, d.configurable]);
+        a.remove();
+        out.push(own(), window[0] === b.contentWindow);
+        window[0] = 5;
+        out.push(window.length);
+        document.body.prepend(a);
+        out.push(own());
+        out.push((() => { 'use strict'; try { window[0] = 1; return 'none'; } catch (e) { return e.name; } })());
+        document.body.innerHTML = '';
+        out.push(own(), window[0] ?? null);
+        return out;
+      })()
+    JS
+  end
+
+  # (…a bounded gap, window_indices.rs: a WindowProxy refuses all three, as Chrome's and Firefox's does)
+  it 'has its indices written again as a frame comes or goes, whatever a script did to them' do
+    expect(session.evaluate_script(<<~JS)).to eq([[true, nil, 1], [[true, true], '0,1'], [5, 5], [[true, true, true], '0,1,2'], [[true], '0']])
+      (() => {
+        const add = () => document.body.appendChild(document.createElement('iframe')), a = add();
+        const frames = () => [Array.from(document.querySelectorAll('iframe'), (f, i) => window[i] === f.contentWindow),
+                              Object.keys(window).filter((k) => /^\\d+$/.test(k)).join()];
+        const out = [[delete window[0], window[0] ?? null, window.length]], b = add();
+        out.push(frames());
+        Object.defineProperty(window, 0, {value: 5, configurable: true});
+        window[2] = 5;
+        out.push([window[0], window[2]]);
+        const c = add();
+        out.push(frames());
+        delete window[0];
+        b.remove();
+        c.remove();
+        return [...out, frames()];
+      })()
+    JS
+  end
+
+  # (…`preventExtensions` goes through here, which a WindowProxy refuses: a bounded gap, window_indices.rs)
+  it 'takes a frame whatever a script did to the window' do
+    expect(session.evaluate_script(<<~JS)).to eq(['none', 1])
+      (() => {
+        Object.preventExtensions(window);
+        try { document.body.insertAdjacentHTML('beforeend', '<iframe></iframe>'); } catch (e) { return [e.name, window.length]; }
+        return ['none', window.length];
+      })()
+    JS
+  end
+
+  it "has a frame's own frames as its, and none after its document is replaced" do
+    session.execute_script("document.body.innerHTML = '<iframe srcdoc=\"<iframe></iframe><iframe></iframe><script>seen = Object.keys(self).slice(0, 2).join()</script>\"></iframe>'")
+    poll_until { session.evaluate_script('window[0].seen') }
+    expect(session.evaluate_script('[window[0].seen, Object.keys(window[0]).slice(0, 2).join()]')).to eq(%w[0,1 0,1])
+    session.execute_script('document.open(); document.write("<p>none</p>"); document.close();')
+    expect(session.evaluate_script("['0' in window, Object.keys(window)[0] === '0']")).to eq([false, false])
+    session.execute_script("document.body.innerHTML = '<iframe></iframe>'")
+    session.visit '/'
+    expect(session.evaluate_script("'0' in window")).to be(false)
+  end
+
+  it "keeps no frame's window alive by its own properties" do
+    session.execute_script(<<~JS)
+      const f = document.body.appendChild(document.createElement('iframe'));
+      window.held = new WeakRef(f.contentWindow.eval('window.big = {}'));
+      f.remove();
+    JS
+    collect_garbage session
+    expect(session.evaluate_script('held.deref() === undefined')).to be(true)
   end
 end

@@ -41,6 +41,11 @@ pub(crate) struct ResponseFields {
     pub(crate) language: Option<String>,
     // The Reporting-Endpoints header's fields, combined (reporting.rs).
     pub(crate) reporting_endpoints: Option<String>,
+    // What a navigation's timing reads of it (navigation_timing.rs): its Timing-Allow-Origin, Content-Encoding and
+    // Server-Timing fields, each combined.
+    pub(crate) timing_allow_origin: Option<String>,
+    pub(crate) content_encoding: Option<String>,
+    pub(crate) server_timing: Option<String>,
     // The status of the response a document is made of, where the host says it (`document_response`).
     pub(crate) status: Option<u32>,
 }
@@ -285,6 +290,12 @@ impl ResponseFields {
             } else if is("reporting-endpoints") && !reporting {
                 reporting = true;
                 out.reporting_endpoints = text(v)?;
+            } else if is("timing-allow-origin") && out.timing_allow_origin.is_none() {
+                out.timing_allow_origin = text(v)?;
+            } else if is("content-encoding") && out.content_encoding.is_none() {
+                out.content_encoding = text(v)?;
+            } else if is("server-timing") && out.server_timing.is_none() {
+                out.server_timing = text(v)?;
             } else if is("content-security-policy") {
                 csp.extend(text(v)?);
             } else if is("content-security-policy-report-only") {

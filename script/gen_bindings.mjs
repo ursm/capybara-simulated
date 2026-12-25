@@ -24,7 +24,8 @@ const OUT = join(ROOT, 'lib', 'capybara', 'simulated', 'js', 'src', 'generated',
 const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
-// is made (`exposeInterface`). `install`: an interface whose objects a hand-written class makes, its members
+// is made (`exposeInterface`) — but, `asAsked`, as its module is first asked for it (`LAZY_INTERFACES`: svg-values.js).
+// `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
 // adds to it that no implementation here answers yet, and why — a mixin it includes, by name; a partial interface of
@@ -287,10 +288,7 @@ const INTERFACES = [
     }
   }],
   ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
-  ['SVG', 'SVGGraphicsElement', {
-    install: true,
-    omit: { SVGTests: 'requiredExtensions / systemLanguage: SVGStringList is not implemented' }
-  }],
+  ['SVG', 'SVGGraphicsElement', { install: true }],
   ['SVG', 'SVGGeometryElement', { install: true }],
   ['SVG', 'SVGSVGElement', {
     install: true,
@@ -548,6 +546,17 @@ const INTERFACES = [
   ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
+  ['SVG', 'SVGNumber', { asAsked: true }],
+  ['SVG', 'SVGLength', { asAsked: true }],
+  ['SVG', 'SVGTransform', { asAsked: true }],
+  ['SVG', 'SVGNumberList', { asAsked: true }],
+  ['SVG', 'SVGLengthList', { asAsked: true }],
+  ['SVG', 'SVGPointList', { asAsked: true }],
+  ['SVG', 'SVGTransformList', { asAsked: true }],
+  ['SVG', 'SVGStringList', { asAsked: true }],
+  ['SVG', 'SVGAnimatedNumberList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedLengthList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedTransformList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGUnitTypes', { shell: true }],
   ['clipboard-apis', 'ClipboardItem', { shell: true, platform: 1, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
@@ -724,16 +733,23 @@ const INTERFACES = [
   ['hr-time', 'Performance', {
     shell: true, platform: 0,
     omit: {
-      'navigation-timing': 'timing, navigation: Navigation Timing is not modelled (performance.js says why a partial one is worse)',
       'event-timing': 'eventCounts, interactionCount: Event Timing is not implemented',
       'performance-measure-memory': 'measureUserAgentSpecificMemory: memory measurement is not implemented'
     }
   }],
-  ['performance-timeline', 'PerformanceEntry', { shell: true, platform: 4, slots: ['id', 'name', 'entryType', 'startTime', 'duration', 'navigationId'] }],
+  ['performance-timeline', 'PerformanceEntry', { shell: true, platform: 4, slots: ['id', 'name', 'entryType', 'startTime', 'navigationId'] }],
   ['user-timing', 'PerformanceMark', { shell: true, platform: 1, slots: ['detail'] }],
   ['user-timing', 'PerformanceMeasure', { shell: true, platform: 4, slots: ['detail'] }],
   ['server-timing', 'PerformanceServerTiming', { shell: true, platform: 3, slots: ['name', 'duration', 'description'] }],
   ['resource-timing', 'PerformanceResourceTiming', { shell: true, platform: 1 }],
+  ['navigation-timing', 'PerformanceNavigationTiming', {
+    shell: true, platform: 2,
+    omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' },
+    omitMembers: { notRestoredReasons: 'NotRestoredReasons is not implemented (no document is kept in a back/forward cache; only Chrome ships it)' }
+  }],
+  ['navigation-timing', 'PerformanceTimingConfidence', { shell: true, platform: 2, slots: ['randomizedTriggerRate', 'value'] }],
+  ['navigation-timing', 'PerformanceTiming', { shell: true, platform: 1 }],
+  ['navigation-timing', 'PerformanceNavigation', { shell: true, platform: 1 }],
   ['performance-timeline', 'PerformanceObserver', { shell: true }],
   ['performance-timeline', 'PerformanceObserverEntryList', { shell: true, platform: 1 }],
   ['resize-observer', 'ResizeObserver', { shell: true }],
@@ -1279,6 +1295,14 @@ function conversionError(where, what) {
     : `parameter ${where.index + 1} is not of type '${what}'.`);
 }
 
+// The interfaces' [LegacyWindowAlias] names, by interface — each a name of the interface as a type too (SVG's SVGPoint).
+const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap((d) => {
+  const alias = d.type === 'interface' && (d.extAttrs || []).find((e) => e.name === 'LegacyWindowAlias');
+  const names = alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [];
+  return names.length ? [[d.name, names]] : [];
+}).sort(([a], [b]) => (a < b ? -1 : 1)));
+for (const [name, aliases] of Object.entries(legacyWindowAliases)) for (const alias of aliases) typedefs.set(alias, { idlType: name, union: false, generic: '', extAttrs: [], nullable: false });
+
 // The JS of converting `expr` to the IDL type `t` (an argument's, an attribute's), and the interfaces whose objects it
 // takes, into `checks`.
 // `extAttrs` are those on the type and, for an argument, the argument's own (where webidl2 puts `[EnforceRange] long x`'s).
@@ -1645,16 +1669,14 @@ function interfaceOptions(name) {
   return (entry && entry[2]) || {};
 }
 
-// The types whose objects the bindings make none of — SVG's animated values and its value lists, its lengths, numbers,
-// angles, transforms and aspect ratios, which no attribute of an SVG element is reflected as here (only a string one is,
-// SVGAnimatedString) — each why. A member that takes or answers one is left out wherever it is, as the IDL coverage gap
+// The types whose objects the bindings make none of — SVG's animated values of one value each, its angles and aspect
+// ratios, which no attribute of an SVG element is reflected as here (a string is, SVGAnimatedString, and its lists are:
+// svg-values.js) — each why. A member that takes or answers one is left out wherever it is, as the IDL coverage gap
 // it is (spec/support/idl_known_gaps.yml).
-const UNMODELLED_SVG_VALUES = 'SVG DOM values — animated values, lengths, numbers, angles, transforms and their lists — are not implemented';
+const UNMODELLED_SVG_VALUES = 'SVG DOM values of one value — an animated length, number, angle, rectangle or enumeration — are not implemented';
 const UNMODELLED_TYPES = new Map([
   'SVGAnimatedBoolean', 'SVGAnimatedEnumeration', 'SVGAnimatedInteger', 'SVGAnimatedNumber', 'SVGAnimatedLength',
-  'SVGAnimatedAngle', 'SVGAnimatedRect', 'SVGAnimatedNumberList', 'SVGAnimatedLengthList', 'SVGAnimatedTransformList',
-  'SVGAnimatedPreserveAspectRatio', 'SVGNumber', 'SVGLength', 'SVGAngle', 'SVGTransform', 'SVGPreserveAspectRatio',
-  'SVGNumberList', 'SVGLengthList', 'SVGStringList', 'SVGPointList', 'SVGTransformList'
+  'SVGAnimatedAngle', 'SVGAnimatedRect', 'SVGAnimatedPreserveAspectRatio', 'SVGAngle', 'SVGPreserveAspectRatio'
 ].map((t) => [t, UNMODELLED_SVG_VALUES]));
 // …every type a member names: an attribute's, an operation's return and arguments', a union's and a generic's members.
 const typeNames = (t) => (t == null ? [] : typeof t === 'string' ? [t] : Array.isArray(t) ? t.flatMap(typeNames) : typeNames(t.idlType));
@@ -1663,6 +1685,9 @@ const takesUnmodelled = (m) => memberTypes(m).some((t) => UNMODELLED_TYPES.has(t
 
 function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   const omitted = new Set();
+  // (…the members a partial exposed in a Window alone adds — one a service worker alone has none of, `URL`'s object URLs,
+  // taken off there by hand: workers.js)
+  const windowPartials = new Map();
   const gather = (d) => {
     checkExtAttrs(d.extAttrs, 'interface', d.name);
     const found = [...d.members];
@@ -1672,6 +1697,8 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
       if (a.partial) {
         found.push(...a.def.members);
         if (isSecureContextOnly(a.def)) for (const m of a.def.members) addedSecure.add(m);
+        const exposed = exposureOf(a.def);
+        if (exposed?.size === 1 && exposed.has('Window')) for (const m of a.def.members) windowPartials.set(m, exposed);
         continue;
       }
       const mixin = mixins.get(a.mixin);
@@ -1685,7 +1712,7 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   // (…but a member exposed only where the interface is not — a WorkerNavigator's NavigatorID members of a Window's)
   const exposedIn = exposureOf(def) && [...exposureOf(def)];
   const members = gather(def).filter((m) => {
-    const own = exposureOf(m);
+    const own = exposureOf(m) ?? windowPartials.get(m);
     if (own && exposedIn && !exposedIn.some((g) => own.has(g))) return false;
     if (own && exposedIn && exposedIn.some((g) => !own.has(g))) {
       if (own.size !== 1 || !own.has('Window')) throw new Error(`${def.name}.${m.name}: a member exposed in fewer of its interface's globals is not generated yet`);
@@ -1741,8 +1768,8 @@ function crossOriginTable(name, members, table) {
 }
 
 // The named properties object of a [Global] interface that supports named properties (Web IDL §3.7.4) — the function its
-// install answers that makes it, of the prototype it is given (and what stands in for the global's WindowProxy at an
-// index: webidl.js `namedPropertiesObject`) — or null.
+// install answers that makes it, of the prototype it is given (webidl.js `namedPropertiesObject`)
+// — or null.
 function globalNamedProperties(def) {
   if (!(def.extAttrs || []).some((e) => e.name === 'Global')) return null;
   const { specials, extAttrs } = specialsOf(def);
@@ -1750,7 +1777,7 @@ function globalNamedProperties(def) {
   if (specials['named setter'] || specials['named deleter'] || specials['indexed getter']) throw new Error(`${def.name}: a [Global] interface's indexed properties or named setter / deleter are not generated yet`);
   const kind = [`named: (global, name) => impl.${specialStep(specials['named getter'], 'named getter')}(global, name)`];
   if (extAttrs.has('LegacyUnenumerableNamedProperties')) kind.push('unenumerable: true');
-  return `(proto, standIn) => namedPropertiesObject(proto, globalThis, { __proto__: null, ${kind.join(', ')} }, '${def.name}Properties', standIn)`;
+  return `(proto) => namedPropertiesObject(proto, globalThis, { __proto__: null, ${kind.join(', ')} }, '${def.name}Properties')`;
 }
 // A legacy platform object (Web IDL §3.9): an interface that supports indexed or named properties — an indexed or
 // named property getter of its own or of an interface it inherits, the derived-most one of each kind the one there is,
@@ -2110,8 +2137,9 @@ function generateInterface(def, options = {}) {
         members.push('toJSON');
         const own = attrs.map((a) => {
           const slot = slotOfAttribute.get(a.name);
-          if (!slot) return `${a.name}: impl.get_${a.name}(self)`;
-          return `${a.name}: ${options.install ? `thisOf(self, '${name}')` : 'self'}.${slot}`;
+          const value = slot ? `${options.install ? `thisOf(self, '${name}')` : 'self'}.${slot}` : `impl.get_${a.name}(self)`;
+          // (…one exposed in a Window alone none of a worker's, whose prototype has it no more)
+          return windowOnlyMembers[name]?.includes(a.name) ? `...('${a.name}' in self && { ${a.name}: ${value} })` : `${a.name}: ${value}`;
         });
         body.push(`    toJSON() { const self = ${self}; return { ${(inherited.length ? ['...inheritedJSON(self)'] : []).concat(own).join(', ')} }; }`);
         continue;
@@ -2203,7 +2231,7 @@ function generateInterface(def, options = {}) {
     : legacy
       ? `{ const o = ${made}; return legacyObject(o, slotsOf(o, KEY)); }`
       : made;
-  lines.push(`  exposeInterface('${name}', ${name});`);
+  if (!options.asAsked) lines.push(`  exposeInterface('${name}', ${name});`);
   lines.push(`  return { interface: ${name}, create: (a, b, c, d, e, f) => ${make} };`);
   lines.push(`}`);
   return legacy ? `${legacy}\n${lines.join('\n')}` : lines.join('\n');
@@ -2880,12 +2908,6 @@ for (const [spec, name, options] of INTERFACES) {
   if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
   else parts.push(code);
 }
-// …and an interface's [LegacyWindowAlias] names.
-const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap((d) => {
-  const alias = d.type === 'interface' && (d.extAttrs || []).find((e) => e.name === 'LegacyWindowAlias');
-  const names = alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [];
-  return names.length ? [[d.name, names]] : [];
-}).sort(([a], [b]) => (a < b ? -1 : 1)));
 // The interfaces of every spec that a global the bindings make — a Window, a worker's scope of each kind — is not
 // [Exposed] in, which it has no interface object of, whoever made it (window.js, worker-globals.js): an interface whose
 // binding is made in every realm exposes itself in each (`exposeInterface`), and goes again where it is not exposed.
@@ -2999,6 +3021,8 @@ ${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inh
 // …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
 // \`Parent\`, as \`defineElementInterfaces\` makes the others.
 export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
+// (…with them the interfaces that are no element's a realm makes so — \`asAsked\` — whose maker is their own module's)
+export const LAZY_INTERFACES = ${JSON.stringify(INTERFACES.filter(([, , options]) => options?.asAsked).map(([, name]) => name))};
 export function defineLazyElementInterface(name, Parent, construct, members) {
   switch (name) {
 ${lazyElementInterfaces.map((d) => `    case '${d.name}': {

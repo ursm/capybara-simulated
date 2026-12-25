@@ -25,6 +25,7 @@ import sys
 sys.dont_write_bytecode = sys.pycache_prefix is None
 import os, json, io, re, base64, hashlib, importlib.util, pickle, posixpath
 import time as _time_mod
+import timeit
 _real_time = _time_mod.time
 from email.utils import formatdate
 from urllib.parse import urlsplit, parse_qsl
@@ -688,9 +689,10 @@ def handle(handler_path, method, url, headers, doc_root, body):
             raise _PastTheHorizon()
     _time_mod.sleep = _virtual_sleep
     # (…and the clock it reads as far on, by its sleeps alone, none of the real time a busy machine takes it: a handler
-    # that sleeps until some time has gone by — reporting report.py)
+    # that sleeps until some time has gone by — reporting report.py, resource-timing sleep.py)
     _started = _real_time()
     _time_mod.time = lambda: _started + _accum_sleep[0]
+    timeit.default_timer = _time_mod.time
     # wptserve runs handlers with the WPT root on sys.path, so a handler can do the
     # package-style `from cookies.resources.helpers import …` (namespace packages —
     # no __init__.py needed). Mirror that here or any such import 500s the handler.

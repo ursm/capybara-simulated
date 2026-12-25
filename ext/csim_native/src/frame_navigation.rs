@@ -1434,6 +1434,9 @@ fn set_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let on = args.get(2).boolean_value(scope);
     let cid = realm_id(scope);
     crate::dom::realm(scope, cid).set_frame_nav(container, flags, on);
+    if flags & CONTEXT_READY != 0 {
+        crate::window_indices::reflect(scope, container);
+    }
 }
 impl RealmArena {
     // Whether the next document of the container's navigable is the about:blank it was navigated to (`NAVIGATED_BLANK`), not
@@ -1521,6 +1524,7 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         nav.contents[CONTENT_LOADED] = None;
         nav.src = None;
     }
+    crate::window_indices::reflect(scope, container);
     let items = [v8::Boolean::new(scope, lost).into(), v8::Integer::new(scope, finalized).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
