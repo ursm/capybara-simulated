@@ -724,16 +724,23 @@ const INTERFACES = [
   ['hr-time', 'Performance', {
     shell: true, platform: 0,
     omit: {
-      'navigation-timing': 'timing, navigation: Navigation Timing is not modelled (performance.js says why a partial one is worse)',
       'event-timing': 'eventCounts, interactionCount: Event Timing is not implemented',
       'performance-measure-memory': 'measureUserAgentSpecificMemory: memory measurement is not implemented'
     }
   }],
-  ['performance-timeline', 'PerformanceEntry', { shell: true, platform: 4, slots: ['id', 'name', 'entryType', 'startTime', 'duration', 'navigationId'] }],
+  ['performance-timeline', 'PerformanceEntry', { shell: true, platform: 4, slots: ['id', 'name', 'entryType', 'startTime', 'navigationId'] }],
   ['user-timing', 'PerformanceMark', { shell: true, platform: 1, slots: ['detail'] }],
   ['user-timing', 'PerformanceMeasure', { shell: true, platform: 4, slots: ['detail'] }],
   ['server-timing', 'PerformanceServerTiming', { shell: true, platform: 3, slots: ['name', 'duration', 'description'] }],
   ['resource-timing', 'PerformanceResourceTiming', { shell: true, platform: 1 }],
+  ['navigation-timing', 'PerformanceNavigationTiming', {
+    shell: true, platform: 2,
+    omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' },
+    omitMembers: { notRestoredReasons: 'NotRestoredReasons is not implemented (no document is kept in a back/forward cache; only Chrome ships it)' }
+  }],
+  ['navigation-timing', 'PerformanceTimingConfidence', { shell: true, platform: 2, slots: ['randomizedTriggerRate', 'value'] }],
+  ['navigation-timing', 'PerformanceTiming', { shell: true, platform: 1 }],
+  ['navigation-timing', 'PerformanceNavigation', { shell: true, platform: 1 }],
   ['performance-timeline', 'PerformanceObserver', { shell: true }],
   ['performance-timeline', 'PerformanceObserverEntryList', { shell: true, platform: 1 }],
   ['resize-observer', 'ResizeObserver', { shell: true }],
@@ -1663,6 +1670,9 @@ const takesUnmodelled = (m) => memberTypes(m).some((t) => UNMODELLED_TYPES.has(t
 
 function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   const omitted = new Set();
+  // (…the members a partial exposed in a Window alone adds — one a service worker alone has none of, `URL`'s object URLs,
+  // taken off there by hand: workers.js)
+  const windowPartials = new Map();
   const gather = (d) => {
     checkExtAttrs(d.extAttrs, 'interface', d.name);
     const found = [...d.members];
@@ -1672,6 +1682,8 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
       if (a.partial) {
         found.push(...a.def.members);
         if (isSecureContextOnly(a.def)) for (const m of a.def.members) addedSecure.add(m);
+        const exposed = exposureOf(a.def);
+        if (exposed?.size === 1 && exposed.has('Window')) for (const m of a.def.members) windowPartials.set(m, exposed);
         continue;
       }
       const mixin = mixins.get(a.mixin);
@@ -1685,7 +1697,7 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   // (…but a member exposed only where the interface is not — a WorkerNavigator's NavigatorID members of a Window's)
   const exposedIn = exposureOf(def) && [...exposureOf(def)];
   const members = gather(def).filter((m) => {
-    const own = exposureOf(m);
+    const own = exposureOf(m) ?? windowPartials.get(m);
     if (own && exposedIn && !exposedIn.some((g) => own.has(g))) return false;
     if (own && exposedIn && exposedIn.some((g) => !own.has(g))) {
       if (own.size !== 1 || !own.has('Window')) throw new Error(`${def.name}.${m.name}: a member exposed in fewer of its interface's globals is not generated yet`);
@@ -2110,8 +2122,9 @@ function generateInterface(def, options = {}) {
         members.push('toJSON');
         const own = attrs.map((a) => {
           const slot = slotOfAttribute.get(a.name);
-          if (!slot) return `${a.name}: impl.get_${a.name}(self)`;
-          return `${a.name}: ${options.install ? `thisOf(self, '${name}')` : 'self'}.${slot}`;
+          const value = slot ? `${options.install ? `thisOf(self, '${name}')` : 'self'}.${slot}` : `impl.get_${a.name}(self)`;
+          // (…one exposed in a Window alone none of a worker's, whose prototype has it no more)
+          return windowOnlyMembers[name]?.includes(a.name) ? `...('${a.name}' in self && { ${a.name}: ${value} })` : `${a.name}: ${value}`;
         });
         body.push(`    toJSON() { const self = ${self}; return { ${(inherited.length ? ['...inheritedJSON(self)'] : []).concat(own).join(', ')} }; }`);
         continue;

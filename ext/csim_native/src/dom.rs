@@ -1180,6 +1180,8 @@ pub(crate) struct RealmArena {
     pub(crate) task_keys: crate::timers::TaskKeys,
     // …and the agent's event loop, which runs them — its clock, the order its tasks were queued in (timers.rs).
     pub(crate) event_loop: crate::timers::EventLoop,
+    // The document a navigable left last, whose next one's timing has the times of its unload (navigation_timing.rs).
+    pub(crate) left_document: Option<crate::navigation_timing::Left>,
     // The selects whose `<selectedcontent>` waits for an update at the agent's next microtask, whichever realm's they are
     // (selected_content.rs).
     pub(crate) pending_selected_content: Vec<NodeId>,
@@ -3788,6 +3790,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::geolocation::install(scope, ns);
     crate::resize_observers::install(scope, ns);
     crate::perf_timeline::install(scope, ns);
+    crate::navigation_timing::install(scope, ns);
     crate::xhr_state::install(scope, ns);
     crate::element_flags::install(scope, ns);
     crate::foreign_observations::install(scope, ns);

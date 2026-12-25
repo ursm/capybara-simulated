@@ -7107,7 +7107,7 @@ module Capybara
       end
       # …its response, as the frame builder reads it (`frame_navigation_fetch`): of its last hop `hop` (`document` its body)
       # where its step makes a document (navigation_commit.rs `Step`).
-      private def container_response(fetch, host, (step, *), hop, document)
+      private def container_response(fetch, host, (step, *), hop, document, navigated)
         target = fetch.target
         # (…a network error's the URL it was at — its last hop's: HTML "create navigation params by fetching" sets the
         # entry's URL to each URL a redirect goes on to, the error document committed at that one; Chrome and Firefox,
@@ -7142,6 +7142,7 @@ module Capybara
         # still — the resource its entry keeps — and the Referer it sent, a service worker's as the network's would have:
         # the referrer of the document it makes)
         out['method'] = fetch.request_method
+        out['navigated'] = navigated
         sent = fetch.referrer
         out['referrer'] = sent if sent
         out
@@ -7170,8 +7171,9 @@ module Capybara
       # What a navigation's hops hold of the last one's response: its status, headers and body — a Rack one unread
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
-      # sent them) — and the reason phrase it came with (`status_text`: `said_reason_phrase`).
-      NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text)
+      # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`) and its body's size as the
+      # server sent it (`encoded_size`).
+      NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text, :encoded_size)
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
       # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and
@@ -7288,6 +7290,7 @@ module Capybara
         body = hop.rack_body
         raw  = read_rack_body(body)
         hop.rack_body = body.is_a?(CutShortBody) ? CutShortBody.new(raw) : [raw]
+        hop.encoded_size = raw.bytesize
         decode_content_encoding(raw, hop.headers)
       end
       # Handle Fetch: "If activeWorker's state is "activating", wait for activeWorker's state to become "activated"" — a
@@ -7360,13 +7363,22 @@ module Capybara
         # (…a document's body read as its response was: `read_body`)
         document = hop.document if hop && name == 'document'
         blob &&= {type: blob[0], bytes: blob[1]}
+        navigated = document_navigated(navigation, step, hop, document, blob)
+        made[:navigated] = navigated if made
         case host.kind
         when :page
           commit_page_navigation(navigation, step, hop, document, blob, made, host.initiator)
         when :window then commit_window_navigation(navigation, host, step, hop, document, blob, made)
-        when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored)
-        when :container then container_response(navigation, host, step, hop, document)
+        when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored, navigated)
+        when :container then container_response(navigation, host, step, hop, document, navigated)
         end
+      end
+      # …how it came to that document, as the document's timing has it (navigation_timing.rs): its response's body sizes, as
+      # it came and as it is read — a local scheme's the one, a worker's too — none for one no response made.
+      private def document_navigated(navigation, (name, _, payload), hop, document, blob)
+        body    = document || payload || blob&.fetch(:bytes)
+        decoded = body.is_a?(String) ? body.bytesize : 0
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -11636,17 +11648,17 @@ module Capybara
       # The frame realm `realm_id`'s navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its entry done with as
       # that says): the document it makes committed — an error document, a viewer's for inline content (a PDF's:
       # `commit_page_navigation`), its last hop `hop`'s response (`document` its body) — or none, a download saved.
-      private def commit_frame_navigation(realm_id, fetch, (step, *), hop, document, restored)
+      private def commit_frame_navigation(realm_id, fetch, (step, *), hop, document, restored, navigated)
         target = fetch.target
         case step
         when 'error'
-          return commit_frame_error_document(realm_id, target)
+          return commit_frame_error_document(realm_id, target, navigated: navigated)
         when 'none'
           return frame_navigation_made_no_document(realm_id)
         when 'download'
           return save_downloaded_response(target, hop.headers, hop.rack_body || [hop.document.to_s], realm: realm_id)
         when 'inline'
-          return commit_frame_document(realm_id, target, '', 'text/html', doc_origin: 'null', inline: true, client_id: hop.client_id)
+          return commit_frame_document(realm_id, target, '', 'text/html', doc_origin: 'null', inline: true, client_id: hop.client_id, navigated: navigated)
         end
 
         # (…and what the caller's document state gives it — `restored`, a traversal's form state — none where a redirect
@@ -11654,7 +11666,7 @@ module Capybara
         # redirect or another origin made it anew — HTML "create navigation params by fetching", navigation_commit.rs
         # `made_again`)
         # (…what its response makes of it read off its headers once, by the engine: document_init.rs)
-        response = {client_id: hop.client_id, referrer: fetch.referrer, status: hop.status, headers: hop.headers}
+        response = {client_id: hop.client_id, referrer: fetch.referrer, status: hop.status, headers: hop.headers, navigated: navigated}
         response.update(restored) unless fetch.redirected?
         if fetch.replay? && (history, id = frame_entry(realm_id))
           response[:history_state] = [history.entry(id)[:state]]
@@ -11678,6 +11690,7 @@ module Capybara
         inline: false,
         referrer: nil,
         doc_origin: nil,
+        navigated: nil,
         began: nil
       )
         parent = @runtime.frame_realm_parent(realm_id)
@@ -11712,7 +11725,7 @@ module Capybara
           'historyState' => history_state,
           'status'       => status,
           'headers'      => headers,
-          'init'         => seed['init'].merge('content_type' => content_type, 'referrer' => referrer, 'inline' => inline)
+          'init'         => seed['init'].merge('content_type' => content_type, 'referrer' => referrer, 'inline' => inline, 'navigated' => navigated)
         )
         new_id = (keeps ? @runtime.reuse_frame_realm(realm_id, load) : @runtime.reload_frame_realm(realm_id, load)).to_i
         return if new_id.zero?
@@ -12089,7 +12102,7 @@ module Capybara
           navigation_made_no_document
           script_close if @session_history.close_for_download
         when 'error'
-          commit_error_document(url, coop_switch: fetch.coop_switch?, referrer: referrer)
+          commit_error_document(url, coop_switch: fetch.coop_switch?, referrer: referrer, navigated: made[:navigated])
         # HTML "create a document for inline content that doesn't have a DOM", a PDF's — its viewer's (mime.rs
         # `Load::Inline`): an empty `text/html` document at the response's URL, of a new opaque origin, and of no policy its
         # response sets — no Content-Security-Policy, Referrer-Policy, Refresh or opener policy (a new policy container) but
@@ -12755,8 +12768,8 @@ module Capybara
       # one, as a failed `src` does), not keeping the document it unloaded — one of inline content, made with no reserved
       # client (HTML "create a document for inline content"), so no service worker's client nor one it controls, and of a
       # new opaque origin, as a top-level one's is (`commit_error_document`).
-      def commit_frame_error_document(realm_id, url, began: nil)
-        commit_frame_document(realm_id, url.to_s, '', 'text/html', doc_origin: 'null', inline: true, began: began)
+      def commit_frame_error_document(realm_id, url, navigated: nil, began: nil)
+        commit_frame_document(realm_id, url.to_s, '', 'text/html', doc_origin: 'null', inline: true, navigated: navigated, began: began)
       end
       # The document a frame's navigation makes, committed into it — an entered one's scope following it
       # (`reload_frame_realm_by_id`).
@@ -12769,9 +12782,9 @@ module Capybara
       # (…its origin a new opaque one, whatever its URL's: HTML "determine the origin" for a navigation params' error —
       # Chrome and Firefox measured: a window of the failed URL's origin finds it by no name)
       # (…`coop_switch` what its navigation's responses needed, which its opener policy of none adds to: `commit_coop`)
-      def commit_error_document(url, coop_switch: false, referrer: nil)
+      def commit_error_document(url, coop_switch: false, referrer: nil, navigated: nil)
         self.page_url = url
-        boot_response_into_ctx('', [0, {'content-type' => 'text/html'}], referrer: referrer, coop_switch: coop_switch, inline: true, origin: 'null')
+        boot_response_into_ctx('', [0, {'content-type' => 'text/html'}], referrer: referrer, coop_switch: coop_switch, inline: true, origin: 'null', navigated: navigated)
       end
       # Whether `url` is an HTTP(S) URL — one a fetch goes over the network for, and the only kind a redirect is followed to.
       def http_url?(url) = url.to_s.match?(%r{\Ahttps?://}i)

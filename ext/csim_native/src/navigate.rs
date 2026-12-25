@@ -39,6 +39,7 @@ use crate::csp::RequestCheck;
 use crate::navigation_commit::{Commit, Handling, Step};
 use crate::navigation_fetch::{blob_load, hands_off, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
 use crate::referrer::http_origin;
+use crate::navigation_timing::NavigationType;
 use crate::response_headers::ResponseFields;
 use crate::session_history::{Data, Initiator, SessionHistory};
 
@@ -1014,6 +1015,31 @@ impl Navigation {
     fn coop_switch(&self) -> bool {
         self.0.borrow().fetch.as_ref().is_some_and(NavigationFetch::coop_switch)
     }
+    // #navigated(fetched, encoded, decoded): how the navigation came to the document it makes, as the document's timing
+    // reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its body's sizes on the wire
+    // and decoded.
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64) -> RArray {
+        let m = rb_self.0.borrow();
+        let kind = match m.handling {
+            Some(Handling::Reload) => NavigationType::Reload,
+            Some(Handling::Traverse(..)) => NavigationType::BackForward,
+            _ => NavigationType::Navigate,
+        };
+        let out = ruby.ary_new_from_values(&[kind.name().into_value_with(ruby)]);
+        if let Some(f) = m.fetch.as_ref().filter(|_| fetched).map(|fetch| fetch.fetched(encoded, decoded)) {
+            let facts = [
+                f.status.into_value_with(ruby),
+                f.redirects.into_value_with(ruby),
+                f.crossed_origins.into_value_with(ruby),
+                f.encoded.into_value_with(ruby),
+                f.decoded.into_value_with(ruby),
+                f.content_encoding.into_value_with(ruby),
+                f.server_timing.into_value_with(ruby),
+            ];
+            let _ = out.cat(&facts);
+        }
+        out
+    }
     fn deferred(&self) -> bool {
         self.0.borrow().deferred
     }
@@ -1037,6 +1063,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("redirected?", method!(Navigation::redirected, 0))?;
     class.define_method("referrer", method!(Navigation::referrer, 0))?;
     class.define_method("coop_switch?", method!(Navigation::coop_switch, 0))?;
+    class.define_method("navigated", method!(Navigation::navigated, 3))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
     class.define_method("resume", method!(Navigation::resume, 0))?;

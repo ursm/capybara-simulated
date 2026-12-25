@@ -90,14 +90,14 @@ RSpec.describe 'browser global surface', engine_global: true do
         ({
           marks:    performance.getEntriesByType('mark').map(e => e.name),
           measures: performance.getEntriesByType('measure').map(e => e.name),
-          all:      performance.getEntries().map(e => e.name + ':' + e.entryType).sort()
+          all:      performance.getEntries().filter(e => e.entryType !== 'navigation').map(e => e.name + ':' + e.entryType).sort()
         })
       JS
       expect(result['marks']).to eq(%w[start end])
       expect(result['measures']).to eq(['span'])
       expect(result['all']).to eq(['end:mark', 'span:measure', 'start:mark'])
-      cleared = session.evaluate_script('performance.clearMarks(); performance.clearMeasures(); performance.getEntries().length')
-      expect(cleared).to eq(0)
+      cleared = session.evaluate_script('performance.clearMarks(); performance.clearMeasures(); performance.getEntries().map(e => e.entryType)')
+      expect(cleared).to eq(['navigation'])
     end
   end
 

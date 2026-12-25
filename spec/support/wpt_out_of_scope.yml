@@ -78196,15 +78196,6 @@ websockets/back-forward-cache-with-open-websocket-connection-ccns.tentative.wind
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-websockets/back-forward-cache-with-open-websocket-connection.window.js:
-- name: back-forward-cache-with-open-websocket-connection
-  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
-    a Document is not fully active, it''s possible for it to be destroyed to free
-    resources … The URL and other data in the session history entry and document state
-    is then used to bring a new Document into being"; the tests take one for a precondition.
-    Every document a navigation leaves is destroyed here, its realm its successor''s
-    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
-    rule 1.'
 websockets/cookies/cross-origin-cookie-set.html:
 - name: Cookie should be set
   reason: The test encodes RFC 6265 (2011), which had no SameSite, against the current

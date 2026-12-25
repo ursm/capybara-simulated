@@ -4,6 +4,7 @@ require_relative 'fonts'
 require 'capybara/simulated'
 require 'rack'
 require 'yaml'
+require 'zlib'
 require 'set'
 require 'json'
 require 'io/wait'
@@ -1091,8 +1092,8 @@ module WptRunner
         # file — `header(name,value[,append])` (set a response header; the CORS tests inject
         # Access-Control-Allow-Origin this way), `status(code)`, and `trickle(...)`'s `d<seconds>`
         # delay components (the server's sleep, as an app's — an async XHR's response comes in that far
-        # later: abort-after-timeout uses `trickle(d1)`; the chunk-size streaming components aren't modeled). gzip / slice are
-        # ignored. Pipe functions are `|`-separated but a plain `header(a,b)header(c,d)` run also
+        # later: abort-after-timeout uses `trickle(d1)`; the chunk-size streaming components aren't modeled) — and `gzip`, the body
+        # compressed. slice is ignored. Pipe functions are `|`-separated but a plain `header(a,b)header(c,d)` run also
         # occurs, so scan every `fn(args)`.
         status_code = 200
         req.GET['pipe'].to_s.scan(/(\w+)\(([^)]*)\)/) do |fn, args|
@@ -1104,6 +1105,10 @@ module WptRunner
             WptRunner.pipe_header(resp_headers, args)
           when 'status' then status_code = args.to_i if args.to_i.positive?
           end
+        end
+        if req.GET['pipe'].to_s.split('|').include?('gzip')
+          body = Zlib.gzip(body)
+          resp_headers['content-encoding'] = 'gzip'
         end
         [status_code, resp_headers, [body]]
       }
@@ -1180,7 +1185,7 @@ module WptRunner
   # under a hard `timeout -s KILL` and found crasher-free — the earlier
   # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
   # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer,reporting}'
+  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,navigation-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer,reporting}'
   # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
   JS_TREES[1..-2].split(',').each do |tree|
     raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
@@ -1532,8 +1537,9 @@ module WptRunner
     qs = if js_test?(rel)
       head.scan(%r{^\s*//\s*META:\s*variant=(\S+)}).flatten
     else
-      # (…its content quoted or not: `<meta name=variant content=?test1>` is popover-focus-2's)
-      head.scan(/<meta\s+name=["']?variant["']?\s+content=(?:["']([^"']*)["']|([^\s"'>]+))/i).flatten.compact
+      # (…its content quoted or not: `<meta name=variant content=?test1>` is popover-focus-2's — and what else is between
+      # the two an attribute of no meaning: content-encoding's `<meta name="variant" , content="?pipe=gzip">`)
+      head.scan(/<meta\s+name=["']?variant["']?\s+(?:,\s+)?content=(?:["']([^"']*)["']|([^\s"'>]+))/i).flatten.compact
     end
     qs.map(&:strip).reject(&:empty?)
   rescue StandardError
@@ -1563,11 +1569,13 @@ module WptRunner
     nil
   end
   # …the files that need wptserve's origin with no substitution to say so: two take `http://www.example.com` for an origin
-  # that is not their own, and one its URL for one that names a port.
+  # that is not their own, and three their URL for one that names a port.
   SUB_ORIGIN_FILES = %w[
     html/browsers/history/the-history-interface/001.html
     html/browsers/history/the-history-interface/002.html
     html/browsers/history/the-location-interface/location_port.html
+    navigation-timing/nav2-test-attributes-values.html
+    navigation-timing/nav2-test-instance-accessors.html
   ].freeze
 
   # Full per-file reset — what Capybara runs between tests, which this long-lived

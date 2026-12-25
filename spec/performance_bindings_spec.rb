@@ -47,7 +47,7 @@ RSpec.describe 'Performance bindings' do
       "TypeError: Failed to execute 'measure' on 'Performance': 1 argument required, but only 0 present.",
       'TypeError: Illegal invocation',
       %w[constructor duration entryType id name navigationId startTime toJSON],
-      ['timeOrigin']
+      %w[timeOrigin timing navigation]
     ])
   end
 
@@ -101,7 +101,7 @@ RSpec.describe 'Performance bindings' do
           error(() => performance.measure('m', {start: 1}, 'a')),
           error(() => performance.measure('m', {start: -1, end: 2})),
           error(() => performance.measure('m', {start: 1, duration: -1})),
-          error(() => performance.measure('m', 'domComplete')),
+          error(() => performance.measure('m', 'redirectStart')),
           span(performance.measure('m1', 'a', 'b')),
           span(performance.measure('m2', {start: 1, end: 3, detail: 'd'})),
           span(performance.measure('m3', {duration: 2, end: 10})),
@@ -117,7 +117,7 @@ RSpec.describe 'Performance bindings' do
       "TypeError: Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, |end_mark| must not be passed.",
       "TypeError: Failed to execute 'measure' on 'Performance': 'm' cannot have a negative time stamp.",
       "TypeError: Failed to execute 'measure' on 'Performance': 'm' cannot have a negative time stamp.",
-      "InvalidAccessError: Failed to execute 'measure' on 'Performance': 'domComplete' is empty: either the event hasn't happened yet, or it would provide cross-origin timing information.",
+      "InvalidAccessError: Failed to execute 'measure' on 'Performance': 'redirectStart' is empty: either the event hasn't happened yet, or it would provide cross-origin timing information.",
       [10, 5, nil],
       [1, 2, 'd'],
       [8, 2, nil],

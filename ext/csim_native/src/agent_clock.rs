@@ -417,6 +417,27 @@ pub(crate) fn perf_answered(d: &mut Dom, cid: i32, start: f64) -> f64 {
     hold(d, cid, epoch + start + resolution * 1.25);
     perf_now(d, cid)
 }
+// …and what it reads to the host, which opens no turn of the agent's (a document's load reaching a step).
+pub(crate) fn perf_seen(d: &mut Dom, cid: i32) -> f64 {
+    let resolution = resolution(d, cid);
+    coarsen(read(d, cid, false).hr_now(), resolution)
+}
+// The agent's clock now, as the host has it, in milliseconds: what the time a step of the host's took is told by.
+pub(crate) fn agent_now(d: &mut Dom) -> f64 {
+    d.agent_time.stands(d.arena.event_loop.clock, false).now()
+}
+// Realm `cid`'s document, made now by a navigation that took `took` ms: when that began on the realm's clock, its time
+// origin that long ago at the least — HTML's time origin of a Window a navigation makes is its navigation's start, so its
+// `Date` as much earlier there — or, a Window kept from the document before, where it was.
+pub(crate) fn navigation_began(d: &mut Dom, cid: i32, took: f64) -> f64 {
+    let short = took - read(d, cid, false).hr_now();
+    if short > 0.0 {
+        let origin = realm_state_now(d, cid).time_origin.as_mut().expect("state_of takes one");
+        // (…by whole milliseconds, the virtual clock's steps: its document's timeline's)
+        origin.backdate(origin.clock - short.ceil());
+    }
+    (perf_seen(d, cid) - took).max(0.0)
+}
 // __dom.perfNow() -> the calling realm's current high resolution time. (…a fast call: `performance.now()`)
 fn perf_now_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
@@ -520,10 +541,12 @@ fn spent_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // `performance.timeOrigin` reads, coarsened as its `now()` is. (A read of the origin, which opens no turn.)
 fn time_origin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let d = dom(scope);
+    rv.set_double(origin_of(dom(scope), cid));
+}
+pub(crate) fn origin_of(d: &mut Dom, cid: i32) -> f64 {
     let resolution = resolution(d, cid);
     let read = read(d, cid, false);
-    rv.set_double(coarsen(read.epoch + read.travel, resolution));
+    coarsen(read.epoch + read.travel, resolution)
 }
 
 // __dom.clockAtLeast(ms) — the agent's clock on to where the calling realm's reads `ms` at least, where it stands before

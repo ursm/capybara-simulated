@@ -1226,6 +1226,7 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                 let changed = arena.document_states.lifecycle_mut(doc).the_end();
                 arena.settle_target(doc);
                 set(arena, Stage::Landing, Vec::new());
+                crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::DOM_INTERACTIVE);
                 crate::document_scroll::scroll_parsed(scope, cid, doc);
                 if changed {
                     return (END_READY, None, 0);

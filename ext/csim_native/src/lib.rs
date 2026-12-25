@@ -207,6 +207,7 @@ mod namespaces;
 mod javascript_urls;
 mod location_navigation;
 mod navigation_plan;
+mod navigation_timing;
 mod navigator;
 mod node_handle;
 mod numbers;

@@ -138,6 +138,13 @@ TARGET_IN_A_FRAME_ON_EDGE =
 # backlog to chase either until one of the two changes. Each note is written above its file's entry in the in-scope
 # allowlist, quoting both, so the next regen keeps it. Map: rel => note.
 IN_SCOPE_NOTES = {
+  'navigation-timing/response-start-after-coop-bcg-switch.https.html' =>
+    'IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *` ' \
+    'that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the ' \
+    'request has a referrer and "navigation TAO check given navigationParams\'s response and navigationParams\'s origin ' \
+    'returns success", and Fetch\'s "navigation TAO check" has "If taoValues contains "*", then continue" — ' \
+    'redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25). ' \
+    'Re-check when the test or the text changes.',
   'html/browsers/the-window-object/BarProp.window.js' =>
     'IN SCOPE, a justified gap (CLAUDE.md, rule 1): "BarProp objects of an auxiliary Window" asserts that the Document of ' \
     "a pop-up's initial about:blank is replaced as its navigation to a document of its origin commits " \

@@ -292,6 +292,12 @@ impl RealmArena {
         }
         self.begin_walk(root, Kind::Unload { teardown, disposing: None })
     }
+    // Whether realm `cid`'s document is the one teardown `id` is of, its navigable going on to another.
+    fn goes_on_from(&self, id: u32, cid: i32) -> bool {
+        self.navigables.walks.open.get(&id).is_some_and(|w| {
+            w.root == cid && matches!(w.kind, Kind::Unload { teardown: Teardown::Navigated | Teardown::WindowKept | Teardown::Host { closing: false }, .. })
+        })
+    }
     // The next step of teardown `id`, begun from realm `cid` — its realm, and what to do (`STEP_*`) — none where it is
     // done: each document unloaded in the walk's order, then, once all are, their realms disposed in the order they go
     // (`walk_dispose_order`), whatever the documents' handlers did to the tree meanwhile. The walk is the caller's to end.
@@ -497,7 +503,13 @@ fn teardown(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 fn teardown_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope);
-    let step = crate::dom::realm(scope, cid).teardown_next(cid, id);
+    // (…the document the teardown is of timed as its handlers run: navigation_timing.rs)
+    crate::navigation_timing::document_left(crate::dom::dom(scope), id);
+    let arena = crate::dom::realm(scope, cid);
+    let step = arena.teardown_next(cid, id);
+    if let Some((realm, _)) = step.filter(|&(realm, what)| what & (STEP_DISPOSE | STEP_EVENTS) == STEP_EVENTS && arena.goes_on_from(id, realm)) {
+        crate::navigation_timing::document_leaves(crate::dom::dom(scope), id, realm);
+    }
     rv.set_int32(step.map_or(-1, |(realm, what)| (realm << STEP_BITS) | what as i32));
 }
 // __dom.walkNext(walk) -> the realm whose document's events to fire next (`walk_next`), -1 for none.

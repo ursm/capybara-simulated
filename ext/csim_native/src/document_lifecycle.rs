@@ -6,6 +6,7 @@
 
 use crate::dom::{nid_arg, realm_id, NodeId};
 use crate::frame_navigation::LOAD_DELAYED;
+use crate::navigation_timing::{DOM_COMPLETE, DOM_INTERACTIVE};
 
 pub(crate) const READY_LOADING: u32 = 0;
 const READY_INTERACTIVE: u32 = 1;
@@ -283,6 +284,7 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let generation = states.next_generation();
     states.lifecycle_mut(doc).begin(generation);
     rv.set_uint32(generation);
+    crate::navigation_timing::loading(crate::dom::dom(scope), cid);
     crate::sheet_fetch::forget(scope, cid);
     crate::font::forget_wanted(cid);
     if let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) {
@@ -470,6 +472,10 @@ fn content_loaded_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let due = lc.generation == generation && lc.ready != READY_LOADING && !lc.aborted && !lc.content_loaded;
     lc.content_loaded |= due;
     rv.set_bool(due);
+    if due {
+        let cid = realm_id(scope);
+        crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::CONTENT_LOADED_START);
+    }
 }
 
 // __dom.docContentLoadedEnd(docNid) — "the end"'s DOMContentLoaded task for the document over.
@@ -477,6 +483,7 @@ fn content_loaded_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     lifecycle_of(scope, doc).content_loaded_over = true;
     let cid = realm_id(scope);
+    crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::CONTENT_LOADED_END);
     crate::document_scroll::scroll_content_loaded(scope, cid, doc);
 }
 
@@ -515,10 +522,10 @@ fn load_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // its parent's load, which it delays, kept for it — ahead of what its handlers and its container's queue, as the
 // browsers that fire the parent's load in this task have it: timers.rs `Timers::load_place`), `pageshow` as its page
 // shows (`DOC_LOAD_SHOW`), "completely finish loading" (`DOC_LOAD_FINISH`: the bindings begin the declarative refresh
-// that waited for it, `docFinishLoading`), its FontFaceSet pending on the environment no more (`DOC_LOAD_FONTS`), and
-// its parent's load asked about again — or, a document opened as its window's `load` was being fired, no `load` of its
-// own: its readiness complete, its parent's asked about. Over with `DOC_LOAD_OVER`, its load fired by none of it, or
-// `DOC_LOAD_FIRED`.
+// that waited for it, `docFinishLoading`), its FontFaceSet pending on the environment no more (`DOC_LOAD_FONTS`), its
+// navigation timing entry queued where one is observed (`DOC_LOAD_ENTRY`), and its parent's load asked about again — or,
+// a document opened as its window's `load` was being fired, no `load` of its own: its readiness complete, its parent's
+// asked about. Over with `DOC_LOAD_OVER`, its load fired by none of it, or `DOC_LOAD_FIRED`.
 const DOC_LOAD_OVER: u32 = 0;
 const DOC_LOAD_FIRED: u32 = 1;
 const DOC_LOAD_CONTENT_LOADED: u32 = 2;
@@ -529,6 +536,7 @@ const DOC_LOAD_FIRE: u32 = 6;
 const DOC_LOAD_SHOW: u32 = 7;
 const DOC_LOAD_FINISH: u32 = 8;
 const DOC_LOAD_FONTS: u32 = 9;
+const DOC_LOAD_ENTRY: u32 = 10;
 // …at the phases it names.
 const PHASE_BEGIN: u32 = 0;
 const PHASE_FLUSH: u32 = 1;
@@ -538,9 +546,10 @@ const PHASE_FIRE: u32 = 4;
 const PHASE_SHOW: u32 = 5;
 const PHASE_FINISH: u32 = 6;
 const PHASE_FONTS: u32 = 7;
-const PHASE_PARENT: u32 = 8;
-const PHASE_OVER: u32 = 9;
-const PHASE_FIRED: u32 = 10;
+const PHASE_ENTRY: u32 = 8;
+const PHASE_PARENT: u32 = 9;
+const PHASE_OVER: u32 = 10;
+const PHASE_FIRED: u32 = 11;
 fn load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let phase = args.get(0).uint32_value(scope).unwrap_or(PHASE_OVER);
     let cid = realm_id(scope);
@@ -569,6 +578,7 @@ fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u3
         PHASE_FIRE => {
             crate::document_scroll::scroll_loaded(scope, cid);
             lifecycle_of(scope, doc).load_firing = true;
+            crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::LOAD_START);
             let arena = &mut crate::dom::dom(scope).arena;
             if let Some(parent) = arena.parent_realm(cid) {
                 arena.keep_load_place_for(cid, parent);
@@ -577,10 +587,13 @@ fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u3
         }
         PHASE_SHOW => {
             lifecycle_of(scope, doc).load_firing = false;
+            crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::LOAD_END);
             step(DOC_LOAD_SHOW, PHASE_FINISH)
         }
         PHASE_FINISH => step(DOC_LOAD_FINISH, PHASE_FONTS),
-        PHASE_FONTS => step(DOC_LOAD_FONTS, PHASE_PARENT),
+        PHASE_FONTS => step(DOC_LOAD_FONTS, PHASE_ENTRY),
+        PHASE_ENTRY if crate::perf_timeline::navigation_observed(scope, cid) => step(DOC_LOAD_ENTRY, PHASE_PARENT),
+        PHASE_ENTRY => load_phase(scope, cid, doc, PHASE_PARENT),
         PHASE_PARENT => step(DOC_LOAD_ASK_PARENT, PHASE_FIRED),
         PHASE_FIRED => step(DOC_LOAD_FIRED, PHASE_FIRED),
         _ => step(DOC_LOAD_OVER, PHASE_OVER),
@@ -644,7 +657,9 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     set_load_delay(scope, cid, 0);
     let lc = lifecycle_of(scope, doc);
     (lc.load_fired, lc.opened_hold) = (true, false);
-    Due::Fire { ready_changed: lc.update_readiness(READY_COMPLETE), muted: lc.mute_load }
+    let due = Due::Fire { ready_changed: lc.update_readiness(READY_COMPLETE), muted: lc.mute_load };
+    crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::DOM_COMPLETE);
+    due
 }
 // A child navigable's document `doc`, opened and written into, has something of what was written delaying its load — a
 // pending parsing-blocking script its parser is paused for, a deferred one "the end" waits on: its container's
@@ -763,8 +778,13 @@ fn parser_aborted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn abort_step(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let lc = lifecycle_of(scope, doc);
-    let next = if lc.ready == READY_LOADING { READY_INTERACTIVE } else { READY_COMPLETE };
-    rv.set_bool(lc.aborted && lc.update_readiness(next));
+    let (next, step) = if lc.ready == READY_LOADING { (READY_INTERACTIVE, DOM_INTERACTIVE) } else { (READY_COMPLETE, DOM_COMPLETE) };
+    let moved = lc.aborted && lc.update_readiness(next);
+    if moved {
+        let cid = realm_id(scope);
+        crate::navigation_timing::reached(scope, cid, doc, step);
+    }
+    rv.set_bool(moved);
 }
 // __dom.docCompletelyLoaded(docNid) -> whether the document is completely loaded — before it is, a navigation it plans
 // replaces its session history entry, and what waits for it waits.

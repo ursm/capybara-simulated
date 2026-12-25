@@ -754,6 +754,14 @@ impl RealmArena {
         self.navigables.containers.keys().copied().filter(|&r| self.live_container(r).is_some()).collect()
     }
     // The key of realm `realm`'s window: its own, for a realm that is no window's or its first document's.
+    // The navigable realm `realm`'s document is, or was, the active one of, as its next document's realm names it too.
+    pub(crate) fn navigable_of(&self, realm: i32) -> crate::navigation_timing::Navigable {
+        use crate::navigation_timing::Navigable;
+        match self.navigables.navigable_ids.get(&realm) {
+            Some(&id) => Navigable::Frame(id),
+            None => Navigable::Window(self.window_key(realm)),
+        }
+    }
     fn window_key(&self, realm: i32) -> i32 {
         self.navigables.window_keys.get(&realm).copied().unwrap_or(realm)
     }

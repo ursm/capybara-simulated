@@ -78,9 +78,11 @@ const TREES = [
                                        // first's matching (none matched, and the gate had none).
   'hr-time',                           // DOMHighResTimeStamp: performance.now() resolution +
   'resource-timing',                   // PerformanceResourceTiming — one entry per fetched resource (fetch /
-  'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
                                        // XHR / <link> / <script> / <img> …), sizes, initiatorType, the buffer
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
+  'navigation-timing',                 // PerformanceNavigationTiming and Level 1's `performance.timing` /
+                                       // `performance.navigation`: a document's own navigation, its load's steps
+  'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
   'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
                                        // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
                                        // stretch take, by `@font-face` ranges and in what order — and the range

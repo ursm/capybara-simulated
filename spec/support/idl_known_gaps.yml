@@ -127,8 +127,6 @@ Performance:
   - eventCounts
   - interactionCount
   - measureUserAgentSpecificMemory
-  - navigation
-  - timing
 # (…Requesting and Relinquishing Permissions: WICG proposals — headless Chrome exposes neither, measured)
 Permissions:
   - request

@@ -1227,32 +1227,59 @@ content-security-policy/nonce-hiding/dangling-html-or-body.html:
 content-security-policy/nonce-hiding/script-nonces-hidden.html:
 - Custom elements expose the correct events.
 content-security-policy/report-hash/default-src.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/multiple-policies.https.sub.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/reportonly-default-src.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/reportonly-script-src-elem.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/reportonly-script-src-none.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/reportonly-script-src.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/script-src-elem.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/script-src-sha512.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/report-hash/script-src.https.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Reporting endpoints received hash for cross-origin CORS script.
+- Reporting endpoints received hash for same-origin CORS script.
+- Reporting endpoints received hash for same-origin no-CORS script.
+- Reporting endpoints received no hash for cross-origin no-CORS script.
+- Reporting endpoints received the right hash for same-origin CORS script with integrity.
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
 - Report is observable to ReportingObserver
 content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
@@ -12493,13 +12520,6 @@ fetch/metadata/track.https.sub.html:
 - Same-Origin, CORS track
 - Same-Site track
 - "[harness] TIMEOUT"
-hr-time/navigation-start-post-before-unload.html:
-- timeOrigin should be set after beforeunload
-hr-time/performance-tojson.html:
-- Test performance.toJSON()
-hr-time/test_cross_frame_start.html:
-- Child and parent time bases are correct
-- Child created at least 1 second after parent
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin.html:
 - Restoring window.name on cross-origin history traversal
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_2.html:
@@ -14672,6 +14692,29 @@ intersection-observer/transformed-iframe-004-cross-origin.html:
 # when the test or the text changes.
 intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
+navigation-timing/idlharness.window.js:
+- 'PerformanceNavigationTiming interface: attribute notRestoredReasons'
+- 'PerformanceNavigationTiming interface: default toJSON operation on performance.getEntriesByType("navigation")[0]'
+- 'PerformanceNavigationTiming interface: performance.getEntriesByType("navigation")[0]
+  must inherit property "notRestoredReasons" with the proper type'
+navigation-timing/nav2-test-response-end-and-duration-before-during-and-after-load-event.html:
+- Check that performance.getEntriesByType('navigation')[0].responseEnd has reasonable
+  values before and after the load has finished
+navigation-timing/navigation-type-post-backforward.html:
+- Navigation type after posting and navigating away and back should be back_forward.
+navigation-timing/prefetch-transfer-size-executor.html:
+- Navigation timing transfer size for a prefetched navigation should be 0.
+navigation-timing/prefetch-transfer-size-iframe.html:
+- Navigation timing transfer size for a prefetched navigation should be 0.
+# IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *`
+# that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the
+# request has a referrer and "navigation TAO check given navigationParams's response and navigationParams's origin
+# returns success", and Fetch's "navigation TAO check" has "If taoValues contains "*", then continue" —
+# redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25).
+# Re-check when the test or the text changes.
+navigation-timing/response-start-after-coop-bcg-switch.https.html:
+- Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
+  context group switch
 preload/dynamic-adding-preload-imagesrcset.html:
 - Makes sure that a dynamically added preload with imagesrcset works
 preload/link-header-modulepreload.html:
@@ -15069,9 +15112,6 @@ resource-timing/iframe-failed-commit.html:
 - Same-origin empty iframe with a 205 status gets reported
 - Same-origin iframe that doesn't comply with CSP attribute gets reported
 - Test iframe from non-existent host gets reported
-resource-timing/iframe-sequence-of-events.html:
-- A iframe should report its RT entry when the response is done and before it is completely
-  loaded
 resource-timing/iframe-with-download.html:
 - Iframes should not report resource timing for non-handled mime-types (downloads)
 resource-timing/interim-response-times.h2.html:
@@ -15116,36 +15156,21 @@ resource-timing/render-blocking-status-link.html:
 resource-timing/render-blocking-status-script.html:
 - Validate render blocking status of script resources in PerformanceResourceTiming
 resource-timing/resource-timing-level1.sub.html:
-- "'iframe (Populate cache): The initial request populates the cache (if appropriate)."
-- "'iframe (Potentially Cached): Immediately fetch the same URL, exercising the cache
-  hit path (if any)."
 - "'iframe (Redirected): 250ms delay before 'redirectEnd', another 250ms delay before
   'responseStart'."
-- "'iframe 250ms delay in headers does not affect responseStart'"
 - "'iframe: 250ms delay before 'responseStart', another 250ms delay before 'responseEnd'."
-- "'link (Populate cache): The initial request populates the cache (if appropriate)."
-- "'link (Potentially Cached): Immediately fetch the same URL, exercising the cache
-  hit path (if any)."
 - "'link (Redirected): 250ms delay before 'redirectEnd', another 250ms delay before
   'responseStart'."
 - "'link 250ms delay in headers does not affect responseStart'"
 - "'link: 250ms delay before 'responseStart', another 250ms delay before 'responseEnd'."
-- "'script (Populate cache): The initial request populates the cache (if appropriate)."
-- "'script (Potentially Cached): Immediately fetch the same URL, exercising the cache
-  hit path (if any)."
 - "'script (Redirected): 250ms delay before 'redirectEnd', another 250ms delay before
   'responseStart'."
-- "'script 250ms delay in headers does not affect responseStart'"
 - "'script: 250ms delay before 'responseStart', another 250ms delay before 'responseEnd'."
-- "'xmlhttprequest (Populate cache): The initial request populates the cache (if appropriate)."
-- "'xmlhttprequest (Potentially Cached): Immediately fetch the same URL, exercising
-  the cache hit path (if any)."
 - "'xmlhttprequest (Redirected): 250ms delay before 'redirectEnd', another 250ms delay
   before 'responseStart'."
 - "'xmlhttprequest 250ms delay in headers does not affect responseStart'"
 - "'xmlhttprequest: 250ms delay before 'responseStart', another 250ms delay before
   'responseEnd'."
-- No timeline entry for about:blank
 resource-timing/resource_connection_reuse_mixed_content.html:
 - There should be 2 PerformanceEntries
 resource-timing/resource_connection_reuse_mixed_content_redirect.html:
@@ -15326,15 +15351,9 @@ service-workers/service-worker/navigation-preload/resource-timing.https.html:
 - Navigation Preload Resource Timing.
 service-workers/service-worker/navigation-timing-extended.https.html:
 - Service worker controlled navigation timing
-- "[harness] ERROR"
-service-workers/service-worker/navigation-timing-sizes.https.html:
-- Body sizes in a pass-through with non html content
-- Body sizes in a regular pass-through
-- Body sizes in a regular pass-through with gzip
 service-workers/service-worker/navigation-timing.https.html:
 - Service worker controlled navigation timing
 - Service worker controlled navigation timing network fallback
-- Service worker controlled navigation timing redirect
 service-workers/service-worker/next-hop-protocol.https.html:
 - nextHopProtocol reports H1 correctly when routed via a service worker.
 - nextHopProtocol reports H2 correctly when routed via a service worker.
@@ -15617,8 +15636,6 @@ web-animations/interfaces/Animatable/getAnimations.html:
 - The legacy Selectors Level 2 single-colon selectors can be used
 - Throws SyntaxError for an empty selector
 - Throws SyntaxError for an invalid pseudo-element selector
-web-animations/interfaces/Animation/startTime.html:
-- startTime is resolved when running
 web-animations/interfaces/Animation/style-change-events.html:
 - All property keys are recognized
 - Animation.commitStyles produces expected style change events
@@ -15652,8 +15669,6 @@ web-animations/responsive/fontSize.html:
 - Font size initial responsive to style changes
 web-animations/responsive/shapeOutside.html:
 - Neutral path() keyframes invalidate when the underlying <shape-box> changes
-web-animations/timing-model/animations/invalidating-animation-before-start-time-synced.html:
-- Animation invalidated before startTime is set doesn't affect startTime
 web-animations/timing-model/animations/reversing-an-animation.html:
 - Reversing when when playbackRate == 0 should preserve the current time and playback
   rate
