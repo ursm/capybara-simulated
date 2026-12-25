@@ -293,7 +293,14 @@
   `send_keys` on the field without the click, to type at its end, and `set` replaces the value as before.
 - The up and down arrows move the caret of a text field to its ends, Page Up and Page Down that of a `<textarea>` by what
   it shows, and the caret's keys work in a read-only control.
-- A click on an empty line of an editor, the first and the last included, places the caret on it.
+- A click on an empty line of an editor, the first and the last included, places the caret on it, in a column beside
+  another's text too, and Up, Down, Home and End stop on a line of images alone. Home and End go past the images among a
+  line's text to its ends.
+- **The keys that scroll do**: Page Up, Page Down, Home, End, the arrows and Space scroll the box the focus is in, or the page
+  once that has no room left; in an editor Page Up and Page Down move the caret by a page. A text field scrolls to its
+  caret as it is typed in, and its `scrollLeft` can be set. A key that edits a field or an editor scrolled out of view, in a
+  frame too, brings its caret back, and Tab into a frame shows it in the page around that.
+- Left and Right go the way the text does in a right-to-left field or paragraph.
 - A key that selects text in a field fires `select`.
 - The `beforeinput` of an arrow that steps a number field has the value it steps to, and there is none where it steps to none.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported

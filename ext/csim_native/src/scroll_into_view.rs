@@ -7,11 +7,14 @@ use style::values::computed::{Length, NonNegativeLengthPercentageOrAuto};
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 
 use crate::dom::{dom, nid_arg, realm, realm_id, NodeId, RealmArena};
-use crate::geometry::{box_style, edges, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, scrolled_by, transform_chain, transformed_rect};
+use crate::geometry::{
+    box_style, edges, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, scrolled_by, scrollport_edges, scrolls_content, transform_chain, transformed_rect,
+};
 use crate::rendered::Skipped;
 use crate::walk::Side;
 use crate::layout::CLIP_SCROLLS;
-use crate::scroll_boxes::{scroll_holder, scroll_move};
+use crate::keys::{SCROLL_ACROSS, SCROLL_FORWARD, SCROLL_LINE, SCROLL_PAGE};
+use crate::scroll_boxes::{scroll_holder, scroll_move, user_scrolls};
 use crate::scroll_snap::{snapped, Aim};
 use crate::walk_ops::lay_out_realm;
 
@@ -108,7 +111,7 @@ fn align_through(
     while let Some((p, scrolls_it)) = at {
         let is_root = Some(p) == root;
         let pb = arena.get(p).and_then(|n| laid(arena, n)).copied();
-        if is_root || scrolls_it && pb.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        if is_root || scrolls_it && arena.get(p).zip(pb).is_some_and(|(n, b)| scrolls_content(n, &b)) {
             if let (Some(port), Some(rect)) = (viewing_region(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
                 let [x, y, w, h] = grown(rect, margin);
                 let dy = align_delta(y - port[1], h, port[3], ay);
@@ -182,7 +185,7 @@ fn scrollport(arena: &RealmArena, p: NodeId, is_root: bool) -> Option<[f64; 4]> 
         return Some([0.0, 0.0, w, h]);
     }
     let [x, y, w, h] = laid_out_box(arena, p)?;
-    let e = edges(arena, p).unwrap_or([0.0; 12]);
+    let e = scrollport_edges(arena, p, edges(arena, p));
     // (…the CLIENT box: a table's is its border box, its borders sitting in its grid)
     let table = box_style(arena, p).is_some_and(|s| is_table_box(arena, p, &s));
     let [cw, ch] = if table { [w, h] } else { [(w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)] };
@@ -391,10 +394,7 @@ pub(crate) fn scroll_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Nod
     let aligns = [Align::CenterUnlessShown; 2];
     let caret = textarea_caret(scope, cid, id);
     if let Some(caret) = &caret {
-        let arena = realm(scope, cid);
-        let (mut plan, _) = align_through(arena, Some((id, true)), caret, [0.0; 4], aligns);
-        plan.retain(|&(p, _)| p == id);
-        make(scope, cid, plan);
+        scroll_alone(scope, cid, id, caret, aligns);
     }
     scroll_into_view(scope, cid, id, aligns[0], aligns[1]);
     if let Some(caret) = &caret {
@@ -405,9 +405,20 @@ pub(crate) fn scroll_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Nod
         scroll_frames(scope, cid, landed, aligns);
     }
 }
-// Where the caret of the `<textarea>` `id` is, no text of it selected: its rectangle in the viewport as it and what is around
-// it now scroll, carried by the textarea and by its own scrolling from where it was as it was measured. None where it isn't
-// shown.
+// …and one the user's focus went to: centred in its own document where none of it is shown (`scroll_if_needed`), and so in
+// those its frame is in.
+pub(crate) fn show_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    scroll_if_needed(scope, cid, id, false);
+    let shown = rendered_box(realm(scope, cid), id);
+    scroll_frames(scope, cid, shown, [Align::CenterUnlessShown; 2]);
+}
+// The box `p` scrolled, and none around it, to align what is at `target` in it.
+fn scroll_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, p: NodeId, target: impl Fn(&RealmArena) -> Option<[f64; 4]>, aligns: [Align; 2]) {
+    let (mut plan, _) = align_through(realm(scope, cid), Some((p, true)), target, [0.0; 4], aligns);
+    plan.retain(|&(of, _)| of == p);
+    make(scope, cid, plan);
+}
+// Where the caret of the `<textarea>` `id` is, no text of it selected (`caret_in`). None where it isn't shown.
 fn textarea_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<impl Fn(&RealmArena) -> Option<[f64; 4]> + use<>> {
     let arena = realm(scope, cid);
     arena.get(id).filter(|n| n.is_html_named("textarea"))?;
@@ -416,7 +427,13 @@ fn textarea_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Opt
     if lay_out_realm(scope, cid).is_err() || Skipped::default().node(realm(scope, cid), id) {
         return None;
     }
-    let [cx, cy, w, h] = crate::text_geometry::caret_rect_of(scope, cid, id, offset, false, true)?;
+    caret_in(scope, cid, id, id, offset)
+}
+// The rectangle of the caret at (`node`, `offset`) in the viewport as `id`, which holds it, and what is around that now
+// scroll: carried by `id` and by its own scrolling from where it was as it was measured — the box of what is there where the
+// text has none (text_geometry.rs `caret_rect_of`).
+fn caret_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, node: NodeId, offset: u32) -> Option<impl Fn(&RealmArena) -> Option<[f64; 4]> + use<>> {
+    let [cx, cy, w, h] = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true)?;
     let arena = realm(scope, cid);
     let [x, y, ..] = rendered_box(arena, id)?;
     let scrolled = arena.get(id)?.scroll;
@@ -450,6 +467,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "driverScrollBy", driver_scroll_by_op);
     crate::dom::register(scope, ns, "driverScrollTo", driver_scroll_to_op);
     crate::dom::register(scope, ns, "revealCaret", reveal_caret_op);
+    crate::dom::register(scope, ns, "revealFocus", reveal_focus_op);
+    crate::dom::register(scope, ns, "showCarets", show_carets_op);
+    crate::dom::register(scope, ns, "keyScroll", key_scroll_op);
     crate::dom::register(scope, ns, "revealOption", reveal_option_op);
 }
 
@@ -479,12 +499,9 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     make(scope, cid, plan)
 }
 
-// The move that shows what is at `rect` (in the viewport) in `root` — the caret in a textarea or an editing host that
-// scrolls, as an editor follows its caret, or an option in its list box: the least move along the block axis that holds
-// that box in its scrollport (`nearest`, Chrome: a 16px font's caret on 20px lines, 21 and then 41; one taller than the
-// scrollport moved as `nearest` moves a box larger than it); none where `root` is no scroll container or its scrollport
-// has no height. The rect mapped into `root`'s own frame, as `box_in` maps a target's: a transformed editor scrolls by its
-// content.
+// The move that shows the option at `rect` (in the viewport) in its list box `root`: the least along the block axis that holds
+// it in the scrollport; none where `root` is no scroll container or its scrollport has no height. The rect mapped into
+// `root`'s own frame, as `box_in` maps a target's.
 fn reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(NodeId, [f64; 2])> {
     if !arena.get(root).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
         return Vec::new();
@@ -498,18 +515,266 @@ fn reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(Nod
     }
     plan.done(arena)
 }
-// __dom.revealCaret(rootNid, nid, offset): the caret at (`nid`, `offset`) — its rect as the text geometry has it, the box of
-// what is there where the text has none (text_geometry.rs `caret_rect_of`) — shown in `rootNid` (`reveal_plan`).
+// __dom.revealCaret(rootNid, nid, offset, paged): the caret at (`nid`, `offset`) shown in `rootNid`, a textarea or an editing
+// host, and in what is around it, as an editor follows its caret: by the least move of each (Chrome: a 16px font's caret on
+// 20px lines, 21 and then 41) — a host paged through (`paged`) with it at the top of the box that scrolled (Chrome; Firefox
+// moves the box as far as the caret went).
 fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (Some(root), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
     let offset = args.get(2).uint32_value(scope).unwrap_or(0);
+    // (…once the page is next laid out, where no layout found that place: a character's step, the text's edge)
+    let arena = realm(scope, cid);
+    if !crate::walk_ops::laid_out(arena) {
+        return arena.reveal_later(CaretReveal::Place { root, node, offset, edited: false });
+    }
+    // (…after those that wait: an edit's that changed nothing, which would bring it back)
+    reveal_carets(scope, cid);
+    reveal_caret(scope, cid, (root, node, offset), args.get(3).is_true());
+}
+fn reveal_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, (root, node, offset): (NodeId, NodeId, u32), paged: bool) {
+    // (…nothing to measure where all of the element it is in shows: the everyday key's)
+    let arena = realm(scope, cid);
+    let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node) };
+    let still = element.filter(|&e| !scrolls(arena, e));
+    if !paged && (element.is_none() || still.is_some_and(|e| in_view(scope, cid, e))) {
+        return;
+    }
+    let Some(caret) = caret_in(scope, cid, root, node, offset) else { return };
+    if paged {
+        let (pager, _) = page_box(realm(scope, cid), root);
+        scroll_alone(scope, cid, pager, &caret, [Align::Nearest, Align::Start]);
+    }
+    let aligns = [Align::Nearest; 2];
+    let (plan, landed) = align_through(realm(scope, cid), Some((root, true)), &caret, [0.0; 4], aligns);
+    make(scope, cid, plan);
+    scroll_frames(scope, cid, landed, aligns);
+}
+// Whether all of the box of `id` is in view, in its document and, as that is a frame's, in those around it, as last laid out…
+fn in_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    let arena = realm(scope, cid);
+    let Some(rect) = rendered_box(arena, id).filter(|_| Some(id) != arena.layout_root) else { return false };
+    let Some(around) = scrolled_by(arena, id) else { return true };
+    rect_in_view(scope, cid, around, rect)
+}
+// …all of `rect`, which `around` holds, and scrolls where it says so.
+fn rect_in_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, around: (NodeId, bool), rect: [f64; 4]) -> bool {
+    if !shows(realm(scope, cid), around, rect) {
+        return false;
+    }
+    let arena = &dom(scope).arena;
+    let Some(container) = arena.live_container(cid) else { return true };
+    arena.get(container).map(|n| n.realm).filter(|&outer| outer != cid).is_none_or(|outer| in_view(scope, outer, container))
+}
+fn shows(arena: &mut RealmArena, around: (NodeId, bool), [x, y, w, h]: [f64; 4]) -> bool {
+    let shown = |arena: &mut RealmArena, corner: [f64; 2]| align_through(arena, Some(around), |_| Some([corner[0], corner[1], 0.0, 0.0]), [0.0; 4], [Align::Nearest; 2]).0.is_empty();
+    shown(arena, [x, y]) && shown(arena, [x + w, y + h])
+}
+// …and whether it has somewhere to scroll itself.
+fn scrolls(arena: &RealmArena, id: NodeId) -> bool {
+    scroll_range(arena, id).is_some_and(|range| range.iter().any(|[from, to]| from != to))
+}
+// A caret to show once the page is laid out: a text control's, in that alone, or one at a place (`reveal_caret`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CaretReveal {
+    Control(NodeId),
+    // (…a control's a key has edited, through every box around it)
+    Field(NodeId),
+    // (…`edited` at, or moved to)
+    Place { root: NodeId, node: NodeId, offset: u32, edited: bool },
+}
+impl CaretReveal {
+    // The control or the editing host it is in.
+    fn root(&self) -> NodeId {
+        match *self {
+            CaretReveal::Control(root) | CaretReveal::Field(root) | CaretReveal::Place { root, .. } => root,
+        }
+    }
+    // Whether showing it may scroll `id`: a control alone, or any box round a place's.
+    pub(crate) fn may_scroll(&self, id: NodeId) -> bool {
+        !matches!(self, CaretReveal::Control(control) if *control != id)
+    }
+}
+impl RealmArena {
+    pub(crate) fn reveal_later(&mut self, reveal: CaretReveal) {
+        if self.caret_reveals.last() != Some(&reveal) {
+            self.caret_reveals.push(reveal);
+        }
+    }
+}
+// …and those asked for since the last layout.
+pub(crate) fn reveal_carets(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let arena = realm(scope, cid);
+    if arena.caret_reveals.is_empty() {
+        return;
+    }
+    // (…another realm's document's waiting for that one's layout)
+    let asked = std::mem::take(&mut arena.caret_reveals);
+    let (own, others): (Vec<_>, Vec<_>) = asked.into_iter().filter_map(|r| Some((r, arena.get(r.root())?.realm))).partition(|&(_, realm)| realm == cid);
+    arena.caret_reveals = others.into_iter().map(|(r, _)| r).collect();
+    for (reveal, _) in own {
+        let id = match reveal {
+            CaretReveal::Control(id) => id,
+            CaretReveal::Field(id) => {
+                let focus = focus_of(realm(scope, cid), id);
+                reveal_caret(scope, cid, (id, id, focus), false);
+                continue;
+            }
+            CaretReveal::Place { root, node, offset, .. } => {
+                reveal_caret(scope, cid, (root, node, offset), false);
+                continue;
+            }
+        };
+        let arena = realm(scope, cid);
+        // (…one that shows its whole value has nowhere to scroll)
+        if !scrolls(arena, id) {
+            continue;
+        }
+        let focus = focus_of(arena, id);
+        if let Some(caret) = caret_in(scope, cid, id, id, focus) {
+            scroll_alone(scope, cid, id, caret, [Align::Nearest; 2]);
+        }
+    }
+}
+// __dom.revealFocus(selectionState, moved): the caret of the focused element shown as the page is next laid out, what a user's key
+// has edited, through every box around it (Chrome, Firefox): a text control's, or the document's selection's in an editing
+// host. (None in what isn't typed in: a file input given its files stays where it is — nor, a caret only `moved`, in a
+// control all in view as last laid out: a move in one reads no line.)
+fn reveal_focus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    let focus = crate::keys::focus_of(arena, cid);
+    let typed = focus.filter(|&f| arena.get(f).is_some_and(|n| n.is_html_named("textarea") || n.is_html_named("input") && n.input_has(crate::input_types::TYPED)));
+    if let Some(control) = typed {
+        let shown = arena.caret_shown == Some(control) || in_view(scope, cid, control);
+        if !shown || !args.get(1).is_true() {
+            show_later(scope, cid, CaretReveal::Field(control), shown);
+        }
+        return;
+    }
+    if focus.is_some_and(|f| arena.editing_host(f).is_none()) {
+        return;
+    }
+    let (Some((node, offset)), _) = crate::selection::caret_points(scope, cid, args.get(0)) else { return };
+    let arena = realm(scope, cid);
+    let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node) };
+    if let Some(root) = element.and_then(|e| arena.editing_host(e)) {
+        let shown = arena.caret_shown == Some(root) || caret_was_in_view(scope, cid, root, (node, offset));
+        show_later(scope, cid, CaretReveal::Place { root, node, offset, edited: true }, shown);
+    }
+}
+// …at once where it was not in view as last laid out (not `shown`), once for all the keys of a gesture: a listener of a
+// later one, or of this one's `keyup`, may take away the page it is in.
+fn show_later(scope: &mut v8::PinScope<'_, '_>, cid: i32, reveal: CaretReveal, shown: bool) {
+    let arena = realm(scope, cid);
+    arena.caret_shown = Some(reveal.root());
+    arena.reveal_later(reveal);
+    if !shown {
+        let _ = crate::walk_ops::lay_out(scope, cid);
+    }
+}
+// Whether the caret now at (`node`, `offset`) in the editing host `root` was in view as last laid out, before the key that
+// brought it there: all of the element it is in — or, of one that isn't, or is new, its line there: the place's, the one
+// before the character typed, or the end of what comes before it.
+fn caret_was_in_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, (node, offset): (NodeId, u32)) -> bool {
+    let arena = realm(scope, cid);
+    let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node) };
+    if element.is_some_and(|e| in_view(scope, cid, e)) {
+        return true;
+    }
+    let arena = realm(scope, cid);
+    let end = |id: NodeId| arena.get(id).map(|_| (id, crate::range_contents::node_length(arena, id)));
+    let before = |id: NodeId| {
+        let siblings = &arena.get(arena.parent_of(id)?)?.children;
+        siblings.iter().position(|&c| c == id)?.checked_sub(1).and_then(|i| end(siblings[i]))
+    };
+    let within = |&id: &NodeId| id != root;
+    let ahead = if arena.is_element(node) { offset.checked_sub(1).and_then(|i| end(*arena.get(node)?.children.get(i as usize)?)) } else { None };
+    let ahead = ahead.or_else(|| std::iter::successors(Some(node).filter(within), |&id| arena.parent_of(id).filter(within)).find_map(before));
+    let typed = offset.checked_sub(1).filter(|_| !arena.is_element(node)).map(|offset| (node, offset));
+    let places = [Some((node, offset)).filter(|_| !arena.is_element(node)), typed, ahead, Some((node, offset))];
+    let Some((at, rect)) = places.into_iter().flatten().find_map(|(node, offset)| {
+        Some((node, crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true)?))
+    }) else { return false };
+    rect_in_view(scope, cid, (at, true), rect)
+}
+// __dom.showCarets(): a gesture of keys over, the carets its keys edited at shown (`reveal_focus_op`), before a script or
+// another gesture moves what is around them: their pages laid out, once for all of its keys. (…not for a caret only moved
+// in an editing host all in view as last laid out, which the next layout shows)
+fn show_carets_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    let asked: Vec<(CaretReveal, i32)> = arena.caret_reveals.iter().filter_map(|&r| Some((r, arena.get(r.root())?.realm))).collect();
+    let mut realms = Vec::new();
+    for (reveal, realm) in asked {
+        let waits = match reveal {
+            CaretReveal::Control(_) => true,
+            CaretReveal::Field(_) => false,
+            CaretReveal::Place { root, edited, .. } => !edited && in_view(scope, realm, root),
+        };
+        if !waits {
+            realms.push(realm);
+        }
+    }
+    realms.sort_unstable();
+    realms.dedup();
+    for cid in realms {
+        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+            return;
+        }
+    }
+}
+// The end of the selection of the text control `id` a key moves.
+fn focus_of(arena: &mut RealmArena, id: NodeId) -> u32 {
+    let (selection, _) = arena.text_selection(id);
+    if selection.direction == crate::text_selection::Direction::Backward { selection.start } else { selection.end }
+}
+
+// The boxes a user's keys scroll from `id` out: itself and those whose scrolling carries it, the viewport the last.
+fn scrolled_from(arena: &RealmArena, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    std::iter::successors(Some((id, true)), |&(p, _)| scrolled_by(arena, p)).filter(|&(_, scrolls_it)| scrolls_it).map(|(p, _)| p)
+}
+// The one PageUp / PageDown in the editing host `root` pages through, and how far a page of it is: the nearest a user scrolls
+// down, seven eighths of its scrollport (Chrome; Firefox a line less than all of it).
+pub(crate) fn page_box(arena: &RealmArena, root: NodeId) -> (NodeId, f64) {
+    let scrolls = |&p: &NodeId| Some(p) == arena.layout_root || user_scrolls(arena, p)[1] && scroll_range(arena, p).is_some_and(|range| range[1][0] < range[1][1]);
+    let pager = scrolled_from(arena, root).find(scrolls).unwrap_or(root);
+    (pager, page_of(arena, pager)[1])
+}
+fn page_of(arena: &RealmArena, p: NodeId) -> [f64; 2] {
+    scrollport(arena, p, Some(p) == arena.layout_root).map_or([0.0; 2], |[.., w, h]| [w, h].map(|side| (side * PAGE).floor()))
+}
+// (…Chrome's `kMinFractionToStepWhenPaging`, and its `kPixelsPerLineStep`, the arrows' — Firefox's is a few lines of the
+// box's own font)
+const PAGE: f64 = 0.875;
+const LINE: f64 = 40.0;
+// __dom.keyScroll(nid, scroll): the scroll the key `scroll` (keys.rs `scroll_key`) makes with the focus on `nid`, as its
+// default action: of the nearest box out from it a user scrolls that way, and which has a way to go.
+fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let how = args.get(1).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope);
     if crate::walk_ops::lay_out(scope, cid).is_err() {
         return;
     }
-    let Some(rect) = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true) else { return };
-    let plan = reveal_plan(realm(scope, cid), root, rect);
-    make(scope, cid, plan);
+    let arena = realm(scope, cid);
+    let axis = usize::from(how & SCROLL_ACROSS == 0);
+    let sign = if how & SCROLL_FORWARD != 0 { 1.0 } else { -1.0 };
+    let goes = |p: NodeId| {
+        let (at, [from, to]) = (arena.get(p)?.scroll[axis], scroll_range(arena, p)?[axis]);
+        let way = match how & 3 {
+            SCROLL_LINE => LINE,
+            SCROLL_PAGE => page_of(arena, p)[axis],
+            _ => f64::INFINITY,
+        };
+        let end = (at + sign * way).clamp(from, to);
+        (end != at && user_scrolls(arena, p)[axis]).then_some((p, end))
+    };
+    let Some((p, end)) = scrolled_from(arena, id).find_map(goes) else { return };
+    let mut to = [None; 2];
+    to[axis] = Some(end);
+    let to = snapped(arena, p, to, Aim::Way);
+    scroll_move(scope, cid, p, to);
 }
 // __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
 // — the select's scroll alone, no ancestor's (Chrome, Firefox).

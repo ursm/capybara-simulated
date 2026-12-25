@@ -55,6 +55,11 @@ impl BidiDataSource for Classes {
         }
     }
 }
+// The level of each byte of `text`, a paragraph of a block that is `rtl` or not.
+pub(crate) fn levels(text: &str, rtl: bool) -> Vec<Level> {
+    let base = if rtl { Level::rtl() } else { Level::ltr() };
+    BidiInfo::new_with_data_source(&Classes, text, Some(base)).levels
+}
 pub(crate) fn bidi_class(c: char) -> BidiClass {
     Classes.bidi_class(c)
 }

@@ -8,6 +8,7 @@
 
 use crate::dom::{nid_arg, utf16_arg, NodeData, NodeId, RealmArena};
 use crate::edit_history::Part;
+use crate::scroll_into_view::CaretReveal;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct TextSelection {
@@ -16,9 +17,9 @@ pub(crate) struct TextSelection {
     pub(crate) direction: Direction,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 // (…no `none` among them, which HTML lets a platform have: what is not backward is forward in Chrome and Firefox, however it
 // came to be and whatever a script says — 2026-12-25)
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Direction {
     #[default]
     Forward,
@@ -43,9 +44,9 @@ impl Direction {
 // What typing into a control changed (`type_text`): its value, its selection.
 pub(crate) const TYPED_VALUE: u32 = 1;
 pub(crate) const TYPED_SELECTION: u32 = 2;
-// Where typed text goes (`type_text`): at the selection, the caret at the value's end where none was ever set (the
 // …the user's key having selected text with it, which `select` tells of.
 pub(crate) const TYPED_SELECTS: u32 = 4;
+// Where typed text goes (`type_text`): at the selection, the caret at the value's end where none was ever set (the
 // user's keystrokes); over the whole value (a driver's fill); at the selection a script reads, its start where none was
 // set (execCommand, the clipboard).
 pub(crate) const TYPE_AT_CARET: u32 = 0;
@@ -181,6 +182,7 @@ impl RealmArena {
             (current, start, end, set)
         };
         let selected = if set { sel } else { TextSelection { start: start as u32, end: end as u32, ..sel } };
+        self.reveal_later(CaretReveal::Control(id));
         (self.edit_value(id, current, start..end, text, selected, part), text.to_vec())
     }
 
@@ -749,7 +751,11 @@ fn edit_control_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(id) = crate::node_handle::nid_of(scope, control) else { return rv.set_uint32(0) };
     let edit = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return rv.set_uint32(0) };
-    let changed = crate::dom::realm(scope, cid).edit_control(id, edit);
+    let arena = crate::dom::realm(scope, cid);
+    let changed = arena.edit_control(id, edit);
+    if changed != 0 {
+        arena.reveal_later(CaretReveal::Control(id));
+    }
     if changed & TYPED_VALUE != 0 {
         crate::node_handle::forget_live_value(scope, control);
     }

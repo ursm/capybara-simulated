@@ -103,6 +103,19 @@ fn propagated_overflow(arena: &RealmArena, id: NodeId, style: &ComputedValues) -
     used_overflow(style)
 }
 
+// Whether a user scrolls the box `id` along each axis, as its keys do: `overflow: auto` or `scroll`, and the viewport, the
+// root's, but where the overflow propagated to it hides or clips.
+pub(crate) fn user_scrolls(arena: &RealmArena, id: NodeId) -> [bool; 2] {
+    let Some(style) = primary_style(arena, id) else { return [false; 2] };
+    if arena.layout_root != Some(id) {
+        return propagated_overflow(arena, id, &style).map(|o| matches!(o, Overflow::Auto | Overflow::Scroll));
+    }
+    let body = || arena.body_element(arena.root_of(id)).and_then(|b| primary_style(arena, b)).map(|s| overflows(&s));
+    let own = overflows(&style);
+    let viewport = if own == [Overflow::Visible; 2] { body().unwrap_or(own) } else { own };
+    viewport.map(|o| !matches!(o, Overflow::Hidden | Overflow::Clip))
+}
+
 // The box whose padding edge a mouse event's offset is measured from: `id`'s own, or — a non-replaced inline box having
 // none — that of the nearest box up the flat tree that is not one (Chrome and Firefox, MouseEvent-prototype-offsetX-
 // offsetY: a span's offset is from its container's, an `<img>`'s from its own); an element that generates no box at
@@ -249,10 +262,10 @@ fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
 // (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in
 // every range, is moved by no layout but one that snaps the box (`may_snap`) or shows an option selected in it
-// (list_box.rs `options_to_reveal`): the everyday read pays for none.
+// (list_box.rs `options_to_reveal`) or a caret (`caret_reveals`): the everyday read pays for none.
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
     let arena = crate::dom::realm(scope, cid);
-    let still = arena.get(id).is_none_or(|node| node.scroll[axis] == 0.0) && (arena.option_reveals.is_empty() || !arena.is_list_box(id));
+    let still = arena.get(id).is_none_or(|node| node.scroll[axis] == 0.0) && (arena.option_reveals.is_empty() || !arena.is_list_box(id)) && !arena.caret_reveals.iter().any(|r| r.may_scroll(id));
     if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return 0.0;
     }

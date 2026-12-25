@@ -871,6 +871,10 @@ pub(crate) fn leaves_flow(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn is_flex_item(arena: &RealmArena, id: NodeId) -> bool {
     arena.parent_of(id).and_then(|p| inside_of(arena, p)) == Some(DisplayInside::Flex)
 }
+// …and are `id`'s children flex or grid items?
+pub(crate) fn holds_items(arena: &RealmArena, id: NodeId) -> bool {
+    matches!(inside_of(arena, id), Some(DisplayInside::Flex | DisplayInside::Grid))
+}
 fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::position::T as Position;
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))

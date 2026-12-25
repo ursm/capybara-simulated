@@ -1032,6 +1032,11 @@ pub(crate) struct RealmArena {
     pub(crate) dialog_requests: rustc_hash::FxHashMap<NodeId, crate::dialogs::RequestClose>,
     // The options selected since the last layout, for the next to show in their list boxes (list_box.rs).
     pub(crate) option_reveals: Vec<NodeId>,
+    // …and the carets a user's keys moved or edited at since, each to be shown by the next (scroll_into_view.rs
+    // `reveal_carets`).
+    pub(crate) caret_reveals: Vec<crate::scroll_into_view::CaretReveal>,
+    // …and the control or the editing host the gesture of keys under way has shown it in already.
+    pub(crate) caret_shown: Option<NodeId>,
     // The iframes made fullscreen themselves, not for an element in them (their iframe fullscreen flag).
     pub(crate) iframe_fullscreen: rustc_hash::FxHashSet<NodeId>,
     // Each media element's state, from its first use, and the resource its current load fetched, held for the media data
