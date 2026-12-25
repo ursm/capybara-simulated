@@ -10,7 +10,7 @@ use crate::editing_terms::{Point, Range, Terms};
 
 type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
 
-const LISTS: [&str; 2] = ["ol", "ul"];
+pub(crate) const LISTS: [&str; 2] = ["ol", "ul"];
 // The blocks an alignment is put on, rather than round.
 const ALIGNED: [&str; 9] = ["div", "h1", "h2", "h3", "h4", "h5", "h6", "p", "table"];
 // "A formattable block name": those `formatBlock` takes.
@@ -208,20 +208,32 @@ impl Draft<'_, '_> {
             return if self.ask(scope, |t| t.is_editable(first)) { self.undo_list(scope, first) } else { Some(()) };
         }
         let list = self.run(scope, nodes, |d, scope, _, next| !d.is_html(scope, next, &[tag]));
-        let values = self.record_values(scope, &list);
-        self.split_parent(scope, &list)?;
-        self.unlist(scope, &list)?;
+        self.take_out(scope, &list)
+    }
+    // The nodes of a list, items and what is between them, out of it.
+    fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        let items = self.without_space(scope, nodes);
+        if items.is_empty() {
+            return Some(());
+        }
+        let values = self.record_values(scope, items);
+        self.split_parent(scope, items)?;
+        self.unlist(scope, items)?;
         self.restore_values(scope, &values)
     }
     fn enable_list(&mut self, scope: &mut Scope<'_, '_>, nodes: &mut VecDeque<NodeId>, tag: &'static str, other: &str) -> Option<()> {
         let mut items: Vec<NodeId> = Vec::new();
+        let mut directed: Vec<(NodeId, Option<Vec<u16>>)> = Vec::new();
         while let Some(&next) = nodes.front() {
             if items.last().is_some_and(|&last| self.sibling(scope, last, 1) != Some(next)) {
                 break;
             }
             if self.is_html(scope, next, &["p", "div"]) {
                 nodes.pop_front();
-                items.push(self.set_tag_name(scope, next, "li")?);
+                let item = self.set_tag_name(scope, next, "li")?;
+                let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
+                directed.push((item, dir));
+                items.push(item);
             } else if self.is_html(scope, next, &["li", "ol", "ul"]) {
                 nodes.pop_front();
                 items.push(next);
@@ -247,13 +259,17 @@ impl Draft<'_, '_> {
             self.wrap(scope, &items, is_tag, |d, scope| Some(Some(d.element(scope, tag))))?;
             return self.restore_values(scope, &values);
         }
+        let mut fresh = false;
         let list = self.wrap(scope, &items, is_tag, |d, scope| {
             // (…a list in an indentation element, after a list of the kind: a sublist of that one)
             let before = d.ask(scope, |t| {
                 let parent = t.arena.parent_of(first).filter(|&p| t.is_editable(p) && t.is_indentation(p))?;
                 t.arena.sibling(parent, -1).filter(|&s| t.is_editable(s) && t.is_html(s, &[tag]))
             });
-            let Some(list) = before else { return Some(Some(d.element(scope, tag))) };
+            let Some(list) = before else {
+                fresh = true;
+                return Some(Some(d.element(scope, tag)));
+            };
             if let Some(&last) = d.children(scope, list).last() {
                 d.normalize_sublists(scope, last)?;
             }
@@ -267,25 +283,57 @@ impl Draft<'_, '_> {
             Some(Some(made))
         })?;
         if let Some(list) = list {
+            // (…a list of its own in the direction of the first block it is made of, and its items in no other: Firefox —
+            // Chrome puts the list in that block)
+            if fresh {
+                for (item, _) in directed.iter().filter(|(_, dir)| dir.is_some()) {
+                    self.set_attribute(scope, *item, "dir", None);
+                }
+                if let Some((_, Some(dir))) = directed.first().filter(|&&(item, _)| item == first) {
+                    self.set_attribute(scope, list, "dir", Some(dir));
+                }
+            }
             self.fix_disallowed_ancestors(scope, list)?;
         }
         Some(())
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-    // "To indent a list node list of consecutive sibling nodes, …"
-    fn indent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+    // The nodes of a list a command takes, but for the white space before the first item and after the last, which stays
+    // where it is (Chrome, Firefox).
+    fn without_space<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId]) -> &'n [NodeId] {
+        self.ask(scope, |t| {
+            let item = |&n: &NodeId| !t.is_text(n) || !t.is_blank(n);
+            match (nodes.iter().position(item), nodes.iter().rposition(item)) {
+                (Some(first), Some(last)) => &nodes[first..=last],
+                _ => &[],
+            }
+        })
+    }
+    // "To indent a list node list of consecutive sibling nodes, …" — in the `quotation` an indentation is, or (`plain`) in
+    // the page's, as what an outdentation leaves of one is.
+    fn indent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId], plain: bool) -> Option<()> {
         let Some(&first) = nodes.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if let Some(tag) = LISTS.into_iter().find(|&tag| self.is_html(scope, parent, &[tag])) {
-            return self.wrap(scope, nodes, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
+            let items = self.without_space(scope, nodes);
+            return self.wrap(scope, items, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
         }
         // (…in one of its own, beside another too: Chrome, Firefox)
-        let quote = self.wrap_in(scope, nodes, "blockquote")?;
+        let quote = self.wrap(scope, nodes, |_, _| false, |d, scope| Some(Some(if plain { d.element(scope, "blockquote") } else { d.quotation(scope) })))?;
         if let Some(quote) = quote {
             self.fix_disallowed_ancestors(scope, quote)?;
         }
         Some(())
+    }
+    // A `<blockquote>` an indentation is, with styles its margins its own rather than the page's (Chrome; Firefox has a
+    // `margin-left` on the block instead, and the draft none).
+    fn quotation(&mut self, scope: &mut Scope<'_, '_>) -> NodeId {
+        let quote = self.element(scope, "blockquote");
+        if self.css {
+            self.set_text_attribute(scope, quote, "style", "margin: 0 0 0 40px; border: none; padding: 0px");
+        }
+        quote
     }
     // "indent"
     pub(crate) fn indent(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
@@ -296,7 +344,7 @@ impl Draft<'_, '_> {
         let mut nodes = VecDeque::from(self.ask(scope, |t| t.itemed(&nodes, range)));
         while !nodes.is_empty() {
             let list = self.run(scope, &mut nodes, |_, _, _, _| true);
-            self.indent_nodes(scope, &list)?;
+            self.indent_nodes(scope, &list, false)?;
         }
         Some(())
     }
@@ -332,8 +380,8 @@ impl Draft<'_, '_> {
             }
             let children = self.children(scope, ancestor);
             let at = |node: NodeId| children.iter().position(|&c| c == node);
-            self.indent_nodes(scope, &children[..at(first)?])?;
-            self.indent_nodes(scope, &children[at(last)? + 1..])?;
+            self.indent_nodes(scope, &children[..at(first)?], true)?;
+            self.indent_nodes(scope, &children[at(last)? + 1..], true)?;
         }
         self.outdent_nodes(scope, &[holder])
     }
@@ -385,10 +433,7 @@ impl Draft<'_, '_> {
                 continue;
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
-            let values = self.record_values(scope, &items);
-            self.split_parent(scope, &items)?;
-            self.unlist(scope, &items)?;
-            self.restore_values(scope, &values)?;
+            self.take_out(scope, &items)?;
         }
         Some(())
     }
@@ -400,12 +445,18 @@ impl Draft<'_, '_> {
     // `style`, as the draft's `div` says it, Firefox by `align`).
     pub(crate) fn justify(&mut self, scope: &mut Scope<'_, '_>, alignment: &'static str) -> Option<()> {
         let (range, host) = (self.range(), self.edit.host);
+        let css = self.css;
+        // (…but one whose `align` says this one already, where no styles are asked for: Chrome, Firefox)
+        let kept = |t: &mut Terms<'_>, n: NodeId| {
+            let align = t.arena.get(n).and_then(|d| d.plain_attr("align")).is_some_and(|a| a.eq_ignore_ascii_case(alignment));
+            !css && align && t.inline_value(n, "text-align").is_empty() && t.alignment(n) == alignment
+        };
         let aligned = self.ask(scope, |t| {
             let extended = t.block_extend(range);
             let says = |t: &mut Terms<'_>, n: NodeId| {
                 t.is_editable_in(n, host) && !t.is_inline(n) && (t.arena.get(n).is_some_and(|d| d.plain_attr("align").is_some()) || t.is_html(n, &["center"]) || !t.inline_value(n, "text-align").is_empty())
             };
-            t.contained_in(extended, |t, n| t.arena.is_element(n) && says(t, n), false)
+            t.contained_in(extended, |t, n| t.arena.is_element(n) && says(t, n) && !kept(t, n), false)
         });
         for &element in &aligned {
             self.set_attribute(scope, element, "align", None);
@@ -418,7 +469,7 @@ impl Draft<'_, '_> {
             }
         }
         // (…one that said another by the new one, though it have that without)
-        let said = |t: &Terms<'_>, n: NodeId| t.is_html(n, &ALIGNED) && aligned.iter().any(|&a| crate::editing::within(t.arena, n, a));
+        let said = |t: &mut Terms<'_>, n: NodeId| t.is_html(n, &ALIGNED) && !kept(t, n) && aligned.iter().any(|&a| crate::editing::within(t.arena, n, a));
         let nodes = self.blocks(scope, |t, n| t.allowed_in(n, "div") && (t.alignment(n) != alignment || said(t, n)));
         let mut nodes = VecDeque::from(nodes);
         while let Some(&first) = nodes.front() {
@@ -517,32 +568,69 @@ impl Draft<'_, '_> {
             return Some(());
         }
         let took = crate::editing_delete::Took::Step;
-        if let Some(at) = crate::editing_delete::delete(scope, &mut self.edit, range, took, false, false, Default::default())? {
+        if let Some(at) = crate::editing_delete::delete(scope, &mut self.edit, range, took, false, Default::default())? {
             self.moved_to(at);
         }
         Some(())
     }
-    // …left as they are ("block merging" false), but for a text it empties.
+    // …left as they are ("block merging" false), but for what shows nothing then — the blocks and elements the range ended in,
+    // the elements it started in — and the `<br>` that ended the line it ended on (`<p>a[b</p><p>c]</p>`, an `<hr>` in their
+    // place, is `<p>a</p><hr>`: Chrome, Firefox). The place is after the block it started in, where it reaches out of that
+    // (Chrome, where Firefox joins the two) — but in a list's item or a cell, in it.
     pub(crate) fn delete_apart(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
         let (start, end) = self.range();
         if start == end {
             return Some(());
         }
-        // (…to where DOM's deletion leaves the range: after the highest ancestor of the start the end is not in — in a cell
-        // the start is in alone, in it)
+        let host = self.edit.host;
         let arena = realm(scope, self.edit.cid);
-        let cell = crate::editing::cell_of(arena, start.0, self.edit.host);
-        let across = |n: NodeId| crate::editing::within(arena, n, end.0) || n == cell;
-        let top = std::iter::successors((!across(start.0)).then_some(start.0), |&n| arena.parent_of(n).filter(|&p| !across(p))).last();
-        self.edit.delete_contents(scope, (start, end))?;
-        let at = match top {
-            Some(top) => (self.parent(scope, top)?, self.index(scope, top) + 1),
-            None => start,
-        };
-        self.moved_to(at);
-        if top.is_none() && self.is_text(scope, start.0) && self.length(scope, start.0) == 0 {
-            self.remove(scope, start.0)?;
+        let (start_block, end_block) = (crate::editing::block_of(arena, start.0, host), crate::editing::block_of(arena, end.0, host));
+        let across = start_block != end_block;
+        let item = self.is_html(scope, start_block, &["li"]);
+        // (…an item whole: what the end's line has left goes on in it, `<ul><li>[b</li><li>c]d</li></ul>` being
+        // `<ul><li><hr>d</li></ul>`: Chrome, Firefox)
+        let arena = realm(scope, self.edit.cid);
+        if across && item && crate::editing_delete::starts(arena, start_block, start) {
+            self.delete(scope)?;
+            return self.fill_placeholder(scope);
         }
+        let out = across && !crate::editing::within(arena, start_block, end.0) && !crate::editing::table_part(arena, start_block) && !item;
+        let br = crate::editing_insert::br_after(arena, end).filter(|_| across && !crate::editing::table_part(arena, end_block));
+        self.edit.delete_contents(scope, (start, end))?;
+        self.moved_to(start);
+        if let Some(br) = br {
+            self.remove(scope, br)?;
+        }
+        let emptied = |t: &mut Terms<'_>, node: NodeId| {
+            node != host && !crate::editing::table_part(t.arena, node) && !t.shows_something(node) && !t.has_descendant(node, Terms::shows_something)
+        };
+        let mut at = end.0;
+        while !crate::editing::within(realm(scope, self.edit.cid), at, start.0) && self.ask(scope, |t| emptied(t, at)) {
+            let parent = self.parent(scope, at)?;
+            self.remove(scope, at)?;
+            at = parent;
+        }
+        let mut at = start.0;
+        while self.ask(scope, |t| (t.is_text(at) || t.is_inline(at) || (out && at == start_block)) && emptied(t, at)) {
+            let place = (self.parent(scope, at)?, self.index(scope, at));
+            self.remove(scope, at)?;
+            self.moved_to(place);
+            at = place.0;
+        }
+        // (…and the `<br>` before the start with the one after the end: Chrome, Firefox)
+        let place = self.points[0];
+        let line = crate::editing_insert::before_line_end(realm(scope, self.edit.cid), place);
+        let joined = br.is_some() && line != place;
+        if joined {
+            let br = self.children(scope, line.0)[line.1 as usize];
+            self.remove(scope, br)?;
+            self.moved_to(line);
+        }
+        let (mut at, mut offset) = self.points[0];
+        while at != host && offset == self.length(scope, at) && self.ask(scope, |t| (t.is_text(at) || !t.allows(at, "hr") || (out && !joined && at == start_block)) && !emptied(t, at)) {
+            (at, offset) = (self.parent(scope, at)?, self.index(scope, at) + 1);
+        }
+        self.moved_to((at, offset));
         Some(())
     }
     // DOM "insert a node into a live range", `node` in no tree, at the active range's start.
@@ -566,13 +654,17 @@ impl Draft<'_, '_> {
     }
     // "insertHorizontalRule", the selection's contents deleted.
     pub(crate) fn horizontal_rule(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        self.past_last_line(scope);
+        let ended = self.ended_line(scope);
         let rule = self.element(scope, "hr");
         self.insert_node(scope, rule)?;
         self.fix_disallowed_ancestors(scope, rule)?;
+        self.keep_ended(scope, ended)?;
         self.collapse_after(scope, rule)
     }
     // "insertImage", likewise: outside the elements that style the place, as a fragment is (Chrome, Firefox).
     pub(crate) fn image(&mut self, scope: &mut Scope<'_, '_>, source: &[u16]) -> Option<()> {
+        self.join_last_line(scope);
         self.fill_placeholder(scope)?;
         let image = self.element(scope, "img");
         self.set_attribute(scope, image, "src", Some(source));
@@ -582,7 +674,13 @@ impl Draft<'_, '_> {
         self.insert(scope, parent, image, index)?;
         self.collapse_after(scope, image)
     }
-    // (…the line breaks after the place that hold its line open, which what goes in it does then)
+    // (…the place after the `<br>` that ends its block's last line before it, for what goes on a line, as for what is typed
+    // there: Chrome, Firefox)
+    fn join_last_line(&mut self, scope: &mut Scope<'_, '_>) {
+        let place = crate::editing_insert::before_line_end(&crate::dom::dom(scope).arena, self.points[0]);
+        self.collapse(place);
+    }
+    // (…the line breaks after the place that hold its line open gone, which what goes in it does then)
     fn fill_placeholder(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
         let (at, offset) = self.points[0];
         let props = self.ask(scope, |t| {
@@ -590,17 +688,37 @@ impl Draft<'_, '_> {
                 return Vec::new();
             }
             let after = t.children(at).get(offset as usize..).map_or_else(Vec::new, <[NodeId]>::to_vec);
-            after.into_iter().filter(|&n| t.is_editable(n) && t.is_collapsed_block_prop(n)).collect::<Vec<_>>()
+            let ending = crate::editing_insert::island_line_end(t.arena, (at, offset));
+            after.into_iter().filter(|&n| Some(n) == ending || (t.is_editable(n) && t.is_collapsed_block_prop(n))).collect::<Vec<_>>()
         });
         props.into_iter().try_for_each(|prop| self.remove(scope, prop))
     }
     // "insertHTML", likewise: the children `kids` of a fragment, `descendants` all it holds. (…the place after the last of
     // them. They go outside the elements that style the place, split there, and out of what may not hold them without the
     // values the draft restores to them: of their own style alone, Chrome, Firefox and web-platform-tests'
-    // inserthtml-do-not-preserve-inline-styles.)
-    pub(crate) fn fragment(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId], descendants: &[NodeId]) -> Option<()> {
+    // inserthtml-do-not-preserve-inline-styles. `joined`: the deletion of what was selected joined the line they go on to
+    // another block's, which leaves a block no `<br>` beside it to keep: Chrome, Firefox.)
+    pub(crate) fn fragment(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId], descendants: &[NodeId], joined: bool) -> Option<()> {
         let mut last;
+        let arena = &crate::dom::dom(scope).arena;
+        let starts = kids.iter().copied().find(|&n| !crate::editing::blank(arena, n));
+        let block = starts.is_some_and(|n| crate::editing::inline_level(arena, n) == Some(false));
+        if block && !joined {
+            self.past_last_line(scope);
+        }
+        let after = block && !joined && crate::editing::has_content(&crate::dom::dom(scope).arena, self.points[0].0);
+        if !after {
+            self.join_last_line(scope);
+        }
         self.fill_placeholder(scope)?;
+        if block && joined {
+            let place = self.points[0];
+            let arena = &crate::dom::dom(scope).arena;
+            if let Some(br) = crate::editing_insert::br_after(arena, place).filter(|&br| crate::editing::line_edge(arena, br, true) == crate::editing::Edge::Block) {
+                self.remove(scope, br)?;
+            }
+        }
+        let ended = if after { self.ended_line(scope) } else { None };
         let (at, offset) = self.points[0];
         let text = Some(at).filter(|&at| self.is_text(scope, at));
         let within = text.is_some() && offset != 0 && offset < self.length(scope, at);
@@ -634,6 +752,7 @@ impl Draft<'_, '_> {
                 last = fixed;
             }
         }
+        self.keep_ended(scope, ended)?;
         // (…whose spaces beside it show as they did, `a&nbsp;<i>z</i>b`: Chrome, Firefox)
         for (text, end) in [(left, true), (right, false)] {
             if let Some(text) = text.filter(|&n| self.parent(scope, n).is_some()) {
@@ -645,6 +764,37 @@ impl Draft<'_, '_> {
             }
         }
         Some(())
+    }
+    // A block inserted at the end of its block's last line goes after that line, which keeps the `<br>` that ends it, where
+    // the draft takes that for one that shows nothing (`<p>a[]<br></p>`, an `<hr>` inserted, is `<p>a<br></p><hr>`: Chrome,
+    // Firefox). The place before that `<br>` past it;
+    fn past_last_line(&mut self, scope: &mut Scope<'_, '_>) {
+        let arena = &crate::dom::dom(scope).arena;
+        let (at, offset) = self.points[0];
+        let Some(n) = arena.get(at) else { return };
+        let (parent, k) = match n.parent {
+            Some(parent) if n.kind == NodeKind::Text && offset as usize == n.data.len() => (parent, arena.child_index(at) as u32 + 1),
+            _ => (at, offset),
+        };
+        let ended = arena.get(parent).is_some_and(|p| (k as usize) < p.children.len()) && crate::editing_insert::before_line_end(arena, (parent, k + 1)).1 == k;
+        if ended && !crate::editing::line_starts_at(arena, (at, offset)) {
+            self.collapse((parent, k + 1));
+        }
+    }
+    // the block and the `<br>` right before the place, where that ends a line of it;
+    fn ended_line(&self, scope: &mut Scope<'_, '_>) -> Option<(NodeId, NodeId)> {
+        let arena = &crate::dom::dom(scope).arena;
+        let (block, offset) = self.points[0];
+        let line = crate::editing_insert::before_line_end(arena, (block, offset)).1;
+        let br = arena.get(block)?.children.get(line as usize).copied()?;
+        (line != offset && crate::editing::has_content(arena, block)).then_some((block, br))
+    }
+    // and that `<br>` back in its block, once the block is split.
+    fn keep_ended(&mut self, scope: &mut Scope<'_, '_>, ended: Option<(NodeId, NodeId)>) -> Option<()> {
+        match ended {
+            Some((block, br)) if self.parent(scope, br).is_none() && self.parent(scope, block).is_some() => self.append(scope, block, br),
+            _ => Some(()),
+        }
     }
     // The place before `before` in the item `item` made one in its list: the item split there, or gone where it shows
     // nothing.

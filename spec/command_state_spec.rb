@@ -87,10 +87,10 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     expect(session.evaluate_script("[t('b').innerHTML, q('fontSize')[2], inputs, getSelection().anchorNode.parentNode.localName]")).to eq(
       ['<font size="6">bold</font>', '6', [nil], 'font']
     )
-    # (…the draft's "valid floating-point number", then its integer: "1." and "big" are none, "1e1" is 1; ".5" has no
-    # integer to take)
-    expect(session.evaluate_script("['big', '1.', '.5', '', '+'].map((v) => document.execCommand('fontSize', false, v))")).to eq([false] * 5)
-    expect(session.evaluate_script("[document.execCommand('fontSize', false, '1e1'), t('b').innerHTML]")).to eq([true, '<font size="1">bold</font>'])
+    # (…the integer its value starts with, whatever follows it, "1." and "1e1" 1 — Chrome, Firefox; the draft has "1." and
+    # "2em" no valid floating-point number: "big" and ".5" start with none)
+    expect(session.evaluate_script("['big', '.5', '', '+'].map((v) => document.execCommand('fontSize', false, v))")).to eq([false] * 4)
+    expect(session.evaluate_script("['1.', '1e1'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq([[true, '<font size="1">bold</font>']] * 2)
   end
 
   it 'wraps nothing where the selection is the size already' do

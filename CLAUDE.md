@@ -397,7 +397,18 @@ Firefox 162, but for those that give a date:
   selected of a link as it was; a second colour or size goes on the `<font>` or
   `<span>` there; `outdent` removes a `<blockquote>` whatever its attributes; a
   list inserted in an `<li>` becomes its siblings, and a sublist stays in its
-  item; what is typed over bold text, or once it is deleted, is bold.
+  item; what is typed over bold text, or once it is deleted, is bold; a block or an
+  `<hr>` inserted at a line's end goes after its block, which keeps its `<br>`, and
+  one in place of a selection across blocks leaves no empty block; a paragraph
+  deleted up to a list's item goes, and the item stays; Delete joins across
+  non-editable blocks to the next line; `indent` and `outdent` leave the white space
+  round a list's items where it is; an `align` that is right already stays; a
+  decoration or, with `styleWithCSS`, a colour taken off part of a `<span>` or
+  `<font>` splits it; `foreColor` takes `currentColor`, and `fontSize` a value by the
+  number it starts with; a phrase element's host has its lines broken by Enter,
+  whatever its `display`.
+- `getSelection()` shows a script a range in a shadow tree, and a deletion of nothing
+  has the caret as its target range.
 - A `javascript:` URL's navigation ends no other, where HTML's ends the one under
   way; of two that return strings the first makes the document (whatwg/html#2590,
   #12120).

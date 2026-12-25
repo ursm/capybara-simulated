@@ -53,9 +53,29 @@
 - **Backspace and Delete between blocks** join two of the same kind whole and otherwise the first line alone, keep the
   `white-space` and styles of what they move, delete a run of collapsed spaces as the one space it shows as, and empty
   the table cells a selection spans without removing them. Delete takes a whole user-perceived character.
+- **Backspace in an empty heading, item or quotation at the start of an editor** leaves a plain line, and one that deletes a
+  paragraph and up to a list's item leaves the item in its list.
+- What is typed after the `<br>` that ends a paragraph, and inline markup inserted there, goes before it; a block or an
+  `<hr>` inserted at the end of that line goes after the paragraph, which keeps its `<br>`. A style put on a line's last
+  word leaves the line's `<br>` where it is. Text typed at the end of a link is in the styles the link's text has, not in the
+  link, as in Firefox (Chrome does so where a deletion joined the text there).
+- Enter in an editing host that is a `<span>`, an `<a>` or another phrase's element breaks the line, whatever its `display`,
+  and in a `<pre>` after its last line feed goes before that. With `styleWithCSS`, `indent` writes the margins of its
+  `<blockquote>` as Chrome does, and `foreColor` splits a `<font>` that says the colour already. An `align` that says the
+  alignment asked for stays.
+- Delete before a non-editable block, or several, joins the next line there is past them, and does nothing where there is none.
+  A rule or a list put in the place of a selection across blocks leaves no empty block behind. Text typed after
+  deleting back to the end of a link is in none of the link's styles, and an undo puts a `<br>` typing moved back in its place.
+- **A selection in a shadow tree** is one `getSelection()` shows, as in both browsers. `styleWithCSS` and
+  `defaultParagraphSeparator` can be set whatever has the focus.
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
   becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
   APIs throw an `InvalidStateError`.
+- **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
+  `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
+  `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
+  cut and paste another; an edit whose `beforeinput` a page cancels leaves none, and a `value` a script sets clears the
+  field's history.
 
 ### Layout
 
@@ -296,6 +316,8 @@ A page that works in every browser is to work here, so what both engines do goes
   time keeps the height of the first; a `subgrid` spans one track unless it says more.
 - `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`, and are drawn no more than before. An SVG element in
   no `<svg>`, and HTML in a `<g>` or a `<desc>`, have no box.
+- `getSelection()` shows a range, an anchor and a focus in a shadow tree. `execCommand('fontSize')` takes a value by the
+  number it starts with (`15px`), and a deletion that has nothing to delete has the caret as its target range.
 - `HTMLDocument` is an interface of its own, an HTML page's `document` one of it and an XML page's an `XMLDocument`; and
   `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
   `surroundContents` makes a mutation record for each node it moves. `copy` canceled with nothing set leaves the clipboard.

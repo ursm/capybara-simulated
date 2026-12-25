@@ -8806,12 +8806,6 @@ dom/processing-instruction-attributes.html:
 - 'check attribute value: "axx>" (source: "html-parser")'
 - 'check attribute value: "some<>" (source: "html-parser")'
 editing/event.html:
-- 'Changing selection from handler: input event'
-- 'Command createLink, value "": input event'
-- 'Command fontSize, value "": input event'
-- 'Command fontSize, value "15px": input event'
-- 'Command fontSize, value "quasit": input event'
-- 'Command formatBlock, value "": input event'
 - 'Command formatBlock, value "quasit": input event'
 - 'Command insertImage, value "": input event'
 - 'Partially-selected editable content: input event'
@@ -8826,51 +8820,15 @@ editing/other/copy-paste-before-non-editable.html:
 : - waiting for command to execute
 editing/other/delete-at-start-boundary-of-div-containing-hidden-select-element-with-non-editable-node.html:
 - waiting for command to execute
-editing/other/delete-in-inline-editing-host-under-shadow-root.html:
-- Backspace at <span contenteditable>a[b]c</span>
-- Backspace at <span contenteditable>ab[]c</span>
-- Delete at <span contenteditable>a[]bc</span>
-- Delete at <span contenteditable>a[b]c</span>
 editing/other/delete-in-last-definition-list-item-when-parent-list-is-editing-host.html:
-- Backspace in "<dl contenteditable><dd><ol><li>{}</li></ol></dd></dl>"
-- Backspace in "<dl contenteditable><dd><ul><li>{}</li></ul></dd></dl>"
 - Backspace in "<dl contenteditable><dl><dd>{}</dd></dl></dl>"
 - Backspace in "<dl contenteditable><dl><dt>{}</dt></dl></dl>"
 - Backspace in "<dl contenteditable><ol><li>{}</li></ol></dl>"
 - Backspace in "<dl contenteditable><ul><li>{}</li></ul></dl>"
-- Delete in "<dl contenteditable><dd><ol><li>{}</li></ol></dd></dl>"
-- Delete in "<dl contenteditable><dd><ul><li>{}</li></ul></dd></dl>"
 - Delete in "<dl contenteditable><dl><dd>{}</dd></dl></dl>"
 - Delete in "<dl contenteditable><dl><dt>{}</dt></dl></dl>"
 - Delete in "<dl contenteditable><ol><li>{}</li></ol></dl>"
 - Delete in "<dl contenteditable><ul><li>{}</li></ul></dl>"
-editing/other/delete-in-last-list-item-when-parent-list-is-editing-host.html:
-- Backspace in "<ol contenteditable><dl><dd>{}</dd></dl></ol>"
-- Backspace in "<ol contenteditable><dl><dt>{}</dt></dl></ol>"
-- Backspace in "<ol contenteditable><li><ol><li>{}</li></ol></li></ol>"
-- Backspace in "<ol contenteditable><li><ul><li>{}</li></ul></li></ol>"
-- Backspace in "<ol contenteditable><ol><li>{}</li></ol></ol>"
-- Backspace in "<ol contenteditable><ul><li>{}</li></ul></ol>"
-- Backspace in "<ul contenteditable><dl><dd>{}</dd></dl></ul>"
-- Backspace in "<ul contenteditable><dl><dt>{}</dt></dl></ul>"
-- Backspace in "<ul contenteditable><li><ol><li>{}</li></ol></li></ul>"
-- Backspace in "<ul contenteditable><li><ul><li>{}</li></ul></li></ul>"
-- Backspace in "<ul contenteditable><ol><li>{}</li></ol></ul>"
-- Backspace in "<ul contenteditable><ul><li>{}</li></ul></ul>"
-- Delete in "<ol contenteditable><dl><dd>{}</dd></dl></ol>"
-- Delete in "<ol contenteditable><dl><dt>{}</dt></dl></ol>"
-- Delete in "<ol contenteditable><li><ol><li>{}</li></ol></li></ol>"
-- Delete in "<ol contenteditable><li><ul><li>{}</li></ul></li></ol>"
-- Delete in "<ol contenteditable><ol><li>{}</li></ol></ol>"
-- Delete in "<ol contenteditable><ul><li>{}</li></ul></ol>"
-- Delete in "<ul contenteditable><dl><dd>{}</dd></dl></ul>"
-- Delete in "<ul contenteditable><dl><dt>{}</dt></dl></ul>"
-- Delete in "<ul contenteditable><li><ol><li>{}</li></ol></li></ul>"
-- Delete in "<ul contenteditable><li><ul><li>{}</li></ul></li></ul>"
-- Delete in "<ul contenteditable><ol><li>{}</li></ol></ul>"
-- Delete in "<ul contenteditable><ul><li>{}</li></ul></ul>"
-editing/other/delete-in-shadow-hosted-in-body.html:
-- "<div contenteditable> in shadow of the <body>"
 editing/other/delete.html:
 - '15: "\n<p><tt>x</tt></p><p><tt><br></tt></p><p><tt><br></tt></p>\n" 3,0,0 delete'
 editing/other/double-click-range-selection-in-floating-list-item.html:
@@ -8884,11 +8842,6 @@ editing/other/empty-elements-insertion.html:
 editing/other/end-key-with-wbr.html:
 - End key moves from before a leading wbr to the end of the line
 - Home key moves from after a trailing wbr to the start of the line
-editing/other/fire-selection-change-on-deleting-empty-element.html:
-- Selection is updated after removing the element in contenteditable div
-editing/other/insert-br-tag-on-text-node-removal-with-non-editable-elements.html:
-- BR tag is inserted after deleting the text node present before non editable child
-  element
 editing/other/inserthtml-do-not-preserve-inline-styles.html:
 - insertHTML with "<span style="background-color:rgb(0, 255, 255)">abc</span>" into
   <b>[]def</b>
@@ -8920,49 +8873,8 @@ editing/other/plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-conte
 editing/other/select-all-and-delete-in-html-element-having-contenteditable.html:
 - getSelection().selectAllChildren(document.documentElement), then, Backspace
 - getSelection().selectAllChildren(document.documentElement), then, Delete
-editing/other/selectall-in-editinghost.html:
-- execCommand('selectAll') should select all content in the editing host when it has
-  focus but no selection range
 editing/other/shadow_root_iteration_in_block_style.html:
 - RemoveFormat should remove CSS styles of selected node
-editing/other/typing-around-link-element-after-joining-paragraphs.html:
-- Backspace in "<a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b></a><br><p><span
-  style="color:rgb(255, 0, 0)">[]bar</span></p>"
-- Backspace in "<a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b><br></a><p><span
-  style="color:rgb(255, 0, 0)">[]bar</span></p>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b></a></p><p><span
-  style="color:rgb(255, 0, 0)">[]bar</span></p>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b></a></p><span
-  style="color:rgb(255, 0, 0)">[]bar</span>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b></a><br></p><p><span
-  style="color:rgb(255, 0, 0)">[]bar</span></p>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b></a><br></p><span
-  style="color:rgb(255, 0, 0)">[]bar</span>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b><br></a></p><p><span
-  style="color:rgb(255, 0, 0)">[]bar</span></p>"
-- Backspace in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo</b><br></a></p><span
-  style="color:rgb(255, 0, 0)">[]bar</span>"
-- Delete in "<a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b></a><br><p><span
-  style="color:rgb(255, 0, 0)">bar</span></p>"
-- Delete in "<a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b><br></a><p><span
-  style="color:rgb(255, 0, 0)">bar</span></p>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b></a></p><p><span
-  style="color:rgb(255, 0, 0)">bar</span></p>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b></a></p><span
-  style="color:rgb(255, 0, 0)">bar</span>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b></a><br></p><p><span
-  style="color:rgb(255, 0, 0)">bar</span></p>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b></a><br></p><span
-  style="color:rgb(255, 0, 0)">bar</span>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b><br></a></p><p><span
-  style="color:rgb(255, 0, 0)">bar</span></p>"
-- Delete in "<p><a href="about:blank" style="color:rgb(0, 0, 255)"><b>foo[]</b><br></a></p><span
-  style="color:rgb(255, 0, 0)">bar</span>"
-editing/other/undo-insertparagraph-after-moving-split-nodes.html:
-- Undo insertParagraph after moving left node into the right node
-- Undo insertParagraph after moving left node to different paragraph
-- Undo insertParagraph after moving right node into the left node
-- Undo insertParagraph after moving right node to different paragraph
 editing/plaintext-only/insertText.html:
 - Typing "a" when <p><b>A[]</b></p><p>B</p> and execCommand("delete") and move caret
   to the following paragraph temporarily
@@ -9048,9 +8960,6 @@ editing/run/bold.html:
   queryCommandState("bold") after'
 - '[["bold",""]] "<span contenteditable=false>foo<span contenteditable=true>ba[r</span>b]az</span>":
   execCommand("bold", false, "") return value'
-- '[["bold",""]] "<span style=\"font-weight: 900\">foo[barbaz</span>}" compare innerHTML'
-- '[["bold",""]] "<span style=\"font-weight: 900\">foo[barbaz</span>}" queryCommandState("bold")
-  after'
 - '[["bold",""]] "fo[o<span contenteditable=false>b]ar</span>baz" compare innerHTML'
 - '[["bold",""]] "fo[o<span contenteditable=false>b]ar</span>baz" queryCommandState("bold")
   after'
@@ -9062,18 +8971,10 @@ editing/run/bold.html:
 - '[["stylewithcss","false"],["bold",""]] "<b>{<p>foo</p><p>bar</p>}<p>baz</p></b>"
   compare innerHTML'
 - '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:100>fo[o</span><span
-  style=font-weight:200>b]ar</span>" queryCommandState("bold") after'
-- '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:100>fo[o</span><span
   style=font-weight:200>b]ar</span>" queryCommandState("stylewithcss") after'
-- '[["stylewithcss","false"],["bold",""]] "<span style=font-weight:700>fo[o</span><span
-  style=font-weight:800>b]ar</span>" compare innerHTML'
-- '[["stylewithcss","false"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar</span>]baz"
-  queryCommandState("bold") after'
 - '[["stylewithcss","false"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar</span>]baz"
   queryCommandState("stylewithcss") after'
 - '[["stylewithcss","true"],["bold",""]] "<b><p>foo[<i>bar</i>}</p><p>baz</p></b>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["bold",""]] "<b><span class=notbold>[foo]</span></b>"
   compare innerHTML'
 - '[["stylewithcss","true"],["bold",""]] "<b>{<p>foo</p><p>bar</p>}<p>baz</p></b>"
   compare innerHTML'
@@ -9108,20 +9009,6 @@ editing/run/delete-list-items-in-table-cell.html:
 - '[["delete",""]] "<div contenteditable=\"true\"><table><tr><td><ul><li>{}</li></ul></td></tr></table></div></table></div>"
   compare innerHTML'
 editing/run/delete.html:
-- '[["defaultparagraphseparator","div"],["delete",""]] "<div>foo[bar</div><p>baz]quz"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li><p>foo</ol><p>{}<br></p><ol><li>bar</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li>foo</ol><p>{}<br></p><ol><li>bar</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<p><u>foo</u><p>[]bar" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "foo<blockquote style=\"color:
   blue\"><p>[]bar<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "foo<blockquote style=\"color:
@@ -9130,21 +9017,7 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "foo<blockquote>bar<ol><li>[]baz</ol>quz</blockquote><p>extra"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "foo<br><br><ol><li>[]bar<li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "foo<div><ol><li>[]bar</ol></div>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["delete",""]] "foo<ol><li>[]bar<li>baz</ol>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li><p>foo</ol><p>{}<br></p><ol><li>bar</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo</ol><p>{}<br></p><ol><li>bar</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<blockquote style=\"color:
   blue\"><p>[]bar<p>baz</blockquote>" compare innerHTML'
@@ -9153,8 +9026,6 @@ editing/run/delete.html:
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<blockquote><ol><li>[]bar</ol></blockquote><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<blockquote>bar<ol><li>[]baz</ol>quz</blockquote><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "foo<br><br><ol><li>[]bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<div><ol><li>[]bar</ol></div>"
   compare innerHTML'
@@ -9166,38 +9037,11 @@ editing/run/delete.html:
 - '[["delete",""]] " <span contenteditable=\"false\">A</span><div>[]&nbsp;; <span
   contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span></div>
   " compare innerHTML'
-- '[["delete",""]] "<b>foo </b>&nbsp;[]bar" compare innerHTML'
-- '[["delete",""]] "<div style=white-space:nowrap>foo\nb[]</div>" compare innerHTML'
-- '[["delete",""]] "<div><div contenteditable=false><div contenteditable><div>{}<br></div></div></div></div>"
-  compare innerHTML'
-- '[["delete",""]] "<div><div>{}<br></div></div>" compare innerHTML'
-- '[["delete",""]] "<object>abc</object>[]def" compare innerHTML'
-- '[["delete",""]] "<ol class=a><li>foo</ol>{}<br><ol class=b><li>bar</ol>" compare
-  innerHTML'
-- '[["delete",""]] "<ol id=a><li>foo</ol>{}<br><ol id=b><li>bar</ol>" compare innerHTML'
-- '[["delete",""]] "<ol id=a><li>foo</ol>{}<br><ol><li>bar</ol>" compare innerHTML'
 - '[["delete",""]] "<ol><li><p>foo<li><p>[]bar</ol>" compare innerHTML'
-- '[["delete",""]] "<ol><li>foo</ol>{}<br><ol id=b><li>bar</ol>" compare innerHTML'
-- '[["delete",""]] "<ol><li>foo</ol>{}<br><ol><li>bar</ol>" compare innerHTML'
 - '[["delete",""]] "<ol><li>foo<li><p>[]bar</ol>" compare innerHTML'
 - '[["delete",""]] "<ol><li>foo<li>[]bar<br>baz</ol>" compare innerHTML'
-- '[["delete",""]] "<ol><li>foo<ul><li>[]bar</ul></ol>" compare innerHTML'
-- '[["delete",""]] "<ol><li>foo[</ol>bar]<ol><li>baz</ol>" compare innerHTML'
-- '[["delete",""]] "<ol><li>foo[<li>bar]</ol><ol><li>baz</ol><ol><li>quz</ol>" compare
-  innerHTML'
-- '[["delete",""]] "<ol><ol><li>foo</ol><li>{}<br></li><ol><li>bar</ol></ol>" compare
-  innerHTML'
-- '[["delete",""]] "<ol><ol><li>foo[</ol><li>bar</ol>baz]<ol><li>quz</ol>" compare
-  innerHTML'
-- '[["delete",""]] "<p>abc</p><ul><li contenteditable=\"false\">def</li></ul><p>[]ghi</p>"
-  compare innerHTML'
-- '[["delete",""]] "<p>abc</p><ul><li contenteditable=\"false\">def</li><li>[]ghi</li></ul>"
-  compare innerHTML'
 - '[["delete",""]] "<span style=display:none>fo[o</span><span style=display:none>b]ar</span>"
   compare innerHTML'
-- '[["delete",""]] "<table><tr><td>foo<br><td>[]bar</table>" compare innerHTML'
-- '[["delete",""]] "<table><tr><td>foo<br><tr><td>[]bar</table>" compare innerHTML'
-- '[["delete",""]] "<ul><li>foo</ul>{}<br><ul><li>bar</ul>" compare innerHTML'
 - '[["delete",""]] "foo<blockquote><blockquote>[]bar</blockquote></blockquote>" compare
   innerHTML'
 - '[["delete",""]] "foo<blockquote><div><p>[]bar<p>baz</div></blockquote>" compare
@@ -9207,7 +9051,6 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["delete",""]] "foo<blockquote><p><span>[]bar</span><p>baz</blockquote>" compare
   innerHTML'
-- '[["delete",""]] "foo<br><table><tr><td>[]bar</table>baz" compare innerHTML'
 - '[["delete",""]] "foo<ol><ol><li>[]bar</ol></ol>" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["delete",""]] "<p
   style=text-decoration:underline>foo<p style=text-decoration:line-through>[]bar"
@@ -9221,12 +9064,6 @@ editing/run/delete.html:
   style=text-decoration:line-through>[]bar" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]] "<p>foo<p
   style=text-decoration:line-through>[]bar" queryCommandState("stylewithcss") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]] "<p>foo<p
-  style=text-decoration:line-through>[]bar" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["delete",""]] "<p>foo<p
-  style=text-decoration:line-through>[]bar" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["delete",""]] "<p
   style=color:blue>foo<p>[]bar" queryCommandState("stylewithcss") before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["delete",""]] "<p
@@ -9253,10 +9090,6 @@ editing/run/fontname.html:
   false, "sans-serif") return value'
 - '[["stylewithcss","false"],["fontname","sans-serif"]] "[foo<pre>bar</pre>baz]" queryCommandIndeterm("fontname")
   after'
-- '[["stylewithcss","false"],["fontname","sans-serif"]] "[foo<pre>bar</pre>baz]" queryCommandValue("fontname")
-  after'
-- '[["stylewithcss","false"],["fontname","sans-serif"]] "fo[o<listing>b]ar</listing>"
-  queryCommandValue("fontname") after'
 - '[["stylewithcss","true"],["fontname","sans-serif"]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
 - '[["stylewithcss","true"],["fontname","sans-serif"]] "<p>[foo</p><p> <span>bar</span>
@@ -9266,22 +9099,11 @@ editing/run/fontname.html:
 - '[["stylewithcss","true"],["fontname","sans-serif"]] "fo[o<pre>b]ar</pre>" queryCommandState("stylewithcss")
   before'
 editing/run/fontsize.html:
-- '[["styleWithCSS","false"],["fontSize","5"]] "<span style=\"font-size:32px; background-color:rgb(0,
-  128, 128)\">[a]bc</span>" compare innerHTML'
-- '[["styleWithCSS","false"],["fontSize","5"]] "<span style=\"font-size:32px; background-color:rgb(0,
-  128, 128)\">a[b]c</span>" compare innerHTML'
-- '[["styleWithCSS","false"],["fontSize","5"]] "<span style=\"font-size:32px; background-color:rgb(0,
-  128, 128)\">ab[c]</span>" compare innerHTML'
-- '[["stylewithcss","false"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" compare innerHTML'
-- '[["stylewithcss","false"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" queryCommandIndeterm("fontsize")
-  after'
 - '[["stylewithcss","false"],["fontsize","4"]] "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table>"
   queryCommandValue("fontsize") after'
 - '[["stylewithcss","false"],["fontsize","4"]] "foo<font size=2>ba[r</font>b]az" queryCommandIndeterm("fontsize")
   after'
 - '[["stylewithcss","false"],["fontsize","4"]] "foo<font size=2>ba[r</font>b]az" queryCommandState("stylewithcss")
-  after'
-- '[["stylewithcss","false"],["fontsize","4"]] "foo<font size=2>ba[r</font>b]az" queryCommandValue("fontsize")
   after'
 - '[["stylewithcss","true"],["fontsize","3"]] "<font size=6>foo <span style=\"font-size:
   2em\">b[a]r</span> baz</font>" compare innerHTML'
@@ -9290,110 +9112,48 @@ editing/run/fontsize.html:
 - '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo</p><p> <span>bar</span> </p><p>baz]</p>"
   compare innerHTML'
 - '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" compare innerHTML'
-- '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" queryCommandIndeterm("fontsize")
-  after'
 - '[["stylewithcss","true"],["fontsize","4"]] "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table>"
   queryCommandState("stylewithcss") before'
 - '[["stylewithcss","true"],["fontsize","4"]] "fo[o<font size=2>bar</font>b]az" queryCommandState("stylewithcss")
   before'
 editing/run/forecolor.html:
 - '[["forecolor","currentColor"]] "foo[bar]baz" compare innerHTML'
-- '[["forecolor","currentColor"]] "foo[bar]baz": execCommand("forecolor", false, "currentColor")
-  return value'
 - '[["stylewithcss","false"],["forecolor","#0000FF"]] "<span style=\"color: blue\">foo<span
   style=\"color: brown\">[bar]</span>baz</span>" compare innerHTML'
 - '[["stylewithcss","false"],["forecolor","#0000FF"]] "<span style=\"color: rgb(0,
   0, 255)\">foo<span style=\"color: brown\">b[ar]</span>baz</span>" compare innerHTML'
 - '[["stylewithcss","false"],["forecolor","#0000FF"]] "<span style=color:brown>fo[o</span><span
   style=color:#0000ff>b]ar</span>" compare innerHTML'
-- '[["stylewithcss","false"],["forecolor","#0000FF"]] "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table>"
-  queryCommandValue("forecolor") after'
-- '[["stylewithcss","true"],["forecolor","#0000FF"]] "<font color=blue>foo<font color=brown>[bar]</font>baz</font>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p><p> <span>bar</span>
   </p><p>baz]</p>" compare innerHTML'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "fo[o<font color=brown>bar</font>b]az"
   queryCommandIndeterm("forecolor") after'
-- '[["stylewithcss","true"],["forecolor","#0000FF"]] "fo[o<font color=brown>bar</font>b]az"
-  queryCommandValue("forecolor") after'
 - '[["stylewithcss","true"],["forecolor","#0000FF"]] "{<table><tr><td>foo<td>bar<td>baz</table>}"
   queryCommandState("stylewithcss") before'
 editing/run/formatblock.html:
-- '[["defaultparagraphseparator","div"],["formatblock","<div>"]] "<quasit>[foobar]</quasit>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["formatblock","<div>"]] "<xmp>[foo]</xmp>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["formatblock","<h1>"]] "<p>[foo<br>bar]</p>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["formatblock","<h5>"]] "<p>[foobar]</p>"
-  queryCommandValue("formatblock") after'
 - '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<div>[foo<p>bar]</p></div>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
-  queryCommandIndeterm("formatblock") before'
 - '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<listing>[foobar]</listing>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<xmp>[foo]</xmp>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<xmp>[foobar]</xmp>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<xmp>[foobar]</xmp>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","p"],["formatblock","<div>"]] "<del>[foobar]</del>"
-  queryCommandValue("formatblock") after'
-- '[["defaultparagraphseparator","p"],["formatblock","<div>"]] "<xmp>[foo]</xmp>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<div>[foo<p>bar]</p></div>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
-  queryCommandIndeterm("formatblock") before'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
-  queryCommandValue("defaultparagraphseparator") after'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<h1>[foo<br>bar]</h1>"
-  queryCommandValue("formatblock") after'
 - '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<listing>[foobar]</listing>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<listing>[foobar]</listing>"
-  queryCommandValue("formatblock") after'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<xmp>[foo]</xmp>" compare
-  innerHTML'
-- '[["defaultparagraphseparator","p"],["formatblock","<p>"]] "<xmp>[foobar]</xmp>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["formatblock","<pre>"]] "<div>[foobar]</div>"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["formatblock","<blockquote>"]] "<p>[foo<p>bar]<p>baz" queryCommandValue("formatblock")
   before'
-- '[["formatblock","<blockquote>"]] "<section><hgroup><h1>[foo]</h1><h2>bar</h2></hgroup><p>baz</section>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["formatblock","<p>"]]
   "<div style=color:blue>[foo]</div>" queryCommandState("stylewithcss") before'
 editing/run/forwarddelete.html:
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<div><p>foo[bar</div><p>baz]quz"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo</ol><p>[bar<ol><li><p>]baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[]<li><p>bar</ol>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo[]<blockquote><div>bar</div></blockquote>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo{}<p>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo</ol><p>[bar<ol><li><p>]baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["forwarddelete",""]] "foo{}<p>" compare innerHTML'
 - '[["forwarddelete",""]] "<b>foo[] </b> bar" compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:flex><span>{}<br></span></div><div>abc</div>"
   compare innerHTML'
@@ -9403,28 +9163,10 @@ editing/run/forwarddelete.html:
   compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:inline-grid><span>{}<br></span></div><div>abc</div>"
   compare innerHTML'
-- '[["forwarddelete",""]] "<div style=white-space:nowrap>[]f\nbar</div>" compare innerHTML'
-- '[["forwarddelete",""]] "<div><div contenteditable=false><div contenteditable><div>{}<br></div></div></div></div>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "<div><div>{}<br></div></div>" compare innerHTML'
 - '[["forwarddelete",""]] "<ol><li>foo[</ol>bar]<ol><li>baz</ol>" compare innerHTML'
-- '[["forwarddelete",""]] "<ol><li>foo[<li>]bar</ol>" compare innerHTML'
-- '[["forwarddelete",""]] "<ol><li>foo[<li>bar]</ol><ol><li>baz</ol><ol><li>quz</ol>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "<ol><ol><li>foo</ol><li>{}<br><ol><li>bar</ol></ol>" compare
-  innerHTML'
 - '[["forwarddelete",""]] "<ol><ol><li>foo[</ol><li>bar</ol>baz]<ol><li>quz</ol>"
   compare innerHTML'
-- '[["forwarddelete",""]] "<p>abc[]</p><ul><li contenteditable=\"false\">def</li></ul><p>ghi</p>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "<p>foo<table><tr><td>bar[]<br></table><p>baz" compare innerHTML'
 - '[["forwarddelete",""]] "<p>foo[]<br><table><tr><td>bar</table><p>baz" compare innerHTML'
-- '[["forwarddelete",""]] "<table><tr><td>foo[]<br><td>bar</table>" compare innerHTML'
-- '[["forwarddelete",""]] "<table><tr><td>foo[]<br><tr><td>bar</table>" compare innerHTML'
-- '[["forwarddelete",""]] "<ul><li>abc[]</li><li contenteditable=\"false\">def</li></ul><p>ghi</p>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "abc[]<object>def</object>" compare innerHTML'
-- '[["forwarddelete",""]] "foo<table><tr><td>bar[]<br></table>baz" compare innerHTML'
 - '[["forwarddelete",""]] "foo[]<br><table><tr><td>bar</table>baz" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["forwarddelete",""]]
   "<p style=text-decoration:underline>foo[]<p style=text-decoration:line-through>bar"
@@ -9464,28 +9206,31 @@ editing/run/indent.html:
 - '[["indent",""]] "<blockquote><p>foo</blockquote> <p>[bar]" compare innerHTML'
 - '[["indent",""]] "<blockquote><p>foo</blockquote> <p>[bar]</p> <blockquote><p>baz</blockquote>"
   compare innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar</p></blockquote><p>b]az</p><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote><p>foo[bar]</p></blockquote><p>baz</p><p>extra" compare
+  innerHTML'
+- '[["indent",""]] "<blockquote>foo[bar]<br>baz</blockquote><p>extra" compare innerHTML'
+- '[["indent",""]] "<div>foo<p>[bar]</p>baz</div><p>extra" compare innerHTML'
 - '[["indent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra" compare innerHTML'
+- '[["indent",""]] "<ol><li>foo<li>[bar]</li> <ol> <li>baz</ol></ol>" compare innerHTML'
+- '[["indent",""]] "<ol><li>foo<li>[bar]</li> <ol><li>baz</ol></ol>" compare innerHTML'
 - '[["indent",""]] "<ol><li>foo<ol><li>[bar]</ol>baz</ol>" compare innerHTML'
 - '[["indent",""]] "<ol><li>foo<ol><li>b[a]r</ol><li>baz</ol>" compare innerHTML'
 - '[["indent",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>" compare innerHTML'
-- '[["indent",""]] "<ol><li>foo<ol><li>bar</li> </ol></li> <li>[baz]</ol>" compare
-  innerHTML'
-- '[["indent",""]] "<ol><li>foo<ol><li>bar</li></ol></li> <li>[baz]</ol>" compare
-  innerHTML'
 - '[["indent",""]] "<p>[foo]</p> <blockquote><p>bar</blockquote>" compare innerHTML'
 - '[["indent",""]] "<span>foo<br>{}</span>bar<p>extra" compare innerHTML'
+- '[["indent",""]] "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
+  compare innerHTML'
+- '[["indent",""]] "[foo<blockquote>bar</blockquote>baz]<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right: 0\"
   dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\" dir=\"ltr\"><p>baz</blockquote><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right: 0\"
   dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\" dir=\"ltr\"><p>baz</blockquote><p>extra"
   queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["indent",""]] "<div contenteditable=false><div contenteditable>[abc]</div></div>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["indent",""]] "<p>[abc]</p>" compare innerHTML'
-- '[["stylewithcss","true"],["indent",""]] "{ <span contenteditable=\"false\">A</span>
-  ; <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span>
-  }" compare innerHTML'
 editing/run/insert-list-items-in-table-cell.html:
 - '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
   data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
@@ -9556,29 +9301,20 @@ editing/run/insert-list-items-in-table-cell.html:
 - '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fsdf]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
   queryCommandValue("insertOrderedList") before'
 editing/run/inserthorizontalrule.html:
-- '[["inserthorizontalrule",""]] "fo[o<span contenteditable=false>bar</span>b]az"
-  compare innerHTML'
 - '[["stylewithcss","true"],["inserthorizontalrule",""]] "<div><b>foo</b>{<b>bar</b>}<b>baz</b></div>"
   queryCommandState("stylewithcss") before'
 editing/run/inserthtml.html:
 - '[["inserthtml","<!--abc-->"]] "<p><!--foo--><span><br></span>{}<!--bar--></p>"
   compare innerHTML'
-- '[["inserthtml","<ol><li>abc</ol>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
-- '[["inserthtml","<ol><li>abc</ol>"]] "<ul><li>f[o]o</ul>" compare innerHTML'
 - '[["inserthtml","<pre>abc</pre>"]] "<pre contenteditable=\"false\"><span contenteditable>[1234]</span></pre>"
   compare innerHTML'
 - '[["inserthtml","<pre>abc</pre>"]] "<pre>12[]34</pre>" compare innerHTML'
 - '[["inserthtml","<pre>abc</pre>"]] "<pre>1[23]4</pre>" compare innerHTML'
-- '[["inserthtml","<ul><li>abc</ul>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
-- '[["inserthtml","<ul><li>abc</ul>"]] "<ul><li>f[o]o</ul>" compare innerHTML'
 - '[["inserthtml","X"],["inserthtml","Y"]] "<div style=white-space:pre-line>abc []\n</div>"
   compare innerHTML'
-- '[["inserthtml","X"]] "<div style=white-space:pre-line>[]\n</div>" compare innerHTML'
 - '[["inserthtml","X"]] "<div style=white-space:pre-line>abc []\n</div>" compare innerHTML'
-- '[["inserthtml","X"]] "<div style=white-space:pre>[]\n</div>" compare innerHTML'
 - '[["inserthtml","abc"]] "<p><!--foo--><span><br></span>{}<!--bar--></p>" compare
   innerHTML'
-- '[["inserthtml","abc"]] "<p><br>{}</p>" compare innerHTML'
 - '[["inserthtml","abc"]] "<p><span><!--foo--><br><!--bar--></span>{}</p>" compare
   innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["inserthtml","<p>abc"]]
@@ -9654,8 +9390,6 @@ editing/run/insertorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<p>[foo]<blockquote><p>bar</blockquote><p>baz"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
@@ -9704,10 +9438,6 @@ editing/run/insertorderedlist.html:
   after'
 - '[["insertorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertorderedlist")
   before'
-- '[["insertorderedlist",""]] "<div dir=\"rtl\">a[bc</div><div dir=\"ltr\">de]f</div>"
-  compare innerHTML'
-- '[["insertorderedlist",""]] "<div dir=\"rtl\">a[bc</div><div dir=\"rtl\">de]f</div>"
-  compare innerHTML'
 - '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
   style=''font-family: italic; color: green''>[baz]</span></div>" compare innerHTML'
 - '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
@@ -9746,8 +9476,6 @@ editing/run/insertorderedlist.html:
   innerHTML'
 - '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>" queryCommandState("insertorderedlist")
   after'
-- '[["insertorderedlist",""]] "<ul><li>foo<ul><li>[bar]<li>baz</ul><li>quz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" compare innerHTML'
 - '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" queryCommandState("insertorderedlist")
   after'
@@ -9757,10 +9485,6 @@ editing/run/insertparagraph.html:
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] " <span contenteditable=\"false\">A</span>[]
   ; <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span>
   " compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote><p>foo[]<p>bar</blockquote>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote><p>foo[]<p>bar</blockquote>"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote>[]foo</blockquote>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote>foo[]</blockquote>"
@@ -9769,12 +9493,8 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote>foo[]bar</blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div class=a id=x><p
-  class=b id=y>[]foo</div>" queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div contenteditable=false><h1
   contenteditable>ab[]cd</h1></div>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div><p>foo[]</div>"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div>[abc]</div>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<dl contenteditable=false><dt
@@ -9791,8 +9511,6 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<script>foo[]bar</script>baz"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<script>foo[]bar</script>baz"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<span>foo[]</span>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<table><tr><td>[foo<td>bar]<tr><td>baz<td>quz</table>"
@@ -9831,17 +9549,10 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<table><tr><td>fo[o</table>b]ar"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<ul><li><div>foo[]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<ul><li><div>foo[]</ul>"
-  queryCommandValue("defaultparagraphseparator") after'
-- '[["insertparagraph",""]] "<div contenteditable=false><ul contenteditable><li>{}<br></ul></div>"
-  compare innerHTML'
 - '[["insertparagraph",""]] "<dl><dt>foo<dd>bar<dl><dt>baz<dd>{}<br></dl></dl>" compare
   innerHTML'
 - '[["insertparagraph",""]] "<dl><dt>foo<dd>bar<dl><dt>{}<br><dd>baz</dl></dl>" compare
   innerHTML'
-- '[["insertparagraph",""]] "<pre>foo&#10;[]</pre>" compare innerHTML'
 - '[["insertparagraph",""]] "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<tr><td>baz<td>quz</table>"
   compare innerHTML'
 - '[["insertparagraph",""]] "<ul contenteditable><li>{}<br></ul>" compare innerHTML'
@@ -9852,12 +9563,6 @@ editing/run/insertparagraph.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
   "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandState("stylewithcss")
   after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
-  "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertparagraph",""]]
-  "<p>foo<span style=color:#aBcDeF>[bar]</span>baz" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
   "<b>foo[]bar</b>" queryCommandState("stylewithcss") before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
@@ -9867,25 +9572,12 @@ editing/run/insertparagraph.html:
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
   "<p>foo<span style=color:#aBcDeF>{bar}</span>baz" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
-  "<p>foo<span style=color:#aBcDeF>{bar}</span>baz" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["insertparagraph",""]]
   "<div style=display:none>foo[]bar</div>baz" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["insertparagraph",""]]
   "<div><b>foo[]bar</b></div>" queryCommandState("stylewithcss") before'
 editing/run/inserttext.html:
-- '[["defaultparagraphseparator","div"],["inserttext","a"]] "<p>fo[o<p>b]ar" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["inserttext"," "]] "<div style=white-space:nowrap>foo&nbsp;[]</div>" compare
-  innerHTML'
-- '[["inserttext"," "]] "<div style=white-space:pre-line> foo   []   </div>" compare
-  innerHTML'
 - '[["inserttext"," "]] "foo []&nbsp;        bar" compare innerHTML'
-- '[["inserttext","X"],["inserttext","Y"]] "<div style=white-space:pre-line>abc []\n</div>"
-  compare innerHTML'
-- '[["inserttext","X"]] "<div style=white-space:pre-line>abc []\n</div>" compare innerHTML'
-- '[["inserttext","a"]] "<a href=/>foo[]</a>bar" compare innerHTML'
 - '[["inserttext","a"]] "foo<a href=http://www.google.com><font color=black>[bar</font></a>baz]"
   compare innerHTML'
 - '[["inserttext","a"]] "foo<a href=http://www.google.com><font color=blue>[bar</font></a>baz]"
@@ -9904,7 +9596,6 @@ editing/run/inserttext.html:
 - '[["inserttext","b"]] "<p>a<br>{}<span></span></p>" compare innerHTML'
 - '[["inserttext","d"]] "<div contenteditable=false><span contenteditable>abc<br>{}</span></div>"
   compare innerHTML'
-- '[["inserttext","d"]] "<span contenteditable=false>abc</span><br>{}" compare innerHTML'
 - '[["inserttext","d"]] "abc<br>{}" compare innerHTML'
 - '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
@@ -9949,8 +9640,6 @@ editing/run/insertunorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
-  queryCommandIndeterm("insertunorderedlist") after'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
   queryCommandState("insertunorderedlist") after'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>"
@@ -10003,8 +9692,6 @@ editing/run/insertunorderedlist.html:
   after'
 - '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}</div>" queryCommandValue("insertunorderedlist")
   before'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandState("insertunorderedlist")
-  after'
 - '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertunorderedlist")
   after'
 - '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertunorderedlist")
@@ -10021,10 +9708,6 @@ editing/run/insertunorderedlist.html:
   after'
 - '[["insertunorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertunorderedlist")
   before'
-- '[["insertunorderedlist",""]] "<div dir=\"rtl\">a[bc</div><div dir=\"ltr\">de]f</div>"
-  compare innerHTML'
-- '[["insertunorderedlist",""]] "<div dir=\"rtl\">a[bc</div><div dir=\"rtl\">de]f</div>"
-  compare innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" compare
   innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" queryCommandState("insertunorderedlist")
@@ -10134,13 +9817,7 @@ editing/run/justifycenter.html:
   "<div align=left>{<div align=center>foo</div>}</div>" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
-  queryCommandState("justifycenter") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
   queryCommandState("stylewithcss") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div style=text-align:center><p>foo</div><p>[bar]<div style=text-align:center><p>baz</div><p>extra"
-  queryCommandValue("justifycenter") after'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -10193,12 +9870,6 @@ editing/run/justifycenter.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<center><p>[foo<p>bar]</center><p>extra" queryCommandState("stylewithcss") after'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<div align=center>{<div align=left>foo</div><!-- bar -->}</div>" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<div align=center>{<div align=left>foo</div><img src=/img/lion.svg>}</div>" compare
@@ -10220,28 +9891,16 @@ editing/run/justifycenter.html:
   "<div style=text-align:center><p>foo</div> <p>[bar]</p> <div style=text-align:center><p>baz</div>"
   queryCommandState("stylewithcss") after'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:center><p>foo</div> <p>[bar]</p> <div style=text-align:center><p>baz</div>"
-  queryCommandValue("defaultparagraphseparator") before'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<div style=text-align:center>foo</div>[bar]<div style=text-align:center>baz</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" queryCommandState("justifycenter")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:justify><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifycenter")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -10303,9 +9962,6 @@ editing/run/justifycenter.html:
   "<div align=left><p>[foo]<p>bar</div><p>extra" queryCommandState("stylewithcss")
   before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<div align=left>{<div align=center>foo</div><!-- bar -->}</div>" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<div align=left>{<div align=center>foo</div><img src=/img/lion.svg>}</div>" compare
@@ -10359,9 +10015,6 @@ editing/run/justifycenter.html:
   "<table><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" queryCommandState("stylewithcss")
   before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody><tr><td>foo<td>b[a]r<td>baz</table><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "{<table align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
@@ -10409,9 +10062,6 @@ editing/run/justifycenter.html:
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
   queryCommandState("justifycenter") after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  queryCommandValue("defaultparagraphseparator") after'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
   queryCommandValue("justifycenter") after'
@@ -10488,10 +10138,6 @@ editing/run/justifyfull.html:
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<p>[foo]<p align=justify>bar<p>extra" queryCommandState("justifyfull") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<p>[foo]<p align=justify>bar<p>extra" queryCommandValue("justifyfull") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -10538,18 +10184,7 @@ editing/run/justifyfull.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("justifyfull") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("justifyfull") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -10564,9 +10199,6 @@ editing/run/justifyfull.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table align=justify><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -10611,9 +10243,6 @@ editing/run/justifyfull.html:
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<center><p>[foo<p>bar]</center><p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -10668,15 +10297,6 @@ editing/run/justifyfull.html:
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandState("justifyfull")
-  after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyfull")
-  after'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -10750,8 +10370,6 @@ editing/run/justifyleft.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=nonsense><p>[foo]</div><p>extra"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=nonsense><p>[foo]</div><p>extra"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=right><p>[foo<p>bar}</div><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div dir=rtl style=text-align:end>[foo]</div><p>extra"
@@ -10805,16 +10423,7 @@ editing/run/justifyleft.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
   "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
   "<div style=text-align:left>[foo</div>bar]<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  queryCommandValue("defaultparagraphseparator") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
   "<div style=text-align:left>fo[o</div>b]ar<p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
@@ -10895,10 +10504,6 @@ editing/run/justifyright.html:
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<p>[foo]<p align=right>bar<p>extra" queryCommandState("justifyright") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<p>[foo]<p align=right>bar<p>extra" queryCommandValue("justifyright") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -10945,18 +10550,7 @@ editing/run/justifyright.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("justifyright") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<center><p>[foo]<p>bar</center><p>extra" queryCommandValue("justifyright") after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -10971,9 +10565,6 @@ editing/run/justifyright.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table align=right><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -11020,9 +10611,6 @@ editing/run/justifyright.html:
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<center><p>[foo<p>bar]</center><p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" queryCommandValue("defaultparagraphseparator")
-  before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -11077,15 +10665,6 @@ editing/run/justifyright.html:
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandState("justifyright")
-  after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("defaultparagraphseparator")
-  after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:center><p>[foo]<p>bar</div><p>extra" queryCommandValue("justifyright")
-  after'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
@@ -11153,8 +10732,8 @@ editing/run/justifyright.html:
 editing/run/misc.html:
 - '[["stylewithcss","true"]] "foo[bar]baz" queryCommandState("stylewithcss") before'
 editing/run/multitest.html:
-- '[["backcolor","#00FFFF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("backcolor")
-  after'
+- '[["backcolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["backcolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["backcolor","#00FFFF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["backcolor","#00FFFF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
@@ -11162,10 +10741,9 @@ editing/run/multitest.html:
 - '[["bold",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["bold",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["bold",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
-- '[["bold",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("bold")
-  after'
 - '[["bold",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["bold",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
@@ -11188,6 +10766,9 @@ editing/run/multitest.html:
   "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["forwarddelete",""],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
+- '[["createlink","http://www.google.com/"],["indent",""],["inserttext","a"]] "foo[]bar"
+  compare innerHTML'
+- '[["createlink","http://www.google.com/"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["insertparagraph",""],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
 - '[["createlink","http://www.google.com/"],["insertparagraph",""]] "foo[]bar" compare
@@ -11258,10 +10839,9 @@ editing/run/multitest.html:
   compare innerHTML'
 - '[["fontname","sans-serif"],["indent",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
+- '[["fontname","sans-serif"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["fontname","sans-serif"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
-- '[["fontname","sans-serif"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("fontname")
-  after'
 - '[["fontname","sans-serif"],["insertimage","/img/lion.svg"],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
 - '[["fontname","sans-serif"],["insertlinebreak",""],["inserttext","a"]] "foo[]bar"
@@ -11295,6 +10875,7 @@ editing/run/multitest.html:
   innerHTML'
 - '[["fontsize","4"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["fontsize","4"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["fontsize","4"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["fontsize","4"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["fontsize","4"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
@@ -11326,10 +10907,9 @@ editing/run/multitest.html:
 - '[["forecolor","#0000FF"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["forecolor","#0000FF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["forecolor","#0000FF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["forecolor","#0000FF"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
-- '[["forecolor","#0000FF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("forecolor")
-  after'
 - '[["forecolor","#0000FF"],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["forecolor","#0000FF"],["insertlinebreak",""],["inserttext","a"]] "foo[]bar"
@@ -11364,6 +10944,9 @@ editing/run/multitest.html:
   "foo[]bar" queryCommandValue("forecolor") after'
 - '[["forwarddelete",""],["inserttext","B"]] "<table><tr><th>a<th><b>[b</b><th><b>c</b><th><b>d]</b><th>e</table>"
   compare innerHTML'
+- '[["hilitecolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare
+  innerHTML'
+- '[["hilitecolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
   queryCommandValue("hilitecolor") after'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("hilitecolor")
@@ -11371,18 +10954,13 @@ editing/run/multitest.html:
 - '[["hilitecolor","#00FFFF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["hilitecolor","#00FFFF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["insertlinebreak",""],["inserttext","c"],["inserttext","d"],["inserttext","e"]]
-  "<div>ab[c<b><i>de]f</i></b>ghi</div>" compare innerHTML'
-- '[["insertlinebreak",""],["inserttext","d"],["inserttext","e"]] "<div>abc[<b><i><img
-  src=\"/img/lion.svg\">de]f</i></b>ghi</div>" compare innerHTML'
 - '[["italic",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["italic",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["italic",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
-- '[["italic",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("italic")
-  after'
 - '[["italic",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["italic",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
@@ -11404,10 +10982,9 @@ editing/run/multitest.html:
 - '[["strikethrough",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["strikethrough",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["strikethrough",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["strikethrough",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
-- '[["strikethrough",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("strikethrough")
-  after'
 - '[["strikethrough",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["strikethrough",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare
@@ -11435,10 +11012,6 @@ editing/run/multitest.html:
   compare innerHTML'
 - '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><b><i>abc[]<br></i><br></b></div>"
   compare innerHTML'
-- '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><b>abc[]<br></b></div>"
-  compare innerHTML'
-- '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><i><b>abc[]</b><br></i></div>"
-  compare innerHTML'
 - '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><i><b>abc[]<br></b></i></div>"
   compare innerHTML'
 - '[["styleWithCSS","false"],["delete",""],["insertparagraph",""],["inserttext","a"]]
@@ -11454,21 +11027,17 @@ editing/run/multitest.html:
 - '[["subscript",""],["fontsize","3"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["subscript",""],["fontsize","3"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["subscript",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" queryCommandState("subscript")
-  after'
-- '[["subscript",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" queryCommandValue("formatblock")
-  after'
 - '[["subscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["subscript",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("subscript")
-  after'
+- '[["subscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["subscript",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["subscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["subscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
-- '[["superscript",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("superscript")
-  after'
+- '[["superscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["superscript",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["superscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
 - '[["superscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
@@ -11477,10 +11046,9 @@ editing/run/multitest.html:
   innerHTML'
 - '[["underline",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["underline",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+- '[["underline",""],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["underline",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
-- '[["underline",""],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("underline")
-  after'
 - '[["underline",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
   compare innerHTML'
 - '[["underline",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare
@@ -11505,8 +11073,6 @@ editing/run/outdent.html:
   blue\"><p>foo[bar]<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol data-start=1 data-end=2><li>foo<li>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li> </ol>"
@@ -11517,8 +11083,6 @@ editing/run/outdent.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>foo</li> <li>[bar]</li>
   <li>baz</li></ol>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>foo</li> <li>bar</li>
-  <li>[baz]</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
@@ -11541,8 +11105,6 @@ editing/run/outdent.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-  queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
@@ -11565,8 +11127,6 @@ editing/run/outdent.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>foo</li> <li>[bar]</li>
   <li>baz</li></ul>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>foo</li> <li>bar</li>
-  <li>[baz]</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ul><li>[foo]</li> </ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
@@ -11587,8 +11147,6 @@ editing/run/outdent.html:
   innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>foo</li> <li>[bar]</li>
   <li>baz</li></ol>" compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>foo</li> <li>bar</li>
-  <li>[baz]</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
@@ -11633,8 +11191,6 @@ editing/run/outdent.html:
   innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>foo</li> <li>[bar]</li>
   <li>baz</li></ul>" compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>foo</li> <li>bar</li>
-  <li>[baz]</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ul><li>[foo]</li> </ul>" compare
   innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
@@ -11679,8 +11235,6 @@ editing/run/strikethrough.html:
 - '[["strikethrough",""]] "fo[o<span style=text-decoration:line-through>b]ar</span>baz"
   compare innerHTML'
 - '[["strikethrough",""]] "foo<s>ba[r</s>b]az" compare innerHTML'
-- '[["stylewithcss","false"],["strikethrough",""]] "<strike>foo[bar]baz</strike>"
-  queryCommandState("strikethrough") after'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<s style=\"text-decoration:
   overline\">[bar]</s>baz" compare innerHTML'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<s style=\"text-decoration:
@@ -11689,6 +11243,8 @@ editing/run/strikethrough.html:
   underline\">[bar]</s>baz" compare innerHTML'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<s style=\"text-decoration:
   underline\">b[a]r</s>baz" compare innerHTML'
+- '[["stylewithcss","false"],["strikethrough",""]] "foo<span style=\"text-decoration:
+  underline line-through\">b[a]r</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<span style=\"text-decoration:
   underline\">[bar]</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<u style=\"text-decoration:
@@ -11719,10 +11275,6 @@ editing/run/strikethrough.html:
   line-through underline overline\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "abc<span style=\"text-decoration:blink
   overline underline\">[def]</span>ghi" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "abc<span style=\"text-decoration:underline
-  blue dotted\">[def]</span>ghi" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "abc<span style=\"text-decoration:underline
-  line-through blue dotted\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "fo[o<s>bar</s>b]az" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<ins>[bar]</ins>baz" compare
   innerHTML'
@@ -11734,10 +11286,6 @@ editing/run/strikethrough.html:
   underline\">[bar]</s>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<s style=\"text-decoration:
   underline\">b[a]r</s>baz" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "foo<s>[bar]</s>baz" queryCommandState("strikethrough")
-  after'
-- '[["stylewithcss","true"],["strikethrough",""]] "foo<span style=\"text-decoration:
-  underline\">[bar]</span>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u style=\"text-decoration:
   line-through\">b[a]r</u>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u style=\"text-decoration:
@@ -11776,8 +11324,8 @@ editing/run/underline.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["underline",""]] "foo<span style=\"text-decoration:
   line-through\">[bar]</span>baz" compare innerHTML'
-- '[["stylewithcss","false"],["underline",""]] "foo<strike>[bar]</strike>baz" queryCommandState("underline")
-  after'
+- '[["stylewithcss","false"],["underline",""]] "foo<span style=\"text-decoration:
+  underline line-through\">b[a]r</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["underline",""]] "foo<u style=\"text-decoration: line-through\">[bar]</u>baz"
   compare innerHTML'
 - '[["stylewithcss","false"],["underline",""]] "foo<u style=\"text-decoration: overline\">[bar]</u>baz"
@@ -11798,78 +11346,20 @@ editing/run/underline.html:
   line-through overline\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "abc<span style=\"text-decoration:blink
   line-through underline overline\">[def]</span>ghi" compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "abc<span style=\"text-decoration:line-through
-  blue dotted\">[def]</span>ghi" compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "abc<span style=\"text-decoration:underline
-  line-through blue dotted\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<del>[bar]</del>baz" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<s style=\"text-decoration: overline\">[bar]</s>baz"
   compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<s style=\"text-decoration: underline\">b[a]r</s>baz"
   compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<s>[bar]</s>baz" compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "foo<span style=\"text-decoration: line-through\">[bar]</span>baz"
-  compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<strike>[bar]</strike>baz" compare
   innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<u style=\"text-decoration: line-through\">[bar]</u>baz"
   compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<u style=\"text-decoration: overline\">[bar]</u>baz"
   compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "foo<u>[bar]</u>baz" queryCommandState("underline")
-  after'
 - '[["underline",""]] "fo[o<span style=text-decoration:underline>b]ar</span>baz" compare
   innerHTML'
-editing/run/undo-redo-after-mutation.html:
-- Redo for execCommand("insertLineBreak") after appending new child with DOM API after
-  undoing
-- Redo for execCommand("insertLineBreak") after inserting new child with DOM API after
-  undoing
-- Redo for execCommand("insertLineBreak") after removing <i> element following the
-  container with DOM API after undoing
-- Redo for execCommand("insertLineBreak") after removing its container with DOM API
-  after undoing
-- Redo for execCommand("insertLineBreak") after removing prior sibling with DOM API
-  after undoing
-- Redo for execCommand("insertLineBreak") between <b> and <i> after after removing
-  following <i> element with DOM API after undoing
-- Redo for execCommand("insertLineBreak") between <b> and <i> after removing preceding
-  <b> element with DOM API after undoing
-editing/run/undo-redo.html:
-- delete at start of second paragraph - first redo
-- delete at start of second paragraph - first undo
-- delete at start of second paragraph ending with a non editable item - first redo
-- delete at start of second paragraph ending with a non editable item - first undo
-- delete at start of second paragraph starting with an emoji - first redo
-- delete at start of second paragraph starting with an emoji - first undo
-- forwarddelete at end of first paragraph - first redo
-- forwarddelete at end of first paragraph - first undo
-- forwarddelete at end of first paragraph ending with an emoji - first redo
-- forwarddelete at end of first paragraph ending with an emoji - first undo
-- insertLineBreak at end of a listitem - first redo
-- insertLineBreak at end of a listitem - first undo
-- insertLineBreak at end of a paragraph - first redo
-- insertLineBreak at end of a paragraph - first undo
-- insertLineBreak at middle of a listitem - first redo
-- insertLineBreak at middle of a listitem - first undo
-- insertLineBreak at middle of a paragraph - first redo
-- insertLineBreak at middle of a paragraph - first undo
-- insertLineBreak at start of a listitem - first redo
-- insertLineBreak at start of a listitem - first undo
-- insertLineBreak at start of a paragraph - first redo
-- insertLineBreak at start of a paragraph - first undo
-- insertParagraph at end of a listitem - first redo
-- insertParagraph at end of a listitem - first undo
-- insertParagraph at end of a paragraph - first redo
-- insertParagraph at end of a paragraph - first undo
-- insertParagraph at middle of a listitem - first redo
-- insertParagraph at middle of a listitem - first undo
-- insertParagraph at middle of a paragraph - first redo
-- insertParagraph at middle of a paragraph - first undo
-- insertParagraph at start of a listitem - first redo
-- insertParagraph at start of a listitem - first undo
-- insertParagraph at start of a paragraph - first redo
-- insertParagraph at start of a paragraph - first undo
 editing/run/unlink.html:
 - '[["stylewithcss","false"],["unlink",""]] "[foo<a href=https://example.com style=font-weight:bold>bar</a>baz]"
   compare innerHTML'
@@ -11885,8 +11375,6 @@ editing/whitespaces/forwarddelete-chars-following-collapsible-white-space.html:
 - Backspace when <p>abc []d<br></p>
 - Ctrl+Delete when "<p>abc []def<br></p>"
 - Delete when <p>abc []d<br></p> after extending selection forward
-editing/whitespaces/keep-typed-collapsible-white-space-visible-after-muation.html:
-- Undoing should remove the white-space
 encoding/streams/realms.window.js:
 - the output chunks when write is called with a pending read should come from the
   same realm as the constructor of TextEncoderStream
@@ -14599,11 +14087,6 @@ input-events/input-events-spin-button-click-on-number-input-prevent-default.html
   default prevented
 input-events/input-events-spin-button-click-on-number-input.html:
 - Number input should fire beforeinput event before the input and change event
-input-events/input-events-typing.html:
-- It triggers beforeinput and input events on typing Undo and Redo key combinations
-  with an existing history
-- It triggers beforeinput and input events on typing Undo and Redo key combinations
-  without an existing history
 # IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
 # Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
 # containing block of target", and only "If container has a content clip or a css clip-path property, update

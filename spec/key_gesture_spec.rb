@@ -218,7 +218,7 @@ RSpec.describe 'Key gestures' do
     s.find('#z').send_keys(:tab)
     expect(s.evaluate_script('[document.activeElement.nodeName, document.hasFocus()]')).to eq(['BODY', false])
     expect(log(s)).to include('blur z')
-    s.find('#z').send_keys('q', [:control, 'z'])
+    s.find('#z').send_keys([:control, 'z'])
     expect(log(s).grep(/history/)).to eq([])
   end
 

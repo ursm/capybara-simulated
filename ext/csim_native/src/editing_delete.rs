@@ -23,22 +23,22 @@ fn holds_host(arena: &RealmArena, island: NodeId) -> bool {
 // Whether `id` is a void element laid out as a block (`<hr>`, a block `<img>`): a step past it takes it whole and joins
 // nothing (Chrome).
 fn block_atom(arena: &RealmArena, id: NodeId) -> bool {
-    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && !n.is_html_named("br") && crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name))
+    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && !n.is_html_named("br") && crate::caret::caret_void(arena, n))
         && inline_level(arena, id) == Some(false)
 }
 // Whether `id` is a block a join can move content into or out of: an editable one that holds content — no void element,
 // no table's part.
 fn joinable(arena: &RealmArena, id: NodeId) -> bool {
-    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && !crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name))
+    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && !crate::caret::caret_void(arena, n))
         && inline_level(arena, id) == Some(false)
         && !table_part(arena, id)
         && arena.editing_host(id).is_some()
 }
 // The child of `parent` nearest the place before its `at`th child on one side — the one at it (forward) or before it —
 // past text of white space alone.
-fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option<NodeId> {
+pub(crate) fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option<NodeId> {
     let kids = &arena.get(parent)?.children;
-    let mut k = at as usize;
+    let mut k = (at as usize).min(kids.len());
     loop {
         let n = if forward { *kids.get(k)? } else { *kids.get(k.checked_sub(1)?)? };
         if !blank(arena, n) {
@@ -46,6 +46,58 @@ fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool) -> Option
         }
         k = if forward { k + 1 } else { k - 1 };
     }
+}
+// The nearest line past a block island whose place in `parent` is `at`, further on (`forward`) or back: the place at its
+// near edge, past the end of the blocks the island's place is the edge of, short of `host` and of a table's cell
+// (`<ul><li>a</li><li contenteditable=false>x</li></ul><p>b</p>`: the `<p>`'s), and past every other island before it, an
+// inline one its line starts with too — none where a table, a void block or an island that holds a host is. From a place
+// `on_line` or from one between blocks: from that a line that starts with text alone, and back no island past the first
+// (Chrome, Firefox).
+fn line_past(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, forward: bool, on_line: bool) -> Option<(NodeId, u32)> {
+    let limit = cell_of(arena, parent, host);
+    let past = |n: NodeId| arena.child_index(n) as u32 + forward as u32;
+    let island = |n: NodeId| arena.is_element(n) && arena.editing_host(n).is_none() && !holds_host(arena, n);
+    let (mut up, mut at) = (parent, at);
+    let (mut entered, mut inline) = (false, false);
+    loop {
+        let Some(n) = nearest(arena, up, at, forward) else {
+            if up == limit || inline {
+                return None;
+            }
+            (up, at) = (arena.parent_of(up)?, past(up));
+            continue;
+        };
+        let d = arena.get(n)?;
+        let on = d.is_html_named("br") || inline_content(arena, n);
+        if d.kind == NodeKind::Text {
+            return Some((n, if forward { 0 } else { d.data.len() as u32 }));
+        } else if on && forward && on_line && !entered && island(n) {
+            (at, inline) = (past(n), true);
+        } else if on {
+            if !on_line && crate::editing_insert::line_start(arena, n).is_none() {
+                return None;
+            }
+            // (…back, before the `<br>` that ends it)
+            return Some((up, arena.child_index(n) as u32 + (!forward && !d.is_html_named("br")) as u32));
+        } else if inline {
+            return None;
+        } else if d.kind == NodeKind::Element && joinable(arena, n) {
+            let length = d.children.len() as u32;
+            if nearest(arena, n, if forward { 0 } else { length }, forward).is_none() {
+                return on_line.then_some((n, 0));
+            }
+            (up, at, entered) = (n, if forward { 0 } else { length }, true);
+        } else if d.kind != NodeKind::Element || (island(n) && (on_line || forward)) {
+            at = past(n);
+        } else {
+            return None;
+        }
+    }
+}
+// Whether a place is between blocks, on no line.
+fn between_blocks(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+    let mut sides = [false, true].into_iter().filter_map(|forward| nearest(arena, node, offset, forward)).peekable();
+    sides.peek().is_some() && sides.all(|n| inline_level(arena, n) == Some(false))
 }
 // The child a place between children has on the side a step goes: the one after it (forward) or before it.
 fn beside(arena: &RealmArena, (node, offset): (NodeId, u32), forward: bool) -> Option<NodeId> {
@@ -120,12 +172,10 @@ fn of_items(arena: &RealmArena, (start, end): Range) -> Range {
     (into(start, true), into(end, false))
 }
 
-// What a collapsed step took besides what it crossed: an island laid out as a block — the place it was, in its parent,
-// what the blocks either side join across (Chrome) — or a block atom, which joins nothing.
+// What a collapsed step took besides what it crossed: a block atom, which joins nothing.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Took {
     Step,
-    BlockIsland(NodeId, u32),
     Atom,
 }
 
@@ -143,9 +193,11 @@ fn edit_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let (forward, word) = (args.get(4).is_true(), args.get(5).is_true());
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
     let steps = v8::Local::new(scope, steps);
-    if let Some(made) = deletion(scope, steps, (sc, so), (ec, eo), forward, word) {
-        crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
-    }
+    crate::edit_history::recorded(scope, ((sc, so), (ec, eo)), crate::edit_history::Part::Deletion, |scope| {
+        if let Some(made) = deletion(scope, steps, (sc, so), (ec, eo), forward, word) {
+            crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
+        }
+    });
 }
 
 // The deletion `editDelete` answers — none where nothing is deleted — what it deleted's styles, where the place it leaves
@@ -164,12 +216,19 @@ pub(crate) fn deletion<'s>(
     let cid = crate::dom::dom(scope).arena.get(host).map(|n| n.realm)?;
     // (…what its steps ask of the styles, the page's as they are now)
     crate::dom::flush_style(scope, cid).ok()?;
-    let (host, range, took) = deletion_range(scope, (sc, so), (ec, eo), forward, word)?;
     let caller = crate::dom::realm_id(scope);
     let doc = crate::dom::node_document(scope, host)?;
-    let settings = crate::dom::dom(scope).arena.document_states.editing(doc).cloned().unwrap_or_default();
     let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
+    let mut edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
+    if collapsed {
+        if let Some(caret) = leave_empty_block(scope, &mut edit, sc, forward)? {
+            crate::dom::dom(scope).arena.document_states.set_overrides(doc, Default::default());
+            return Some(Inserted { cid, caret: Some(caret), written, changes, copies, held });
+        }
+    }
+    let (host, range, took) = deletion_range(scope, (sc, so), (ec, eo), forward, word)?;
+    edit.host = host;
+    let settings = crate::dom::dom(scope).arena.document_states.editing(doc).cloned().unwrap_or_default();
     let mut draft = Draft::new(edit, range, &settings);
     let mut recorded = draft.record_overrides(scope, false);
     if collapsed && !settings.overrides.fleeting {
@@ -186,7 +245,7 @@ pub(crate) fn deletion<'s>(
     let place = if joining.is_empty() { Vec::new() } else { draft.record_values(scope, &[range.0.0]) };
     let joined_apart = values.iter().any(|(_, style, value)| !place.iter().any(|(_, s, v)| s == style && v == value));
     let leave = Leave { joined_apart, ..Leave::default() };
-    let caret = delete(scope, &mut draft.edit, range, took, forward, collapsed, leave)??;
+    let caret = delete(scope, &mut draft.edit, range, took, collapsed, leave)??;
     draft.moved_to(caret);
     if joined_apart {
         let arena = realm(scope, cid);
@@ -194,11 +253,85 @@ pub(crate) fn deletion<'s>(
         draft.restore_values(scope, &kept)?;
     }
     draft.restore_overrides(scope, &recorded)?;
-    let caret = draft.range().0;
+    let mut caret = draft.range().0;
+    // (…out of a link the step came back to the end of, on its line: what is typed next is in none of its styles — but a
+    // block's join has them: Chrome, Firefox)
+    let arena = realm(scope, cid);
+    let link = crate::editing_insert::link_of(arena, caret.0).filter(|&link| collapsed && start_block == end_block && !within(arena, link, range.1.0));
+    if let Some(place) = link.and_then(|_| crate::editing_insert::out_of_link(arena, caret)) {
+        caret = place;
+        draft.moved_to(caret);
+    }
     let mut overrides = std::mem::take(draft.overrides());
     overrides.fleeting = collapsed && !forward && !overrides.is_empty() && draft.ask(scope, |t| t.precedes_plain_text(caret, &overrides));
     crate::dom::dom(scope).arena.document_states.set_overrides(doc, overrides);
     Some(Inserted { cid, caret: Some(caret), written, changes, copies, held })
+}
+
+// A step from `node`, in an empty block that nothing of its host, or its table's cell, is before, which has nothing to delete
+// but the block (`<h1><br></h1>`, taken back, is `<br>`: Firefox; Chrome leaves the host with nothing in it): the place the
+// line it held open is then, none where there is no such block to take.
+//   - a list's item, whatever follows it, goes one level out: into the item its list is in, before the list in the list
+//     that is in, or on a line of its own (`<ul><li><br></li><li>b</li></ul>` is `<br><ul><li>b</li></ul>`, Firefox; Chrome
+//     puts the line in a `<div>`);
+//   - any other block, only where it is all there is — with what holds it and no more — and Delete an item too (Firefox, and
+//     web-platform-tests editing/other/delete-in-last-list-item-when-parent-list-is-editing-host; Chrome does nothing).
+fn leave_empty_block(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, node: NodeId, forward: bool) -> Option<Option<(NodeId, u32)>> {
+    let arena = realm(scope, edit.cid);
+    let limit = cell_of(arena, node, edit.host);
+    let block = block_of(arena, node, edit.host);
+    let alone = |n: NodeId, side: bool| {
+        std::iter::successors(Some(n), |&n| arena.parent_of(n)).take_while(|&n| n != limit).all(|n| {
+            arena.parent_of(n).is_some_and(|p| nearest(arena, p, arena.child_index(n) as u32 + side as u32, side).is_none())
+        })
+    };
+    // (…a list that is the host itself keeps its last item, as a definition list does its term)
+    let kept = tag_in(arena, block, &["li", "dt", "dd"]) && arena.parent_of(block) == Some(limit);
+    let lines = || crate::focus::descendants(arena, block).into_iter().filter(|&n| arena.get(n).is_some_and(|d| d.is_html_named("br"))).take(2).count();
+    if block == limit || kept || !joinable(arena, block) || crate::editing::has_content(arena, block) || lines() > 1 || !alone(block, false) {
+        return Some(None);
+    }
+    let up = |n: NodeId| arena.parent_of(n).filter(|_| n != limit);
+    let is_list = |n: NodeId| tag_in(arena, n, &["ol", "ul"]);
+    let item = std::iter::successors(Some(block), |&n| up(n)).take_while(|&n| n != limit).find(|&n| tag_in(arena, n, &["li"]) && up(n).is_some_and(is_list));
+    if let Some(item) = item {
+        let list = up(item)?;
+        if list == limit || crate::editing::has_content(arena, item) || (forward && !alone(item, true)) {
+            return Some(None);
+        }
+        let holder = up(list)?;
+        let last = nearest(arena, list, 0, true) == Some(item) && nearest(arena, list, arena.child_index(item) as u32 + 1, true).is_none();
+        let to_item = is_list(holder);
+        for child in if to_item { arena.get(item)?.children.to_vec() } else { Vec::new() } {
+            edit.remove(scope, child)?;
+        }
+        edit.remove(scope, item)?;
+        let before = if last { realm(scope, edit.cid).sibling(list, 1) } else { Some(list) };
+        if last {
+            edit.remove(scope, list)?;
+        }
+        return hold_line(scope, edit, holder, to_item.then_some(item), before).map(Some);
+    }
+    if !alone(block, true) {
+        return Some(None);
+    }
+    let item = if is_list(limit) { Some(edit.element(scope, limit, "li")) } else { None };
+    for child in realm(scope, edit.cid).get(limit)?.children.to_vec() {
+        edit.remove(scope, child)?;
+    }
+    hold_line(scope, edit, limit, item, None).map(Some)
+}
+// An empty line put in `parent` before `before`, in `item` where there is one: its place.
+fn hold_line(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, parent: NodeId, item: Option<NodeId>, before: Option<NodeId>) -> Option<(NodeId, u32)> {
+    let br = edit.element(scope, parent, "br");
+    if let Some(item) = item {
+        edit.insert(scope, item, &[br], None)?;
+        edit.insert(scope, parent, &[item], before)?;
+        return Some((item, 0));
+    }
+    edit.insert(scope, parent, &[br], before)?;
+    let arena = realm(scope, edit.cid);
+    Some((parent, arena.child_index(br) as u32))
 }
 
 // What a deletion from the selection from `(sc, so)` to `(ec, eo)` removes: its editing host, the range — the
@@ -243,18 +376,34 @@ pub(crate) fn deletion_range(
                 Some(island) => Some(island),
                 None => beside(arena, to, forward).filter(|&n| block_atom(arena, n)),
             };
-            if let Some(whole) = whole {
+            if let Some(mut whole) = whole {
+                let island = whole;
+                // (…a block one with the blocks that hold it and nothing else: `<ul><li contenteditable=false>x</li></ul>`)
+                while !block_atom(arena, whole) && inline_level(arena, whole) == Some(false) {
+                    let (up, at) = (arena.parent_of(whole)?, arena.child_index(whole) as u32);
+                    if !joinable(arena, up) || up == host || nearest(arena, up, at, false).is_some() || nearest(arena, up, at + 1, true).is_some() {
+                        break;
+                    }
+                    whole = up;
+                }
                 let (parent, at) = (arena.parent_of(whole)?, arena.child_index(whole) as u32);
                 to = if forward { (parent, at + 1) } else { (parent, at) };
                 took = if block_atom(arena, whole) {
                     Took::Atom
                 } else if inline_level(arena, whole) == Some(false) {
-                    // (…a block island only where an editable block or a line's content on its far side joins across it:
-                    // Chrome)
-                    if !nearest(arena, parent, if forward { at + 1 } else { at }, forward).is_some_and(|b| joinable(arena, b) || inline_content(arena, b)) {
+                    // (…from between blocks, one right there alone, none in a block beside the place:
+                    // `<blockquote><div contenteditable=false>x</div></blockquote>|`, Chrome, Firefox)
+                    if between_blocks(arena, (sc, so)) && (whole != island || parent != sc) {
                         return None;
                     }
-                    Took::BlockIsland(parent, at)
+                    // (…nor is one before an inline island the caret is right before: Chrome)
+                    if !forward && nearest(arena, sc, so, false) == Some(whole) && beside(arena, (sc, so), true).is_some_and(|n| arena.is_element(n) && arena.editing_host(n).is_none()) {
+                        return None;
+                    }
+                    // (…a block island only where the line on its far side joins across it, and with it every other before
+                    // that line: Chrome)
+                    to = line_past(arena, to, host, forward, !between_blocks(arena, (sc, so)))?;
+                    Took::Step
                 } else {
                     Took::Step
                 };
@@ -277,7 +426,7 @@ fn followed(arena: &RealmArena, id: NodeId) -> bool {
     crate::editing::line_edge(arena, id, true) == Edge::Content && !arena.sibling(id, 1).is_some_and(|n| media(arena, n))
 }
 // Whether a place is after a line feed its text keeps that ends its block's last line, which shows none after it.
-fn after_last_feed(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+pub(crate) fn after_last_feed(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
     arena.get(node).is_some_and(|n| {
         n.kind == NodeKind::Text && offset as usize == n.data.len() && n.data.last() == Some(&0x0A) && !crate::rendered::collapses_white_space(arena, n.parent)
     }) && crate::editing::line_edge(arena, node, true) == Edge::Block
@@ -370,6 +519,10 @@ fn empty_line(arena: &RealmArena, start: (NodeId, u32), block: NodeId) -> ((Node
         None => (start, (parent, arena.child_index(top) as u32)),
     }
 }
+// The list item `node` is in, in `host`.
+fn item_of(arena: &RealmArena, node: NodeId, host: NodeId) -> Option<NodeId> {
+    std::iter::successors(Some(node), |&n| arena.parent_of(n)).take_while(|&n| n != host).find(|&n| tag_in(arena, n, &["li"]))
+}
 // Whether a place is at the start of `block`: no child before it, up to it.
 pub(crate) fn starts(arena: &RealmArena, block: NodeId, (node, offset): (NodeId, u32)) -> bool {
     offset == 0 && std::iter::successors(Some(node), |&n| arena.parent_of(n)).take_while(|&n| n != block).all(|n| arena.sibling(n, -1).is_none())
@@ -382,15 +535,14 @@ pub(crate) struct Leave {
     pub(crate) wrappers: Option<NodeId>,
     pub(crate) joined_apart: bool,
 }
-// The deletion of the range from `start` to `end` in an edit's host — a step's, back or `forward`, which `took` what it
-// says, where the selection was `collapsed`; the selection's, any other — and what it tidied, short of what `leave` says:
+// The deletion of the range from `start` to `end` in an edit's host — a step's, which `took` what it says, where the
+// selection was `collapsed`; the selection's, any other — and what it tidied, short of what `leave` says:
 // where the caret goes, or none where nothing was deleted.
 pub(crate) fn delete(
     scope: &mut v8::PinScope<'_, '_>,
     edit: &mut Edit<'_, '_>,
     ((sc, so), (ec, eo)): ((NodeId, u32), (NodeId, u32)),
     took: Took,
-    forward: bool,
     collapsed: bool,
     leave: Leave,
 ) -> Option<Option<(NodeId, u32)>> {
@@ -413,20 +565,15 @@ pub(crate) fn delete(
         emptied: crate::editing::has_content(arena, end_block),
         merge: !leave.joined_apart,
     };
+    // (…a line's content taken from between children: `{a}<p>b</p>` leaves the line, `<br><p>b</p>`)
+    let line = !collapsed && beside(arena, (sc, so), true).is_some_and(|n| inline_content(arena, n) && !blank(arena, n));
+    let taken_whole = leave.wrappers.is_none() && !within(arena, start_block, end_block) && starts(arena, start_block, (sc, so));
     let deleted = match (same_cell, cells_between(arena, (sc, ec), host)) {
         (false, Some(cells)) => delete_in_cells(scope, edit, ((sc, so), (ec, eo)), &cells)?,
         _ => edit.delete_contents(scope, ((sc, so), (ec, eo)))?,
     };
-    // (…a range across blocks joins them — not across cells, not a table's own parts; a block island gone, the blocks
-    // either side of its place)
+    // (…a range across blocks joins them — not across cells, not a table's own parts)
     let arena = realm(scope, edit.cid);
-    let (start_block, end_block) = match took {
-        Took::BlockIsland(parent, at) => {
-            let side = nearest(arena, parent, at, forward).filter(|&b| joinable(arena, b));
-            if forward { (start_block, side.unwrap_or(end_block)) } else { (side.unwrap_or(start_block), end_block) }
-        }
-        _ => (start_block, end_block),
-    };
     let joins = took != Took::Atom
         && start_block != end_block
         && same_cell
@@ -445,6 +592,16 @@ pub(crate) fn delete(
     }
     let (sc, so) = start;
     edges.emptied = edges.emptied && holds_nothing(realm(scope, edit.cid), end_block);
+    let arena = realm(scope, edit.cid);
+    // (…a block taken whole before a list's item goes, and the item stays: `<p>[a</p><ul><li>]b</li></ul>` is
+    // `<ul><li>b</li></ul>`, Chrome, Firefox — but a list's own, a `<dd>` too, whose place the item takes: web-platform-tests, Chrome)
+    let listed = |n: NodeId| item_of(arena, n, host).is_some();
+    let gone = taken_whole && listed(end_block) && !listed(start_block) && !tag_in(arena, start_block, &["dd"]) && holds_nothing(arena, start_block);
+    if joins && !collapsed && !edges.emptied && gone {
+        remove_emptied_up(scope, edit, start_block, end_block)?;
+        let start = into_text(realm(scope, edit.cid), end_block, (end_block, 0));
+        return Some(Some(tidy(scope, edit, (end_block, end_block), start, start.0, false, leave.wrappers)?));
+    }
     let joint = if joins { join(scope, edit, (start_block, end_block), (sc, so), edges)? } else { None };
     // (…nothing deleted, nothing joined: no change, the caret where it was)
     if !deleted && joint.is_none() {
@@ -465,7 +622,7 @@ pub(crate) fn delete(
         None => (sc, so),
     };
     // (…the inline elements and the text the deletion emptied at either end removed, and a block it emptied held open)
-    let caret = tidy(scope, edit, (start_block, end_block), start, ec, leave.wrappers)?;
+    let caret = tidy(scope, edit, (start_block, end_block), start, ec, line, leave.wrappers)?;
     Some(Some(caret))
 }
 // The table cells a deletion from in `start` to in `end` reaches, where both are in cells of one table: theirs first and
@@ -602,7 +759,7 @@ fn into_text(arena: &RealmArena, block: NodeId, joint: (NodeId, u32)) -> (NodeId
 fn holds_nothing(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_none_or(|n| match n.kind {
         NodeKind::Text => n.data.is_empty() || (blank(arena, id) && crate::rendered::collapses_white_space(arena, n.parent)),
-        NodeKind::Element if crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) || n.is_html_named("br") => false,
+        NodeKind::Element if crate::caret::caret_void(arena, n) || n.is_html_named("br") => false,
         _ => n.children.iter().all(|&c| crate::deep_stack::on_deep_stack(|| holds_nothing(arena, c))),
     })
 }
@@ -810,7 +967,7 @@ fn clear_emptied(
         let Some(n) = arena.get(at) else { break };
         let empty = match n.kind {
             NodeKind::Text => n.data.is_empty(),
-            NodeKind::Element => n.children.is_empty() && !crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) && inline_level(arena, at) != Some(false),
+            NodeKind::Element => n.children.is_empty() && !crate::caret::caret_void(arena, n) && inline_level(arena, at) != Some(false),
             _ => false,
         };
         let Some(parent) = arena.parent_of(at).filter(|_| empty && at != block && within(arena, block, at) && !keep.is_some_and(|k| within(arena, at, k))) else { break };
@@ -841,7 +998,7 @@ fn settle_space(scope: &mut v8::PinScope<'_, '_>, edit: &Edit<'_, '_>, caret: (N
 // What a deletion leaves tidied: the white space that showed nothing at the line's edge the caret is at gone; the inline
 // elements and the text it emptied at either end removed — the end's first — the caret before what went at the start; the
 // start's block, or the one the caret is in, left empty, or a line it emptied between blocks, held open by a `<br>` the
-// caret is before; the caret, between children, at the end of the text before it, where there is one; and the white space
+// caret is before (`line`: it took a line's content from between them); the caret, between children, at the end of the text before it, where there is one; and the white space
 // brought together kept as the line shows it. Where the caret lands.
 fn tidy(
     scope: &mut v8::PinScope<'_, '_>,
@@ -849,6 +1006,7 @@ fn tidy(
     (start_block, end_block): (NodeId, NodeId),
     start: (NodeId, u32),
     end: NodeId,
+    line: bool,
     keep: Option<NodeId>,
 ) -> Option<(NodeId, u32)> {
     let start = crate::editing::drop_hidden_space(scope, edit.caller, start)?;
@@ -856,7 +1014,7 @@ fn tidy(
     let end_block = if within(realm(scope, edit.cid), end_block, end) { end_block } else { start_block };
     let end_place = clear_emptied(scope, edit, end_block, end, keep)?;
     let mut caret = if within(realm(scope, edit.cid), start_block, start.0) { start } else { end_place.unwrap_or(start) };
-    let mut emptied = gone || end_place.is_some();
+    let mut emptied = line || gone || end_place.is_some();
     if within(realm(scope, edit.cid), start_block, caret.0) && caret.0 != start_block {
         if let Some(place) = clear_emptied(scope, edit, start_block, caret.0, keep)? {
             (caret, emptied) = (place, true);

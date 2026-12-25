@@ -125,6 +125,8 @@ RSpec.describe 'execCommand in an editing host' do
   # The commands it carries out are the ones `queryCommandSupported` answers for — `paste` among them, the driver's
   # clipboard read, which Chrome refuses a page — and `queryCommandEnabled` with a selection in an editing host, or in a
   # text control the text ones only, none with none but `selectAll`, which selects the page (Chrome's, but for `paste`).
+  # `styleWithCSS`, which sets how the others work, is enabled whatever has the focus (Chrome, Firefox), and `undo`, with
+  # nothing to undo, not.
   it 'answers which commands it supports and which the selection enables' do
     session = simulated_session(lambda {|_env|
       [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><div id=e contenteditable>hello</div><input id=t value=abc>']]
@@ -146,10 +148,10 @@ RSpec.describe 'execCommand in an editing host' do
       })()
     JS
     expect(got).to eq([
+      'bold,BOLD,insertText,delete,copy,paste,styleWithCSS,selectAll,undo',
+      'styleWithCSS,selectAll',
       'bold,BOLD,insertText,delete,copy,paste,styleWithCSS,selectAll',
-      'selectAll',
-      'bold,BOLD,insertText,delete,copy,paste,styleWithCSS,selectAll',
-      'insertText,delete,copy,paste,selectAll'
+      'insertText,delete,copy,paste,styleWithCSS,selectAll'
     ])
   end
 

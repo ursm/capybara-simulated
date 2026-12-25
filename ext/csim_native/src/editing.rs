@@ -167,7 +167,7 @@ pub(crate) fn edge(arena: &RealmArena, parent: NodeId, child: Option<NodeId>, fo
             NodeKind::Text => return Edge::Content,
             NodeKind::Element if n.is_html_named("br") => return Edge::Br,
             NodeKind::Element if inline_level(arena, at) == Some(false) => return Edge::Block,
-            NodeKind::Element if crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) || crate::rendered::is_atomic_inline(arena, at) => return Edge::Content,
+            NodeKind::Element if crate::caret::caret_void(arena, n) || crate::rendered::is_atomic_inline(arena, at) => return Edge::Content,
             NodeKind::Element => {
                 parent = at;
                 next = first(at);
@@ -199,7 +199,7 @@ pub(crate) fn has_content(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| match n.kind {
         NodeKind::Text => !n.data.is_empty(),
         NodeKind::Element if n.is_html_named("br") => false,
-        NodeKind::Element if crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) => true,
+        NodeKind::Element if crate::caret::caret_void(arena, n) => true,
         _ => n.children.iter().any(|&c| crate::deep_stack::on_deep_stack(|| has_content(arena, c))),
     })
 }
@@ -283,7 +283,7 @@ pub(crate) fn space_to_nbsp(scope: &mut v8::PinScope<'_, '_>, caller: i32, node:
 // of a run that starts or ends its line, one space of one between content (Chrome, Firefox: `ab  |`, a space typed, is
 // `ab&nbsp;`). Where the place is then.
 pub(crate) fn collapse_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let Some((data, at)) = collapsing_text(&crate::dom::dom(scope).arena, place) else { return Some(place) };
+    let Some((data, at)) = collapsing_text(&crate::dom::dom(scope).arena, place) else { return collapse_line_edge(scope, caller, place) };
     let from = at - data[..at].iter().rev().take_while(|&&u| crate::rendered::is_collapsible_ws(u)).count();
     let to = at + data[at..].iter().take_while(|&&u| crate::rendered::is_collapsible_ws(u)).count();
     let arena = &crate::dom::dom(scope).arena;
@@ -292,14 +292,36 @@ pub(crate) fn collapse_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, plac
     cut(scope, caller, place.0, kept, to)?;
     Some((place.0, at.min(kept) as u32))
 }
+// …where white space collapses but its line feeds, that at either end of a line alone: `abc |`, `x` typed, is `abcx` in
+// `white-space: pre-line` too (Chrome, Firefox).
+fn collapse_line_edge(scope: &mut v8::PinScope<'_, '_>, caller: i32, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
+    let arena = &crate::dom::dom(scope).arena;
+    let spaces = |n: &crate::dom::NodeData| {
+        let at = (offset as usize).min(n.data.len());
+        let space = |&&u: &&u16| u != 0x0A && crate::rendered::is_collapsible_ws(u);
+        let (from, to) = (at - n.data[..at].iter().rev().take_while(space).count(), at + n.data[at..].iter().take_while(space).count());
+        let starts = if from == 0 { line_edge(arena, node, false) == Edge::Block } else { n.data[from - 1] == 0x0A };
+        let ends = if to == n.data.len() { line_edge(arena, node, true) == Edge::Block } else { n.data[to] == 0x0A };
+        (from < to && (starts || ends)).then_some((from, to))
+    };
+    let run = arena.get(node).filter(|n| n.kind == NodeKind::Text && crate::rendered::collapses_spaces(arena, n.parent)).and_then(spaces);
+    let Some((from, to)) = run else { return Some((node, offset)) };
+    cut(scope, caller, node, from, to)?;
+    Some((node, from as u32))
+}
 // …and about the place a deletion leaves: none of what starts the line before it, or ends the line after it, which showed
 // nothing before the deletion either.
 pub(crate) fn drop_hidden_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let Some((data, at)) = collapsing_text(&crate::dom::dom(scope).arena, place) else { return Some(place) };
-    let hidden = |part: &[u16]| part.iter().all(|&u| crate::rendered::is_collapsible_ws(u));
     let arena = &crate::dom::dom(scope).arena;
-    let from = if hidden(&data[..at]) && line_edge(arena, place.0, false) != Edge::Content { 0 } else { at };
-    let to = if hidden(&data[at..]) && line_edge(arena, place.0, true) != Edge::Content { data.len() } else { at };
+    let Some(n) = arena.get(place.0).filter(|n| n.kind == NodeKind::Text && crate::rendered::collapses_spaces(arena, n.parent)) else { return Some(place) };
+    let (data, at) = (&n.data, (place.1 as usize).min(n.data.len()));
+    // (…a line feed the text shows ends its line: `white-space: pre-line`)
+    let feeds = !crate::rendered::collapses_white_space(arena, n.parent);
+    let space = |&&u: &&u16| crate::rendered::is_collapsible_ws(u) && !(feeds && u == 0x0A);
+    let (from, to) = (at - data[..at].iter().rev().take_while(space).count(), at + data[at..].iter().take_while(space).count());
+    let starts = if from == 0 { line_edge(arena, place.0, false) != Edge::Content } else { feeds && data[from - 1] == 0x0A };
+    let ends = if to == data.len() { line_edge(arena, place.0, true) != Edge::Content } else { feeds && data[to] == 0x0A };
+    let (from, to) = (if starts { from } else { at }, if ends { to } else { at });
     cut(scope, caller, place.0, from, to)?;
     Some((place.0, from as u32))
 }
@@ -373,8 +395,9 @@ fn rebalance(scope: &mut v8::PinScope<'_, '_>, caller: i32, node: NodeId, from: 
         // [bar] baz` shows both as Chrome keeps them)
         let shown = |upto: usize| (a..upto).filter(|&k| around != Around::Joint || data[k] == 0xA0 || k == a || k == from as usize || data[k - 1] == 0xA0).count();
         let count = shown(i);
-        let starts = a == 0 && (apart(-1) || line_edge(arena, node, false) != Edge::Content);
-        let ends = i == data.len() && (apart(1) || line_edge(arena, node, true) != Edge::Content);
+        // (…at a line feed the text shows too: `white-space: pre-line`)
+        let starts = if a == 0 { apart(-1) || line_edge(arena, node, false) != Edge::Content } else { data[a - 1] == 0x0A };
+        let ends = if i == data.len() { apart(1) || line_edge(arena, node, true) != Edge::Content } else { data[i] == 0x0A };
         // (…a line feed alone as the source has it, but at a line's edge where the edit was: `foo\nbar`)
         if i - a == 1 && !matches!(data[a], 0x20 | 0xA0) && !starts && !ends {
             continue;

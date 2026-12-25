@@ -7,6 +7,7 @@
 // moves all write it. Whether the change is one to send `select` and `selectionchange` for, the bindings hear.
 
 use crate::dom::{nid_arg, utf16_arg, NodeData, NodeId, RealmArena};
+use crate::edit_history::Part;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct TextSelection {
@@ -49,6 +50,8 @@ pub(crate) const TYPED_SELECTION: u32 = 2;
 pub(crate) const TYPE_AT_CARET: u32 = 0;
 pub(crate) const TYPE_WHOLE: u32 = 1;
 pub(crate) const TYPE_AT_SELECTION: u32 = 2;
+// …or over the whole value as a spin button puts it there, a step to undo of its own.
+pub(crate) const TYPE_OVER: u32 = 3;
 // The editing keys a text control takes (`edit_control`) — the moves extending the selection with `EDIT_EXTEND` (Shift).
 pub(crate) const EDIT_BACKSPACE: u32 = 0;
 pub(crate) const EDIT_DELETE: u32 = 1;
@@ -139,7 +142,7 @@ impl RealmArena {
     // goes in whole or not at all (Chrome: "abcde" at maxlength 5 takes no "X"; a script's longer value takes nothing,
     // and loses nothing). What it changed (`TYPED_*`); the value written is the engine's, the string the bindings held
     // of it forgotten by the caller — and the text that went in.
-    pub(crate) fn type_text(&mut self, id: NodeId, text: &[u16], at: u32) -> (u32, Vec<u16>) {
+    pub(crate) fn type_text(&mut self, id: NodeId, text: &[u16], at: u32, part: Part) -> (u32, Vec<u16>) {
         let Some(n) = self.get(id) else { return (0, Vec::new()) };
         let current = self.relevant_value(n);
         let number = n.is_html_named("input") && n.input_type() == "number";
@@ -148,7 +151,7 @@ impl RealmArena {
         let max = if cuts { n.plain_attr("maxlength").and_then(crate::validity::parse_non_negative) } else { None };
         let (sel, set) = self.text_selection(id);
         let (start, end) = match (at, set) {
-            (TYPE_WHOLE, _) => (0, current.len()),
+            (TYPE_WHOLE | TYPE_OVER, _) => (0, current.len()),
             (TYPE_AT_CARET, false) => (current.len(), current.len()),
             _ => (sel.start as usize, sel.end as usize),
         };
@@ -165,22 +168,19 @@ impl RealmArena {
             }
             text = &text[..room];
         }
-        let mut next = Vec::with_capacity(current.len() + text.len());
-        next.extend_from_slice(&current[..start]);
-        next.extend_from_slice(text);
-        next.extend_from_slice(&current[end..]);
         if number && !number_takes(&current[..start], text, &current[end..]) {
             return (0, Vec::new());
         }
-        let caret = (start + text.len()) as u32;
-        let mut changed = 0;
-        if self.write_live_value(id, Some(next.into_boxed_slice())) {
-            changed |= TYPED_VALUE;
-        }
-        if self.set_text_selection(id, caret, caret, Direction::None) {
-            changed |= TYPED_SELECTION;
-        }
-        (changed, text.to_vec())
+        // (…a driver's fill clears the control first, as a script does, and then types: undone, it leaves it empty)
+        let (current, start, end, set) = if at == TYPE_WHOLE {
+            self.write_live_value(id, Some(Box::default()));
+            self.histories.forget(id);
+            (Vec::new(), 0, 0, false)
+        } else {
+            (current, start, end, set)
+        };
+        let selected = if set { sel } else { TextSelection { start: start as u32, end: end as u32, ..sel } };
+        (self.edit_value(id, current, start..end, text, selected, part), text.to_vec())
     }
 
     // The text selected in the control `id` that a copy or a cut takes: none for nothing selected, and none in a password
@@ -269,18 +269,13 @@ impl RealmArena {
             EDIT_TEXT_END => (None, len),
             _ => return 0,
         };
-        let mut changed = 0;
         if let Some(range) = removed {
-            let mut next = value;
-            next.drain(range);
-            if self.write_live_value(id, Some(next.into_boxed_slice())) {
-                changed |= TYPED_VALUE;
-            }
+            let selected = TextSelection { start: start as u32, end: end as u32, ..sel };
+            // (…a script's command a step of its own)
+            let part = if edit & EDIT_AT_SELECTION != 0 { Part::Command } else { Part::Deletion };
+            return self.edit_value(id, value, range, &[], selected, part);
         }
-        if self.set_text_selection(id, caret as u32, caret as u32, Direction::None) {
-            changed |= TYPED_SELECTION;
-        }
-        changed
+        if self.set_text_selection(id, caret as u32, caret as u32, Direction::None) { TYPED_SELECTION } else { 0 }
     }
 
     // `id`'s selection as it stands — clamped to its value's length, which may have shrunk by a path that moved no
@@ -735,7 +730,7 @@ fn type_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let at = args.get(2).uint32_value(scope).unwrap_or(TYPE_AT_CARET);
     // (…in the control's realm, whatever realm's code asks: its style state is what the value moves)
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return rv.set_null() };
-    let (changed, typed) = crate::dom::realm(scope, cid).type_text(id, &text, at);
+    let (changed, typed) = crate::dom::realm(scope, cid).type_text(id, &text, at, if at == TYPE_OVER { Part::Command } else { Part::Typing });
     if changed & TYPED_VALUE != 0 {
         crate::node_handle::forget_live_value(scope, control);
     }

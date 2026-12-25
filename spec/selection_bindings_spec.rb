@@ -83,8 +83,35 @@ RSpec.describe 'Selection bindings' do
     ])
   end
 
-  # What the user does the driver does too, where a script's call may not: select all in a contenteditable in a shadow
-  # tree. And modify() by a word, setBaseAndExtent's order of checks, a trusted selectionchange — one at a text control
+  # A script's selection in a shadow tree, a closed one's too, is one the Selection shows (Chrome 159, Firefox 162; the
+  # Selection API has no range, anchor or focus there), and holds nodes of that tree alone.
+  it 'shows a selection a script makes in a shadow tree' do
+    session = simulated_session(app)
+    session.visit '/'
+    out = session.evaluate_script(<<~JS)
+      (() => ['open', 'closed'].map((mode) => {
+        const host = document.body.appendChild(document.createElement('div')), sel = getSelection();
+        const root = host.attachShadow({mode});
+        root.innerHTML = '<p>shadow</p>';
+        const text = root.firstChild.firstChild;
+        const shown = () => [sel.rangeCount, sel.anchorNode === text, sel.focusOffset, sel.toString()];
+        sel.setBaseAndExtent(text, 1, text, 3);
+        const based = shown();
+        const holds = [sel.containsNode(text, true), sel.containsNode(host, true)];
+        sel.removeAllRanges();
+        const range = document.createRange();
+        range.setStart(text, 2);
+        range.setEnd(text, 4);
+        sel.addRange(range);
+        const added = [...shown(), sel.getRangeAt(0) === range];
+        sel.selectAllChildren(root.firstChild);
+        return [based, holds, added, [sel.rangeCount, sel.anchorNode === root.firstChild, sel.focusOffset]];
+      }))()
+    JS
+    expect(out).to eq([[[1, true, 3, 'ha'], [true, false], [1, true, 4, 'ad', true], [1, true, 1]]] * 2)
+  end
+
+  # What the user does: select all in a contenteditable in a shadow tree. And modify() by a word, setBaseAndExtent's order of checks, a trusted selectionchange — one at a text control
   # its keys move the caret of — and another realm's document's selection.
   it 'selects as the user, and moves by words' do
     session = simulated_session(app)

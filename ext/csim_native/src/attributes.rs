@@ -546,6 +546,10 @@ fn change(
     let before = if sanitizes { sanitized_value(scope, cid, id, None, None) } else { None };
     crate::dom::store_attribute(scope, cid, id, key, value, if old.is_none() { record.as_ref().map(|(u, l)| (&u[..], &l[..])) } else { None });
     let mut steps = steps | if value.is_none() { STEP_REMOVED } else { 0 };
+    let histories = &mut realm(scope, cid).histories;
+    if plain && histories.is_recording() {
+        histories.note_attribute(id, key, old.as_deref(), value);
+    }
     // (…any of the focused element's or an ancestor's — a `disabled`, a `hidden`, an `inert`, a style — may leave it no
     // focusable area. HTML: "It might also happen to an input element when the element gets disabled" — at the rendering
     // update, as Chrome's `disabled` does, the element `document.activeElement` until then)
@@ -740,6 +744,8 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
 // type and `selectable` its selectability before.
 fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element: v8::Local<'_, v8::Value>, id: NodeId, old: &str, selectable: bool) -> u32 {
     let mut steps = 0;
+    // (…nothing typed into the old type's to undo in the new: Chrome, Firefox)
+    realm(scope, cid).histories.forget(id);
     let mode = value_mode(old);
     let Some(next) = realm(scope, cid).get(id).map(|n| value_mode(n.input_type())) else { return 0 };
     // (…`units` sanitized as type `ty`, the new one where none)

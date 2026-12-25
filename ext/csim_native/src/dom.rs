@@ -1148,6 +1148,8 @@ pub(crate) struct RealmArena {
     pub(crate) internal_attributes: crate::element_references::InternalAttributes,
     // Each text control's selection, once it has one (text_selection.rs).
     pub(crate) text_selections: rustc_hash::FxHashMap<NodeId, crate::text_selection::TextSelection>,
+    // What the user can undo of each text control and each document's editing hosts (edit_history.rs).
+    pub(crate) histories: crate::edit_history::Histories,
     // …and the control a press focuses, with whether its selection was set since (pointer.rs `ControlPress`).
     pub(crate) focusing_control: Option<(NodeId, bool)>,
     // The radio buttons that have been checked, by their name and form owner (element_state.rs `note_radio`) — kept so
@@ -1697,6 +1699,9 @@ impl RealmArena {
         self.forget_reactions_of(cid);
         self.blob_urls.forget_realm(cid);
         self.obtains.retain(|_, request| !request.of_realm(cid));
+        // (…and what its documents and controls have to undo, whose steps hold the nodes they took out)
+        let slots = &self.slots;
+        self.histories.retain(|&id| live_node_realm(slots, id).is_some_and(|realm| realm != cid));
     }
     // The custom element reactions owed to realm `cid`'s elements — or to a node already freed — let go of
     // (ce_reactions.rs `forget`).
@@ -1787,6 +1792,7 @@ impl RealmArena {
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
+        self.histories.retain(|id| live(slots, id));
         self.change_baselines.retain(|id, _| live(slots, id));
         self.explicit_elements.retain(|(id, _), _| live(slots, id));
         self.internal_attributes.retain(|id, _| live(slots, id));
@@ -2159,6 +2165,9 @@ impl RealmArena {
         if !self.text_selections.is_empty() {
             self.text_selections.remove(&id);
         }
+        if !self.histories.is_empty() {
+            self.histories.forget(id);
+        }
         if !self.custom_states.is_empty() {
             self.custom_states.remove(&id);
         }
@@ -2197,6 +2206,9 @@ impl RealmArena {
     fn reset(&mut self) {
         let cur = self.cur;
         self.forget_preferred_sets(cur);
+        // (…nor is there anything of it to undo: the nodes its history holds)
+        let slots = &self.slots;
+        self.histories.retain(|&id| live_node_realm(slots, id).is_some_and(|realm| realm != cur));
         self.focus = None;
         self.focus_start = None;
         self.hover = None;
@@ -2515,6 +2527,8 @@ impl RealmArena {
         }
         let Some(node) = self.get_mut(id) else { return false };
         node.value = units;
+        // (…a script's write: the user's edits put the history back, edit_history.rs `edit_value`)
+        self.histories.forget(id);
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
         true
@@ -3955,6 +3969,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::cloning::install(scope, ns);
     crate::range_contents::install(scope, ns);
     crate::editing_commands::install(scope, ns);
+    crate::edit_history::install(scope, ns);
     crate::editing_delete::install(scope, ns);
     crate::editing_insert::install(scope, ns);
     crate::xml_parse::install(scope, ns);

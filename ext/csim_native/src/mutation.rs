@@ -621,6 +621,7 @@ pub(crate) fn record_child_list(
 ) -> bool {
     let Some(cid) = crate::dom::dom(scope).arena.get(target).map(|n| n.realm) else { return true };
     let arena = realm(scope, cid);
+    arena.note_children_change(target, added, removed, siblings);
     let generations = &arena.generations;
     generations.bump(GEN_DIRTY);
     if arena.get(target).is_some_and(|n| n.kind == NodeKind::Element || n.host.is_some()) {

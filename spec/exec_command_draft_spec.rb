@@ -471,6 +471,228 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<b>x{</b><p>a]</p>', [['insertText', 'q']], '<b>xq</b>', 'CF']
   )
 
+  shapes(
+    'takes a block selected whole before an item with it, and leaves the item in its list',
+    ['<p>[a</p><ul><li>]b</li></ul>', [['delete']], '<ul><li>b</li></ul>', 'CF'],
+    ['<ol><li>a</li></ol><p>[b</p><ol><li>]c</li></ol>', [['delete']], '<ol><li>a</li></ol><ol><li>c</li></ol>', 'CF'],
+    ['<dl><dt>x</dt><dt>[a</dt></dl><ul><li>]b</li></ul>', [['delete']], '<dl><dt>x</dt></dl><ul><li>b</li></ul>', 'C'],
+    ['<dl><dd>[a</dd></dl><ul><li>]b</li></ul>', [['delete']], '<dl><dd>b</dd></dl>', 'C'],
+    ['<ul><li>[a</li></ul><div>b]</div>', [['delete']], '<ul><li><br></li></ul>', 'CF']
+  )
+  shapes(
+    'takes back an empty block that nothing is before, its line left',
+    ['<h1>{}<br></h1>', [['delete']], '<br>', 'F'],
+    ['<ul><li>{}<br></li><li>b</li></ul>', [['delete']], '<br><ul><li>b</li></ul>', 'F'],
+    ['{a}<p>b</p>', [['delete']], '<br><p>b</p>', 'CF'],
+    ['<ul><li>a</li><li contenteditable="false">x</li></ul><p>[]b</p>', [['delete']], '<ul><li>ab</li></ul>', 'C']
+  )
+  shapes(
+    'takes no island in a block beside a place between blocks',
+    ['<p>a</p><blockquote><div contenteditable="false">x</div></blockquote>{}', [['delete']],
+     '<p>a</p><blockquote><div contenteditable="false">x</div></blockquote>', 'CF'],
+    ['<ul><li>a</li></ul><ul><li contenteditable="false">x</li></ul>{}', [['delete']],
+     '<ul><li>a</li></ul><ul><li contenteditable="false">x</li></ul>', 'CF'],
+    ['<p>a</p><div><div contenteditable="false">x</div></div>{}<p>b</p>', [['delete']],
+     '<p>a</p><div><div contenteditable="false">x</div></div><p>b</p>', 'F'],
+    ['<blockquote>{}<div contenteditable="false">x</div></blockquote><p>b</p>', [['forwardDelete']],
+     '<blockquote><div contenteditable="false">x</div></blockquote><p>b</p>', 'C'],
+    ['<p>a</p><blockquote><div contenteditable="false">x</div></blockquote><p>[]b</p>', [['delete']], '<p>ab</p>', 'C']
+  )
+  shapes(
+    'puts what comes after the `<br>` that ends a block before it',
+    ['<p>a<br>{}</p>', [['insertText', 'q']], '<p>aq<br></p>', 'C'],
+    ['<p>a<br>{}</p>', [['insertHTML', '<i>q</i>']], '<p>a<i>q</i><br></p>', 'C'],
+    ['<p>a<br>{}</p>', [['insertImage', 'i']], '<p>a<img src="i"><br></p>', 'C'],
+    ['<p>a<br>{}</p>', [['insertHTML', '<ul><li>q</li></ul>']], '<p>a<br></p><ul><li>q</li></ul>', 'CF'],
+    ['<p>a<br>{}</p>', [['insertHTML', '<hr>']], '<p>a<br></p><hr>', 'CF'],
+    ['<p>a[]<br></p>', [['insertHTML', '<h2>q</h2>']], '<p>a<br></p><h2>q</h2>', 'CF'],
+    ['<p>a[]<br></p>', [['insertHorizontalRule']], '<p>a<br></p><hr>', 'CF'],
+    ['<div>a<br>{}</div>', [['insertHTML', '<p>q</p>']], '<div>a<br><p>q</p></div>', 'F']
+  )
+  shapes(
+    'leaves the caret in the text after a line break',
+    ['<p>a[]<b>c</b></p>', [['insertLineBreak'], ['insertText', 'q']], '<p>a<br><b>qc</b></p>', 'CF'],
+    ['<p>a<br>{}<b>c</b></p>', [['insertText', 'q']], '<p>a<br>q<b>c</b></p>', 'F']
+  )
+  shapes(
+    'drops the hidden spaces of a line a line feed ends',
+    ["<div style=\"white-space: pre-line\">[a] \nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c[a] \nb</div>", [["insertText", " "]], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c\n [a]\nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">c\n\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c [a]\nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF']
+  )
+  shapes(
+    'leaves the `<br>` that ends a line out of the style beside it',
+    ['<p><b>a</b>[b]<br>c</p>', [['bold']], '<p><b>ab</b><br>c</p>', 'CF'],
+    ['<p><b>a</b>[b]<br></p>', [['bold']], '<p><b>ab</b><br></p>', 'CF'],
+    ['<p>[b]<br><b>c</b></p>', [['bold']], '<p><b>b</b><br><b>c</b></p>', 'CF'],
+    ['<p><b>a</b>[b<br>c]</p>', [['bold']], '<p><b>ab<br>c</b></p>', 'CF'],
+    ['<p><b>a</b>{}<br>c</p>', [['bold'], ['insertText', 'q']], '<p><b>aq</b><br>c</p>', 'F']
+  )
+  shapes(
+    "types beside a link in the styles it holds the caret's text in",
+    ['<p><a href="u"><b>a[]</b></a></p>', [['insertText', 'q']], '<p><a href="u"><b>a</b></a><b>q</b></p>', 'F'],
+    ['<p><a href="u"><b id="i">a[b</b></a>c]d</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b id="i">a</b></a><b>q</b>d</p>', 'CF']
+  )
+  shapes(
+    'splits a span round what loses one of its lines',
+    ['<span style="text-decoration: underline line-through">a[b]c</span>', [['underline']],
+     '<span style="text-decoration: underline line-through">a</span><span style="text-decoration: line-through;">b</span><span style="text-decoration: underline line-through">c</span>', 'F'],
+    ['<span style="font-weight: bold">[abc]</span>', [['bold']], 'abc', 'CF']
+  )
+  shapes(
+    'sets the size a value starts with',
+    ['a[b]c', [%w[fontSize 15px]], 'a<font size="7">b</font>c', 'CF'],
+    ['a[b]c', [%w[fontSize 2em]], 'a<font size="2">b</font>c', 'CF'],
+    ['a[b]c', [%w[fontSize x]], 'abc', 'CF']
+  )
+  shapes(
+    'puts a paragraph round an <xmp>, and in the place of an <hgroup>',
+    ['<xmp>[a]</xmp>', [%w[formatBlock p]], '<p><xmp>a</xmp></p>', 'CF'],
+    ['<hgroup>[a]</hgroup>', [%w[formatBlock p]], '<p>a</p>', 'CF']
+  )
+  shapes(
+    'leaves the white space round the items of a list, and gives a list the direction of its blocks',
+    ['<ol><li>a</li><li>[b]</li> <li>c</li></ol>', [['indent']], '<ol><li>a</li><ol><li>b</li></ol> <li>c</li></ol>', 'CF'],
+    ['<ol> <li>a</li> <li>[b]</li></ol>', [['outdent']], '<ol> <li>a</li> </ol>b', 'CF'],
+    ['<p dir="rtl">[a</p><p dir="rtl">b]</p>', [['insertOrderedList']], '<ol dir="rtl"><li>a</li><li>b</li></ol>', 'F']
+  )
+
+  shapes(
+    'says the margins of a quotation an indentation makes, where styles are asked for',
+    ['<p>[abc]</p>', [%w[styleWithCSS true], ['indent']], '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px"><p>abc</p></blockquote>', 'C'],
+    ['<p>[abc]</p>', [%w[styleWithCSS true], ['indent'], ['outdent']], '<p>abc</p>', 'CF'],
+    ['<blockquote><p>a[b]</p><p>c</p></blockquote>', [%w[styleWithCSS true], ['outdent']], '<p>ab</p><blockquote><p>c</p></blockquote>', 'F']
+  )
+  shapes(
+    'puts a colour in a style of its own where a <font> says it, and styles are asked for',
+    ['<font color="blue">foo[bar]baz</font>', [%w[styleWithCSS true], ['foreColor', '#0000FF']],
+     '<font color="blue">foo</font><span style="color: rgb(0, 0, 255);">bar</span><font color="blue">baz</font>', 'CF'],
+    ['<b><font color="blue">foo[bar]baz</font></b>', [%w[styleWithCSS true], ['foreColor', '#0000FF']],
+     '<b><font color="blue">foo</font><span style="color: rgb(0, 0, 255);">bar</span><font color="blue">baz</font></b>', 'CF'],
+    ['<font color="blue">foo[bar]baz</font>', [['foreColor', '#0000FF']], '<font color="blue">foobarbaz</font>', 'F']
+  )
+  shapes(
+    'leaves a block whose `align` says the alignment asked for',
+    ['<p align="center">[foo]</p>', [['justifyCenter']], '<p align="center">foo</p>', 'CF'],
+    ['<div align="left"><p>[foo</p><p>bar]</p></div>', [['justifyLeft']], '<div align="left"><p>foo</p><p>bar</p></div>', 'CF'],
+    ['<p align="center">[foo]</p>', [%w[styleWithCSS true], ['justifyCenter']], '<p style="text-align: center;">foo</p>', 'F']
+  )
+  shapes(
+    'breaks the last line of a <pre> before the line feed that ends it',
+    ["<pre>foo\n[]</pre>", [%w[insertParagraph]], "<pre>foo<br>\n</pre>", 'CF'],
+    ["<pre>foo\n[]</pre>", [['insertParagraph'], ['insertText', 'q']], '<pre>foo<br>q</pre>', 'CF']
+  )
+  shapes(
+    'puts what comes after a non-editable island and a `<br>` in the place of that',
+    ['<span contenteditable="false">x</span><br>{}', [['insertText', 'q']], '<span contenteditable="false">x</span>q', 'CF'],
+    ['<b><span contenteditable="false">x</span></b><br>{}', [['insertText', 'q']], '<b><span contenteditable="false">x</span></b>q', 'CF'],
+    ['<span contenteditable="false">x</span><br>{}', [['insertHTML', '<b>n</b>']], '<span contenteditable="false">x</span><b>n</b>', 'CF'],
+    ['<span contenteditable="false">x</span>{}<br>', [['insertText', 'q']], '<span contenteditable="false">x</span>q<br>', 'F']
+  )
+
+  island = '<div contenteditable="false">x</div>'
+  shapes(
+    'steps past every non-editable block there is before a line, and takes none where no line is',
+    ["<p>a[]</p>#{island}<div>#{island}</div><p>b</p>", [['forwardDelete']], '<p>ab</p>', 'CF'],
+    ["<p>a[]</p><div>#{island}</div><ul><li contenteditable=\"false\">x</li><li>y</li></ul>", [['forwardDelete']], '<p>ay</p>', 'CF'],
+    ["<p>a[]</p><div>#{island}</div><div>#{island}</div>", [['forwardDelete']], "<p>a</p><div>#{island}</div><div>#{island}</div>", 'CF'],
+    ["<div>#{island}</div><div>#{island}</div>[]a", [['delete']], "<div>#{island}</div><div>#{island}</div>a", 'CF'],
+    ["<p>b</p><div>#{island}</div>#{island}<p>[]a</p>", [['delete']], '<p>ba</p>', 'C'],
+    ["<p>a[]</p>#{island}<span contenteditable=\"false\">s</span>c", [['forwardDelete']], '<p>ac</p>', 'CF'],
+    ["{}#{island}#{island}<p><input></p>", [['forwardDelete']], "#{island}#{island}<p><input></p>", 'CF'],
+    ["{}#{island}<p></p>", [['forwardDelete']], "#{island}<p></p>", 'CF'],
+    ["<p>b</p>#{island}#{island}{}", [['delete']], "<p>b</p>#{island}#{island}", 'C'],
+    ["<p>b</p><div>#{island}</div>{}<span contenteditable=\"false\">s</span>c", [['delete']],
+     "<p>b</p><div>#{island}</div><span contenteditable=\"false\">s</span>c", 'CF']
+  )
+  shapes(
+    'drops the `<br>` before a block inserted where blocks were joined',
+    ['<p>a<br>[b</p><p>c]<br></p>', [['insertHTML', '<hr>']], '<p>a</p><hr>', 'CF'],
+    ['<p>a<br>[b]<br></p>', [['insertHTML', '<hr>']], '<p>a<br></p><hr>', 'C'],
+    ['<p>a[b</p><p>c]<br></p>', [['insertHTML', '<ul><li>n</li></ul>']], '<p>a</p><ul><li>n</li></ul>', 'CF']
+  )
+  shapes(
+    'puts a rule where the selection began, and takes away the blocks it emptied',
+    ['<p>a<br>[b</p><p>c]<br></p>', [['insertHorizontalRule']], '<p>a</p><hr>', 'CF'],
+    ['<p>a[b</p><p>c]</p><p>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'CF'],
+    ['<p>a<b>[b</b></p><p><i>c]</i></p>', [['insertHorizontalRule']], '<p>a</p><hr>', 'CF'],
+    ['<p>a[b</p><ul><li>c]</li><li>d</li></ul>', [['insertHorizontalRule']], '<p>a</p><hr><ul><li>d</li></ul>', 'CF'],
+    ['<div><p>a[b</p></div><div><p>c]</p><p>d</p></div>', [['insertHorizontalRule']], '<div><p>a</p><hr></div><div><p>d</p></div>', 'CF'],
+    ['<p>a<br>[b</p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p>d</p>', 'CF'],
+    ['<p>a<br>[b</p><p>c]<b>d</b></p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p><b>d</b></p>', 'CF'],
+    ['<ul><li>a<br>[b</li><li>c]</li></ul>', [['insertHorizontalRule']], '<ul><li>a<br><hr></li></ul>', 'CF'],
+    ['<ul><li>[b</li><li>c]</li></ul>', [['insertHorizontalRule']], '<ul><li><hr></li></ul>', 'CF'],
+    ['<ul><li>[b</li><li>c]d</li></ul>', [['insertHorizontalRule']], '<ul><li><hr>d</li></ul>', 'CF'],
+    ['<table><tbody><tr><td>[a</td><td>b]<br></td></tr></tbody></table>', [['insertHorizontalRule']], '<table><tbody><tr><td><hr></td><td><br></td></tr></tbody></table>', 'CF'],
+    ['<div>[a</div><div>b]</div>', [['insertHorizontalRule']], '<hr>', 'CF'],
+    ['<div>a[b</div><div>c]d</div>', [['insertHorizontalRule']], '<div>a</div><hr><div>d</div>', 'C'],
+    ['<p>a[b</p><p>c]<br>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'C'],
+    ['<p>a<br>[b</p><p>c]<br>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'C']
+  )
+  shapes(
+    'keeps what still shows round the place of a rule: a control, white space a <pre> keeps, a line',
+    ['<p>a[b</p><p>c]<textarea></textarea></p>', [['insertHorizontalRule']], '<p>a</p><hr><p><textarea></textarea></p>', 'CF'],
+    ['<p>a<b><textarea></textarea>[b</b></p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<b><textarea></textarea></b></p><hr><p>d</p>', 'CF'],
+    ['<pre>a[b</pre><pre>c]  </pre>', [['insertHorizontalRule']], '<pre>a</pre><hr><pre>  </pre>', 'CF'],
+    ['<pre><b>[a] </b>c</pre>', [['insertHorizontalRule']], '<hr><pre><b> </b>c</pre>', 'CF'],
+    ['<p>a<b><br>[b</b></p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<b><br></b></p><hr><p>d</p>', 'CF']
+  )
+  shapes(
+    'leaves the caret before the style after a line broken over a selection',
+    ['<pre>x[a]<b>c</b></pre>', [['insertParagraph'], ['insertText', 'q']], '<pre>x<br>q<b>c</b></pre>', 'CF'],
+    ['<pre>x[]<b>c</b></pre>', [['insertParagraph'], ['insertText', 'q']], '<pre>x<br><b>qc</b></pre>', 'CF'],
+    ['<pre>foo[ ]<b>bar</b></pre>', [['insertParagraph'], ['insertLineBreak']], '<pre>foo<br><br><b>bar</b></pre>', 'CF']
+  )
+  shapes(
+    'types in no style of a link a line is joined to',
+    ['<p><a href="u"><b>li</b></a><br>[]x</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b>li</b></a>qx</p>', 'CF'],
+    ['<p><a href="u"><b>li</b></a></p><p>[]x</p>', [['delete'], ['insertText', 'q']], '<p><a href="u"><b>li</b></a><b>q</b>x</p>', 'CF']
+  )
+  shapes(
+    'types over an empty selection at the start of a line in what the line starts with',
+    ['<p>ab<br>{<b>]c</b></p>', [['insertText', 'q']], '<p>ab<br><b>qc</b></p>', 'CF'],
+    ['<p>{<b>]c</b></p>', [['insertText', 'q']], '<p><b>qc</b></p>', 'CF'],
+    ['<p>ab<br>{<a href="u">]c</a></p>', [['insertText', 'q']], '<p>ab<br>q<a href="u">c</a></p>', 'CF']
+  )
+
+  # An editing host that is a phrase's element holds no paragraph, whatever its `display`; one of the others laid out as a
+  # block does (Chrome 159 and Firefox 162, but for the first line of a `<section>`, which Chrome leaves bare).
+  it 'breaks the lines of a host that holds a phrase' do
+    got = session.evaluate_script(<<~JS)
+      ['span', 'a', 'label', 'section'].map((name) => {
+        const host = document.body.appendChild(document.createElement(name));
+        host.contentEditable = 'true';
+        host.style.display = 'block';
+        host.textContent = 'abcd';
+        host.focus();
+        getSelection().collapse(host.firstChild, 2);
+        document.execCommand('insertParagraph');
+        return host.innerHTML;
+      })
+    JS
+    expect(got).to eq(['ab<br>cd', 'ab<br>cd', 'ab<br>cd', '<div>ab</div><div>cd</div>'])
+  end
+
+  # A word in many elements of the style it loses leaves them all at once: what moves doesn't grow with the nest.
+  it 'takes a word out of nested elements of one style in one move' do
+    records = session.evaluate_script(<<~JS)
+      [20, 80].map((depth) => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<b>'.repeat(depth) + 'abc' + '</b>'.repeat(depth);
+        const text = document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode();
+        e.focus();
+        getSelection().setBaseAndExtent(text, 1, text, 2);
+        const seen = new MutationObserver(() => {});
+        seen.observe(e, {childList: true, subtree: true});
+        document.execCommand('bold');
+        return [seen.takeRecords().length, e.innerHTML];
+      })
+    JS
+    expect(records.map(&:last)).to eq(['<b>a</b>b<b>c</b>'] * 2)
+    expect(records.map(&:first).uniq.size).to eq(1)
+  end
+
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in
   # the block that holds its list (Chrome 159, Firefox 162, web-platform-tests).
   it 'names the block a selection is in' do

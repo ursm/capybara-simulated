@@ -288,6 +288,21 @@ impl<'s, 'a> Draft<'s, 'a> {
         criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool,
         instructions: impl FnOnce(&mut Self, &mut Scope<'_, '_>) -> Option<Option<NodeId>>,
     ) -> Option<Option<NodeId>> {
+        self.wrap_nodes(scope, nodes, true, criteria, instructions)
+    }
+    // …a node of a line, into the inline sibling beside it alone, the `<br>` that ends the line left where it is:
+    // `<b>a</b>[b]<br>c`, bold, is `<b>ab</b><br>c` (Chrome, Firefox; the draft takes the `<br>` along).
+    pub(crate) fn wrap_beside(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool) -> Option<Option<NodeId>> {
+        self.wrap_nodes(scope, &[node], false, criteria, |_, _| Some(None))
+    }
+    fn wrap_nodes(
+        &mut self,
+        scope: &mut Scope<'_, '_>,
+        nodes: &[NodeId],
+        line_end: bool,
+        criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool,
+        instructions: impl FnOnce(&mut Self, &mut Scope<'_, '_>) -> Option<Option<NodeId>>,
+    ) -> Option<Option<NodeId>> {
         // (…without those a step before it took away, a line break it made one of no effect)
         let nodes: Vec<NodeId> = nodes.iter().copied().filter(|&n| self.parent(scope, n).is_some()).collect();
         let (nodes, beside) = self.ask(scope, |t| {
@@ -298,17 +313,20 @@ impl<'s, 'a> Draft<'s, 'a> {
             }
             let last = nodes[nodes.len() - 1];
             if let Some(br) = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"])) {
-                if t.is_inline(last) && !t.is_html(last, &["br"]) {
+                if line_end && t.is_inline(last) && !t.is_html(last, &["br"]) {
                     nodes.push_back(br);
                 }
             }
-            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !t.is_visible(n) && !t.is_html(n, &["br"])) {
+            // (…the white space round the items of a list left where it is: Chrome, Firefox)
+            let listed = t.parent_is_html(last, &crate::editing_blocks::LISTS);
+            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !listed && !t.is_visible(n) && !t.is_html(n, &["br"])) {
                 nodes.push_front(before);
             }
-            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !t.is_visible(n)) {
+            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !listed && !t.is_visible(n) && (line_end || !t.is_html(n, &["br"]))) {
                 nodes.push_back(after);
             }
-            let sides = [t.arena.sibling(nodes[0], -1), t.arena.sibling(nodes[nodes.len() - 1], 1)];
+            let ends = [(nodes[0], -1), (nodes[nodes.len() - 1], 1)];
+            let sides = ends.map(|(end, step)| std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| listed && t.is_text(n) && t.is_blank(n))).last());
             let beside = sides.into_iter().flatten().find(|&s| t.is_editable(s) && criteria(t, s));
             (nodes.into(), beside)
         });
