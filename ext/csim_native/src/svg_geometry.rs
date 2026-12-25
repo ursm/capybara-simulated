@@ -114,9 +114,16 @@ fn in_text_content(arena: &RealmArena, n: &NodeData) -> bool {
 }
 // …whether `id` is so, or in one that is, up to the `<svg>` a CSS box is: rendered nowhere itself, whatever its style.
 pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
+    is_or_is_in(arena, id, unrendered)
+}
+// …and whether it is `misplaced`, or in one that is: of no geometry at all, where what a `<defs>` holds has its own.
+fn out_of_place(arena: &RealmArena, id: NodeId) -> bool {
+    is_or_is_in(arena, id, misplaced)
+}
+fn is_or_is_in(arena: &RealmArena, id: NodeId, such: fn(&RealmArena, &NodeData) -> bool) -> bool {
     let mut at = Some(id);
     while let Some(n) = at.and_then(|at| arena.get(at)).filter(|n| is_svg(n) && !has_css_box(arena, n)) {
-        if unrendered(arena, n) {
+        if such(arena, n) {
             return true;
         }
         at = n.parent;
@@ -1447,7 +1454,7 @@ pub(crate) fn client_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 }
 // …and with `stroke`, its stroke bounding box, where it is stroked, in it.
 pub(crate) fn rect_in_viewport(arena: &RealmArena, id: NodeId, stroke: bool) -> Option<[f64; 4]> {
-    let outer = outer_svg(arena, id).filter(|&outer| !undisplayed_in(arena, id, outer) && !style(arena, id).is_some_and(|s| boxless(&s)))?;
+    let outer = outer_svg(arena, id).filter(|&outer| !out_of_place(arena, id) && !undisplayed_in(arena, id, outer) && !style(arena, id).is_some_and(|s| boxless(&s)))?;
     let n = arena.get(id)?;
     let of = if stroke { Extent::STROKED } else { Extent::DRAWN };
     let (m, b) = if &*n.local_name == "svg" {
@@ -1459,7 +1466,7 @@ pub(crate) fn rect_in_viewport(arena: &RealmArena, id: NodeId, stroke: bool) -> 
         let (m, vp) = user_map(arena, text_of(arena, id).unwrap_or(id), outer)?;
         (m, bbox_in(arena, id, vp, of))
     };
-    in_viewport(arena, outer, &m, b.or_else(|| (!unrendered(arena, n)).then_some([0.0; 4]))?)
+    in_viewport(arena, outer, &m, b.or_else(|| (!never_drawn(arena, id)).then_some([0.0; 4]))?)
 }
 // …and of an element with a box that no geometry read finds (`unseen_box_in`), what an intersection is computed with: the
 // origin of the `<svg>` it is in (Firefox; Chrome's is its geometry as if it were drawn).
@@ -2469,7 +2476,7 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
     }
     let (_, _, vp) = placed(arena, id, Zoom::Dom).filter(|&(_, outer, _)| !undisplayed_in(arena, id, outer))?;
     // (…a `<foreignObject>`'s its box's, which nothing in a `<defs>` or the like makes: Chrome and Firefox)
-    let n = arena.get(id).filter(|n| !misplaced(arena, n) && !(is_foreign_object(n) && never_drawn(arena, id)))?;
+    let n = arena.get(id).filter(|n| !out_of_place(arena, id) && !(is_foreign_object(n) && never_drawn(arena, id)))?;
     let bounds = |stroke| {
         let of = Extent { stroke, still: true, zoom: Zoom::Dom };
         if matches!(&*n.local_name, "svg" | "symbol") { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }

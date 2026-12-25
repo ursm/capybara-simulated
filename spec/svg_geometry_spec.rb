@@ -558,6 +558,22 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script('(b => [b.width, b.height])(j.getBBox())')).to eq([0, 0])
   end
 
+  # …nor what is in one, wherever it stands: no client rect, no `getBBox()`, and no intersection (Chrome and Firefox).
+  it 'gives what is in a misplaced SVG element no box' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=100 height=100><text y=20><svg><rect id=a width=5 height=5 /></svg><g><tspan id=b>x</tspan></g><text><tspan id=c>x</tspan></text></text>
+      <rect width=9 height=9><g><rect id=d width=5 height=5 /></g></rect><g><rect id=e width=5 height=5 /></g></svg>
+    HTML
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.crossed = [];
+      const io = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting) crossed.push(e.target.id); }));
+      document.querySelectorAll('[id]').forEach((e) => io.observe(e));
+    JS
+    expect(s.evaluate_script('[...document.querySelectorAll("[id]")].map((e) => [e.getClientRects().length, e.getBBox().width])')).to eq([[0, 0], [0, 0], [0, 0], [0, 0], [1, 5]])
+    expect(s.evaluate_script('crossed')).to eq(%w[e])
+  end
+
   # A container with nothing in it, or a shape or a `<use>` of no geometry, has a client rect of no size where its user space
   # begins (Chrome; at the `<svg>`'s origin in Firefox), and intersects there. What is in a `<defs>` or the like has none —
   # and both observers see it: its size, and an intersection (at the `<svg>`'s origin: Firefox; Chrome's where it would be).
