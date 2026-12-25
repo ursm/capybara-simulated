@@ -120,6 +120,21 @@ RSpec.describe 'the keys that scroll' do
     end
   end
 
+  # (…over HTML's focusing steps, which scroll nothing: Chrome, Firefox)
+  it "centres a frame's field Tab goes to, in the page around it too" do
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body style='margin:0'>#{env['PATH_INFO'] == '/f' ? "#{LINES_TO_SCROLL}<input id=f>#{LINES_TO_SCROLL}" : "<input id=before>#{LINES_TO_SCROLL}<iframe src=/f style='height:200px'></iframe>#{LINES_TO_SCROLL}"}"]] })
+    session.visit '/'
+    session.execute_script('before.focus()')
+    session.driver.send_keys(:tab)
+    middles = session.evaluate_script(<<~JS)
+      (() => {
+        const frame = document.querySelector('iframe'), field = frame.contentWindow.f.getBoundingClientRect(), middle = field.top + field.height / 2;
+        return [frame.contentWindow.f === frame.contentDocument.activeElement, middle, frame.getBoundingClientRect().top + frame.clientTop + middle];
+      })()
+    JS
+    expect(middles).to match([true, be_within(2).of(100), be_within(2).of(384)])
+  end
+
   it 'stays with the field of a frame the focus went on to' do
     session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8>#{env['PATH_INFO'] == '/f' ? '<input>' : "<div style='height:100px'></div><iframe src=/f style='height:200px'></iframe><div style='height:3000px'></div><input id=f>"}"]] })
     session.visit '/'
