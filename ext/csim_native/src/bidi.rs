@@ -305,6 +305,8 @@ pub(crate) enum Kind {
     // The isolate initiator or PDI an isolating box's edge stands as: nothing on the line, but a character at its own level,
     // which ends every run of a higher level there.
     Isolate,
+    // Preserved white space with no text of its run on the line, at the level the white space between two placed things has.
+    Space,
     // An inline box's margin, or its border and padding, on one side — `frag` its fragment table index, `opening` whether
     // its OPENING edge (its start side), `left` whether its physical left one, `margin` which of the two. It is no
     // character: it goes beside the box's content, wherever the reordering puts that (`LineOrder::new`).
@@ -337,7 +339,7 @@ pub(crate) struct LineOrder {
 #[derive(Clone, Copy)]
 struct Seg {
     p: Placed,
-    // Whether it is white space between two placed things.
+    // Whether it is white space, between two placed things or placed itself (`Kind::Space`).
     neutral: bool,
     // How far it moves the pen once reordered: its extent, the negative one a negative margin's edge pulls what follows it
     // back by, and nothing for white space that hangs at the line's end.
@@ -347,6 +349,13 @@ struct Seg {
 }
 
 const SEG_EPS: f64 = 1e-6;
+
+impl Seg {
+    // Whether it is white space hanging off the line's end, which moves the pen by nothing.
+    fn hangs(&self) -> bool {
+        self.neutral && self.w == 0.0 && self.p.to > self.p.at
+    }
+}
 
 impl LineOrder {
     // The line from `origin` to `end`, its paragraph right-to-left where `rtl` says, what it placed (`items`), and the items
@@ -362,7 +371,7 @@ impl LineOrder {
                 segs.push(neutral(pen, p.at));
             }
             item_seg.push(segs.len());
-            segs.push(Seg { p: *p, neutral: false, w: p.to - p.at, start: 0.0 });
+            segs.push(Seg { p: *p, neutral: p.kind == Kind::Space, w: p.to - p.at, start: 0.0 });
             pen = p.to;
         }
         if end > pen + SEG_EPS {
@@ -540,7 +549,7 @@ impl LineOrder {
         let mut tail = a.max(self.end);
         if from < to {
             let (first, last) = (self.item_seg[from], self.item_seg[to - 1]);
-            tail = tail.max(self.segs[last].p.to);
+            tail = self.segs[first..=last].iter().rev().find(|s| !s.hangs()).map_or(tail, |s| tail.max(s.p.to));
             // (…the white space before its first item only where that is no edge of its own, which would be past it, and
             // after its last likewise — inside the isolate it opens and closes, if it is one)
             let own = |k: usize, opening: bool| {
@@ -631,6 +640,15 @@ impl LineOrder {
     // …and where the item `i` starts: its left edge once reordered.
     pub(crate) fn place(&self, i: usize) -> f64 {
         self.segs[self.item_seg[i]].start
+    }
+    // …and where white space placed as the item `i` ends once reordered, on its left where it reads right to left, and its level.
+    pub(crate) fn end_of(&self, i: usize) -> (f64, u8) {
+        let s = &self.segs[self.item_seg[i]];
+        let at = match s.hangs() {
+            true => self.off(s.p.to, s.p.to)[0],
+            false => s.start + if s.p.level % 2 == 1 { 0.0 } else { s.w },
+        };
+        (at, s.p.level)
     }
 }
 

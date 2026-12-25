@@ -1169,17 +1169,14 @@ RSpec.describe 'native layout table' do
       # min/max-height do not apply to a cell (measured: Chrome leaves both tables 28 tall).
       expect_layout('<table style="border-spacing:4px"><tr><td style="min-height:40px">x</td><td>y</td></tr></table>')
       expect_layout('<table style="border-spacing:4px"><tr><td style="max-height:5px">x</td><td>y</td></tr></table>')
-      # …in its BLOCK axis, which in a vertical writing mode is its width: there its min-height clamps it (Chrome 80,
-      # where native skipped every cell's min/max-height by the physical axis and said 18)
+      # …along the ROWS' axis, whichever way the cell's own lines run: a vertical one's max-height caps nothing (Chrome, Firefox),
+      # though its min-height does floor it (Chrome 80; Firefox 34)
       body = '<table style="border-spacing:0"><tr><td id="m" style="padding:0;writing-mode:vertical-lr;min-height:80px">aa bb</td><td>x</td></tr></table>'
       expect_layout(body)
       expect(laid_out_rect(body)[3]).to eq(80)
-      # …and its max-height with it, where Chrome ignores one under a declared height — the table's block-axis max,
-      # which an ORTHOGONAL cell is the one to tell apart from its own (native 90, Chrome 200; the orthogonal
-      # cell is a backlog item of its own: Chrome also applies its min/max-width, which native skips)
       capped = body.sub('min-height:80px', 'height:200px;max-height:90px')
       expect_layout(capped)
-      expect_shared_gap(laid_out_rect(capped)[3], shared: 90, chrome: 200, what: "#{capped}: #m height")
+      expect(laid_out_rect(capped)[3]).to eq(200)
       expect_layout('<table style="border-spacing:4px"><tr><td style="height:30px;box-sizing:border-box;padding:6px">x</td><td>y</td></tr></table>')
       expect_layout('<table style="border-spacing:4px"><tr><td><div style="height:10px;margin:5px"></div><div style="height:20px"></div></td><td style="height:50px">x</td></tr></table>')
     end

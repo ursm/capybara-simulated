@@ -122,9 +122,10 @@ fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
     Some(found)
 }
 // Whether `own` sets `c` itself: a glyph of its own, or what the shaper sets by another character the face has — a space of
-// some width, a NON-BREAKING HYPHEN — or hides (a control, a default-ignorable code point).
+// some width (but an OGHAM SPACE MARK or an ideographic one, which Chrome and Firefox take a face that has them for), a
+// NON-BREAKING HYPHEN — or hides (a control, a default-ignorable code point).
 fn sets_itself(own: &Face, c: char) -> bool {
-    own.maps(c) || c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}')) || c.is_control() || ignorable(c)
+    own.maps(c) || (c.is_whitespace() && !matches!(c, '\u{1680}' | '\u{3000}')) || (c == '\u{2011}' && own.maps('\u{2010}')) || c.is_control() || ignorable(c)
 }
 // …in the `presentation` what is after it asks for: a pictograph in its emoji presentation only by a colour glyph of its
 // own (Chrome: `⚓\u{FE0F}` in `Arial, 'Noto Sans Symbols'` is the system's colour emoji face's, `⚓` and `⚓\u{FE0E}` the
