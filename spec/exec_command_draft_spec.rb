@@ -63,6 +63,13 @@ RSpec.describe "execCommand's draft algorithms" do
     ['foo[bar]baz', [['createLink', 'http://x/']], 'foo<a href="http://x/">bar</a>baz', 'CF'],
     ['<a href="http://a/">fo[o]</a>', [['unlink']], '<a href="http://a/">fo</a>o', 'CF']
   )
+  # (…over the draft, which leaves the element, and its `vertical-align` round the new one)
+  shapes(
+    "splits an element of a `vertical-align` of its own round a subscript or a superscript, which goes without it",
+    ['<span style="vertical-align:top">f[oo</span>b]ar', [['subscript']], '<span style="vertical-align:top">f</span><sub>oob</sub>ar', 'CF'],
+    ['<span style="vertical-align:top;color:red">f[oo]b</span>', [['superscript']], '<span style="vertical-align:top;color:red">f</span><span style="color: red;"><sup>oo</sup></span><span style="vertical-align:top;color:red">b</span>', 'CF'],
+    ['<sup style="vertical-align:top">f[oo]b</sup>', [['subscript']], '<sup style="vertical-align:top">f</sup><sub>oo</sub><sup style="vertical-align:top">b</sup>', 'CF']
+  )
   shapes(
     'makes, joins and takes apart lists',
     ['<p>f[oo</p><p>ba]r</p>', [['insertUnorderedList']], '<ul><li>foo</li><li>bar</li></ul>', 'F'],
@@ -691,6 +698,55 @@ RSpec.describe "execCommand's draft algorithms" do
     JS
     expect(records.map(&:last)).to eq(['<b>a</b>b<b>c</b>'] * 2)
     expect(records.map(&:first).uniq.size).to eq(1)
+  end
+
+  # (…over the draft, which has the end of the fragment in a copy of the paragraph it was inserted in)
+  shapes(
+    'leaves what ends a fragment inserted at the end of a block in no copy of that',
+    ['<h1>a[]</h1>', [['insertHTML', 'x<p>y</p>z']], '<h1>ax</h1><p>y</p>z', 'CF'],
+    ['<blockquote><p>a[]</p></blockquote>', [['insertHTML', '<h2>k</h2>text']], '<blockquote><p>a</p><h2>k</h2>text</blockquote>', 'CF'],
+    # (…the `<br>` that ended the line with the text before: Chrome, where Firefox leaves it in a line of its own)
+    ['<h1>a[]<br></h1>', [['insertHTML', 'x<p>y</p>z']], '<h1>ax<br></h1><p>y</p>z', 'C'],
+    ['<p>a[]b</p>', [['insertHTML', '<h2>k</h2>text']], '<p>a</p><h2>k</h2><p>textb</p>', 'C'],
+    # (…a control with nothing in it, or an empty line, more of the block: Chrome, where Firefox has `z` right before it)
+    ['<p>a[]<textarea></textarea></p>', [['insertHTML', 'x<p>y</p>z']], '<p>ax</p><p>y</p><p>z<textarea></textarea></p>', 'C'],
+    ['<p>a[]<br><br></p>', [['insertHTML', 'x<p>y</p>z']], '<p>ax</p><p>y</p><p>z<br><br></p>', 'C']
+  )
+  # (…over the draft, which colours what is in the link)
+  shapes(
+    'leaves the colour of a link amid what is coloured to it, but not that of a part of one',
+    ['<p>[a <a href="u">link</a> b]</p>', [['foreColor', 'red']], '<p><font color="#ff0000">a <a href="u">link</a> b</font></p>', 'CF'],
+    ['<p>[a <mark>m</mark> b]</p>', [['foreColor', 'red']], '<p><font color="#ff0000">a <mark>m</mark> b</font></p>', 'CF'],
+    ['<p>[a <a href="u">li]nk</a> b</p>', [['foreColor', 'red']], '<p><font color="#ff0000">a </font><a href="u"><font color="#ff0000">li</font>nk</a> b</p>', 'CF'],
+    ['<p>{<a href="u">link</a>}</p>', [['foreColor', 'red']], '<p><a href="u"><font color="#ff0000">link</font></a></p>', 'C']
+  )
+  shapes(
+    'goes on past a line break out of the style it ends',
+    ['<p><b><i>x[]</i></b>c</p>', [['insertLineBreak'], ['insertText', 'q']], '<p><b><i>x<br></i></b>qc</p>', 'CF'],
+    ['<p><b>x[]</b><i>c</i></p>', [['insertLineBreak'], ['insertText', 'q']], '<p><b>x<br></b><i>qc</i></p>', 'CF'],
+    ['<p><b>x[]</b></p>', [['insertLineBreak'], ['insertText', 'q']], '<p><b>x<br>q</b></p>', 'CF']
+  )
+  shapes(
+    'deletes from the end of the last block, where a caret after that shows',
+    ['<p>a</p>{}', [['delete']], '<p><br></p>', 'CF'],
+    ['<ul><li>a</li></ul>{}', [['delete']], '<ul><li><br></li></ul>', 'CF'],
+    ['<p>a</p>{}', [['forwardDelete']], '<p>a</p>', 'CF']
+  )
+
+  # …a text with no characters, which a script leaves, no more than its place: Chrome 159, Firefox 162, 2026-12-25.
+  it 'takes the place of an empty text the caret is in' do
+    got = session.evaluate_script(<<~JS)
+      [['', 'insertUnorderedList'], ['', 'formatBlock', 'h1'], ['<p><br></p>', 'insertHTML', '<b>z</b>']].map(([html, command, value]) => {
+        const e = document.getElementById('e'), text = document.createTextNode('');
+        e.innerHTML = html;
+        (e.firstChild ?? e).prepend(text);
+        e.focus();
+        getSelection().collapse(text, 0);
+        document.execCommand(command, false, value);
+        return e.innerHTML;
+      })
+    JS
+    expect(got).to eq(['<ul><li><br></li></ul>', '<h1><br></h1>', '<p><b>z</b></p>'])
   end
 
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in

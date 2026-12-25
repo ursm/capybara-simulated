@@ -113,10 +113,6 @@ impl Draft<'_, '_> {
         if self.is_html(scope, element, &[if style == Style::Link { "a" } else { "font" }]) && !attribute.is_empty() {
             self.set_attribute(scope, element, attribute, None);
         }
-        // (…a `span` that said nothing else gone: Chrome, Firefox and the draft's tests)
-        if self.ask(scope, |t| t.is_html(element, &["span"]) && t.arena.get(element).is_some_and(|n| n.attributes.is_empty())) {
-            return self.unwrap(scope, element).map(|_| ());
-        }
         // (…a link that said its style too, no link: `<a href style>` is `<span style>`, Chrome, Firefox and the draft's
         // tests — and one with other attributes gone with them: Chrome, Firefox)
         if style == Style::Link {
@@ -125,8 +121,11 @@ impl Draft<'_, '_> {
                 false => self.unwrap(scope, element).map(|_| ()),
             };
         }
-        if self.ask(scope, |t| t.specified_value(element, style).is_some()) {
-            self.set_tag_name(scope, element, "span")?;
+        let renamed = self.ask(scope, |t| t.specified_value(element, style).is_some());
+        let element = if renamed { self.set_tag_name(scope, element, "span")? } else { element };
+        // (…a `span` that said nothing else gone: Chrome, Firefox and the draft's tests)
+        if self.ask(scope, |t| t.is_html(element, &["span"]) && t.arena.get(element).is_some_and(|n| n.attributes.is_empty())) {
+            return self.unwrap(scope, element).map(|_| ());
         }
         Some(())
     }
@@ -168,10 +167,12 @@ impl Draft<'_, '_> {
             // rather than hold it — as they do a weight or a background —: `<font size=1>foo[bar]baz</font>`, given 4, is
             // three, Chrome, Firefox and the draft's tests)
             if (propagated.is_none() && value.is_some()) || over {
-                if !matches!(style, Style::Color | Style::Font | Style::Size) {
+                // (…nor does a script go in an element with a `vertical-align` of its own, whatever that is: `<span
+                // style="vertical-align: top">f[oo]</span>`, made a subscript, is the `span` and a `<sub>`)
+                if !matches!(style, Style::Color | Style::Font | Style::Size | Style::Sub | Style::Super) {
                     return (Vec::new(), None);
                 }
-                let kept = ancestors.iter().position(|&a| t.specified_value(a, style).is_some() && !t.is_simple_modifiable(a) && !t.is_split_round(a));
+                let kept = ancestors.iter().position(|&a| t.specified_value(a, style).is_some() && !t.is_simple_modifiable(a) && !t.is_split_round(a, style));
                 ancestors.truncate(kept.unwrap_or(ancestors.len()));
                 while ancestors.last().is_some_and(|&a| t.specified_value(a, style).is_none()) {
                     ancestors.pop();
@@ -215,8 +216,8 @@ impl Draft<'_, '_> {
             if let Some(own) = own {
                 propagated = Some(own);
                 let target = next.unwrap_or(node);
-                // (…a font or a `span` that says more too, and a link, whatever else it has, split round it: Chrome, Firefox)
-                if !simple && (style == Style::Link || self.ask(scope, |t| t.is_split_round(ancestor))) {
+                // (…a font or a `span` that says more too split round it: Chrome, Firefox)
+                if !simple && self.ask(scope, |t| t.is_split_round(ancestor, style)) {
                     let part = self.isolate(scope, ancestor, target)?;
                     self.clear_value(scope, part, style)?;
                     continue;
@@ -259,6 +260,11 @@ impl Draft<'_, '_> {
     }
     // "To force the value of a node node, …"
     pub(crate) fn force_value(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>) -> Option<()> {
+        self.put_in_value(scope, node, style, value, false)
+    }
+    // …or, `whole`, `node` put in the element that says it as it is, whatever its own style makes of it: a link, a `<mark>`
+    // amid coloured text keeps its colour (Chrome, Firefox, where the draft colours what is in it).
+    fn put_in_value(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>, whole: bool) -> Option<()> {
         let (Some(value), Some(_)) = (value, self.parent(scope, node)) else { return Some(()) };
         let holds = |t: &mut Terms<'_>, n: NodeId| {
             let effective = t.effective_value(n, style);
@@ -279,7 +285,8 @@ impl Draft<'_, '_> {
             };
             self.wrap_beside(scope, node, says)?;
         }
-        if self.ask(scope, |t| !t.is_visible(node) || holds(t, node)) {
+        let asked = if whole { self.parent(scope, node)? } else { node };
+        if self.ask(scope, |t| !t.is_visible(node) || holds(t, asked)) {
             return Some(());
         }
         if !spans {
@@ -300,7 +307,7 @@ impl Draft<'_, '_> {
         self.move_to_end(scope, node, holder)?;
         let overridden = self.ask(scope, |t| {
             let effective = t.effective_value(node, style);
-            t.arena.is_element(node) && !t.loosely_equivalent(style, effective.as_deref(), Some(value))
+            !whole && t.arena.is_element(node) && !t.loosely_equivalent(style, effective.as_deref(), Some(value))
         });
         if overridden {
             let (parent, index) = (self.parent(scope, holder)?, self.index(scope, holder));
@@ -431,13 +438,19 @@ impl Draft<'_, '_> {
             t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && inside(t, n) && round(t, n)))
         });
         let covered: HashSet<NodeId> = nodes.iter().copied().collect();
+        // (…the elements coloured with what is beside them)
+        let coloured = style == Style::Color && value.is_some();
+        let wholes: HashSet<NodeId> = self.ask(scope, |t| nodes.iter().copied().filter(|&n| coloured && t.is_amid(n, &covered)).collect());
         for node in nodes {
+            if self.ask(scope, |t| t.ancestors(node).any(|n| wholes.contains(&n))) {
+                continue;
+            }
             self.push_down_values(scope, node, style, value)?;
             if value.is_some_and(|value| self.say_on_holder(scope, node, style, value, &covered)) {
                 continue;
             }
             if self.ask(scope, |t| t.allowed_in(node, "span")) {
-                self.force_value(scope, node, style, value)?;
+                self.put_in_value(scope, node, style, value, wholes.contains(&node))?;
             }
         }
         // (…a selection from right before a block from the first it takes in that one: what is typed over it goes there,

@@ -1444,18 +1444,18 @@ mod tests {
         let arena = &mut arena;
         let ta = control(arena, "textarea", "hello");
         let at = TYPE_AT_SELECTION;
-        arena.set_text_selection(ta, 1, 1, Direction::None);
+        arena.set_text_selection(ta, 1, 1, Direction::Forward);
         // (…text: what went in, nothing at a caret firing none)
         let e = control_command(arena, ta, Action::Text, "insertText", &u("x"), at);
         assert_eq!((e.fire, e.data, e.changed & TYPED_VALUE != 0), (true, Some(u("x")), true));
         let e = control_command(arena, ta, Action::Text, "insertText", &[], at);
         assert_eq!((e.fire, e.data), (false, Some(Vec::new())));
         // (…and nothing over a selection firing all the same)
-        arena.set_text_selection(ta, 0, 2, Direction::None);
+        arena.set_text_selection(ta, 0, 2, Direction::Forward);
         let e = control_command(arena, ta, Action::Text, "insertText", &[], at);
         assert_eq!((e.fire, e.data), (true, Some(Vec::new())));
         // (…a cut no data, a paste what went in; markup's text as a textarea takes it)
-        arena.set_text_selection(ta, 0, 1, Direction::None);
+        arena.set_text_selection(ta, 0, 1, Direction::Forward);
         let e = control_command(arena, ta, Action::Cut, "deleteByCut", &[], at);
         assert_eq!((e.fire, e.data), (true, None));
         let e = control_command(arena, ta, Action::Paste, "insertFromPaste", &u("p"), at);
@@ -1476,7 +1476,7 @@ mod tests {
         let e = control_command(arena, line, Action::Html, "", &u("q"), at);
         assert_eq!((e.fire, e.data, e.input_type), (true, Some(u("q")), "insertText"));
         // (…a deletion fires only where the value changed)
-        arena.set_text_selection(line, 0, 0, Direction::None);
+        arena.set_text_selection(line, 0, 0, Direction::Forward);
         let e = control_command(arena, line, Action::Delete, "deleteContentBackward", &[], at);
         assert_eq!((e.fire, e.data), (false, None));
     }
@@ -1540,9 +1540,9 @@ mod tests {
         let mut arena = RealmArena::default();
         let arena = &mut arena;
         let plain = control(arena, "input", "secret");
-        arena.set_text_selection(plain, 0, 3, Direction::None);
+        arena.set_text_selection(plain, 0, 3, Direction::Forward);
         assert_eq!(arena.selected_text(plain).as_deref(), Some("sec"));
-        arena.set_text_selection(plain, 2, 2, Direction::None);
+        arena.set_text_selection(plain, 2, 2, Direction::Forward);
         assert_eq!(arena.selected_text(plain), None);
     }
 }

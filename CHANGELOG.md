@@ -71,6 +71,14 @@
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
   becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
   APIs throw an `InvalidStateError`.
+- **An image laid out as a block** (`img { display: block }`, as many a reset has it) is a line of its own: the caret stops on
+  either side of it, what is typed there goes on its own line, and Backspace at the start of the text after it, or Delete at
+  the end of the text before it, no longer deletes the image.
+- Delete in an empty flex item, float or positioned box removes it and goes on to the next line. Enter after a line feed that
+  `white-space: pre` keeps leaves the first part as tall as it was, and a subscript put in an element with a `vertical-align`
+  of its own splits the element.
+- `insertHTML` at the end of a paragraph or a heading leaves what its markup ends with in no copy of that; a link amid text
+  that is given a colour keeps its own; and what is typed after a line break that ends a styled part is in that style no more.
 - **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
   `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
