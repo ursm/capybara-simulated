@@ -27,6 +27,11 @@
 - **Graphical effects are painted**: `filter` (its functions, and an SVG `<filter>` of the page), `backdrop-filter`,
   `mix-blend-mode`, `background-blend-mode`, `isolation`, and a mask that is a `<mask>` element or goes by luminance. The
   edge of a `clip-path` or a rounded clip is anti-aliased, and so is a canvas's `clip()`.
+- **3D scenes are painted as they are seen**: a `backface-visibility: hidden` box shows its front alone — a flip card one of
+  its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
+  `elementFromPoint` and Capybara's obscured check go by the same.
+- `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
+- A percentage in the `transform` or `transform-origin` of an SVG element is of its `transform-box`.
 
 ### Embedded documents
 
