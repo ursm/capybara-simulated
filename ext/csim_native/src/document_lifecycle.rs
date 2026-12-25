@@ -51,6 +51,8 @@ pub(crate) struct Lifecycle {
     opened_hold: bool,
     // Its DOMContentLoaded's task over: "the end" has only its load left to do.
     content_loaded_over: bool,
+    // …and whether its load was asked for while its `DOMContentLoaded` was being fired, which it follows.
+    load_awaits_content: bool,
     // How many aborts have come to it: what a fetch of its begun before the last of them finds cancelled.
     aborts: u32,
     // Aborted while its parser was active (HTML "navigate" → "abort a document and its descendants" → "abort a parser"):
@@ -77,6 +79,7 @@ impl Default for Lifecycle {
             written_hold: false,
             opened_hold: false,
             content_loaded_over: false,
+            load_awaits_content: false,
             aborts: 0,
             aborted: false,
         }
@@ -161,6 +164,7 @@ impl Lifecycle {
         self.completely_loaded = false;
         self.opened = true;
         self.content_loaded_over = false;
+        self.load_awaits_content = false;
         // (…HTML's mute iframe load flag, which nothing unsets; an open as its own window's `load` is fired mutes the load
         // of what THAT open writes alone, at its window and at its container — `load_due` — a later open's fires again:
         // Chrome and Firefox `fw-load1 fload1 load … fw-load3 fload2`, rvpp `z13`, `k01_self_open_then_later`)
@@ -478,10 +482,13 @@ fn content_loaded_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
 }
 
-// __dom.docContentLoadedEnd(docNid) — "the end"'s DOMContentLoaded task for the document over.
-fn content_loaded_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    lifecycle_of(scope, doc).content_loaded_over = true;
+// __dom.docContentLoadedEnd(docNid) -> whether its load was asked for meanwhile, and is now due (`load_due_now`): "the
+// end"'s DOMContentLoaded task for the document over.
+fn content_loaded_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+    let lc = lifecycle_of(scope, doc);
+    lc.content_loaded_over = true;
+    rv.set_bool(std::mem::take(&mut lc.load_awaits_content));
     let cid = realm_id(scope);
     crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::CONTENT_LOADED_END);
     crate::document_scroll::scroll_content_loaded(scope, cid, doc);
@@ -619,8 +626,10 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     }
     // (…none while its parse has not reached "the end": a document `open()` replaced the parse of is loading until it is
     // closed, its load that written document's — what its parent's waits for meanwhile, as the frame's build asks here
-    // whatever became of its parse; Chrome and Firefox)
-    if lc.ready == READY_LOADING {
+    // whatever became of its parse; Chrome and Firefox. Nor as its `DOMContentLoaded` is being fired, one of whose handlers
+    // took out the last frame it waited for: it follows that, both)
+    if lc.ready == READY_LOADING || !lc.content_loaded_over {
+        lc.load_awaits_content = lc.ready != READY_LOADING;
         hold_load(crate::dom::realm(scope, cid), cid);
         return Due::Not;
     }
