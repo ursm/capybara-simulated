@@ -2930,11 +2930,13 @@ impl<'a> Walk<'a> {
                 rec.min_h = 0.0;
             }
         }
-        // (…and a cell's min / max in its BLOCK axis — its frame's height, the WIDTH of a vertical one, where a `min-height`
-        // does clamp: Chrome, 80 — are none: its row sizes it. Asked of the display: a flex or grid item's is blockified
-        // and none.)
+        // (…and a cell's min / max along its table's BLOCK axis are none: its row sizes it — but the least inline size of a
+        // cell orthogonal to it, whose `min-height` clamps in a horizontal table: Chrome, where Firefox reads it no more than
+        // the rest. Asked of the display: a flex or grid item's is blockified and none.)
         let cell = matches!(display.inside(), DisplayInside::TableCell);
-        if cell {
+        if cell && crate::writing_modes::orthogonal(self.wm(id), self.outer_wm(id)) {
+            (rec.max_w, rec.max_h) = (f64::NAN, f64::NAN);
+        } else if cell {
             (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
         }
         // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`, but in a min size, where it is
@@ -4230,6 +4232,10 @@ impl<'a> Walk<'a> {
         if widget_alone {
             edges[4..].fill(None);
         }
+        // (…nor has a table's cell a margin, whose length is reported all the same: geometry.rs `declared_by_style`)
+        if style.get_box().clone_display().inside() == DisplayInside::TableCell {
+            edges[..4].iter_mut().filter(|lp| lp.is_some_and(|lp| lp.has_percentage())).for_each(|lp| *lp = None);
+        }
         let parts = if !edges.iter().flatten().any(|lp| lp.has_percentage()) {
             EdgeParts::at(&edges, 0.0)?
         } else if !edge_basis && self.basis.w.is_nan() {
@@ -5052,10 +5058,15 @@ impl<'a> Walk<'a> {
                 CellEl::El(c) => {
                     // (…a percentage of the row's the largest of its own and its cells': Chrome's and Firefox's `height: 20%`
                     // cell in a 300px table makes its row 60 of it. A spanning cell's is no one row's, and counts for none.)
+                    let cs = self.style(*c)?;
+                    let (across, down) = match crate::writing_modes::orthogonal(self.wm(*c), self.outer_wm(*c)) {
+                        true => (&cs.get_position().height, &cs.get_position().width),
+                        false => (&cs.get_position().width, &cs.get_position().height),
+                    };
+                    let share = |size| size_lp(size).and_then(plain_percentage).unwrap_or(f64::NAN);
                     if cell.row_span <= 1 {
-                        let share = size_lp(&self.style(*c)?.get_position().height).and_then(plain_percentage).unwrap_or(f64::NAN);
                         let row = &mut self.inputs[at as usize];
-                        row.row_pct = row.row_pct.max(share);
+                        row.row_pct = row.row_pct.max(share(down));
                     }
                     // (…a cell collapses by its OWN `border-collapse`, which it inherits but may declare apart)
                     use style::computed_values::border_collapse::T as BorderCollapse;
@@ -5064,8 +5075,7 @@ impl<'a> Walk<'a> {
                         self.collapse.insert(*c, halves);
                     }
                     self.child_box(*c, at, table_style, Part::Cell(halves.map(|h| h.map(f64::to_bits))))?;
-                    let cs = self.style(*c)?;
-                    (cell_valign(&cs), size_lp(&cs.get_position().width).and_then(plain_percentage).unwrap_or(f64::NAN), self.pct_height_child(*c)?)
+                    (cell_valign(&cs), share(across), self.pct_height_child(*c)?)
                 }
                 CellEl::Anon(run) => {
                     self.anonymous_cell(grid.container, at, table_style, run, cell.halves)?;

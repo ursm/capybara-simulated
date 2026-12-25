@@ -131,6 +131,9 @@
   and a `<sub>` or a `<sup>` takes the line height around it.
 - A `white-space: nowrap` label or badge that doesn't fit beside what is before it goes to the next line whole, with the
   elements in it.
+- A table cell aligned on the baseline that holds no text lines up by the bottom of its content; a cell of a vertical
+  writing mode is as wide as its `width`, `min-width` and `max-width` say, its content aligned across it and as tall as
+  its row.
 - A flex item of `box-sizing: border-box` shrinks by its content's size, a vertical one's percentage `flex-basis` is of the
   room it has, one of an `aspect-ratio` in a wrapping column keeps its ratio, and such a column is no shorter than its
   tallest item.

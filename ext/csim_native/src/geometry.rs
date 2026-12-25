@@ -2075,12 +2075,16 @@ fn declared_by_style(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
         Some(content_box(laid(arena, arena.get(p)?)?)[2])
     }).unwrap_or(0.0);
     let (lps, _) = crate::walk::edge_lps(&style).ok()?;
-    let px = |lp: Option<&style::values::computed::LengthPercentage>| {
-        lp.map_or(0.0, |lp| f64::from(lp.resolve(Length::new(basis as f32)).px()))
+    // (…a margin with a percentage of a table's row, group, column or cell, which has none, being 0 where a length is itself:
+    // Chrome, Firefox — and its padding, but a cell's: Firefox, and Chrome in a table of no width)
+    let display = style.get_box().clone_display();
+    let unlaid = |k: usize| display.outside() == DisplayOutside::InternalTable && (k < 4 || display.inside() != DisplayInside::TableCell);
+    let px = |k: usize| {
+        lps[k].filter(|lp| !(lp.has_percentage() && unlaid(k))).map_or(0.0, |lp| f64::from(lp.resolve(Length::new(basis as f32)).px()))
     };
     let [bt, br, bb, bl] = crate::walk::used_borders(&style);
-    let pad = |k: usize| px(lps[k]).max(0.0);
-    Some([pad(4), pad(5), pad(6), pad(7), bt, br, bb, bl, px(lps[0]), px(lps[1]), px(lps[2]), px(lps[3])])
+    let pad = |k: usize| px(k).max(0.0);
+    Some([pad(4), pad(5), pad(6), pad(7), bt, br, bb, bl, px(0), px(1), px(2), px(3)])
 }
 // …with the block-start border of a fieldset the one it DECLARES, less the room its rendered legend takes past it: what
 // CSSOM reports of its box — `clientTop` "the computed value of the 'border-top-width' property" (CSSOM View §6), its

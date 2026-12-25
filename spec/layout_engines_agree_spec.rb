@@ -18,6 +18,77 @@ RSpec.describe 'layout as Chrome and Firefox have it' do
   # A block of 16px monospace, whose characters are 9.6px wide.
   def lines(css, content) = %(<div style="font:16px monospace;#{css}">#{content}</div>)
 
+  describe 'tables' do
+    def row(*cells, table: 'border-spacing:0')
+      %(<table style="#{table}"><tr>#{cells.map {|css, content| %(<td style="#{css}">#{content}</td>) }.join}</tr></table>)
+    end
+
+    def block(height) = %(<div style="width:5px;height:#{height}px"></div>)
+
+    # CSS 2.1 §17.5.3: "If a cell has no such line box or table-row, the baseline is the bottom of content edge of the cell
+    # box" — of its content, its declared height aside.
+    it 'aligns a cell without a line by where its content ends' do
+      text = ['vertical-align:baseline;font-size:30px', 'Y']
+      expect_layouts(
+        row(['vertical-align:baseline', block(5)], text),
+        row(['vertical-align:baseline', block(50)], text),
+        row(['vertical-align:baseline;height:50px;padding:7px', block(5)], text),
+        row(['vertical-align:baseline', block(50)], ['vertical-align:baseline', block(20)], ['', 'm']),
+        row(['vertical-align:baseline', '<b style="float:left;width:5px;height:50px"></b>'], text),
+        row(['vertical-align:baseline', '<div style="display:table"><div style="display:table-caption;height:16px">cap</div></div>'], text),
+        # …none for one with nothing in it
+        row(['vertical-align:baseline;padding:20px', ''], ['vertical-align:baseline;font-size:15px', 'Y']),
+        row(['vertical-align:baseline;padding:20px', '<span></span>'], ['vertical-align:baseline;font-size:15px', 'Y']),
+        # …and the table's own of its row's
+        %(<div style="display:flex;align-items:baseline;font-size:30px">Y#{row(['vertical-align:baseline', block(5)], ['vertical-align:middle', block(50)], table: 'font-size:16px;border-spacing:0')}</div>)
+      )
+    end
+
+    it 'sizes a column by a vertical cell\'s width, and aligns its content across it' do
+      vertical = 'padding:0;font:16px monospace;writing-mode:vertical-lr;'
+      expect_layouts(
+        row([vertical + 'width:200px;max-width:90px', 'aa bb'], ['', 'x']),
+        row([vertical + 'width:20px;min-width:90px', 'aa bb'], ['', 'x']),
+        row([vertical + 'max-width:20px', 'aa bb'], ['', 'x']),
+        row([vertical + 'height:200px;max-height:90px', 'aa bb'], ['', 'x']),
+        row([vertical + 'width:60px;height:70px', 'aa bb'], ['', 'x']),
+        row([vertical + 'width:60px;height:70px;vertical-align:bottom', 'aa bb'], ['', 'x']),
+        row([vertical + 'width:60px;height:70px;vertical-align:baseline', 'aa bb'], ['', 'x']),
+        row([vertical + 'width:50%;height:70px', 'aa bb'], ['', 'x']),
+        row(['padding:0;writing-mode:vertical-rl;width:60px;height:70px', 'aa bb'], ['', 'x'])
+      )
+    end
+
+    it 'gives a vertical cell the width of its column and the height of its row' do
+      vertical = 'padding:0;font:16px monospace;writing-mode:vertical-rl;'
+      table = ->(css, *rows) { %(<table style="border-spacing:0;#{css}">#{rows.map {|cells| "<tr>#{cells}</tr>" }.join}</table>) }
+      cell = ->(css, content) { %(<td style="#{vertical}#{css}">#{content}</td>) }
+      expect_layouts(
+        # …whatever its `max-width`
+        table['width:200px', cell['max-width:60px', 'aa']],
+        table['', cell['max-width:60px', 'aa'], '<td style="padding:0;width:120px">x</td>'],
+        table['', cell['max-width:20px', '<div style="width:40px">n</div>']],
+        table['table-layout:fixed;width:200px', cell['max-width:60px', 'aa'] + '<td>x</td>'],
+        table['table-layout:fixed;width:200px', cell['height:120px', 'n'] + '<td>x</td>'],
+        table['table-layout:fixed;width:200px', cell['height:20px;width:30px', 'n'] + '<td>x</td>'],
+        # …which its content fills
+        table['font:16px monospace', cell['', '<div>a</div>'] + '<td>x<br>y</td>'],
+        table['font:16px monospace', cell['height:24px', '<div style="height:100%">a</div>'] + '<td>x<br>y</td>']
+      )
+    end
+
+    it 'has no margin of a percentage for a row, a group, a column or a cell' do
+      expect_layouts(
+        '<table><tr style="margin:5%"><td>a</td></tr></table>',
+        '<table><tr style="margin:calc(5% + 1px)"><td>a</td></tr></table>',
+        '<table><col style="margin:5%"><tr><td>a</td></tr></table>',
+        '<table><tr><td style="padding:5px;margin:5%">a</td></tr></table>',
+        '<table><tr style="margin:5px"><td>a</td></tr></table>',
+        '<div style="display:table-row-group;padding:5%;margin:5%"></div>'
+      )
+    end
+  end
+
   describe 'flex containers' do
     def column(css, *items) = %(<div style="display:flex;flex-flow:column;#{css}">#{items.join}</div>)
 

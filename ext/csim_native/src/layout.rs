@@ -27,7 +27,7 @@ use crate::dom::NaturalSize;
 use std::cell::Cell;
 
 pub(crate) mod columns;
-use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
+use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, column_bound, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
 pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
 use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
@@ -5951,15 +5951,17 @@ fn texts_of(i: usize) -> Vec<TextRow> {
 // margins, a height it is stretched to) is none of them: an answer gives the box's figures anew.
 //
 // The conditions are all that a layout reads from outside the box: its width, the height imposed on it, the width a spanner
-// takes there (`columns::spanner_room`) and the record its parent resolved for it, every record inside it being written by the layout itself, on the way down. A box asked with
+// takes there (`columns::spanner_room`), how tall a column it may be cut into is (`columns::column_bound`) and the record
+// its parent resolved for it, every record inside it being written by the layout itself, on the way down. A box asked with
 // floats around it, which are too many to key on, is laid out each time; any other is asked in a formatting context of
 // its own, whose frame starts at it and whose floats nobody reads after.
 #[derive(Clone, Copy, PartialEq)]
 struct Asked {
     w: u64,
     imposed_h: u64,
-    // …and, on the strip of a multi-column container, the width of a spanner in it.
+    // …and, on the strip of a multi-column container, the width of a spanner in it and the height of a column.
     spanner: u64,
+    column: u64,
 }
 struct Answer {
     record: Input,
@@ -6398,6 +6400,18 @@ fn measure_orthogonal(
     };
     let imposed = if definite || (w.is_finite() && stretched(boxes)) { w } else { f64::NAN };
     let answer = measure(contents, imposed, boxes);
+    // (…a table's cell aligns its content across its own lines, in the width of its column: Chrome, Firefox)
+    let n = inputs[i].get();
+    if n.height_is_floor && parent >= 0 && inputs[parent as usize].get().display == DISPLAY_TABLE_ROW && w.is_finite() {
+        // (…which its content may be wider than, a `max-width` having narrowed that)
+        boxes[i].h = w;
+    }
+    let slack = boxes[i].natural_h.map_or(0.0, |content| boxes[i].h - content);
+    let shift = cell_shift(&n, slack);
+    if shift > 0.0 {
+        shift_contents(i, shift, inputs, children, boxes);
+        contents_moved(i);
+    }
     boxes[i].turn();
     answer
 }
@@ -6504,7 +6518,7 @@ fn measure_in_frame(
         laying_out(i);
         return (measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y), true);
     }
-    let (asked, record) = (Asked { w: w.to_bits(), imposed_h: imposed_h.to_bits(), spanner: spanner_room().to_bits() }, inputs[i].get());
+    let (asked, record) = (Asked { w: w.to_bits(), imposed_h: imposed_h.to_bits(), spanner: spanner_room().to_bits(), column: column_bound().to_bits() }, inputs[i].get());
     debug_assert!(bfc_x == 0.0 && bfc_y == 0.0);
     if let Some(answer) = answered(i, asked, &record, contents, boxes) {
         return answer;
@@ -9334,7 +9348,7 @@ fn table_columns(
     let mut spans: Vec<(usize, usize, f64, f64, f64, bool)> = Vec::new(); // (col, colspan, min, max, percentage, given a length)
     for &r in &g.rows {
         for &c in &children[r] {
-            let k = inputs[c].get();
+            let k = inputs[c].get().outer();
             let (imin, imax) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
             // A cell's declared width is what its column WANTS, not what it needs: a column can be squeezed to the cell's
             // min-content whatever width it declares (CSS Tables 3 §3.8.2: the outer min-content width has no `width` in
@@ -9342,15 +9356,17 @@ fn table_columns(
             // line, the idiom a table's shrink-to-content column is written in.
             // (…the floor clamped by the cell's own min / max-width, as its contribution is: Chrome makes a `width: 10px;
             // max-width: 5px` cell around a long word 7 wide)
+            let to_border = |v: f64| if is_auto(v) || k.decl_border_box { v } else { v + k.decl_edges_x };
             let (imin, imax) = if is_auto(k.decl_w) {
                 (imin, imax)
             } else {
-                let extra = k.decl_edges_x;
-                let to_border = |v: f64| if is_auto(v) || k.decl_border_box { v } else { v + extra };
-                let content = content_intrinsic(c, inputs, runs, run_texts, grids, children)?.0;
-                let floor = clamp_min_max(content + extra, to_border(k.decl_min_w), to_border(k.decl_max_w));
+                let content = undeclared_widths(c, 0, inputs, runs, run_texts, grids, children)?.0;
+                let floor = clamp_min_max(content, to_border(k.decl_min_w), to_border(k.decl_max_w));
                 (floor, imax.max(floor))
             };
+            // (…an orthogonal cell's block size within its bounds, of which its record says nothing: walk.rs)
+            let bounded = |v: f64| if inputs[c].get().orthogonal { clamp_min_max(v, to_border(k.decl_min_w), to_border(k.decl_max_w)) } else { v };
+            let (imin, imax) = (bounded(imin), bounded(imax));
             if k.cell_col < n && !g.merged[k.cell_col] {
                 cols.cells[k.cell_col] = true;
             }
@@ -9519,7 +9535,7 @@ fn fixed_columns(g: &TableGrid, sp_x: f64, col_decls: Option<&TableColumnDecls>,
         })
         .collect();
     for &c in g.rows.first().map_or(&[][..], |&r0| &children[r0][..]) {
-        let k = inputs[c].get();
+        let k = inputs[c].get().outer();
         let edges = if k.decl_border_box { 0.0 } else { k.decl_edges_x };
         let (from, to) = (k.cell_col.min(n), (k.cell_col + k.cell_colspan).min(n));
         let each = |border: f64| (border - g.spacing_within(from, to, sp_x)).max(0.0) / k.cell_colspan as f64;
@@ -9948,6 +9964,7 @@ fn measure_table(
     let mut row_declared = vec![false; r_count]; // (…of the row's own, or a cell's in it)
     let mut row_baseline = vec![0.0f64; r_count];
     let mut spans: Vec<RowSpan> = Vec::new();
+    let holds_flow = |c: usize| children[c].iter().any(|&k| inputs[k].get().out_of_flow == 0);
     // (…and what its percentage makes of the height the rows share, all of theirs no more than that)
     let mut row_target = vec![0.0f64; r_count];
     for (ri, &r) in rows.iter().enumerate() {
@@ -9958,11 +9975,11 @@ fn measure_table(
         }
         row_declared[ri] = percentage || !is_auto(rn.row_height);
         let mut h = if is_auto(rn.row_height) { 0.0 } else { rn.row_height };
-        let mut baseline_cells: Vec<usize> = Vec::new();
+        let mut baseline_cells: Vec<(usize, f64)> = Vec::new();
         for &c in &children[r] {
             let k = inputs[c].get();
             // A cell aligned on the baseline joins this row's group — a spanning one too, for the baseline alone.
-            let base = if k.cell_valign == 0 { boxes[c].first_baseline } else { None };
+            let base = cell_baseline(&k, &boxes[c], holds_flow(c));
             if let Some(b) = base {
                 row_baseline[ri] = row_baseline[ri].max(b);
             }
@@ -9970,17 +9987,16 @@ fn measure_table(
                 spans.push(RowSpan { first: ri, count: k.cell_rowspan.min(r_count - ri), height: boxes[c].h });
                 continue;
             }
-            row_declared[ri] |= !is_auto(k.decl_h);
-            if base.is_some() {
-                baseline_cells.push(c);
+            row_declared[ri] |= !is_auto(k.outer().decl_h);
+            if let Some(base) = base {
+                baseline_cells.push((c, base));
             } else {
                 h = h.max(boxes[c].h);
             }
         }
         // …and now the baseline cells: each one's content drops by (row baseline − its own), and the row grows to
         // hold the lowest bottom that makes — a box floored taller than its content keeps that height either way.
-        for c in baseline_cells {
-            let base = boxes[c].first_baseline.unwrap_or(0.0);
+        for (c, base) in baseline_cells {
             let nat = boxes[c].natural_h.unwrap_or(boxes[c].h);
             h = h.max(boxes[c].h).max((row_baseline[ri] - base) + nat);
         }
@@ -10165,6 +10181,9 @@ fn measure_table(
             let definite = if is_auto(k.height) { imposed_h > 0.0 && !stretched && h > content_h + 0.01 } else { h > 0.0 };
             if k.cell_pct_h_child && definite {
                 measure(c, boxes[c].w, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            } else if k.orthogonal && h > boxes[c].h + 0.01 {
+                // (…one orthogonal to its table fills the row with its lines: Chrome, Firefox)
+                measure(c, owed.unwrap_or(boxes[c].w), h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             } else if let Some(w) = owed {
                 measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             }
@@ -10206,13 +10225,11 @@ fn measure_table(
                 boxes[c].w = span_w(g, &col_w, &k);
                 boxes[c].clip |= CLIP_X | CLIP_Y;
             }
+            let base = cell_baseline(&k, &boxes[c], holds_flow(c));
             let shift = match k.cell_valign {
-                0 => (row_baseline[ri] - boxes[c].first_baseline.unwrap_or(row_baseline[ri])).max(0.0),
-                2 | 3 if h - content_h > 0.01 => {
-                    let slack = h - content_h;
-                    if k.cell_valign == 3 { slack } else { slack / 2.0 }
-                }
-                _ => 0.0,
+                0 => base.map_or(0.0, |base| (row_baseline[ri] - base).max(0.0)),
+                _ if k.orthogonal => 0.0,
+                _ => cell_shift(&k, h - content_h),
             };
             boxes[c].h = h;
             // The cell's position within the row (relative to it). An rtl table (r2) MIRRORS its columns —
@@ -10222,8 +10239,9 @@ fn measure_table(
             let ltr_rel = col_x[col] - row_x;
             boxes[c].x = if n.rtl != 0 { row_w - ltr_rel - boxes[c].w } else { ltr_rel };
             boxes[c].y = 0.0;
-            aligned |= k.cell_valign == 0 && boxes[c].first_baseline.is_some();
-            let edges = [k.pt + k.bt, h - k.pb - k.bb];
+            aligned |= base.is_some();
+            let outer = k.outer();
+            let edges = [outer.pt + outer.bt, h - outer.pb - outer.bb];
             if rs == 1 {
                 content = held(content, edges);
             } else {
@@ -11413,6 +11431,29 @@ fn item_baseline(n: &Input, k: &Input, b: &Box, axis: usize, last: bool) -> f64 
         None if crate::writing_modes::under_is_far(wm, n.wm) => size,
         None => 0.0,
     }
+}
+// How far down its box the content of table cell `k` goes, which leaves `slack` of it (§17.5.3) — on no baseline.
+fn cell_shift(k: &Input, slack: f64) -> f64 {
+    match k.cell_valign {
+        _ if slack <= 0.01 => 0.0,
+        2 => slack / 2.0,
+        3 => slack,
+        _ => 0.0,
+    }
+}
+// The baseline table cell `k`, laid out as `b`, shares with its row where it is `baseline`-aligned, in its border box: its
+// first line's or in-flow row's, else — "the bottom of content edge of the cell box" (CSS 2.1 §17.5.3) — where its content
+// ends, its declared height aside. None where it has nothing in it, no `child` in flow nor inline box (Chrome counts an
+// out-of-flow box as something in it), or is of the other axis than its row (Chrome; Firefox moves the row's baseline for
+// one, though not the cell itself), nor where its content ends in another column than it starts in: what the row shares is
+// where its first fragment's lines are (CSS Tables 3 says nothing of it; Chrome aligns nothing in a row a break is in,
+// Firefox everything).
+fn cell_baseline(k: &Input, b: &Box, child: bool) -> Option<f64> {
+    if k.cell_valign != 0 || k.orthogonal {
+        return None;
+    }
+    let end = || b.natural_h.unwrap_or(b.h) - k.pb - k.bb;
+    b.first_baseline.or_else(|| (child || k.run_count > 0).then(end).filter(|&end| end <= column_bound()))
 }
 // What the `items` of a flex container's line, or of a grid's row, make its baseline, its first or its `last`, in its
 // coordinates: the one those `aligned` by such a baseline share, else by the other one, else item `end`'s — the first or

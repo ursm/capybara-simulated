@@ -218,8 +218,8 @@ impl Store {
 thread_local! {
     static STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
     // The width of the container the strip being laid out is in, which a spanner on it takes (NaN in a formatting context
-    // of its own there), and None off any strip.
-    static STRIP: Cell<Option<f64>> = const { Cell::new(None) };
+    // of its own there) and the tallest its columns get, and None off any strip.
+    static STRIP: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
 }
 pub(super) struct ColumnStore(Option<Store>);
 impl ColumnStore {
@@ -264,7 +264,7 @@ impl UsedColumns {
 
 // How many strips are being laid out, on any thread: the gate in front of the thread's own, as `LINE_CLAMP_PASSES` is.
 static STRIPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-fn strip() -> Option<f64> {
+fn strip() -> Option<(f64, f64)> {
     if STRIPS.load(std::sync::atomic::Ordering::Relaxed) == 0 { None } else { STRIP.get() }
 }
 pub(super) fn on_strip() -> bool {
@@ -272,22 +272,26 @@ pub(super) fn on_strip() -> bool {
 }
 // The width a spanner takes here, NaN where none does: one more condition a layout is asked under (`Asked`).
 pub(super) fn spanner_room() -> f64 {
-    strip().unwrap_or(f64::NAN)
+    strip().map_or(f64::NAN, |(room, _)| room)
+}
+// …and the tallest a column is here, INFINITY where nothing bounds it: another such condition.
+pub(super) fn column_bound() -> f64 {
+    strip().map_or(f64::INFINITY, |(_, most)| most)
 }
 // The strip while box `n` is measured: a container's own, no spanner's in a formatting context of its own on one, and what
 // it was before when the measure ends.
-pub(super) struct StripScope(Option<(Option<f64>, bool)>);
+pub(super) struct StripScope(Option<(Option<(f64, f64)>, bool)>);
 impl StripScope {
     pub(super) fn enter(n: &Input, plan: Option<&ColumnPlan>) -> Self {
         use std::sync::atomic::Ordering;
         if let Some(plan) = plan {
             STRIPS.fetch_add(1, Ordering::Relaxed);
-            return StripScope(Some((STRIP.replace(Some(plan.room)), true)));
+            return StripScope(Some((STRIP.replace(Some((plan.room, n.most_content_h()))), true)));
         }
-        if on_strip() && (n.starts_bfc || !matches!(n.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK)) {
-            return StripScope(Some((STRIP.replace(Some(f64::NAN)), false)));
+        match strip() {
+            Some((_, most)) if n.starts_bfc || !matches!(n.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) => StripScope(Some((STRIP.replace(Some((f64::NAN, most))), false))),
+            _ => StripScope(None),
         }
-        StripScope(None)
     }
 }
 impl Drop for StripScope {
