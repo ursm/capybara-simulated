@@ -239,17 +239,20 @@ fn navigates_in_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // document's: a navigation planned as any other, which replaces the one planned before it (Chrome: `location.href = '/b';
 // location.reload()` reloads the document it is at) — with this window's transient activation as it begins, the source
 // snapshot of the document it reloads. None of a window still at its initial about:blank with the navigation it was
-// opened for planned: that one goes on (Chrome and Firefox measured: `w = open(url); w.location.reload()` loads `url`, once),
+// opened for planned, nor of a frame at its own with one under way: that one goes on (Chrome and Firefox measured:
+// `w = open(url); w.location.reload()` loads `url`, once; an iframe with a `src` likewise),
 // where one `open()` made at no URL reloads as a new about:blank.
 fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
+    let initial = arena.realm_document(cid).and_then(|doc| arena.get(doc)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
     if arena.top_level_realm(cid) != cid {
-        crate::frame_navigation::plan_reload(arena, cid);
-        call_host_step(scope, "queueNavigationTurn", &[]);
+        if !(initial && arena.frame_navigates(cid)) {
+            crate::frame_navigation::plan_reload(arena, cid);
+            call_host_step(scope, "queueNavigationTurn", &[]);
+        }
         return;
     }
-    let initial = arena.realm_document(cid).and_then(|doc| arena.get(doc)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
     if initial && arena.navigation_plan.location_planned() {
         return;
     }

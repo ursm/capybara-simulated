@@ -197,6 +197,24 @@ RSpec.describe "a frame's initial about:blank document" do
     end
   end
 
+  # …and a reload of it no navigation: the `src`'s goes on (Chrome 159 and Firefox 162).
+  it 'is not reloaded over the navigation of its src' do
+    app = lambda {|env|
+      next html.('<body>child') if env['PATH_INFO'] == '/child'
+
+      html.(<<~HTML)
+        <body><script>
+          var log = [], f = document.createElement('iframe'); f.src = '/child'; document.body.append(f);
+          f.onload = () => log.push(f.contentWindow.location.pathname);
+          f.contentWindow.location.reload();
+        </script>
+      HTML
+    }
+    session = simulated_session(app)
+    session.visit '/'
+    expect(session.evaluate_async_script('setTimeout(() => arguments[0](log), 100)')).to eq(['/child'])
+  end
+
   # A frame of another origin, an app's embed, which is not built as it connects: read while its navigation is under way,
   # it is the initial about:blank, of the parent's origin, and the embed's document after. Chrome 156.
   it "is an embed's of another origin until its document is in" do

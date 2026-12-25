@@ -302,6 +302,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - `navigator.sendBeacon()` encodes its URL's query in the document's encoding, as an XHR does.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
 - MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
+- A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and
+  `location.reload()` of a frame whose `src` is still loading leaves that navigation to go on.
 
 ## 1.0.0 (2026-12-20)
 
