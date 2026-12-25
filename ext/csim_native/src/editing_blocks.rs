@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::dom::{realm, NodeId, NodeKind};
+use crate::dom::{realm, NodeId, NodeKind, RealmArena};
 use crate::editing_draft::Draft;
 use crate::editing_terms::{Point, Range, Terms};
 
@@ -43,6 +43,7 @@ impl Draft<'_, '_> {
     // Firefox); and an inline element its lines take part of, and more than it, split where they start or end —
     // `<b>a<br>b[]</b>c`, whose line is `b` and `c`, two of them.
     pub(crate) fn onto_lines(&mut self, scope: &mut Scope<'_, '_>, made: Option<&str>) -> Option<()> {
+        self.leave_empty_text(scope)?;
         let (at, end) = self.range();
         if at == end {
             let line = self.ask(scope, |t| Some(t.on_line(at)))?;
@@ -78,6 +79,18 @@ impl Draft<'_, '_> {
                 }
             }
         }
+        Some(())
+    }
+    // The place in a text with no characters, which holds nothing, made the one it is at, and the text gone (Chrome,
+    // Firefox).
+    fn leave_empty_text(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let ((at, _), end) = self.range();
+        if end.0 != at || !self.is_text(scope, at) || self.length(scope, at) != 0 {
+            return Some(());
+        }
+        let place = (self.parent(scope, at)?, self.index(scope, at));
+        self.remove(scope, at)?;
+        self.collapse(place);
         Some(())
     }
     // The nodes contained in the block-extended selection that `keep` keeps — outermost: no descendant of one.
@@ -700,6 +713,7 @@ impl Draft<'_, '_> {
     // another block's, which leaves a block no `<br>` beside it to keep: Chrome, Firefox.)
     pub(crate) fn fragment(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId], descendants: &[NodeId], joined: bool) -> Option<()> {
         let mut last;
+        self.leave_empty_text(scope)?;
         let arena = &crate::dom::dom(scope).arena;
         let starts = kids.iter().copied().find(|&n| !crate::editing::blank(arena, n));
         let block = starts.is_some_and(|n| crate::editing::inline_level(arena, n) == Some(false));
@@ -731,6 +745,7 @@ impl Draft<'_, '_> {
             (parent, before) = self.between_items(scope, parent, before)?;
         }
         let kids = items.as_deref().unwrap_or(kids);
+        let ends = self.ends(scope, parent, before);
         last = *kids.last()?;
         for &kid in kids {
             self.edit.remove(scope, kid)?;
@@ -752,6 +767,9 @@ impl Draft<'_, '_> {
                 last = fixed;
             }
         }
+        if ends {
+            self.leave_ended(scope, last, kids)?;
+        }
         self.keep_ended(scope, ended)?;
         // (…whose spaces beside it show as they did, `a&nbsp;<i>z</i>b`: Chrome, Firefox)
         for (text, end) in [(left, true), (right, false)] {
@@ -764,6 +782,32 @@ impl Draft<'_, '_> {
             }
         }
         Some(())
+    }
+    // Whether the place before `before` in `block` ends what that shows, but for the `<br>` that ends its last line.
+    fn ends(&self, scope: &mut Scope<'_, '_>, block: NodeId, before: Option<NodeId>) -> bool {
+        let children = self.children(scope, block);
+        let at = before.and_then(|b| children.iter().position(|&c| c == b)).unwrap_or(children.len());
+        let arena = &crate::dom::dom(scope).arena;
+        let mut rest = children[at..].iter().filter(|&&n| takes_room(arena, n) || crate::rendered::is_line_break(arena, n));
+        children[..at].iter().any(|&n| takes_room(arena, n)) && rest.next().is_none_or(|&n| crate::rendered::is_line_break(arena, n)) && rest.next().is_none()
+    }
+    // What follows the last block of the fragment's children `kids`, `last` its end, inserted at the end of a block, in no
+    // copy of that one: `<h1>a[]</h1>`, `x<p>y</p>z` inserted, is `<h1>ax</h1><p>y</p>z` (Chrome, Firefox, where the draft
+    // has `<h1>z</h1>`) — what shows nothing after it, the `<br>` that ended the line too, still that block's (Chrome).
+    fn leave_ended(&mut self, scope: &mut Scope<'_, '_>, last: NodeId, kids: &[NodeId]) -> Option<()> {
+        let block = self.parent(scope, last)?;
+        let rest = self.children(scope, block);
+        let before: Vec<NodeId> = std::iter::successors(self.sibling(scope, block, -1), |&n| self.sibling(scope, n, -1)).collect();
+        if !before.first().is_some_and(|n| kids.contains(n)) {
+            return Some(());
+        }
+        let first = before.into_iter().find(|n| !kids.contains(n))?;
+        for child in rest {
+            let (parent, index) = if kids.contains(&child) { (self.parent(scope, block)?, self.index(scope, block)) } else { (first, self.length(scope, first)) };
+            self.move_to(scope, child, parent, index)?;
+        }
+        self.remove(scope, block)?;
+        self.collapse_after(scope, last)
     }
     // A block inserted at the end of its block's last line goes after that line, which keeps the `<br>` that ends it, where
     // the draft takes that for one that shows nothing (`<p>a[]<br></p>`, an `<hr>` inserted, is `<p>a<br></p><hr>`: Chrome,
@@ -861,6 +905,14 @@ impl Draft<'_, '_> {
             }
         }
     }
+}
+
+// Whether `id` shows something on its line, or a box with nothing in it: a control, an inline-block, a non-editable island.
+fn takes_room(arena: &RealmArena, id: NodeId) -> bool {
+    let island = || arena.is_element(id) && arena.editing_host(id).is_none();
+    let boxed = || arena.is_element(id) && (crate::rendered::is_atomic_inline(arena, id) || island());
+    let inside = || arena.get(id).is_some_and(|n| n.children.iter().any(|&c| crate::deep_stack::on_deep_stack(|| takes_room(arena, c))));
+    crate::editing::has_content(arena, id) || boxed() || inside()
 }
 
 impl Terms<'_> {

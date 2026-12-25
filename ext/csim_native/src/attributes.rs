@@ -802,7 +802,7 @@ fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element:
     }
     let arena = realm(scope, cid);
     if !selectable && arena.get(id).is_some_and(|n| arena.selection_applies(n, false)) {
-        arena.set_text_selection(id, 0, 0, crate::text_selection::Direction::None);
+        arena.set_text_selection(id, 0, 0, crate::text_selection::Direction::Forward);
     }
     steps
 }

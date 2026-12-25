@@ -231,6 +231,10 @@ pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<(NodeId, boo
     };
     Some((by?, !b.is_some_and(|b| b.legend)))
 }
+// Whether `node`, laid out as `b`, moves what is in it by its scroll offset: a scroll container, or a text field its line.
+pub(crate) fn scrolls_content(node: &crate::dom::NodeData, b: &Box) -> bool {
+    b.clip & CLIP_SCROLLS != 0 || crate::walk::edits_line(node)
+}
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
 pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
@@ -248,7 +252,7 @@ pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
         }
         let Some(node) = arena.get(of) else { break };
         let b = laid(arena, node);
-        pending.push((of, node, b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0)));
+        pending.push((of, node, b.is_some_and(|b| scrolls_content(node, b))));
         next = match scrolled_by(arena, of).filter(|_| !b.is_some_and(is_fixed)) {
             Some((p, true)) => Some(p),
             Some((p, false)) => {
@@ -1656,7 +1660,7 @@ fn edited_line(arena: &RealmArena, id: NodeId) -> Option<usize> {
 // padding at either end of its line counted with its border, its line scrolling between them — clientLeft 25 for a border
 // of 5 and a padding of 20, scrollWidth the text's own where it is wider than the field (Chrome 159 and Firefox 162; CSS
 // Working Group resolution of csswg-drafts#13502, 2026-04-29), where CSSOM View's client area is the padding box.
-fn scrollport_edges(arena: &RealmArena, id: NodeId, e: Option<[f64; 12]>) -> [f64; 12] {
+pub(crate) fn scrollport_edges(arena: &RealmArena, id: NodeId, e: Option<[f64; 12]>) -> [f64; 12] {
     let mut e = e.unwrap_or([0.0; 12]);
     let ends = match edited_line(arena, id) {
         Some(0) => [1, 3],

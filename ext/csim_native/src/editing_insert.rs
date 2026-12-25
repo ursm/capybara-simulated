@@ -11,6 +11,7 @@ use crate::cloning::BindingsSteps;
 use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
 use crate::edit_history::Part;
 use crate::editing::{inline_level, selection_host, block_of, has_content, blank, line_edge, edge, make, make_element, rebalance_space, rebalance_typed, within, Edge};
+use crate::editing_delete::{block_atom, nearest};
 use crate::editing_draft::Draft;
 use crate::editing_terms::{Range, Settings};
 use crate::mutation::Change;
@@ -255,9 +256,14 @@ pub(crate) fn line_start(arena: &RealmArena, next: NodeId) -> Option<(NodeId, u3
 }
 // Where a user's typing at the caret `place` goes: into the end of what is before it —
 // `<b>x</b>`, typed after, is `<b>xT</b>`, and `<p>x</p>` `<p>xT</p>`, Chrome and Firefox — where a script's `insertText` at
-// that point, whose place the Editing draft says, stays (editing/run/inserttext).
-fn typing_place(arena: &RealmArena, place: (NodeId, u32)) -> (NodeId, u32) {
+// that point, whose place the Editing draft says, stays (editing/run/inserttext) — and so does one between a block and an
+// atom laid out as one, on the atom's own line: `<p>x</p>T<img style="display:block">`, both.
+pub(crate) fn typing_place(arena: &RealmArena, place: (NodeId, u32)) -> (NodeId, u32) {
     let Some(n) = arena.get(place.0).filter(|n| n.kind == NodeKind::Element) else { return place };
+    let side = |forward: bool| nearest(arena, place.0, place.1, forward);
+    if side(true).is_some_and(|n| block_atom(arena, n)) && side(false).is_some_and(|n| inline_level(arena, n) == Some(false)) {
+        return place;
+    }
     let before = &n.children[..(place.1 as usize).min(n.children.len())];
     shown_end(arena, before).unwrap_or(place)
 }
@@ -293,7 +299,7 @@ const NO_CARET_INSIDE: [&str; 26] = [
     "script", "style", "xmp", "textarea", "title", "noscript", "noframes", "noembed", "iframe", "plaintext", "template", "select",
     "option", "optgroup", "datalist", "button", "img", "input", "video", "audio", "canvas", "object", "embed", "svg", "math", "a",
 ];
-fn holds_caret(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn holds_caret(arena: &RealmArena, id: NodeId) -> bool {
     let Some(d) = arena.get(id).filter(|d| d.kind == NodeKind::Element) else { return false };
     !crate::caret::caret_void(arena, d)
         && !NO_CARET_INSIDE.iter().any(|t| (*d.local_name).eq_ignore_ascii_case(t))
@@ -616,7 +622,8 @@ impl<'s> Edit<'s, '_> {
     // Firefox a `<br>` in a block that is not the host, but in a `plaintext-only` one) — with a `<br>` after it where it
     // ends its block, which the line it starts is; and the white space starting the line after it rebalanced (that ending
     // the line before it collapses as it is: Chrome). Where the caret goes: after it, at the start of the text that
-    // follows it, in the elements that hold that (`into`) or before them.
+    // follows it, in the elements that hold that (`into`) or before them — out of those the break ends:
+    // `<b>x[]</b>c` is `<b>x<br></b>[]c` (Chrome, Firefox).
     fn line_break(&mut self, scope: &mut v8::PinScope<'_, '_>, caret: (NodeId, u32), into: bool) -> Option<(NodeId, u32)> {
         let place = insertion_point(realm(scope, self.cid), caret);
         let said = crate::rendered::with_engine_in(scope, self.cid, |engine, arena, _| engine.page_white_space(arena, place.0)).flatten();
@@ -649,10 +656,14 @@ impl<'s> Edit<'s, '_> {
             let after = realm(scope, self.cid).sibling(br, 1);
             self.insert(scope, parent, &[second], after)?;
         }
-        let after = realm(scope, self.cid).sibling(br, 1);
+        let arena = realm(scope, self.cid);
+        let ended = |&n: &NodeId| arena.parent_of(n).filter(|&p| arena.sibling(n, 1).is_none() && p != self.host && inline_level(arena, p) == Some(true));
+        let last = std::iter::successors(Some(br), ended).last()?;
+        let (parent, after) = (arena.parent_of(last)?, arena.sibling(last, 1));
         self.rebalance_beside(scope, parent, after)?;
         let arena = realm(scope, self.cid);
-        Some(after.filter(|&next| into || !arena.is_element(next)).and_then(|next| line_start(arena, next)).unwrap_or((parent, arena.child_index(br) as u32 + 1)))
+        let next = arena.sibling(last, 1).filter(|&next| into || !arena.is_element(next));
+        Some(next.and_then(|next| line_start(arena, next)).unwrap_or((parent, arena.child_index(last) as u32 + 1)))
     }
 
     // The caret's block split in two at the caret — in a table's cell, an `<address>`, a `<legend>`, a `<button>`, a
@@ -690,6 +701,9 @@ impl<'s> Edit<'s, '_> {
         if let Some(item) = item.filter(|&i| !has_content(arena, i) && arena.parent_of(i).is_some_and(|list| list != host && within(arena, host, list))) {
             return self.out_of_list(scope, item, separator);
         }
+        // (…on a line a line feed its text keeps starts, which something follows on: held open once that is gone, Chrome, Firefox)
+        let fed = crate::editing_delete::after_feed(arena, place) && !crate::editing_delete::after_last_feed(arena, place);
+        let collapses = crate::rendered::collapses_spaces(arena, arena.get(place.0).filter(|n| n.kind != NodeKind::Text).map_or_else(|| arena.parent_of(place.0), |_| Some(place.0)));
         let mut top = item.unwrap_or(block);
         if top == host {
             (top, place) = self.host_line(scope, place, separator)?;
@@ -711,7 +725,7 @@ impl<'s> Edit<'s, '_> {
         let arena = realm(scope, cid);
         let br = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("br"));
         let ends_in_br = || crate::focus::descendants(arena, top).into_iter().rev().find(|&n| br(n) || (has_content(arena, n) && !blank(arena, n))).is_some_and(br);
-        if edge(arena, top, None, false) == Edge::Br && ends_in_br() {
+        if fed || (edge(arena, top, None, false) == Edge::Br && ends_in_br()) {
             let last = innermost(realm(scope, cid), top, false);
             let br = self.element(scope, last, "br");
             self.insert(scope, last, &[br], None)?;
@@ -721,8 +735,11 @@ impl<'s> Edit<'s, '_> {
         }
         self.drop_emptied_edge(scope, copy, true)?;
         let caret = self.hold_open(scope, copy, true)?;
-        self.rebalance_leaf(scope, top, false)?;
-        self.rebalance_leaf(scope, copy, true)?;
+        // (…by the white space of the caret's place, the copy having no style yet)
+        if collapses {
+            self.rebalance_leaf(scope, top, false)?;
+            self.rebalance_leaf(scope, copy, true)?;
+        }
         Some(caret)
     }
     // The line `place` is on in the host itself — from the `<br>` or the block before it to the host's next block, its own

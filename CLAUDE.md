@@ -406,7 +406,17 @@ Firefox 162, but for those that give a date:
   decoration or, with `styleWithCSS`, a colour taken off part of a `<span>` or
   `<font>` splits it; `foreColor` takes `currentColor`, and `fontSize` a value by the
   number it starts with; a phrase element's host has its lines broken by Enter,
-  whatever its `display`.
+  whatever its `display`; a subscript or a superscript splits an element with a
+  `vertical-align` of its own; a link or a `<mark>` amid text that is given a colour
+  keeps its own; what ends a fragment inserted at a block's end goes in no copy of
+  that block; and what is typed after a line break that ends an inline element is
+  out of it.
+- A user's keys in an editing host, over the same draft (`editing_lines_spec.rb`,
+  `editing_block_atoms_spec.rb`): Backspace and Delete leave an `<img>` laid out as a
+  block, a line of its own, from the line beside it, and Delete between one or an
+  `<hr>` and an empty block does nothing; Delete in an empty flex item, float or
+  positioned box removes it; and Enter after a line feed the text keeps holds the
+  first part open with a `<br>`.
 - `getSelection()` shows a script a range in a shadow tree, and a deletion of nothing
   has the caret as its target range.
 - A `javascript:` URL's navigation ends no other, where HTML's ends the one under
@@ -418,7 +428,9 @@ Firefox 162, but for those that give a date:
   part.
 - `focus()` scrolls nothing along an axis the element is shown on, where HTML
   centres it all the same; a textarea also scrolls to its caret. `blur()` in a
-  frame leaves the focus in the frame's document, not the top one's.
+  frame leaves the focus in the frame's document, not the top one's. The user's own
+  move of the focus, Tab's, does scroll, where HTML's focusing steps don't: it
+  centres what it focused, in the documents round its frame too.
 - A fragment's element is looked for once more after `DOMContentLoaded`, where
   HTML stops as the parser does.
 - Each control is validated as its turn comes, where HTML collects the invalid
@@ -431,6 +443,10 @@ Firefox 162, but for those that give a date:
   `open(url)` asks no `beforeunload` of the pop-up's initial `about:blank`, and a
   window no script opened that navigated itself with `open(url, '_self')` has no
   `opener` in the next document.
+- `selectionDirection` is `forward` where it is not `backward`: `none`, which HTML
+  leaves to the platform, is neither engine's.
+- `stepUp()` of an empty number field whose `max` is below 0 gives the greatest value
+  it allows, where HTML leaves it empty.
 - `document.close()` fires `DOMContentLoaded`, and `stop()` the loads it lets go,
   before they return, where HTML queues tasks.
 - A page its own CSP sandboxes loads under a cross-origin opener policy, where
@@ -445,7 +461,8 @@ Firefox 162, but for those that give a date:
   ignores it; `open(url, '_self')` in `beforeunload` or `pagehide` returns its
   window, HTML's null.
 - Removing the last frame a document's `load` waits for fires it before the call
-  returns, where HTML queues a task.
+  returns, where HTML queues a task — but one removed as the `DOMContentLoaded` of a
+  document a script wrote is fired, once that is over.
 - A pop-up opened at `about:blank` or at no URL gets a new Window as it navigates,
   where HTML keeps the first one's for a document of its origin.
 - A response of an unknown `text/*` type is shown as text, which HTML has

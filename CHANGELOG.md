@@ -71,6 +71,14 @@
 - `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
   becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
   APIs throw an `InvalidStateError`.
+- **An image laid out as a block** (`img { display: block }`, as many a reset has it) is a line of its own: the caret stops on
+  either side of it, what is typed there goes on its own line, and Backspace at the start of the text after it, or Delete at
+  the end of the text before it, no longer deletes the image.
+- Delete in an empty flex item, float or positioned box removes it and goes on to the next line. Enter after a line feed that
+  `white-space: pre` keeps leaves the first part as tall as it was, and a subscript put in an element with a `vertical-align`
+  of its own splits the element.
+- `insertHTML` at the end of a paragraph or a heading leaves what its markup ends with in no copy of that; a link amid text
+  that is given a colour keeps its own; and what is typed after a line break that ends a styled part is in that style no more.
 - **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
   `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
@@ -285,7 +293,16 @@
   `send_keys` on the field without the click, to type at its end, and `set` replaces the value as before.
 - The up and down arrows move the caret of a text field to its ends, Page Up and Page Down that of a `<textarea>` by what
   it shows, and the caret's keys work in a read-only control.
-- A click on an empty line of an editor, the first and the last included, places the caret on it.
+- A click on an empty line of an editor, the first and the last included, places the caret on it, in a column beside
+  another's text too, and Up, Down, Home and End stop on a line of images alone. Home and End go past the images among a
+  line's text to its ends.
+- **The keys that scroll do**: Page Up, Page Down, Home, End, the arrows and Space scroll the box the focus is in, or the page
+  once that has no room left; in an editor Page Up and Page Down move the caret by a page. A text field scrolls to its
+  caret as it is typed in, and its `scrollLeft` can be set. A key that edits a field or an editor scrolled out of view, in a
+  frame too, brings its caret back, and Tab into a frame shows it in the page around that.
+- Left and Right go the way the text does in a right-to-left field or paragraph.
+- A key that selects text in a field fires `select`.
+- The `beforeinput` of an arrow that steps a number field has the value it steps to, and there is none where it steps to none.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
@@ -346,6 +363,9 @@ A page that works in every browser is to work here, so what both engines do goes
 - **A frame's document opened by `document.open()` or `write()` holds its parent's `load` until it is closed**, or its frame
   removed.
 - `navigator.sendBeacon()` encodes its URL's query in the document's encoding, as an XHR does.
+- The `load` of a document written into a frame comes after its `DOMContentLoaded`, not amid it, where a handler of that
+  removes the last frame it waits for.
+- `selectionDirection` is `forward` where it said `none`.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
 - MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
 - A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and

@@ -25,7 +25,7 @@ RSpec.describe 'Text control selection' do
         return [nl.value, sel(nl), url.value, u2.selectionStart, t.value, sel(t)];
       })()
     JS
-    expect(got).to eq(['abcZ', [3, 4, 'none'], 'Ztp://a', 8, 'XYZo world', [0, 7, 'none']])
+    expect(got).to eq(['abcZ', [3, 4, 'forward'], 'Ztp://a', 8, 'XYZo world', [0, 7, 'forward']])
   end
 
   it 'types into a clean field from its sanitized value' do
@@ -33,5 +33,45 @@ RSpec.describe 'Text control selection' do
     session.find('#url').send_keys(:end, 'Q')
     session.find('#nl').send_keys(:end, 'Q')
     expect(session.evaluate_script('[url.value, nl.value]')).to eq(['http://aQ', 'abcdQ'])
+  end
+
+  # Chrome 159 and Firefox 162, 2026-12-25: `forward` whatever a script or a key selected that is not backward, where HTML
+  # has `none` too.
+  it 'goes forward where it goes not backward' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const direction = (select) => { t.setSelectionRange(1, 3, 'backward'); select(); return t.selectionDirection; };
+        return [
+          document.createElement('input').selectionDirection,
+          direction(() => {}),
+          direction(() => t.setSelectionRange(1, 3)),
+          direction(() => t.setSelectionRange(1, 3, 'none')),
+          direction(() => { t.selectionDirection = 'none'; }),
+          direction(() => t.setRangeText('YY', 1, 3, 'select')),
+          direction(() => t.select()),
+          direction(() => { t.value += 'more'; })
+        ];
+      })()
+    JS
+    expect(got).to eq(['forward', 'backward', *['forward'] * 6])
+  end
+
+  # …and `select` as a key selects text, before its selectionchange — none as one leaves a caret (both).
+  it 'fires select as a key selects text' do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.fired = [];
+      t.focus();
+      t.setSelectionRange(1, 1);
+    JS
+    session.evaluate_async_script('setTimeout(arguments[0], 50)')
+    session.execute_script("for (const type of ['select', 'selectionchange']) t.addEventListener(type, () => fired.push(type))")
+    got = [:right, [:shift, :right], [:shift, :left], [:shift, :end], :left, [:control, 'a']].map {|key|
+      session.driver.send_keys(*key)
+      session.evaluate_async_script('setTimeout(() => arguments[0](fired.splice(0)), 50)')
+    }
+    caret, text = ['selectionchange'], ['select', 'selectionchange']
+    expect(got).to eq([caret, text, caret, text, caret, text])
   end
 end

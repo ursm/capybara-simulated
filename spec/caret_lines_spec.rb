@@ -1,0 +1,205 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/editing_notation'
+
+# Where a click and a key put the caret of an editing host on the lines the laid-out text has (text_geometry.rs `Lines`): an
+# empty line of a column beside another's text, one in a taller line-height, a line of images alone. Every expectation is
+# Chrome 159's and Firefox 162's, 2026-12-25, but where it says.
+RSpec.describe "a caret on the lines of an editing host" do
+  include EditingNotation
+
+  def session_for(style)
+    page = EditingNotation.page(style: "*{margin:0}#e{width:300px;#{style}}img{width:40px;height:40px}")
+    simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+  end
+
+  def clicked(session, markup, x, y)
+    session.execute_script("setHost(#{"#{markup}[]".to_json})")
+    session.find('#e').click(x: x, y: y, offset: :top_left)
+    session.evaluate_script('readHost()')
+  end
+
+  it "is put on a column's empty line, with another column's text beside it" do
+    s = session_for('columns:2;column-gap:20px;width:420px;height:80px;column-fill:auto')
+    text = 'aaa<br><br>bbb<br>ccc<br>ddd<br>eee<br><br>fff'
+    expect([[100, 28], [100, 48], [300, 28], [300, 48]].map {|x, y| clicked(s, text, x, y) }).to eq([
+      'aaa<br>|<br>bbb<br>ccc<br>ddd<br>eee<br><br>fff',
+      'aaa<br><br>bbb^<br>ccc<br>ddd<br>eee<br><br>fff',
+      'aaa<br><br>bbb<br>ccc<br>ddd<br>eee^<br><br>fff',
+      'aaa<br><br>bbb<br>ccc<br>ddd<br>eee<br>|<br>fff'
+    ])
+  end
+
+  it 'is put on the empty line a taller line-height makes' do
+    s = session_for('')
+    text = 'aaa<br><span style="line-height:60px">bbb<br><br></span>'
+    expect([[100, 52], [100, 84]].map {|x, y| clicked(s, text, x, y) }).to eq([
+      'aaa<br><span style="line-height:60px">bbb^<br><br></span>',
+      'aaa<br><span style="line-height:60px">bbb<br>|<br></span>'
+    ])
+  end
+
+  it 'stops on a line of images alone as Up, Down, Home and End move it' do
+    s = session_for('')
+    paragraphs = '<p>a[]abbccdd</p><p><img></p><p>eeffgghh</p>'
+    expect(after_keys(s, paragraphs, :down)).to eq('<p>aabbccdd</p><p>|<img></p><p>eeffgghh</p>')
+    expect(after_keys(s, paragraphs, :down, :down)).to eq('<p>aabbccdd</p><p><img></p><p>e^effgghh</p>')
+    expect(after_keys(s, paragraphs, :down, :down, :up, :up)).to eq('<p>a^abbccdd</p><p><img></p><p>eeffgghh</p>')
+    expect(after_keys(s, '<p>{}<img></p>', :end, 'x')).to eq('<p><img>x^</p>')
+    expect(after_keys(s, '<p><img>{}</p>', :home, 'x')).to eq('<p>x^<img></p>')
+    expect(after_keys(s, 'aabbcc[]dd<br><img><img>', :down)).to eq('aabbccdd<br><img>|<img>')
+  end
+
+  it 'goes through the lines images wrap onto, and a line of images of uneven heights, one at a time' do
+    s = session_for('')
+    images = ->(before, after) { "<p>ab</p><p>#{'<img>' * before}|#{'<img>' * after}</p><p>cd</p>" }
+    down, up = "<p>[]ab</p><p>#{'<img>' * 10}</p><p>cd</p>", "<p>ab</p><p>#{'<img>' * 10}</p><p>[]cd</p>"
+    expect((1..3).map {|n| after_keys(s, down, *[:down] * n) }).to eq([images.(0, 10), images.(7, 3), "<p>ab</p><p>#{'<img>' * 10}</p><p>^cd</p>"])
+    expect((1..3).map {|n| after_keys(s, up, *[:up] * n) }).to eq([images.(7, 3), images.(0, 10), "<p>^ab</p><p>#{'<img>' * 10}</p><p>cd</p>"])
+    uneven = '<img><img style="vertical-align:top;height:16px"><img style="height:16px">'
+    expect(after_keys(s, "<p>[]ab</p><p>#{uneven}</p><p>cd</p>", :down, :down)).to eq("<p>ab</p><p>#{uneven}</p><p>^cd</p>")
+  end
+
+  it 'stops before an image laid out as a block as it moves down and past it as it moves up, and is on the side of it a click is' do
+    s = session_for('')
+    image = '<img style="display:block">'
+    expect(after_keys(s, "<p>ab[]</p>#{image}<p>cd</p>", :down)).to eq("<p>ab</p>|#{image}<p>cd</p>")
+    expect(after_keys(s, "<p>[]ab</p>#{image}<p>cd</p>", :down, :down)).to eq("<p>ab</p>#{image}<p>^cd</p>")
+    expect(after_keys(s, "<p>ab</p>#{image}<p>[]cd</p>", :up)).to eq("<p>ab</p>#{image}|<p>cd</p>")
+    expect(clicked(s, "<p>ab</p>#{image}<p>cd</p>", 100, 40)).to eq("<p>ab</p>#{image}|<p>cd</p>")
+    # (…each of two: Firefox, where Chrome passes both)
+    expect(after_keys(s, "<p>ab</p>#{image}#{image}<p>[]cd</p>", :up, :up)).to eq("<p>ab</p>#{image}|#{image}<p>cd</p>")
+    expect(after_keys(s, "<p>ab</p>#{image}#{image}<p>[]cd</p>", :up, :up, :up)).to eq("<p>^ab</p>#{image}#{image}<p>cd</p>")
+  end
+
+  it 'goes to the ends of its line past images and text by Home and End' do
+    s = session_for('')
+    expect(after_keys(s, '<p>x<img>{}</p>', :home)).to eq('<p>^x<img></p>')
+    expect(after_keys(s, '<p><b>x</b><img>{}<img></p>', :home)).to eq('<p><b>^x</b><img><img></p>')
+    expect(after_keys(s, '<p>x<br>a<img>b<img>{}</p>', :home)).to eq('<p>x<br>^a<img>b<img></p>')
+    expect(after_keys(s, '<p>{}<img>ab<br>c</p>', :end)).to eq('<p><img>ab^<br>c</p>')
+  end
+
+  it 'is on the later line where a line of images wraps, for Home and End' do
+    s = session_for('width:100px')
+    expect(after_keys(s, '<p><img><img>{}abc</p>', :home)).to match(/\A<p><img><img>[|^]abc/)
+    expect(after_keys(s, '<p><img><img>{}abc</p>', :end)).to eq('<p><img><img>abc^</p>')
+    s = session_for('width:75px')
+    expect(after_keys(s, '<p>ab<img>{}<img>cd ef</p>', :home)).to eq('<p>ab<img>|<img>cd ef</p>')
+  end
+
+  it 'is on the line of the image before it, where that ends the line' do
+    s = session_for('')
+    text = "<p style=\"white-space:pre\"><canvas width=\"20\" height=\"10\"></canvas>{}\nab cd</p>"
+    [[:home, "|<canvas width=\"20\" height=\"10\"></canvas>\nab cd</p>"], [:end, "</canvas>|\nab cd</p>"], [:down, "</canvas>\nab| cd</p>"]].each do |key, line|
+      expect(after_keys(s, text, key).tr('^', '|')).to end_with(line), key.to_s
+    end
+    expect(after_keys(s, '<p style="width:60px"><img>{} ab cd ef</p>', :home)).to end_with('>|<img> ab cd ef</p>')
+    expect(after_keys(s, "<p style=\"white-space:pre\"><img>{}\n<b>cd</b></p>", :end)).to end_with("<img>|\n<b>cd</b></p>")
+  end
+
+  # (…Chrome and Firefox in a flex container; in a grid Chrome alone, Firefox going item by item)
+  it 'goes out of a flex container that wraps by the second Up or Down' do
+    s = session_for('')
+    row = "<div style=\"display:flex;flex-wrap:wrap\">#{'<img>' * 15}</div>"
+    expect(after_keys(s, "<p>ab</p>#{row}<p>[]c</p>", :up, :up)).to eq("<p>^ab</p>#{row}<p>c</p>")
+    expect(after_keys(s, "<p>[]c</p>#{row}<p>ab</p>", :down, :down)).to eq("<p>c</p>#{row}<p>^ab</p>")
+  end
+
+  it 'goes to the end of a selection an arrow points at, by the direction at both' do
+    s = session_for('')
+    expect(after_keys(s, '<p>אב[ג cd]e</p>', :left)).to eq('<p>אב^ג cde</p>')
+    expect(after_keys(s, '<p>אב[ג cd]e</p>', :right)).to eq('<p>אבג cd^e</p>')
+    expect(after_keys(s, '<p>אב[ג</p><p>ab]c</p>', :left)).to eq('<p>אב^ג</p><p>abc</p>')
+    expect(after_keys(s, '<p dir="rtl">ab[c אב]ג</p>', :left)).to eq('<p dir="rtl">abc אב^ג</p>')
+    expect(after_keys(s, '<p>אב[ג</p><p>אב]ג</p>', :left)).to eq('<p>אבג</p><p>אב^ג</p>')
+    expect(after_keys(s, '<p>}<br>אב[ג</p>', :left)).to eq('<p>|<br>אבג</p>')
+    expect(after_keys(s, '<p>1]2 ג[ד</p>', :left)).to eq('<p>1^2 גד</p>')
+    expect(after_keys(s, '<p dir="rtl">א]ב</p><p dir="ltr">c[d</p>', :left)).to eq('<p dir="rtl">אב</p><p dir="ltr">c^d</p>')
+  end
+
+  # (…by the levels the text has: brackets as what is in and round them, white space that collapses away or that a wrap
+  # leaves hanging as the text before it, a button as one character)
+  it 'goes to the end of a selection an arrow points at past brackets, spaces and a wrap' do
+    s = session_for('')
+    narrow = 'style="width:44px;font-family:Liberation Mono"'
+    {
+      '<p dir="rtl">ab]c de[ (אב)</p>'                 => '<p dir="rtl">ab^c de (אב)</p>',
+      '<p>(אב)]   [גד</p>'                             => '<p>(אב)^   גד</p>',
+      '<p dir="rtl">d]e [ cd אב</p>'                   => '<p dir="rtl">d^e  cd אב</p>',
+      "<p dir=\"rtl\" #{narrow}>d]e [ !?  גד</p>"      => "<p dir=\"rtl\" #{narrow}>d^e  !?  גד</p>",
+      '<p dir="rtl">a]b אב [12 cd</p>'                 => '<p dir="rtl">a^b אב 12 cd</p>',
+      '<p dir="rtl">a]b  [<br>y</p>'                   => '<p dir="rtl">a^b  <br>y</p>',
+      '{<p dir="rtl">אב גד] cd</p>'                    => '<p dir="rtl">אב גד^ cd</p>',
+      '<p>א[ב <button>b</button> ]גד</p>'              => '<p>אב <button>b</button> ^גד</p>',
+      '<p dir="rtl">a]b [c</p>'                        => '<p dir="rtl">a^b c</p>'
+    }.each {|markup, left| expect(after_keys(s, markup, :left)).to eq(left), markup }
+  end
+
+  it 'collapses a selection with an end in the middle of a surrogate pair' do
+    s        = session_for('')
+    collapse = ->(markup, from, to, key) {
+      s.execute_script('setHost(arguments[0])', markup)
+      s.execute_script("const text = document.querySelector('#e p').firstChild; getSelection().setBaseAndExtent(text, arguments[0], text, arguments[1])", from, to)
+      s.driver.send_keys(key)
+      s.evaluate_script('[getSelection().anchorOffset, getSelection().focusOffset]')
+    }
+    expect(collapse.('<p dir="rtl">😀abc</p>[]', 1, 3, :right)).to eq([3, 3])
+    expect(collapse.('<p>א😀</p>[]', 0, 2, :left)).to eq([0, 0])
+  end
+
+  it 'goes to the near side of the image it comes to in a row of flex or grid items' do
+    s = session_for('')
+    row = '<div style="display:grid;grid-template-columns:auto auto">'
+    expect(after_keys(s, "<p>ab[]</p>#{row}<img><img></div><p>c</p>", :down)).to eq("<p>ab</p>#{row}|<img><img></div><p>c</p>")
+    expect(after_keys(s, '<div style="display:flex"><input><img></div><p><img>{}</p>', :up)).to eq('<div style="display:flex"><input>|<img></div><p><img></p>')
+  end
+
+  # (…the text of the line all past the middle of the image is no next line)
+  it 'stays on the last line, after an image taller than its text, for Down' do
+    s = session_for('width:200px;font:16px/20px "Liberation Sans"')
+    image = '<img style="width:90px;height:30px">'
+    expect(after_keys(s, "<textarea></textarea>ab#{image}{}", :down)).to eq("<textarea></textarea>ab#{image}|")
+    expect(after_keys(s, "<textarea></textarea>[]ab#{image}", :down, :down)).to eq("<textarea></textarea>ab#{image}|")
+  end
+
+  it "goes up from the end of a word's second line to the end of its first" do
+    s = session_for('width:5.5ch;overflow-wrap:break-word;font:16px/20px monospace')
+    expect(after_keys(s, 'line1line2[]', :up)).to eq('line1^line2')
+    expect(after_keys(s, 'line0line1line2[]', :up, :up)).to eq('line0^line1line2')
+  end
+
+  it 'is on the line of the text after an image laid out as a block, right past that, for Home and End' do
+    s = session_for('')
+    image = '<img style="display:block">'
+    expect(after_keys(s, "<p>x#{image}{}ab</p>", :home)).to eq("<p>x#{image}^ab</p>")
+    expect(after_keys(s, "<p>#{image}{}<b>ab</b></p>", :home)).to eq("<p>#{image}<b>^ab</b></p>")
+    expect(after_keys(s, "<p>x#{image}{}ab</p>", :end)).to eq("<p>x#{image}ab^</p>")
+    expect(after_keys(s, '<p>x<img><img>{}ab</p>', :home)).to eq('<p>^x<img><img>ab</p>')
+  end
+
+  it 'takes a row of images that are flex items for one line' do
+    s = session_for('')
+    row = ->(images) { "<div style=\"display:flex\">#{images}</div>" }
+    uneven = row.('<img><img style="height:10px">')
+    expect(after_keys(s, "<p>[]ab</p>#{row.('<img><img><img>')}<p>cd</p>", :down)).to eq("<p>ab</p>#{row.('|<img><img><img>')}<p>cd</p>")
+    expect(after_keys(s, "<p>ab</p>#{uneven}<p>[]cd</p>", :up, :up)).to eq("<p>^ab</p>#{uneven}<p>cd</p>")
+  end
+
+  it "goes to the focus of a selection where a word's step has none to go to" do
+    s = session_for('')
+    expect(after_keys(s, '<p>a [b c]</p>', [:control, :right])).to eq('<p>a b c^</p>')
+    expect(after_keys(s, "<p dir=\"rtl\">[\u05d0\u05d1]</p>", [:control, :left])).to eq("<p dir=\"rtl\">\u05d0\u05d1^</p>")
+  end
+
+  # (…in a paragraph of either direction, its own whatever the text's: Chrome. Firefox goes by the text's)
+  it 'goes on by Left and back by Right in a right-to-left paragraph' do
+    s = session_for('')
+    expect(after_keys(s, "<p dir=\"rtl\">\u05d0\u05d1[]\u05d2</p>", :left)).to eq("<p dir=\"rtl\">\u05d0\u05d1\u05d2^</p>")
+    expect(after_keys(s, "<p dir=\"rtl\">\u05d0\u05d1[]\u05d2</p>", :right)).to eq("<p dir=\"rtl\">\u05d0^\u05d1\u05d2</p>")
+    expect(after_keys(s, "<p dir=\"rtl\">\u05d0[\u05d1\u05d2]\u05d3</p>", :left)).to eq("<p dir=\"rtl\">\u05d0\u05d1\u05d2^\u05d3</p>")
+    expect(after_keys(s, '<p dir="rtl">ab[]c</p>', :left)).to eq('<p dir="rtl">abc^</p>')
+  end
+end

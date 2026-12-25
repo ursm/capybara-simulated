@@ -582,7 +582,7 @@ pub(crate) const MOVE_PAGE: u32 = 1 << 6;
 // The caret motion the key `key` makes in `id` with `modifiers` held, 0 for none — no typeable element, nor a read-only
 // text control, whose caret moves all the same (Chrome, Firefox) — a key that moves nothing, or one with a chord it makes none with: Meta with Home or End, Alt or Meta with ArrowLeft or ArrowRight
 // (Control a word's), any of Control, Alt and Meta with ArrowUp, ArrowDown, PageUp or PageDown — Chrome on Linux. (A page's
-// is a textarea's alone: Chrome moves the caret of no field, Firefox to its text's start or end.)
+// is a textarea's and an editing host's: Chrome moves the caret of no field, Firefox to its text's start or end.)
 pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32) -> u32 {
     let plan = plan(arena, id, key, None, modifiers);
     if plan & TYPEABLE == 0 && !read_only_text(arena, id) {
@@ -597,7 +597,7 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
     } else if is("ArrowUp") || is("ArrowDown") {
         // (…which step a number field's value)
         (if held(CTRL | ALT | META) || plan & STEP != 0 { 0 } else { MOVE_LINE }, is("ArrowDown"))
-    } else if (is("PageUp") || is("PageDown")) && arena.get(id).is_some_and(|n| n.is_html_named("textarea")) {
+    } else if (is("PageUp") || is("PageDown")) && (plan & EDITING_HOST != 0 || arena.get(id).is_some_and(|n| n.is_html_named("textarea"))) {
         (if held(CTRL | ALT | META) { 0 } else { MOVE_LINE | MOVE_PAGE }, is("PageDown"))
     } else {
         (0, false)
@@ -606,6 +606,44 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
         return 0;
     }
     kind | if forward { MOVE_FORWARD } else { 0 } | if held(SHIFT) { MOVE_EXTEND } else { 0 }
+}
+// The scroll the key `key` makes with the focus on `id` and `modifiers` held (scroll_into_view.rs `key_scroll_op`), 0 for none:
+// an arrow's of a line, a page's of PageUp and PageDown and of Space, back with Shift, and Home and End's to the end of the
+// document — none in what takes the key itself: an editor, a field, a select, a button Space presses. (No spec says any of
+// it; from an `<input>` Chrome scrolls by a page, Firefox not.)
+pub(crate) const SCROLL_LINE: u32 = 1;
+pub(crate) const SCROLL_PAGE: u32 = 2;
+const SCROLL_WHOLE: u32 = 3;
+pub(crate) const SCROLL_FORWARD: u32 = 1 << 2;
+pub(crate) const SCROLL_ACROSS: u32 = 1 << 3;
+fn scroll_key(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32) -> u32 {
+    let is = |name: &str| is_units(key, name);
+    let (kind, forward, with) = if is(" ") {
+        (SCROLL_PAGE, modifiers & SHIFT == 0, SHIFT)
+    } else if is("PageUp") || is("PageDown") {
+        (SCROLL_PAGE, is("PageDown"), 0)
+    } else if is("Home") || is("End") {
+        (SCROLL_WHOLE, is("End"), CTRL)
+    } else if is("ArrowUp") || is("ArrowDown") {
+        (SCROLL_LINE, is("ArrowDown"), 0)
+    } else if is("ArrowLeft") || is("ArrowRight") {
+        (SCROLL_LINE | SCROLL_ACROSS, is("ArrowRight"), 0)
+    } else {
+        return 0;
+    };
+    let facts = plan(arena, id, key, None, modifiers);
+    // (…a control that moves in its value by them, a media element's volume)
+    let takes = |n: &crate::dom::NodeData| match &*n.local_name {
+        _ if !n.is_html() => false,
+        "input" => facts & CHECK_OR_RADIO == 0 && !n.input_has(crate::input_types::BUTTON) && !matches!(n.input_type(), "file" | "color"),
+        "audio" | "video" => kind == SCROLL_LINE && n.plain_attr("controls").is_some(),
+        name => matches!(name, "textarea" | "select"),
+    };
+    let taken = facts & (EDITING_HOST | SPACE_ACTIVATES) != 0 || arena.get(id).is_some_and(takes);
+    if modifiers & !with != 0 || taken {
+        return 0;
+    }
+    kind | if forward { SCROLL_FORWARD } else { 0 }
 }
 // Whether `id` is a text control no user edits but may select in: a read-only one, not disabled.
 pub(crate) fn read_only_text(arena: &RealmArena, id: NodeId) -> bool {
@@ -819,6 +857,10 @@ enum Step {
     // checkbox's fires on a user's interaction alone, but Selenium's `set` fires both), the user's edit committed so its
     // blur fires none again)
     SetEvents { target: NodeId, keys: bool, typed: bool },
+    // (…the caret shown, a key having edited: scroll_into_view.rs `reveal_focus_op`)
+    RevealFocus,
+    // (…the page, or the box the focus is in, scrolled: `scroll_key`)
+    Scroll(NodeId, u32),
     // (…an editing command a key asks, as a user's gesture asks it: its `beforeinput`, its edit, its `input` — Control + B's
     // `bold`)
     Command(&'static str),
@@ -866,7 +908,7 @@ impl Key {
 fn key_event_target(arena: &RealmArena, cid: i32, n: NodeId) -> NodeId {
     focus_of(arena, cid).or_else(|| arena.realm_document(cid).and_then(|d| arena.body_element(d))).unwrap_or(n)
 }
-fn focus_of(arena: &RealmArena, cid: i32) -> Option<NodeId> {
+pub(crate) fn focus_of(arena: &RealmArena, cid: i32) -> Option<NodeId> {
     arena.realm_state(cid).and_then(|s| s.focus)
 }
 // The focused area of realm `cid`'s document (HTML §6.6.1): its realm and its focused element — down through a child
@@ -1364,12 +1406,24 @@ impl KeyGesture {
                     p.at = PressAt::KeyUp;
                     return;
                 }
-                // ArrowUp / ArrowDown on a stepped input steps its value: beforeinput, the step, `input` where the value
+                // ArrowUp / ArrowDown on a stepped input steps its value: a number field's beforeinput with the value it is
+                // to have, where it is another (Chrome, Firefox, which fire none for a range or a date; Chrome's
+                // `inputType`, which it can be canceled by), the step, `input` where the value
                 // moved — a plain Event (HTML, Chrome; Firefox's an InputEvent) — and the edit committed: `change` where
                 // it moved since it last was (Chrome, Firefox).
                 if p.plan & STEP != 0 {
-                    p.at = PressAt::StepValue;
-                    self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "", data: None, cancelable: true, ranges: Ranges::None });
+                    let up = is_units(&p.key.key, "ArrowUp");
+                    match crate::input_value::stepped(arena, self.to, up) {
+                        Some(next) => {
+                            p.at = PressAt::StepValue;
+                            let data = Some(next.encode_utf16().collect());
+                            self.ask(Step::Input { ty: "beforeinput", target: self.to, input_type: "insertText", data, cancelable: true, ranges: Ranges::None });
+                        }
+                        None => {
+                            p.at = PressAt::StepCommit;
+                            self.ask(Step::StepValue(self.to, up));
+                        }
+                    }
                     return;
                 }
                 // Enter on a link, a button or a summary: its activation, a keyboard's click — no pointer, its count 0
@@ -1462,6 +1516,8 @@ impl KeyGesture {
                     self.tell(Step::Edited(self.to, true));
                     self.tell(Step::Input { ty: "input", target: self.to, input_type, data, cancelable: false, ranges: Ranges::None });
                 }
+                // (…and its caret shown, wherever the listeners left it: Chrome, Firefox)
+                self.tell(Step::RevealFocus);
                 p.at = PressAt::Submit;
             },
             // Enter's in a field of a form: its implicit submission (HTML §4.10.21.2).
@@ -1503,11 +1559,15 @@ impl KeyGesture {
                     self.tell(Step::Command(command));
                 }
             },
-            // Tab's: focus moved through the document's sequential focus navigation order, back with Shift — before the
+            // Tab's: focus moved through the document's sequential focus navigation order, back with Shift — or what a key scrolls — before the
             // key's keyup, which goes to the element it focused (Chrome and Firefox).
             PressAt::FocusNavigation => {
                 if !p.blocked && p.plan & FOCUS_NAVIGATION != 0 {
                     self.tell(Step::FocusNavigation(p.held & SHIFT != 0));
+                }
+                let scroll = if p.blocked { 0 } else { scroll_key(arena, self.to, &p.key.key, p.held) };
+                if scroll != 0 {
+                    self.tell(Step::Scroll(self.to, scroll));
                 }
                 p.at = PressAt::KeyUp;
             },
@@ -1766,6 +1826,8 @@ const SET_EVENTS: u32 = 27;
 const SWITCH: u32 = 28;
 const COMBOBOX: u32 = 29;
 const OPTION_KEY_STEP: u32 = 30;
+const SCROLL: u32 = 31;
+const REVEAL_FOCUS: u32 = 32;
 const CANCELABLE: u32 = 1;
 const TARGET_SELECTION: u32 = 2;
 const PLAIN: u32 = 4;
@@ -1830,6 +1892,8 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::Pick(option, events) => vec![int(scope, PICK), node(scope, option), v8::Boolean::new(scope, events).into()],
         Step::ClickResolve(el) => vec![int(scope, CLICK_RESOLVE), node(scope, el)],
         Step::ClearHost(el) => vec![int(scope, CLEAR_HOST), node(scope, el)],
+        Step::RevealFocus => vec![int(scope, REVEAL_FOCUS)],
+        Step::Scroll(el, how) => vec![int(scope, SCROLL), node(scope, el), int(scope, how)],
         Step::Command(command) => vec![int(scope, COMMAND), name(scope, command)],
         Step::SetEvents { target, keys, typed } => vec![int(scope, SET_EVENTS), node(scope, target), v8::Boolean::new(scope, keys).into(), v8::Boolean::new(scope, typed).into()],
         Step::Turn(until) => vec![int(scope, TURN), v8::Number::new(scope, until).into()],
@@ -1926,6 +1990,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let arena = &d.arena;
         d.keyboard.gestures.retain(|g| !arena.is_dropped(g.cid));
     }
+    crate::dom::realm(scope, cid).caret_shown = None;
     let n = crate::node_handle::nid_of(scope, args.get(1)).filter(|&id| crate::dom::realm(scope, cid).is_element(id));
     let gesture = match kind {
         SEND_KEYS => {

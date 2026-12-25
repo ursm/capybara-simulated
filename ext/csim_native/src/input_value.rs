@@ -414,7 +414,7 @@ fn allowed_step(ty: &str, a: &Attrs<'_>) -> Option<(f64, f64)> {
 // (no numeric type, or step `any`) — an InvalidStateError; Ok(None) where nothing changes (a reversed range, or a
 // step that clamping would turn back); else the new value. From the step base (min, else the value attribute, else
 // the type's default), a value on the step grid moves `delta` steps, one off it to the next grid point that way — an
-// empty one starting from 0 (or min / max where 0 is outside them) — clamped onto the grid within [min, max].
+// empty one starting from 0 — clamped onto the grid within [min, max].
 pub(crate) fn step(ty: &str, v: &str, a: &Attrs<'_>, delta: f64) -> Result<Option<String>, ()> {
     let (step, base) = allowed_step(ty, a).ok_or(())?;
     let min = a.min.and_then(|m| number_of(ty, m));
@@ -425,11 +425,8 @@ pub(crate) fn step(ty: &str, v: &str, a: &Attrs<'_>, delta: f64) -> Result<Optio
         }
     }
     const EPS: f64 = 1e-9;
-    let cur = number_of(ty, v).unwrap_or_else(|| match (min, max) {
-        (Some(lo), _) if lo > 0.0 => lo,
-        (_, Some(hi)) if hi < 0.0 => hi,
-        _ => 0.0,
-    });
+    let had = number_of(ty, v);
+    let cur = had.unwrap_or(0.0);
     let k = (cur - base) / step;
     let on_grid = (k - (k + 0.5).floor()).abs() < EPS;
     let mut next = if on_grid {
@@ -443,8 +440,9 @@ pub(crate) fn step(ty: &str, v: &str, a: &Attrs<'_>, delta: f64) -> Result<Optio
     if let Some(lo) = min.filter(|&lo| next < lo) {
         next = base + ((lo - base) / step - EPS).ceil() * step;
     }
-    // (…from on the grid, a step that clamping turned back past where it started is none)
-    if on_grid && ((delta < 0.0 && next > cur) || (delta > 0.0 && next < cur)) {
+    // (…from a value on the grid, a step that clamping turned back past where it started is none — from an empty one the
+    // clamped value: Chrome, Firefox)
+    if on_grid && had.is_some() && ((delta < 0.0 && next > cur) || (delta > 0.0 && next < cur)) {
         return Ok(None);
     }
     if matches!(ty, "number" | "range") {
@@ -526,6 +524,13 @@ fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     };
     let out = crate::dom::utf16_value(scope, &out);
     rv.set(out);
+}
+
+// What a step up (`up`) or down makes of the number field `id`, where that is another value than it has.
+pub(crate) fn stepped(arena: &crate::dom::RealmArena, id: crate::dom::NodeId, up: bool) -> Option<String> {
+    let n = arena.get(id).filter(|n| n.input_type() == "number")?;
+    let value = String::from_utf16_lossy(&arena.input_value(n, "number", &|v| v.to_owned())?.into_units());
+    step("number", &value, &Attrs::of(n), if up { 1.0 } else { -1.0 }).ok()?.filter(|next| *next != value)
 }
 
 // __dom.inputValueOf(input) -> what its `value` getter returns (`input_value`) — null for a file input, whose files the

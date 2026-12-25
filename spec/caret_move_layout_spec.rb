@@ -37,4 +37,31 @@ RSpec.describe 'a caret move that reads no line', engine_global: true do
     expect([moves, edges, host_edges]).to eq([[0, 0, 0, 0], [0, 0], [0, 0]])
     expect(s.evaluate_script("[document.getElementById('i').selectionStart, document.getElementById('t').selectionStart]")).to eq([3, 7])
   end
+
+  # (…its caret shown as the gesture ends: laid out at every key where the host was not all in view, which a long one never
+  # is, 20 keys took ten times as long — and once more where it is off the screen, `focus()` having centred the host: shown
+  # at the first key, before a listener of a later one takes away what it is in)
+  it 'lays the page out once for the keys typed in an editor taller than the page' do
+    {
+      'paragraphs'     => '<p>paragraph</p>' * 60,
+      'lines'          => 'line<br>' * 60,
+      'one below view' => "<p style=\"margin-top:400px\">paragraph</p><p style=\"margin-top:300px\">paragraph</p>"
+    }.each do |name, text|
+      html = "<!DOCTYPE html><meta charset=\"utf-8\"><div id=e contenteditable>#{text}</div><i id=o></i><script>let n = 0; e.oninput = () => o.textContent = ++n</script>"
+      s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+      s.visit '/'
+      passes = ->(keys) {
+        s.evaluate_script('document.body.offsetHeight')
+        before = s.evaluate_script('RustyRacer.steps.layoutPasses()')
+        s.driver.send_keys(*keys)
+        s.evaluate_script('document.body.offsetHeight')
+        s.evaluate_script('RustyRacer.steps.layoutPasses()') - before
+      }
+      s.execute_script('e.focus()')
+      expect(passes.call([*'a'..'t'])).to be <= 2, "off the screen, #{name}"
+      [[*'a'..'t'], ['ab', :enter, 'cd'], [:enter, :backspace], [:backspace, 'x']].each do |keys|
+        expect(passes.call(keys)).to eq(1), "#{keys} in #{name}"
+      end
+    end
+  end
 end

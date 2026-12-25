@@ -4,6 +4,8 @@
 // an element's specified one; and where a line begins and ends. What `queryCommandState` and its two like it answer by
 // (command_state.rs), and what the draft's algorithms go by as they edit (editing_draft.rs).
 
+use std::collections::HashSet;
+
 use rustc_hash::FxHashMap;
 
 use crate::cssom_decl::Key;
@@ -884,6 +886,14 @@ impl Terms<'_> {
         }
     }
 
+    // Whether `id` is an inline element with something of `covered`, the nodes a value is put on, right beside it.
+    pub(crate) fn is_amid(&mut self, id: NodeId, covered: &HashSet<NodeId>) -> bool {
+        self.arena.is_element(id) && self.is_inline(id) && [-1, 1].into_iter().any(|step| {
+            let beside = std::iter::successors(self.arena.sibling(id, step), |&n| self.arena.sibling(n, step)).find(|&n| self.is_visible(n));
+            beside.is_some_and(|n| covered.contains(&n))
+        })
+    }
+
     pub(crate) fn is_inline(&mut self, id: NodeId) -> bool {
         self.arena.get(id).is_some() && !self.is_block(id)
     }
@@ -1132,10 +1142,10 @@ impl Terms<'_> {
         self.is_html(id, &["font"]) && self.is_modifiable(id) && self.arena.get(id).is_some_and(|n| n.plain_attr("style").is_none())
     }
     // Whether an element that says more than a command's value is split round what the command takes of it, the rest left as
-    // the page wrote it: one with no attributes but those of a style (`<span style="color: red; font-size: 9px">`), Chrome,
-    // Firefox, where the draft puts the new value in it.
-    pub(crate) fn is_split_round(&self, id: NodeId) -> bool {
-        self.is_plain_font(id) || (self.is_html(id, &["span"]) && self.is_modifiable(id))
+    // the page wrote it: one with no attributes but those of a style (`<span style="color: red; font-size: 9px">`) — of a link or a
+    // script, any element (Chrome, Firefox, where the draft puts the new value in it).
+    pub(crate) fn is_split_round(&self, id: NodeId, style: Style) -> bool {
+        matches!(style, Style::Link | Style::Sub | Style::Super) || self.is_plain_font(id) || (self.is_html(id, &["span"]) && self.is_modifiable(id))
     }
     // "A simple modifiable element is an HTML element for which at least one of the following holds: …" — a modifiable one
     // with no attribute, or one that says one thing alone.

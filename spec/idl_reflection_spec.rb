@@ -385,6 +385,17 @@ RSpec.describe 'WebIDL reflection behaviour' do
       expect(result).to eq('flag' => true, 'no_attr' => false)
     end
 
+    # Chrome 159 and Firefox 162, 2026-12-25 — past HTML's text for a `max` below 0, which leaves the value empty there.
+    it 'steps an empty value from 0, within min and max' do
+      got = session.evaluate_script(<<~JS)
+        [{min: 1, step: 2}, {min: 5}, {min: 5, step: 2}, {max: -5}, {min: -3, step: 2}].map((attributes) => {
+          const field = Object.assign(document.createElement('input'), {type: 'number'}, attributes);
+          return ['stepUp', 'stepDown'].map((step) => { field.value = ''; field[step](); return field.value; });
+        })
+      JS
+      expect(got).to eq([%w[1 1], %w[5 5], %w[5 5], %w[-5 -5], %w[1 -1]])
+    end
+
     it 'valueAsNumber parses numeric input and stepUp/stepDown adjust by step' do
       result = session.evaluate_script(<<~JS)
         const n = document.createElement('input'); n.setAttribute('type', 'number'); n.value = '42';

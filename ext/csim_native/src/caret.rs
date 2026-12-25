@@ -105,7 +105,8 @@ impl RealmArena {
         let (at, index, text) = if is_text(n) { (node, 0, Some((node, offset))) } else { (node, offset as usize, None) };
         // (…a page the engine styles — one it does not, a DOMParser's, taken by its tags)
         let styled = element.is_some_and(|e| crate::style::primary_style(self, e).is_some());
-        let mut walk = Walk { arena: self, engine, now, styled, host, forward, at, index, text, space_seen: false, ahead: None, islands: false };
+        let mut walk = Walk { arena: self, engine, now, styled, host, forward, at, index, text, space_seen: false, ahead: None, islands: false, entered: None, leaving: false };
+        walk.entered = walk.beside();
         // (…a space just passed where the place is in white space: what comes of it collapses)
         let behind = is_text(n).then(|| if forward { offset.checked_sub(1) } else { Some(offset) }).flatten();
         walk.space_seen = behind.and_then(|i| n.data.get(i as usize)).is_some_and(|&u| crate::rendered::is_collapsible_ws(u)) && walk.collapses(n.parent);
@@ -283,7 +284,7 @@ impl RealmArena {
 // `forward` — never out of the host, nor into what renders nothing (`display: none`, a `<script>`, a closed
 // `<details>`'s content, text `visibility` hides): a character of a text leaf, from one place to the next (a surrogate
 // pair one character, a run of collapsible white space one space, none at a line's either end); a line's end — a
-// block-level box's edge — or a `<br>` that breaks a line, from the place before it to the place after; an atom, a
+// block-level box's edge, an atom's laid out as one too — or a `<br>` that breaks a line, from the place before it to the place after; an atom, a
 // replaced element (an image, an `<svg>`), likewise; an editing host, met from outside one, whole. A page the engine
 // does not style is taken by its tags.
 enum Pass {
@@ -312,6 +313,10 @@ struct Walk<'a> {
     ahead: Option<Pass>,
     // Whether an inline non-editable island in the host is passed whole (`caret_step`).
     islands: bool,
+    // The atom laid out as a block whose near edge it has passed, or that the place it starts from is right beside; and
+    // whether one's far edge is next.
+    entered: Option<NodeId>,
+    leaving: bool,
 }
 
 impl Iterator for Walk<'_> {
@@ -385,10 +390,18 @@ impl Walk<'_> {
         !self.styled || crate::rendered::collapses_white_space(self.arena, parent)
     }
 
+    // The child right on from its place, where that is one between children.
+    fn beside(&self) -> Option<NodeId> {
+        let kids = &self.arena.get(self.at).filter(|_| self.text.is_none())?.children;
+        if self.forward { kids.get(self.index).copied() } else { kids.get(self.index.checked_sub(1)?).copied() }
+    }
     // The next thing passed, and whether it is collapsible white space.
     fn pass(&mut self) -> Option<(Pass, bool)> {
         let arena = self.arena;
         let forward = self.forward;
+        if std::mem::take(&mut self.leaving) {
+            return Some((Pass::LineEnd, false));
+        }
         loop {
             if let Some((leaf, offset)) = self.text {
                 let n = arena.get(leaf)?;
@@ -417,8 +430,7 @@ impl Walk<'_> {
                 continue;
             }
             let container = arena.get(self.at)?;
-            let next = if forward { container.children.get(self.index).copied() } else { self.index.checked_sub(1).map(|i| container.children[i]) };
-            let Some(child) = next else {
+            let Some(child) = self.beside() else {
                 // (…out of the container, to the place after (before) it in its parent)
                 if Some(self.at) == self.host {
                     return None;
@@ -456,10 +468,17 @@ impl Walk<'_> {
                 // (…an element no caret goes into — an atom, or an inline non-editable island in the editing host the walk
                 // is in: a `contenteditable=false` span — a stop the caret passes whole, before it or after it; Chrome
                 // and Firefox, WPT selection/caret/move-around-contenteditable-false. A block island stays lines a step
-                // crosses, as a deletion's joins take it: editing_delete.rs)
+                // crosses, as a deletion's joins take it: editing_delete.rs; and an atom laid out as a block is a line of its
+                // own, that both step to the near side of from the line before it)
                 NodeKind::Element if is_widget(arena, c) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
+                    let block = self.block(child);
+                    if block && self.entered != Some(child) {
+                        self.entered = Some(child);
+                        return Some((Pass::LineEnd, false));
+                    }
                     let parent = self.at;
                     self.index = past;
+                    self.leaving = block;
                     let island = !is_widget(arena, c);
                     return Some((Pass::Atom { parent, from, to, island }, false));
                 }

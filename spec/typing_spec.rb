@@ -246,6 +246,23 @@ RSpec.describe 'typing into a text control' do
     s.find(:css, '#z').click
     expect(s.evaluate_script('L')).to eq(%w[a:input:3 a:input:4 a:change:4 b:input:2 b:change:2 m:input:5 m:input:5 m:change:5])
   end
+
+  # …after a `beforeinput` with the value it is to have — none where it stays, at its max. Chrome 159, whose `inputType` it
+  # is, and which it cancels by; Firefox 162's `insertReplacementText` can't be.
+  it "tells the value an Arrow steps a number field to, where it steps" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><input id=n type=number value=7 max=9 step=2 min=1>']] })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.log = [];
+      n.addEventListener('beforeinput', (e) => {
+        log.push([e.inputType, e.data, n.value]);
+        if (e.data === '5') e.preventDefault();
+      });
+    JS
+    s.find(:css, '#n').send_keys(:up, :up, :down, :down)
+    expect(s.evaluate_script('[log, n.value]')).to eq([[['insertText', '9', '7'], ['insertText', '7', '9'], ['insertText', '5', '7']], '7'])
+  end
+
   # A character typed with Shift held is the one its key types so on a US keyboard (WebDriver's shifted keys) — `!` for
   # `1`, `:` for `;`, a capital for a letter — with that key's `code` and `keyCode`; a character no such key types
   # (`ß`, `é`) is typed as it is, with no code and `keyCode` 0. Chrome through chromedriver, but for those last ones'

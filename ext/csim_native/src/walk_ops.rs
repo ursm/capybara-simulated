@@ -99,6 +99,7 @@ pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), 
 fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     settle_layout(scope, cid, paints)?;
     crate::scroll_into_view::reveal_selected(scope, cid);
+    crate::scroll_into_view::reveal_carets(scope, cid);
     Ok(())
 }
 fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {

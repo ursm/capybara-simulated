@@ -506,9 +506,15 @@ fn text_point(arena: &RealmArena, p: Boundary) -> Boundary {
     if let Some(&after) = n.children.get(at).filter(|&&c| is_text(c)) {
         return Boundary { node: after, offset: 0 };
     }
-    match at.checked_sub(1).and_then(|i| n.children.get(i)).filter(|&&c| is_text(c)) {
-        Some(&before) => Boundary { node: before, offset: crate::range_contents::node_length(arena, before) },
-        None => p,
+    let (node, offset) = end_of_text_before(arena, (p.node, p.offset));
+    Boundary { node, offset }
+}
+// …and one right after a Text node at its end alone.
+pub(crate) fn end_of_text_before(arena: &RealmArena, (node, offset): (NodeId, u32)) -> (NodeId, u32) {
+    let before = (offset as usize).checked_sub(1).and_then(|i| arena.get(node)?.children.get(i).copied());
+    match before.filter(|&c| arena.get(c).is_some_and(|n| n.node_type() == crate::dom::TEXT_NODE)) {
+        Some(before) => (before, crate::range_contents::node_length(arena, before)),
+        None => (node, offset),
     }
 }
 

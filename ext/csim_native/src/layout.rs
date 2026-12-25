@@ -1195,7 +1195,7 @@ impl Input {
     }
     // Whether the box lays its own content out from the RIGHT of its frame: its inline axis runs backwards (`direction:
     // rtl`) — in a vertical writing mode up from the bottom, which `place` turns the frame's right into.
-    fn from_right(&self) -> bool {
+    pub(crate) fn from_right(&self) -> bool {
         self.rtl != 0
     }
     // The CONTENT height when the box's height is definite — declared or imposed, not one measured for its content
@@ -1740,6 +1740,8 @@ pub(crate) struct Box {
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
+    // Which of its block's lines an atomic inline is on, the first 1: 0 for any other box, which is on none.
+    pub(crate) line: u32,
     // Whether it is a fieldset's RENDERED LEGEND (HTML §15.3.12, `OOF_LEGEND`) — a box of the fieldset's border, which the
     // fieldset neither clips nor scrolls — and, of a fieldset, how much of its block-start border in `edges` is the room
     // its legend takes past the border it declares (`Input::legend_spill`).
@@ -1767,7 +1769,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, line: 0, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -7358,7 +7360,11 @@ fn measure_contents(
                         boxes[i].clamp_point = clamp.map(|(_, bottom)| content_top_rel + bottom);
                     }
                     // Each native atomic drops from its line's top to where its own baseline meets the line's.
+                    let (mut line, mut line_top) = (0, f64::NEG_INFINITY);
                     for a in ll.atomics {
+                        if a.line_top > line_top {
+                            (line, line_top) = (line + 1, a.line_top);
+                        }
                         let r = local[a.run];
                         if r.font < 0 {
                             continue;
@@ -7376,6 +7382,7 @@ fn measure_contents(
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
+                        boxes[c].line = line;
                         boxes[c].suppressed = entered || clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would

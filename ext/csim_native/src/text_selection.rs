@@ -8,6 +8,7 @@
 
 use crate::dom::{nid_arg, utf16_arg, NodeData, NodeId, RealmArena};
 use crate::edit_history::Part;
+use crate::scroll_into_view::CaretReveal;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct TextSelection {
@@ -16,10 +17,11 @@ pub(crate) struct TextSelection {
     pub(crate) direction: Direction,
 }
 
+// (…no `none` among them, which HTML lets a platform have: what is not backward is forward in Chrome and Firefox, however it
+// came to be and whatever a script says — 2026-12-25)
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Direction {
     #[default]
-    None,
     Forward,
     Backward,
 }
@@ -27,14 +29,12 @@ pub(crate) enum Direction {
 impl Direction {
     fn parse(s: &str) -> Direction {
         match s {
-            "forward" => Direction::Forward,
             "backward" => Direction::Backward,
-            _ => Direction::None,
+            _ => Direction::Forward,
         }
     }
     fn name(self) -> &'static str {
         match self {
-            Direction::None => "none",
             Direction::Forward => "forward",
             Direction::Backward => "backward",
         }
@@ -44,6 +44,8 @@ impl Direction {
 // What typing into a control changed (`type_text`): its value, its selection.
 pub(crate) const TYPED_VALUE: u32 = 1;
 pub(crate) const TYPED_SELECTION: u32 = 2;
+// …the user's key having selected text with it, which `select` tells of.
+pub(crate) const TYPED_SELECTS: u32 = 4;
 // Where typed text goes (`type_text`): at the selection, the caret at the value's end where none was ever set (the
 // user's keystrokes); over the whole value (a driver's fill); at the selection a script reads, its start where none was
 // set (execCommand, the clipboard).
@@ -180,6 +182,7 @@ impl RealmArena {
             (current, start, end, set)
         };
         let selected = if set { sel } else { TextSelection { start: start as u32, end: end as u32, ..sel } };
+        self.reveal_later(CaretReveal::Control(id));
         (self.edit_value(id, current, start..end, text, selected, part), text.to_vec())
     }
 
@@ -239,7 +242,11 @@ impl RealmArena {
                 _ => return 0,
             };
             let (from, until, direction) = if to < anchor { (to, anchor, Direction::Backward) } else { (anchor, to, Direction::Forward) };
-            return if self.set_text_selection(id, from as u32, until as u32, direction) { TYPED_SELECTION } else { 0 };
+            if !self.set_text_selection(id, from as u32, until as u32, direction) {
+                return 0;
+            }
+            // (…no `select` of a script's `Selection.modify()`: Chrome)
+            return TYPED_SELECTION | if from < until && edit & EDIT_AT_SELECTION == 0 { TYPED_SELECTS } else { 0 };
         }
         let (removed, caret) = match key {
             EDIT_BACKSPACE | EDIT_DELETE | EDIT_WORD_BACKSPACE | EDIT_WORD_DELETE | EDIT_LINE_BACKSPACE if end > start => (Some(start..end), start),
@@ -275,7 +282,7 @@ impl RealmArena {
             let part = if edit & EDIT_AT_SELECTION != 0 { Part::Command } else { Part::Deletion };
             return self.edit_value(id, value, range, &[], selected, part);
         }
-        if self.set_text_selection(id, caret as u32, caret as u32, Direction::None) { TYPED_SELECTION } else { 0 }
+        if self.set_text_selection(id, caret as u32, caret as u32, Direction::Forward) { TYPED_SELECTION } else { 0 }
     }
 
     // `id`'s selection as it stands — clamped to its value's length, which may have shrunk by a path that moved no
@@ -300,8 +307,7 @@ impl RealmArena {
     }
 
     // HTML "set the selection range" of `id` to `start`..`end` in `direction`: each clamped to the value's length, the
-    // start no later than the end. Whether that changed it: to one selected backwards or no longer so, none and forward
-    // the same (Chrome, Firefox).
+    // start no later than the end. Whether that changed it: to one selected backwards or no longer so too.
     pub(crate) fn set_text_selection(&mut self, id: NodeId, start: u32, end: u32, direction: Direction) -> bool {
         let len = self.get(id).map_or(0, |n| self.relevant_value_len(n));
         let end = end.min(len);
@@ -312,8 +318,7 @@ impl RealmArena {
         }
         // (…none set before one at the start of the value, where it was)
         let was = self.text_selections.insert(id, next).unwrap_or_default();
-        let backward = |sel: TextSelection| sel.direction == Direction::Backward;
-        (was.start, was.end, backward(was)) != (start, end, backward(next))
+        was != next
     }
 
     // The user's selection in `id` from `from` — a caret's place, or a word's two ends, which stays selected — to `to`: the
@@ -338,8 +343,8 @@ impl RealmArena {
     // `setRangeText(replacement, start, end, mode)` of `id` — `start` / `end` the selection's where not given: the value
     // with `replacement` over that range, and the selection after, by `mode` ("select" the replacement, "start" before
     // it, "end" after it, "preserve" — any other — the selection as it was: an edge past the range moved with the text,
-    // a start inside it to its start, an end inside it to the replacement's end). Its direction none, as "set the
-    // selection range" given none makes it.
+    // a start inside it to its start, an end inside it to the replacement's end). Its direction forward, as "set
+    // the selection range" given none makes it.
     pub(crate) fn range_text(
         &mut self,
         id: NodeId,
@@ -379,7 +384,7 @@ impl RealmArena {
             }
         };
         let last = next.len() as u32;
-        Ok((next, ns.min(last), ne.min(last), Direction::None))
+        Ok((next, ns.min(last), ne.min(last), Direction::Forward))
     }
 }
 
@@ -709,14 +714,14 @@ mod tests {
         assert!(arena.set_text_selection(id, 20, 3, Direction::Backward));
         assert_eq!(arena.text_selection(id).0, TextSelection { start: 3, end: 3, direction: Direction::Backward });
         assert!(!arena.set_text_selection(id, 3, 3, Direction::Backward));
-        arena.set_text_selection(id, 6, 11, Direction::None);
-        assert_eq!(arena.range_text(id, &u("there"), None, "select"), Ok((u("hello there"), 6, 11, Direction::None)));
-        assert_eq!(arena.range_text(id, &u("X"), Some((0, 5)), "preserve"), Ok((u("X world"), 2, 7, Direction::None)));
-        // (…preserve: a start inside the range to its start, an end inside it to the replacement's end; direction none)
+        arena.set_text_selection(id, 6, 11, Direction::Forward);
+        assert_eq!(arena.range_text(id, &u("there"), None, "select"), Ok((u("hello there"), 6, 11, Direction::Forward)));
+        assert_eq!(arena.range_text(id, &u("X"), Some((0, 5)), "preserve"), Ok((u("X world"), 2, 7, Direction::Forward)));
+        // (…preserve: a start inside the range to its start, an end inside it to the replacement's end; direction forward)
         arena.set_text_selection(id, 2, 8, Direction::Backward);
-        assert_eq!(arena.range_text(id, &u("XYZ"), Some((0, 4)), "preserve"), Ok((u("XYZo world"), 0, 7, Direction::None)));
+        assert_eq!(arena.range_text(id, &u("XYZ"), Some((0, 4)), "preserve"), Ok((u("XYZo world"), 0, 7, Direction::Forward)));
         arena.set_text_selection(id, 2, 3, Direction::Backward);
-        assert_eq!(arena.range_text(id, &u("XYZ"), Some((0, 4)), "preserve"), Ok((u("XYZo world"), 0, 3, Direction::None)));
+        assert_eq!(arena.range_text(id, &u("XYZ"), Some((0, 4)), "preserve"), Ok((u("XYZo world"), 0, 3, Direction::Forward)));
         assert_eq!(arena.range_text(id, &u("X"), Some((4, 2)), "end"), Err(RangeTextError::Index));
     }
 }
@@ -746,7 +751,11 @@ fn edit_control_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(id) = crate::node_handle::nid_of(scope, control) else { return rv.set_uint32(0) };
     let edit = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return rv.set_uint32(0) };
-    let changed = crate::dom::realm(scope, cid).edit_control(id, edit);
+    let arena = crate::dom::realm(scope, cid);
+    let changed = arena.edit_control(id, edit);
+    if changed != 0 {
+        arena.reveal_later(CaretReveal::Control(id));
+    }
     if changed & TYPED_VALUE != 0 {
         crate::node_handle::forget_live_value(scope, control);
     }

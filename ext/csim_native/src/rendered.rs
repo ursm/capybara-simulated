@@ -863,6 +863,18 @@ pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
         matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
     })
 }
+// Is `id` floated or absolutely positioned?
+pub(crate) fn leaves_flow(arena: &RealmArena, id: NodeId) -> bool {
+    out_of_flow(arena, id) || primary_style(arena, id).is_some_and(|s| s.get_box().clone_float() != style::computed_values::float::T::None)
+}
+// Is `id`'s parent a flex container?
+pub(crate) fn is_flex_item(arena: &RealmArena, id: NodeId) -> bool {
+    arena.parent_of(id).and_then(|p| inside_of(arena, p)) == Some(DisplayInside::Flex)
+}
+// …and are `id`'s children flex or grid items?
+pub(crate) fn holds_items(arena: &RealmArena, id: NodeId) -> bool {
+    matches!(inside_of(arena, id), Some(DisplayInside::Flex | DisplayInside::Grid))
+}
 fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::position::T as Position;
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))
@@ -875,7 +887,7 @@ fn generates_box(arena: &RealmArena, id: NodeId) -> bool {
 // (block-level, floated or absolutely positioned)?
 pub(crate) fn is_line_break(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::position::T as Position;
-    let Some(style) = primary_style(arena, id) else { return false };
+    let Some(style) = primary_style(arena, id).filter(|_| arena.get(id).is_some_and(|n| n.is_html_named("br"))) else { return false };
     let d = style.get_box().clone_display();
     if d.is_none() || d.is_contents() || matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed) {
         return false;
