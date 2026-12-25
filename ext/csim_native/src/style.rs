@@ -353,6 +353,9 @@ pub(crate) struct StyleEngine {
     // The elements animated values displayed, which were `display: none`: their pseudo-elements' styles before that are no
     // before-change styles, there having been none to see. (The style engine sees to those its own traversal displays.)
     redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
+    // Whether the document was in a frame that is not rendered as its animations were last updated (viewport.rs
+    // `unrendered`): none of its elements is rendered in one, whatever its style, and each is again as the frame is.
+    in_unrendered_frame: bool,
     // Whether a traversal of animated values alone left styles to `ensure_styled`: those below an element the values
     // displayed, or the ones of the container style queries they may have moved.
     values_unsettled: Cell<bool>,
@@ -773,6 +776,7 @@ impl StyleEngine {
             walked_restyled: Default::default(),
             walked_pruned: Default::default(),
             redisplayed: Default::default(),
+            in_unrendered_frame: false,
             values_unsettled: Cell::new(false),
             root_font_moved: Cell::new(false),
         };
@@ -858,6 +862,7 @@ impl StyleEngine {
         self.lazy_styles.clear();
         self.walked_restyled.borrow_mut().clear();
         self.redisplayed.borrow_mut().clear();
+        self.in_unrendered_frame = false;
         self.snapshots.clear();
         self.shadow_styles.clear();
         self.hint_blocks.borrow_mut().clear();
@@ -2003,7 +2008,7 @@ impl StyleEngine {
 
     // Whether a style flush at `now_ms` has nothing to do: the document styled as it stands, its animations at that time.
     pub(crate) fn flushed(&self, arena: &RealmArena, now_ms: f64) -> bool {
-        self.styled == Some(arena.mutations) && self.animated_to(now_ms)
+        self.styled == Some(arena.mutations) && self.animated_to(now_ms) && self.in_unrendered_frame == arena.window_viewport.unrendered()
     }
     // …the second half: its animations at `now_ms`, whatever was written since — in any realm of the arena, whose writes
     // `mutations` counts all together.
@@ -2387,6 +2392,9 @@ impl StyleEngine {
     // Animations origins" — an animation whose keyframe makes it `display: none` terminates none of them; WPT
     // display-none-to-display-block-dont-cancel). Both are asked: one its animated style renders terminates none.
     fn rendered_unanimated(&self, arena: &RealmArena, target: &waapi::Target) -> bool {
+        if arena.window_viewport.unrendered() {
+            return false;
+        }
         if is_rendered(arena, &self.lazy_styles, target) {
             return true;
         }
@@ -2653,8 +2661,28 @@ impl StyleEngine {
                 self.web_animations.target_restyled(task.node);
             }
         }
+        let was_unrendered = std::mem::replace(&mut self.in_unrendered_frame, arena.window_viewport.unrendered());
+        if was_unrendered && !self.in_unrendered_frame {
+            self.start_css_animations(arena);
+        }
         self.cancel_unstyled(arena);
         self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
+    }
+    // The CSS animations every style of the document lists started: its frame is rendered again, which restyles nothing.
+    fn start_css_animations(&mut self, arena: &RealmArena) {
+        let targets: Vec<waapi::Target> = arena
+            .element_ids()
+            .flat_map(|node| {
+                let lazy = self.lazy_styles.get(&node).into_iter().flatten().map(|(pseudo, _)| pseudo);
+                let pseudos = PSEUDOS.iter().chain(lazy).map(move |pseudo| waapi::Target { node, pseudo: Some(pseudo.clone()) });
+                std::iter::once(waapi::Target { node, pseudo: None }).chain(pseudos)
+            })
+            .filter(|target| target_style(arena, &self.lazy_styles, target).is_some_and(|style| style.get_ui().specifies_animations()))
+            .collect();
+        for target in targets {
+            let styles = self.css_animation_styles(arena, &target);
+            self.web_animations.update_css_animations(&target, styles);
+        }
     }
     // …those of an owner no longer rendered gone, and the CSS animations of one whose style names none, by the styles as
     // they stand: a rendering update's first, before its animations' events are sent, where an owner gone from the document
@@ -3683,11 +3711,14 @@ fn eager_style(data: &style::data::ElementData, pseudo: &PseudoElement) -> Optio
     data.styles.pseudos.get(pseudo).cloned()
 }
 
-// Whether an effect's target is rendered: neither it nor — a pseudo-element's — its originating element `display: none`
-// (whose pseudo-elements generate no box, whatever styles they were last given), nor it a `::before` or `::after` with
-// no `content`, whose style is kept where its `display` or its `content` is inherited. Asked without taking the style, as a sweep
-// over every completed transition asks it on every flush.
+// Whether an effect's target is rendered: in no frame that is not, and neither it nor — a pseudo-element's — its
+// originating element `display: none` (whose pseudo-elements generate no box, whatever styles they were last given), nor it
+// a `::before` or `::after` with no `content`, whose style is kept where its `display` or its `content` is inherited. Asked
+// without taking the style, as a sweep over every completed transition asks it on every flush.
 fn is_rendered(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> bool {
+    if arena.window_viewport.unrendered() {
+        return false;
+    }
     let Some(slot) = arena.style_slot(target.node) else { return false };
     // SAFETY: no traversal runs while a style is read.
     let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };

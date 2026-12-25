@@ -978,10 +978,11 @@ fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set(crate::dom::node_value(scope, hit));
 }
 // Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
-// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window).
+// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window) — nor anywhere in a
+// frame that is not rendered (Chrome and Firefox).
 pub(crate) fn inside_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> bool {
     let [w, h] = crate::viewport::of(scope, cid);
-    x >= 0.0 && y >= 0.0 && x < w && y < h
+    !crate::dom::realm(scope, cid).window_viewport.unrendered() && x >= 0.0 && y >= 0.0 && x < w && y < h
 }
 // __dom.elementsFromPoint(scope, x, y, all) -> CSSOM View's `elementsFromPoint` of a document or a shadow root, as
 // `nodes_value` answers: the elements painted at the viewport point, topmost first (only the topmost unless `all`), each

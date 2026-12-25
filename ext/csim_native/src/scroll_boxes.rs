@@ -256,7 +256,8 @@ fn offset_scale(arena: &RealmArena, cid: i32, id: NodeId) -> f64 {
 // of an element with no associated box is zero — Chrome reads 0 under `display: none` and the kept offset again once it is
 // shown).
 fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
-    let shown = arena.get(id).filter(|node| Some(id) == arena.layout_root || crate::geometry::laid(arena, node).is_some());
+    let viewport = arena.layout_root == Some(id) && !arena.window_viewport.unrendered();
+    let shown = arena.get(id).filter(|node| viewport || crate::geometry::laid(arena, node).is_some());
     shown.map_or(0.0, |node| node.scroll[axis])
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end

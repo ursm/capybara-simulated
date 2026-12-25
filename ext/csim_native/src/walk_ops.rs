@@ -131,8 +131,9 @@ fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Re
     }
     let arena = realm(scope, cid);
     arena.layout_counts.passes += 1;
-    // (…a root of `display: none` has no box, and nothing below it one: no page the walk declines, but an empty one)
-    if crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
+    // (…a root of `display: none` has no box, and nothing below it one, nor has anything in a frame that is not rendered: no
+    // page the walk declines, but an empty one)
+    if arena.window_viewport.unrendered() || crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
         crate::geometry::lay_out_nothing(scope, cid, root);
         return Ok(());
     }

@@ -139,12 +139,17 @@ pub(crate) fn contents_skipped_in(arena: &RealmArena, el: NodeId, style: Option<
     if style.is_some_and(crate::style::skips_contents) { Skips::All } else { Skips::None }
 }
 
-// Is `id` RENDERED — an element of a connected document with a box: no `display: none` up its flat tree (the engine's
-// `shown`), no invisible tag, no fallback-content ancestor, no slot that does not take it; with `honour_skips`, not
-// SKIPPED either (`Skipped`: laid out, but `checkVisibility()` false); and unless
+// Is `id` RENDERED — an element of a connected document with a box: in no frame that has none, no `display: none` up its
+// flat tree (the engine's `shown`), no invisible tag, no fallback-content ancestor, no slot that does not take it; with
+// `honour_skips`, not SKIPPED either (`Skipped`: laid out, but `checkVisibility()` false); and unless
 // `ignore_visibility`, not hidden by `visibility`. `rendered_at`: a node the caller already reached through rendered
 // ancestors, where the walk stops.
 pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, ignore_visibility: bool, honour_skips: bool, rendered_at: Option<NodeId>, now: f64) -> bool {
+    !arena.window_viewport.unrendered() && rendered_in_document(engine, arena, id, ignore_visibility, honour_skips, rendered_at, now)
+}
+// …as far as its document says, whatever frame that is in: what a driver reads the text of an element by, as it asks
+// whether one is displayed (displayed.rs) — Chrome's atoms tell a frame hidden since it was switched to no other way.
+fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, ignore_visibility: bool, honour_skips: bool, rendered_at: Option<NodeId>, now: f64) -> bool {
     let Some(el) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
     if INVISIBLE_TAGS.contains(&tag(el)) || ua_not_rendered(el) {
         return false;
@@ -820,7 +825,7 @@ impl Walk<'_> {
         if let Some(&v) = self.slots.get(&slot) {
             return v;
         }
-        let v = if !rendered(self.engine, self.arena, slot, true, false, Some(root), self.now) {
+        let v = if !rendered_in_document(self.engine, self.arena, slot, true, false, Some(root), self.now) {
             0
         } else {
             let host = self.arena.get(root).and_then(|r| r.host);
@@ -1030,8 +1035,12 @@ fn text_at_edge(arena: &RealmArena, (node, offset): (NodeId, u32), end: bool) ->
 }
 fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, reading: Reading, now: f64) -> Vec<u16> {
     let Some(node) = arena.get(id) else { return Vec::new() };
+    // (…a range's, which the page reads, none in a frame that is not rendered)
+    if clip.is_some() && arena.window_viewport.unrendered() {
+        return Vec::new();
+    }
     let el = if node.kind == NodeKind::Element { Some(id) } else { node.parent };
-    if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered(engine, arena, el.unwrap_or(id), true, true, None, now) {
+    if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered_in_document(engine, arena, el.unwrap_or(id), true, true, None, now) {
         return Vec::new();
     }
     if node.kind == NodeKind::Element && tag(node) == "textarea" {
