@@ -466,6 +466,11 @@ Firefox 162, but for those that give a date:
   matrix, and `removeItem` writes the attribute; the `value` of an `SVGLength` of
   no element in %, em, ex or rem throws, SVG 2's by a basis of 100 and the initial
   font size; an `SVGPoint`'s and an `SVGMatrix`'s numbers must be finite.
+- An SVG value set to what it already is makes no mutation record; the two numbers
+  of a pair (`stdDeviation`, `order`) are written once where they are equal, by
+  `setStdDeviation(3, 3)` too; `value` set on an `SVGLength` or an `SVGAngle` keeps
+  its unit; a marker's `orientType` set to an angle leaves an angle as it is, and
+  its `orientAngle` takes `'auto'`; `<textPath>` has `side`, and `<filter>` `href`.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
