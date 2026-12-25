@@ -288,7 +288,6 @@ pub(crate) fn table_border(node: &NodeData) -> Option<String> {
     node.plain_attr("border").map(|b| pixel_length(b).unwrap_or_else(|| "1px".into()))
 }
 
-// The hints a table cell takes from its TABLE: `cellpadding` pads every cell of it.
 // A customizable combobox's FILTERED option: the UA sheet's `option:filtered { display: none }` (the tentative open-ui
 // combobox), whose `:filtered` stylo's selectors do not know — given as the declaration that rule would give, at the
 // presentational-hint level just above the UA's, where an author's `display` still wins as it does over a UA rule.
@@ -298,6 +297,8 @@ pub(crate) fn filtered_option_hints(arena: &RealmArena, id: NodeId, out: &mut Ve
     }
 }
 
+// The hints a table cell takes from its TABLE: `cellpadding` pads every cell of it, and `bordercolor` colours the border one
+// with a `border` or `rules` gives them (Chrome and Firefox).
 pub(crate) fn cell_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
     let Some(node) = arena.get(id) else { return };
     if !(node.is_html_named("td") || node.is_html_named("th")) {
@@ -312,6 +313,10 @@ pub(crate) fn cell_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
         if &*n.local_name == "table" {
             if let Some(px) = n.plain_attr("cellpadding").and_then(pixel_length) {
                 out.push(("padding", px));
+            }
+            let framed = || n.plain_attr("rules").is_some() || arena.has_nonzero_border(p);
+            if n.plain_attr("bordercolor").is_some() && framed() {
+                out.push(("border-color", "inherit".to_owned()));
             }
             return;
         }

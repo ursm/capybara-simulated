@@ -38,6 +38,17 @@ RSpec.describe 'UA stylesheet: the defaults Chrome and Firefox share' do
     expect(got.to_h {|(selector, property), _| [[selector, property], computed(s, selector, property)] }).to eq(got)
   end
 
+  it "colours a cell's border by its table's bordercolor, as the attributes change" do
+    s = page('<table><tbody><tr><td>x</table><style>.own { border-color: green }</style>')
+    colors = ['bordercolor=red', 'border=1', 'border=0', 'rules=all', 'bordercolor=blue'].map {|attribute|
+      s.execute_script("document.querySelector('table').setAttribute(...#{attribute.split('=').to_json})")
+      computed(s, 'td', 'borderTopColor')
+    }
+    expect(colors).to eq(['rgb(0, 0, 0)', 'rgb(255, 0, 0)', 'rgb(0, 0, 0)', 'rgb(255, 0, 0)', 'rgb(0, 0, 255)'])
+    s.execute_script("document.querySelector('td').className = 'own'")
+    expect(computed(s, 'td', 'borderTopColor')).to eq('rgb(0, 128, 0)')
+  end
+
   it "gives a control's pseudo-elements theirs" do
     s = page('<input type=file><input id=i placeholder=x><textarea placeholder=x></textarea>')
     expect([

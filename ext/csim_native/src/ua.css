@@ -152,11 +152,13 @@ mathml|*[dir=ltr i] { direction: ltr; }
 mathml|*[dir=rtl i] { direction: rtl; }
 /* MathML Core's user-agent sheet, as far as the style engine has its values (`font-size: math` it has not, so that a
  * script is as large as its base; `displaystyle`, `scriptlevel` and the like are hints.rs's; a script under or over
- * its base is a level down, as the sheet and Chrome have it, where Firefox leaves the level alone): `math` resets what text styling would
- * otherwise reach its glyphs through, `display=block` math is a block of its own (MathML Core: `block math` — `math` is no
- * display the style engine has, so a MathML element is otherwise the inline its initial value makes it, its row laid out
- * along the line), a table is a table, a phantom keeps its room unseen, and only the FIRST child of a `semantics` or an
- * `maction` renders: the annotations a TeX converter writes beside its markup (KaTeX, MathJax) are none. */
+ * its base is a level down, as the sheet and Chrome have it, where Firefox leaves the level alone; an HTML or SVG
+ * child of a fraction or a script, which only a page's script puts there, is left out: every element of every page
+ * would be tried against its rule): `math` resets what text styling would otherwise reach its glyphs through,
+ * `display=block` math is a block of its own (MathML Core: `block math` — `math` is no display the style engine has,
+ * so a MathML element is otherwise the inline its initial value makes it, its row laid out along the line), a table is
+ * a table, a phantom keeps its room unseen, and only the FIRST child of a `semantics` or an `maction` renders: the
+ * annotations a TeX converter writes beside its markup (KaTeX, MathJax) are none. */
 mathml|math {
   direction: ltr; text-indent: 0; letter-spacing: normal; line-height: normal; word-spacing: normal;
   font-style: normal; font-weight: normal; font-family: math;
@@ -164,19 +166,19 @@ mathml|math {
 }
 mathml|math[display=block i] { display: block; math-style: normal; }
 mathml|mfrac { padding-inline: 1px; }
-mathml|mfrac > *|* { math-depth: auto-add; math-style: compact; }
-mathml|mfrac > *|*:nth-child(2) { math-shift: compact; }
-mathml|mroot > *|*:not(:first-child) { math-depth: add(2); math-style: compact; }
+mathml|mfrac > mathml|* { math-depth: auto-add; math-style: compact; }
+mathml|mfrac > mathml|*:nth-child(2) { math-shift: compact; }
+mathml|mroot > mathml|*:not(:first-child) { math-depth: add(2); math-style: compact; }
 mathml|mroot, mathml|msqrt { math-shift: compact; }
-mathml|msub > *|*:not(:first-child), mathml|msup > *|*:not(:first-child), mathml|msubsup > *|*:not(:first-child),
-mathml|mmultiscripts > *|*:not(:first-child), mathml|munder > *|*:not(:first-child),
-mathml|mover > *|*:not(:first-child), mathml|munderover > *|*:not(:first-child) {
+mathml|msub > mathml|*:not(:first-child), mathml|msup > mathml|*:not(:first-child), mathml|msubsup > mathml|*:not(:first-child),
+mathml|mmultiscripts > mathml|*:not(:first-child), mathml|munder > mathml|*:not(:first-child),
+mathml|mover > mathml|*:not(:first-child), mathml|munderover > mathml|*:not(:first-child) {
   math-depth: add(1); math-style: compact;
 }
-mathml|msub > *|*:nth-child(2), mathml|msubsup > *|*:nth-child(2), mathml|mmultiscripts > *|*:nth-child(even),
-mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(odd) { math-shift: compact; }
-mathml|mmultiscripts > mathml|mprescripts ~ *|*:nth-child(even) { math-shift: inherit; }
-mathml|mover[accent=true i] > *|*:first-child, mathml|munderover[accent=true i] > *|*:first-child { math-shift: compact; }
+mathml|msub > mathml|*:nth-child(2), mathml|msubsup > mathml|*:nth-child(2), mathml|mmultiscripts > mathml|*:nth-child(even),
+mathml|mmultiscripts > mathml|mprescripts ~ mathml|*:nth-child(odd) { math-shift: compact; }
+mathml|mmultiscripts > mathml|mprescripts ~ mathml|*:nth-child(even) { math-shift: inherit; }
+mathml|mover[accent=true i] > mathml|*:first-child, mathml|munderover[accent=true i] > mathml|*:first-child { math-shift: compact; }
 mathml|mtable { display: inline-table; }
 mathml|mtr { display: table-row; }
 mathml|mtd { display: table-cell; text-align: center; padding: 0.5ex 0.4em; }
@@ -301,11 +303,6 @@ table[rules=all i] > tr > :is(td, th),
 table[rules=all i] > :is(thead, tbody, tfoot) > tr > :is(td, th) {
   border-width: 1px;
   border-style: solid;
-}
-/* (…a cell's border is of the colour its table's `bordercolor` gives the table's: Chrome and Firefox) */
-table[bordercolor]:is([rules], :where(:-servo-nonzero-border)) > tr > :is(td, th),
-table[bordercolor]:is([rules], :where(:-servo-nonzero-border)) > :is(thead, tbody, tfoot) > tr > :is(td, th) {
-  border-color: inherit;
 }
 table[rules=groups i] > colgroup { border-inline-width: 1px; border-inline-style: solid; }
 table[rules=groups i] > :is(thead, tbody, tfoot) { border-block-width: 1px; border-block-style: solid; }

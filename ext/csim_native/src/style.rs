@@ -1517,7 +1517,7 @@ impl StyleEngine {
     // change lands on is hinted — a `style` attribute re-cascades that one block, `class` and `id` are the snapshot's
     // alone, any other may be a presentational hint of the element; a language, a direction and `exportparts`
     // (which of a shadow tree's parts an outer `::part()` reaches) reach its whole subtree, and a table's
-    // `cellpadding` its cells.
+    // `cellpadding`, `bordercolor`, `border` and `rules` its cells.
     pub(crate) fn attributes_will_change(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
         self.guarded(|engine| engine.attributes_will_change_unguarded(arena, id, names));
     }
@@ -1550,7 +1550,7 @@ impl StyleEngine {
             for &name in names {
                 hint |= match name {
                     "style" => RestyleHint::RESTYLE_STYLE_ATTRIBUTE,
-                    "lang" | "dir" | "xml:lang" | "exportparts" | "cellpadding" => RestyleHint::restyle_subtree(),
+                    "lang" | "dir" | "xml:lang" | "exportparts" | "cellpadding" | "bordercolor" | "border" | "rules" => RestyleHint::restyle_subtree(),
                     "class" | "id" => RestyleHint::empty(),
                     _ => RestyleHint::RESTYLE_SELF,
                 };
