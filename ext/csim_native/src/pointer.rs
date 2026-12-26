@@ -187,6 +187,8 @@ pub(crate) struct MousePointer {
     // a list box (list_box.rs).
     held: u32,
     aimed: Option<NodeId>,
+    // Where the press opened a customizable select's picker, whose release there picks nothing of it (Chrome).
+    opened_at: Option<(f64, f64)>,
     // The list box a press is selecting in, until its release tells the page of it (`Step::NotifyPicked`), and whether the
     // `mousemove` and the `mouseup` that extend the selection and end it were canceled.
     picking: Option<Picking>,
@@ -307,6 +309,10 @@ enum Step {
     PressOption(NodeId),
     DragOption(NodeId),
     ClickOption(NodeId),
+    // …a press on a customizable select opens or closes its picker, whose option a release picks, closing it (pickers.rs).
+    PressPicker(NodeId),
+    ReleaseOption(NodeId),
+    ClosePicker(NodeId),
     // …and the select's `input` and `change`: as a release ends a press's selecting (`picking`), or the select given.
     NotifyPicked(Option<NodeId>),
     // A drag of the source node to begin: the bindings make its DataTransfer and hand it over (`begin_drag`)…
@@ -684,12 +690,13 @@ impl MousePointer {
         self.selecting = None;
         self.in_control = None;
         self.on_part = None;
+        self.opened_at = None;
         self.spun = None;
         (self.held_prevented, self.drag_begun, self.taken_by_drag) = (false, false, false);
         self.press_point = self.point;
         self.press_path.clear();
         if self.button == 0 {
-            self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.is_element(n)));
+            self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker())));
         }
         self.buttons |= button_bit(self.button);
         self.steps.push_back(Step::Active(Some(target)));
@@ -752,6 +759,9 @@ impl MousePointer {
         self.fire("mouseup", target, None, button, self.detail, When::CompatRelease);
         if self.picking.is_some() {
             self.steps.push_back(Step::NotifyPicked(None));
+        }
+        if button == 0 && self.aimed.is_none() {
+            self.steps.push_back(Step::ReleaseOption(target));
         }
         if let Some(control) = self.spun.take() {
             self.steps.push_back(Step::CommitSpin(control));
@@ -900,6 +910,8 @@ impl MousePointer {
                 // and geckodriver)
                 Step::Focus(_) | Step::PressOption(_) if self.press_prevented && self.aimed.is_none() => {}
                 Step::DragOption(_) if self.move_canceled => {}
+                // (…asked of no layout: most releases are in no open picker)
+                Step::ReleaseOption(at) if self.release_canceled || self.opened_at == Some(self.point) || arena.picker_option(at).is_none() => {}
                 Step::ClickOption(_) if !std::mem::take(&mut self.clicked) => {}
                 Step::NotifyPicked(None) => {
                     let Some(picking) = self.picking.take().filter(|p| !self.release_canceled && arena.is_connected(p.select)) else { continue };
@@ -951,6 +963,11 @@ impl MousePointer {
                 }
                 Step::Select(at) if crate::rendered::unselectable(arena, at, &mut Default::default()) => {}
                 Step::Word(target) if self.in_control.is_some() || (self.selecting.is_none() && arena.editing_host(target).is_none()) => {}
+                // (…a press on a customizable select gives the focus to what its picker does: Chrome)
+                Step::Focus(target) if self.button == 0 && self.aimed.is_none() && arena.pressed_select(target, self.point).is_some() => {
+                    self.steps.clear();
+                    return arena.pressed_select(target, self.point).map(Step::PressPicker);
+                }
                 Step::Focus(target) => {
                     if is_text_control(arena, target) && !arena.is_actually_disabled(target) {
                         let had_focus = crate::focus::document_focus(arena, target) == Some(target);
@@ -1003,11 +1020,11 @@ impl MousePointer {
     }
 }
 
-// The nearest element that is `a` or a flat-tree ancestor of it and is `b` or one of `b`'s too — none where they share
-// none.
+// The nearest element that is `a` or a flat-tree ancestor of it and is `b` or one of `b`'s too — a select, where its
+// picker is — and none where they share none.
 fn flat_common_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> Option<NodeId> {
     std::iter::successors(Some(a), |&n| crate::geometry::flat_parent(arena, n))
-        .find(|&n| arena.is_element(n) && crate::geometry::flat_inclusive_ancestor(arena, n, b))
+        .find(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker()) && crate::geometry::flat_inclusive_ancestor(arena, n, b))
 }
 
 // Whether `el` is a control the user edits text in, where a press places the caret in its value.
@@ -1110,6 +1127,9 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         | Step::PressOption(_)
         | Step::DragOption(_)
         | Step::ClickOption(_)
+        | Step::PressPicker(_)
+        | Step::ReleaseOption(_)
+        | Step::ClosePicker(_)
         | Step::ControlCaret(..)
         | Step::NotifyPicked(None) => unreachable!("taken by the engine, or made with its drag"),
     };
@@ -1180,9 +1200,9 @@ fn drag_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Loca
     v8::Array::new_with_elements(scope, &items).into()
 }
 
-// What the pointer does to a select's options (`Step::PressOption`, `DragOption`, `ClickOption`), the page styled as it
-// stands for which of them are shown: the select and the options whose selectedness that changed, none where it did
-// nothing. An element click of an option toggles it in a `multiple` select and picks it in another, its events fired at
+// What the pointer does to a select's options (`Step::PressOption`, `DragOption`, `ClickOption`, `ReleaseOption`), the page
+// styled as it stands for which of them are shown: the select and the options whose selectedness that changed, none where
+// it did nothing. An element click of an option toggles it in a `multiple` select and picks it in another, its events fired at
 // once: its press is the driver's (ChromeDriver, geckodriver).
 fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, Vec<NodeId>)> {
     let cid = crate::dom::dom(scope).mouse.cid;
@@ -1220,6 +1240,15 @@ fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, 
             }
             (select, changed)
         }
+        Step::ReleaseOption(target) => {
+            let (select, option) = arena.picker_option(target)?;
+            let changed = arena.picked_by_user(|arena| arena.click_option(select, option));
+            mouse.steps.push_front(Step::ClosePicker(select));
+            if !changed.is_empty() {
+                mouse.steps.push_front(Step::NotifyPicked(Some(select)));
+            }
+            (select, changed)
+        }
         _ => unreachable!("no step of a select's options"),
     };
     (!changed.is_empty()).then_some((select, changed))
@@ -1235,7 +1264,20 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
         None => None,
     };
     match next {
-        Some(step @ (Step::PressOption(_) | Step::DragOption(_) | Step::ClickOption(_))) => {
+        Some(step @ (Step::PressPicker(select) | Step::ClosePicker(select))) => {
+            let done = if matches!(step, Step::PressPicker(_)) {
+                crate::pickers::press(scope, select).map(|opened| {
+                    let mouse = &mut crate::dom::dom(scope).mouse;
+                    mouse.opened_at = opened.then_some(mouse.point);
+                })
+            } else {
+                crate::pickers::close_picker(scope, select)
+            };
+            if done.is_some() {
+                answer_next(scope, rv);
+            }
+        }
+        Some(step @ (Step::PressOption(_) | Step::DragOption(_) | Step::ClickOption(_) | Step::ReleaseOption(_))) => {
             let Some((select, changed)) = option_step(scope, step) else { return answer_next(scope, rv) };
             let kind = v8::Integer::new_from_unsigned(scope, PICKED).into();
             let select = crate::dom::node_value(scope, Some(select));
@@ -1332,7 +1374,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             }
         }
         d.mouse.drag_mode = phases & (NO_DRAG | FORCE_DRAG);
-        d.mouse.aimed = aimed.filter(|&o| d.arena.enter_known(cid).is_some_and(|arena| arena.pickable_select(o).is_some()));
+        d.mouse.aimed = aimed.filter(|&o| d.arena.enter_known(cid).is_some_and(|arena| arena.pickable_select(o).is_some() && arena.picker_option(o).is_none()));
         if let Some(drag) = dropped {
             let store = v8::Local::new(scope, drag.store);
             crate::drag_data_store::end_drag(scope, store);

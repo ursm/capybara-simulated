@@ -7,7 +7,7 @@
 // the layout places in flow like any other and which sticks only as the page scrolls past it.
 
 use crate::deep_stack::on_deep_stack;
-use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
 use crate::scroll_into_view::inset;
@@ -19,7 +19,8 @@ use style::values::computed::Length;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
 // A node's parent in the FLAT tree (the style engine's `traversal_parent`): a slotted node's slot, a
-// shadow tree's top-level node's host — none for a host's child no slot takes — and a generated box's element.
+// shadow tree's top-level node's host — none for a host's child no slot takes — and a generated box's element. (…what a
+// customizable select has assigned to its button or its picker, pickers.rs, as what a host has to a slot.)
 // (…`#[inline]`: the ancestor walks of every pass step through it — called, it came to 0.3% of the instructions of a suite)
 #[inline]
 pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
@@ -29,7 +30,7 @@ pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     }
     let p = node.parent?;
     let pn = arena.get(p)?;
-    if pn.shadow_root.is_some() {
+    if pn.shadow_root.is_some() || node.assigned_slot.is_some() {
         return node.assigned_slot.filter(|&s| arena.get(s).is_some());
     }
     match pn.host {
@@ -100,8 +101,8 @@ pub(crate) fn rendered_legend(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn box_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
         Some((origin, which)) if usize::from(which) == crate::dom::MARKER => arena.marker_styles.borrow().get(&origin).and_then(|(_, style)| style.clone()),
-        Some((origin, which)) => crate::style::eager_pseudo(arena, origin, &crate::walk::PSEUDOS[usize::from(which)]),
-        None => crate::style::primary_style(arena, id),
+        Some((origin, which)) if usize::from(which) != crate::dom::PICKER => crate::style::generated_style(arena, origin, usize::from(which)),
+        _ => crate::style::primary_style(arena, id),
     }
 }
 
@@ -1688,8 +1689,9 @@ pub(crate) fn scrolled_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
 }
 fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
     let Some(node) = arena.get(id) else { return };
-    let [before, after, marker] = node.pseudo_boxes;
-    for c in marker.into_iter().chain(before).chain(flat_children(arena, node).iter().copied()).chain(after) {
+    let of = |which: [usize; 3]| which.into_iter().filter_map(|which| node.pseudo_box(which));
+    let (first, last) = (of([CHECKMARK, MARKER, BEFORE]), [AFTER, PICKER_ICON].into_iter().filter_map(|which| node.pseudo_box(which)));
+    for c in first.chain(flat_children(arena, node).iter().copied()).chain(last) {
         let Some(cn) = arena.get(c) else { continue };
         if cn.kind != NodeKind::Element {
             continue;

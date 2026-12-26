@@ -83,7 +83,7 @@ use web_atoms::{local_name, ns, LocalNameStaticSet, Namespace, NamespaceStaticSe
 use crate::animations as waapi;
 use crate::css_animations::CssAnimationStyle;
 use crate::css_transitions::TransitionChange;
-use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, PICKER, PICKER_ICON};
 use crate::walk::PSEUDOS;
 
 
@@ -360,6 +360,9 @@ pub(crate) struct StyleEngine {
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
+    // The selects and options it has styled since that a customizable select's `::picker-icon` and `::checkmark` are of, or
+    // were (`style_select_parts`).
+    with_parts: RefCell<Vec<NodeId>>,
     // …and how many such elements there were when those no longer rendered were last let go of.
     walked_pruned: Cell<usize>,
     // The elements animated values displayed, which were `display: none`: their pseudo-elements' styles before that are no
@@ -790,6 +793,7 @@ impl StyleEngine {
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
+            with_parts: Default::default(),
             walked_pruned: Default::default(),
             redisplayed: Default::default(),
             in_unrendered_frame: false,
@@ -880,6 +884,7 @@ impl StyleEngine {
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
         self.walked_restyled.borrow_mut().clear();
+        self.with_parts.borrow_mut().clear();
         self.redisplayed.borrow_mut().clear();
         self.in_unrendered_frame = false;
         self.snapshots.clear();
@@ -1306,6 +1311,7 @@ impl StyleEngine {
         self.traverse(arena, doc, restyle_all, flags);
         self.style_lazy_pseudos(arena, false);
         self.stamp_walked_lazily(arena);
+        self.style_select_parts(arena);
         self.forget_snapshots(arena);
         self.verify_restyled_to(arena);
         if self.verify && !restyle_all {
@@ -2033,6 +2039,7 @@ impl StyleEngine {
             }
             stack.extend(node.children.iter().copied());
             stack.extend(node.shadow_root);
+            stack.extend(node.pseudo_box(PICKER));
         }
     }
 
@@ -2875,6 +2882,7 @@ impl StyleEngine {
         }
         self.style_lazy_pseudos(arena, true);
         self.stamp_walked_lazily(arena);
+        self.style_select_parts(arena);
     }
 
     // `task` left to do once the styles it comes of are settled (container_queries.rs).
@@ -3394,6 +3402,51 @@ impl StyleEngine {
             if moved {
                 walked.remove(&node);
                 arena.note_restyled(node);
+            }
+        }
+    }
+    // An element restyled as `style` has it: a select, which may take another appearance (`RealmArena::note_select`), or an
+    // option, where either has, or had, a part of a customizable one's.
+    fn note_select_part(&self, el: StyleNode, style: &ComputedValues) {
+        let (node, arena) = (el.node(), el.arena());
+        let select = node.local_name == local_name!("select");
+        if !(select || node.local_name == local_name!("option")) || !node.is_html() {
+            if node.is_picker() {
+                arena.note_picker(el.id, style);
+            }
+            return;
+        }
+        if select {
+            arena.note_select(el.id, style);
+        }
+        let which = if select { PICKER_ICON } else { CHECKMARK };
+        let base = style.flags.contains(ComputedValueFlags::IS_IN_APPEARANCE_BASE_SUBTREE);
+        if base || arena.part_styles.borrow().contains_key(&(el.id, which)) {
+            self.with_parts.borrow_mut().push(el.id);
+        }
+    }
+    // The styles of the `::picker-icon` of each customizable select the traversal came to, and of the `::checkmark` of each
+    // option rendered in one's base appearance (`RealmArena::part_styles`): what lays out another way stamped so.
+    fn style_select_parts(&self, arena: &RealmArena) {
+        for id in std::mem::take(&mut *self.with_parts.borrow_mut()) {
+            let Some(node) = arena.get(id) else { continue };
+            let style = primary_style(arena, id).filter(|s| s.flags.contains(ComputedValueFlags::IS_IN_APPEARANCE_BASE_SUBTREE) && !s.get_box().clone_display().is_none());
+            let (which, pseudo, has) = match node.local_name == local_name!("select") {
+                true => (PICKER_ICON, PseudoElement::PickerIcon, arena.picker_of(id).is_some()),
+                false => (CHECKMARK, PseudoElement::Checkmark, arena.option_select(id).is_some()),
+            };
+            let new = style.filter(|_| has).and_then(|style| self.pseudo_style(arena, id, pseudo, &style));
+            let mut parts = arena.part_styles.borrow_mut();
+            let old = match &new {
+                Some(new) => parts.insert((id, which), new.clone()),
+                None => parts.remove(&(id, which)),
+            };
+            if match (&old, &new) {
+                (Some(old), Some(new)) => layout_relevant_change(old, new),
+                (None, None) => false,
+                _ => true,
+            } {
+                arena.note_restyled(id);
             }
         }
     }
@@ -4050,6 +4103,9 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "backdrop" => PseudoElement::Backdrop,
         "file-selector-button" => PseudoElement::FileSelectorButton,
         "details-content" => PseudoElement::DetailsContent,
+        "checkmark" => PseudoElement::Checkmark,
+        "picker-icon" => PseudoElement::PickerIcon,
+        "picker(select)" => PseudoElement::Picker,
         _ => PseudoElement::UnknownWebkit(Atom::from(name)),
     }
 }
@@ -4060,6 +4116,8 @@ fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -
     match &target.pseudo {
         None => primary_style(arena, target.node),
         Some(pseudo) if pseudo.is_eager() => eager_pseudo(arena, target.node, pseudo),
+        // (…a picker there is, by an element of its own)
+        Some(PseudoElement::Picker) => primary_style(arena, arena.picker_of(target.node)?),
         Some(pseudo) => lazy_style(lazy, target.node, pseudo).cloned(),
     }
 }
@@ -4362,6 +4420,15 @@ pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElemen
     eager_style(&*element_styles(arena, id)?, pseudo)
 }
 
+// The style of `id`'s generated box `which` that no node has one of its own for (`dom::BEFORE`, `dom::AFTER`,
+// `dom::CHECKMARK`, `dom::PICKER_ICON`), where there is one: a marker's is the layout walk's (`counters::marker_style`).
+pub(crate) fn generated_style(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
+    match PSEUDOS.get(which) {
+        Some(pseudo) => eager_pseudo(arena, id, pseudo),
+        None => arena.part_styles.borrow().get(&(id, which)).cloned(),
+    }
+}
+
 // Is a box of `style`, under a parent of `parent`, a flex or grid item: its parent a flex or grid container, and
 // itself a box, in flow?
 fn is_flex_or_grid_item(style: &ComputedValues, parent: Option<Arc<ComputedValues>>) -> bool {
@@ -4580,6 +4647,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 (None, None) => false,
                 _ => true,
             };
+            if let Some(style) = &after[0] {
+                engine.note_select_part(el, style);
+            }
             if data.is_restyle() && el.arena().walked_lazily.borrow().contains_key(&el.id) {
                 engine.walked_restyled.borrow_mut().push(el.id);
             }
@@ -4845,7 +4915,7 @@ impl<'a> TNode for StyleNode<'a> {
     fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
         let p = self.parent_node()?;
         let pn = p.node();
-        if pn.shadow_root.is_some() {
+        if pn.shadow_root.is_some() || self.node().assigned_slot.is_some() {
             return self.node().assigned_slot.filter(|&s| self.arena().get(s).is_some()).map(|s| self.at(s));
         }
         if p.is_element() {
@@ -4918,7 +4988,10 @@ impl<'a> selectors::Element for StyleNode<'a> {
         None
     }
     fn is_pseudo_element(&self) -> bool {
-        false
+        self.node().is_picker()
+    }
+    fn pseudo_element_originating_element(&self) -> Option<Self> {
+        self.node().generated_of.map(|(origin, _)| self.at(origin))
     }
     fn prev_sibling_element(&self) -> Option<Self> {
         self.arena().prev_element_sibling(self.id).filter(|_| !self.tops_instance()).map(|s| self.at(s))
@@ -5013,8 +5086,8 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::ServoNonZeroBorder => arena.has_nonzero_border(id),
         }
     }
-    fn match_pseudo_element(&self, _pe: &PseudoElement, _context: &mut MatchingContext<SelectorImpl>) -> bool {
-        false
+    fn match_pseudo_element(&self, pe: &PseudoElement, _context: &mut MatchingContext<SelectorImpl>) -> bool {
+        *pe == PseudoElement::Picker && self.node().is_picker()
     }
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
         let own = flags.for_self();
@@ -5048,7 +5121,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         self.is_html() && self.node().local_name == local_name!("slot")
     }
     fn assigned_slot(&self) -> Option<Self> {
-        self.node().assigned_slot.filter(|&s| self.arena().get(s).is_some()).map(|s| self.at(s))
+        self.node().assigned_slot.map(|s| self.at(s)).filter(selectors::Element::is_html_slot_element)
     }
     fn has_id(&self, id: &AtomIdent, case: CaseSensitivity) -> bool {
         self.slot().id.as_ref().is_some_and(|own| case.eq(own.as_bytes(), id.as_bytes()))
@@ -5140,10 +5213,18 @@ impl<'a> TElement for StyleNode<'a> {
         };
         LayoutIterator(Children { node: *self, list })
     }
+    // (…what is in a select's picker slotted there by nothing `::slotted()` sees)
     fn slotted_nodes(&self) -> &[StyleNode<'a>] {
-        let assigned: &'a [NodeId] = &self.node().assigned;
+        let assigned: &'a [NodeId] = if selectors::Element::is_html_slot_element(self) { &self.node().assigned } else { &[] };
         // SAFETY: `StyleNode` is `repr(transparent)` over its `NodeId` (the rest is a zero-sized marker).
         unsafe { std::slice::from_raw_parts(assigned.as_ptr().cast::<StyleNode<'a>>(), assigned.len()) }
+    }
+    // A customizable select's picker, which has the style of its `::picker(select)`.
+    fn implemented_pseudo_element(&self) -> Option<PseudoElement> {
+        self.node().is_picker().then_some(PseudoElement::Picker)
+    }
+    fn each_anonymous_content_child<F: FnMut(Self)>(&self, f: F) {
+        self.node().pseudo_box(PICKER).map(|picker| self.at(picker)).into_iter().for_each(f);
     }
     fn is_html_element(&self) -> bool {
         self.is_html()

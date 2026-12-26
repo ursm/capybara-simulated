@@ -157,6 +157,10 @@ impl<'a> Painting<'a> {
     // realm without a style engine).
     fn backdrop(&self, id: NodeId) -> Backdrop {
         use style::computed_values::pointer_events::T as PointerEvents;
+        // (…a select's picker has none)
+        if self.arena.get(id).is_some_and(|n| n.is_picker()) {
+            return Backdrop { hit: false, inked: false };
+        }
         let Some(engine) = self.engine else { return Backdrop { hit: true, inked: true } };
         let Some(s) = engine.backdrop_style(self.arena, id) else { return Backdrop { hit: false, inked: false } };
         let shows = s.get_box().clone_display() != style::values::computed::Display::None && s.get_inherited_box().visibility == Visibility::Visible;
@@ -1223,8 +1227,8 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let at = painting(scope, |p| {
         let hit = p.hit(x, y, false).first().copied()?;
         let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
-        // (…an option is picked in its `<select>`'s picker, which is in no box of the page's)
-        let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option"));
+        // (…an option is picked in its `<select>`'s picker, which is in no box of the page's but for a customizable one's)
+        let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option")) || p.arena.picker_option(target).is_some();
         let sizeless = |p: &Painting<'_>| crate::geometry::rendered_box(p.arena, target).is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0);
         (inside || (in_page && (sizeless(p) || clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
     });
@@ -1235,13 +1239,14 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), its own
 // `visibility` hides it, the part of its box in view (`sized`) has no area, the boxes around it clip all of it
 // (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
-// `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own)
+// `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own — but an option
+// of an open customizable select's)
 fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let [sized, clipped] = [3, 4].map(|k| args.get(k).is_true());
     let refusal = painting(scope, |p| {
-        let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag)));
+        let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag))) && p.arena.picker_option(target).is_none();
         match () {
             () if boxless => None,
             () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),

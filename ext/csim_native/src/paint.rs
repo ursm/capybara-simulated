@@ -56,7 +56,7 @@ use effects::isolated_by;
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
-use crate::dom::{NodeId, RealmArena};
+use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 
@@ -1369,12 +1369,12 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             let node = arena.get(n);
             let shadow = node.and_then(|n| n.shadow_root).map(|sr| arena.element_children(sr)).unwrap_or_default();
             let children = arena.element_children(n);
-            // (…and its `::before` and `::after`, boxes as any other)
-            let [before, after, _] = node.map_or([None; 3], |n| n.pseudo_boxes);
-            stack.extend(after);
+            // (…and its `::before` and `::after`, boxes as any other, and the parts of a customizable select)
+            let generated = |which: usize| node.and_then(|n| n.pseudo_box(which));
+            stack.extend([PICKER, PICKER_ICON, AFTER].into_iter().filter_map(generated));
             stack.extend(children.into_iter().rev());
             stack.extend(shadow.into_iter().rev());
-            stack.extend(before);
+            stack.extend([BEFORE, CHECKMARK].into_iter().filter_map(generated));
         }
     }
     let mut isolated = FxHashSet::default();

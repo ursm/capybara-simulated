@@ -65,7 +65,7 @@ impl<'s, 'a> Draft<'s, 'a> {
     }
     // What `question` finds of the tree as it is now, its styles up to date — the type's default where there is no engine to
     // ask.
-    pub(crate) fn ask<R: Default>(&mut self, scope: &mut Scope<'_, '_>, question: impl FnOnce(&mut Terms<'_>) -> R) -> R {
+    pub(crate) fn ask<R: Default>(&mut self, scope: &mut Scope<'_, '_>, mut question: impl FnMut(&mut Terms<'_>) -> R) -> R {
         let mut kept = std::mem::take(&mut self.kept);
         let asked = std::mem::replace(&mut self.asked, true);
         let found = crate::rendered::with_engine_in(scope, self.edit.cid, |engine, arena, now| {
@@ -307,7 +307,7 @@ impl<'s, 'a> Draft<'s, 'a> {
         let nodes: Vec<NodeId> = nodes.iter().copied().filter(|&n| self.parent(scope, n).is_some()).collect();
         let (nodes, beside) = self.ask(scope, |t| {
             // "If every member of node list is invisible, and none is a br, return null and abort these steps."
-            let mut nodes = std::collections::VecDeque::from(nodes);
+            let mut nodes = std::collections::VecDeque::from(nodes.clone());
             if nodes.iter().all(|&n| !t.is_visible(n) && !t.is_html(n, &["br"])) {
                 return (Vec::new(), None);
             }

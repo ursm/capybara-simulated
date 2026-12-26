@@ -4405,14 +4405,8 @@ css/cssom/getComputedStyle-detached-subtree.html:
   none)'
 - 'getComputedStyle returns no style for element in non-rendered iframe (display:
   none) from iframe''s window'
-css/cssom/getComputedStyle-pseudo-checkmark.html:
-- Resolution of width is correct for pseudo-element (due to double-colon)
-css/cssom/getComputedStyle-pseudo-picker-icon.html:
-- Resolution of width is correct for pseudo-element (due to double-colon)
 css/cssom/getComputedStyle-pseudo-picker.html:
-- "::picker(select) on non-select element resolves the style"
 - "::picker(select) on non-select element with no rules resolves the style"
-- "::picker(select) returns picker element style"
 css/cssom/getComputedStyle-pseudo-with-argument.html:
 - |-
   This pseudo-element should parse: ::highlight(
@@ -9396,10 +9390,6 @@ html/rendering/replaced-elements/the-option-element/option-label-whitespace-2.ht
 - "!= html/rendering/replaced-elements/the-option-element/option-label-whitespace-2-ref.html"
 html/rendering/replaced-elements/the-option-element/option-with-br.html:
 - "== html/rendering/replaced-elements/the-option-element/option-with-br-ref.html"
-html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001.html:
-- "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
-html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
-- "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
 html/rendering/the-details-element/details-content-pseudo-attr.html:
@@ -9433,8 +9423,6 @@ html/rendering/widgets/shadow-dom.html:
 - <select multiple=""></select> has a shadow tree with slot
 - <select size="4"></select> has a shadow tree with slot
 - "<select></select> has a shadow tree with slot"
-html/rendering/widgets/the-select-element/select-label-appearance.html:
-- "== html/rendering/widgets/the-select-element/select-label-appearance-ref.html"
 html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
 - "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/embedded-content/the-object-element/object-param-url.html:
@@ -9506,45 +9494,14 @@ html/semantics/forms/the-select-element/customizable-select-listbox/select-listb
 html/semantics/forms/the-select-element/customizable-select-listbox/select-listbox-typeahead.optional.html:
 - "<select multiple>: Typeahead should focus options without checking them."
 - "<select>: Typeahead should focus options without checking them."
-html/semantics/forms/the-select-element/customizable-select/base-appearance-inheritance.html:
-- base appearance should not propagate to nested elements which support appearance.
-html/semantics/forms/the-select-element/customizable-select/border-rendering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/border-rendering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/button-in-popover.html:
-- Buttons in the popover should be rendered and should not close the popover when
-  clicked.
-- Non-interactive content in the popover should not close the popover when clicked.
 html/semantics/forms/the-select-element/customizable-select/checkmark-animation-002.html:
 - "== html/semantics/forms/the-select-element/customizable-select/checkmark-animation-002-ref.html"
 html/semantics/forms/the-select-element/customizable-select/checkmark-animation.html:
 - "::checkmark pseudo-element animates"
-html/semantics/forms/the-select-element/customizable-select/closed-listbox-rendering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/closed-listbox-rendering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/focus-ring-rendering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/focus-ring-rendering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/picker-icon-animation-002.html:
-- "== html/semantics/forms/the-select-element/customizable-select/picker-icon-animation-002-ref.html"
 html/semantics/forms/the-select-element/customizable-select/picker-icon-animation.html:
 - "::picker-icon pseudo-element animates"
-html/semantics/forms/the-select-element/customizable-select/select-accessibility-minimum-target-size.html:
-- 'horizontal-tb "": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
-- 'horizontal-tb "i": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
-- 'vertical-lr "": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
-- 'vertical-lr "i": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
-- 'vertical-rl "": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
-- 'vertical-rl "i": Select with appearance:base-select should have targets for pointer
-  inputs be at least 24x24 CSS pixels.'
 html/semantics/forms/the-select-element/customizable-select/select-appearance-active.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-active-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-base-display.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-base-display-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-base-toggle-invalidation.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-base-toggle-invalidation-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-option.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-option-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-span.html:
@@ -9559,8 +9516,6 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-de
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-option.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-option-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left.html:
@@ -9579,8 +9534,6 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-fa
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-hover.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-hover-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend-and-label.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend.html:
@@ -9599,137 +9552,33 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-wr
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-rl-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html:
 - UA styles of base appearance ::picker(select)
-- UA styles of base appearance <legend>.
-- UA styles of base appearance <option>.
 - UA styles of base appearance <select>.
-- UA styles of base appearance option::checkmark.
-- UA styles of base appearance select <button>.
-- UA styles of base appearance select::picker-icon.
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-ordering.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-base-appearance-ordering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-base-appearance-writing-modes.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-base-appearance-writing-modes-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-base-overflow.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-base-overflow-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-button-text-and-icon-clipping.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-button-text-and-icon-clipping-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-click-drag-option.optional.html:
-- Clicking the invoker button and dragging to an option should choose that option
-  and close the picker.
-- 'mouse: Releasing the pointer on an option positioned on top of the invoker button
-  should not close the picker.'
 - 'touch: Releasing the pointer on an option positioned on top of the invoker button
   should not close the picker.'
-html/semantics/forms/the-select-element/customizable-select/select-clipping.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-clipping-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-dialog-mode-focus.optional.html:
 - In dialog mode tab should not close the picker.
 - In dialog mode the first focusable element should get focus.
-html/semantics/forms/the-select-element/customizable-select/select-disabled.html:
-- 'custombutton: <select disabled> should prevent focus and activation with appearance:base-select.'
 html/semantics/forms/the-select-element/customizable-select/select-events-2.optional.html:
-- "<select> should fire input and change events when new option is selected."
-- "<select> should fire input and change events when option in listbox is clicked"
-- "<select> should not fire input and change events when new selected option has the
-  same value as the old."
-- Check that <Space> opens <select> when <select> specifies tabindex
-- Check that <Space> opens <select>.
+- Button controller code should not run if the mousedown event is preventDefaulted.
 - Listbox controller code should not run if the mousedown event is preventDefaulted.
-html/semantics/forms/the-select-element/customizable-select/select-events.optional.html:
-- Events, explicit button
-- Events, implicit button
-html/semantics/forms/the-select-element/customizable-select/select-explicit-size.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-explicit-size-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-focus-visible-with-mouse.html:
-- Select should not match :focus-visible when using mouse.
-html/semantics/forms/the-select-element/customizable-select/select-font-size.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-font-size-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-grid-before-after.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-grid-before-after-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-home-end-pagedown-pageup-detailed.optional.html:
-- Behavior of Home and End for customizable-<select>
-- Behavior of Home and End for customizable-<select>, starting at the bottom
-- Behavior of Home and End for customizable-<select>, starting at the top
-- Behavior of PageUp and PageDown for customizable-<select>
-html/semantics/forms/the-select-element/customizable-select/select-home-end-pagedown-pageup.optional.html:
-- Behavior of End for customizable-<select>
-- Behavior of Home for customizable-<select>
-- Behavior of PageDown for customizable-<select>
-- Behavior of PageUp for customizable-<select>
-html/semantics/forms/the-select-element/customizable-select/select-icon-color.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-icon-color-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-initial-focus-display-animation.html:
-- Option initial focus should still work when a display animation is present.
-html/semantics/forms/the-select-element/customizable-select/select-inside-top-layer.html:
-- a modal dialog can be nested inside select
-- a popover can be nested inside select
-- select can be nested inside a modal dialog
-- select can be nested inside a popover
-html/semantics/forms/the-select-element/customizable-select/select-iterate-before-beginning.optional.html:
-- Attempting to focus the previous option while focused on the first option should
-  not crash.
-- Keyboard navigating backwards over an <hr> and <optgroup> should not crash.
-html/semantics/forms/the-select-element/customizable-select/select-keyboard-behavior.optional.html:
-- 'custombutton: When the listbox is closed, all arrow keys should open the listbox.'
-- 'custombutton: When the listbox is closed, spacebar should open the listbox.'
-- 'custombutton: When the listbox is closed, the enter key should not trigger form
-  submission.'
-- 'custombutton: When the listbox is open, the enter key should commit the selected
-  option.'
-- 'custombutton: When the listbox is open, the tab key should close the listbox.'
-- 'defaultbutton: When the listbox is closed, all arrow keys should open the listbox.'
-- 'defaultbutton: When the listbox is closed, spacebar should open the listbox.'
-- 'defaultbutton: When the listbox is closed, the enter key should not trigger form
-  submission.'
-- 'defaultbutton: When the listbox is open, the enter key should commit the selected
-  option.'
-- 'defaultbutton: When the listbox is open, the tab key should close the listbox.'
-html/semantics/forms/the-select-element/customizable-select/select-keyboard-focus-change-for-hidden-options.optional.html:
-- Hidden options should be skipped when changing focus using the up and down keys.
 html/semantics/forms/the-select-element/customizable-select/select-mouse-behavior.html:
-- 'custombutton: Clicking an option in an appearance:base-select select should choose
-  the option and close the popover.'
-- 'custombutton: Select with appearance:base-select should open and close when clicking
-  the button.'
 - 'custombutton: Touch input should work the same as mouse input.'
-- 'fallbackbutton: Clicking an option in an appearance:base-select select should choose
-  the option and close the popover.'
-- 'fallbackbutton: Select with appearance:base-select should open and close when clicking
-  the button.'
 - 'fallbackbutton: Touch input should work the same as mouse input.'
-html/semantics/forms/the-select-element/customizable-select/select-mousedown-slot-mutation.optional.html:
-- Select opens when options are mutated during mousedown
-- Select options work correctly after mousedown mutation
 html/semantics/forms/the-select-element/customizable-select/select-open-invalidation.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-open-invalidation-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-optgroup-arrow-keys.optional.html:
-- Keyboard navigation forwards and backwards should visit each option with optgroups.
 html/semantics/forms/the-select-element/customizable-select/select-optgroup-legend-label.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-optgroup-legend-label-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-option-arrow-scroll.optional.html:
-- 'bottomofdocument: Arrow keys on options should not scroll the document.'
-- 'topofdocument: Arrow keys on options should not scroll the document.'
-html/semantics/forms/the-select-element/customizable-select/select-option-hover-styles.html:
-- Hover styles should be present for appearance:base-select options.
 html/semantics/forms/the-select-element/customizable-select/select-option-images.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-option-images-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-animations.html:
-- select::picker(select) should support author provided top layer animations.
 html/semantics/forms/the-select-element/customizable-select/select-picker-exit-animation.html:
 - Top layer exit animations should work on ::picker(select) just like a popover.
-html/semantics/forms/the-select-element/customizable-select/select-picker-hover-active-pseudo.html:
-- 'custombutton: select should match :hover and :active when interacting with button.'
-- 'custombutton: select should not match :hover or :active when interacting with elements
-  in the picker.'
-- 'defaultbutton: select should match :hover and :active when interacting with button.'
-- 'defaultbutton: select should not match :hover or :active when interacting with
-  elements in the picker.'
-html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-none.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-none-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-icon-open-state.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-icon-open-state-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-interactive-element-focus.optional.html:
-- Clicking interactive elements inside the select picker should focus them.
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-backdrop.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-backdrop-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-before-after.html:
@@ -9743,50 +9592,15 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-selection-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-starting-style.html:
-- "@starting-style should work on ::picker(select) just like a popover."
 html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-pseudo-light-dismiss-invalidation.html:
-- select should not match :open when light dismissed.
-html/semantics/forms/the-select-element/customizable-select/select-pseudo-open.html:
-- select :open and :not(:open) should invalidate correctly.
-- select should support :open pseudo selector.
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-ordering.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-pseudo-ordering-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-second-child-button.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-second-child-button-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-single-base-appearance-rendering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-single-base-appearance-rendering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-synthetic-events.html:
-- 'custombutton: Synthetic events should not trigger behaviors of select element.'
-- 'defaultbutton: Synthetic events should not trigger behaviors of select element.'
-html/semantics/forms/the-select-element/customizable-select/select-text-only.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-text-only-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-vertical-writing-mode-navigation.optional.html:
-- 'sideways-lr: Down/Up keys navigate as secondary axis'
-- 'sideways-lr: Right/Left keys navigate as primary axis'
-- 'sideways-rl: Down/Up keys navigate as secondary axis'
-- 'sideways-rl: Left/Right keys navigate as primary axis (block-flipped)'
-- 'vertical-lr: Down/Up keys navigate as secondary axis'
-- 'vertical-lr: Right/Left keys navigate as primary axis'
-- 'vertical-rl: Down/Up keys navigate as secondary axis'
-- 'vertical-rl: Left/Right keys navigate as primary axis (block-flipped)'
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-color.html:
-- "== html/semantics/forms/the-select-element/customizable-select/selectedcontent-color-ref.html"
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
-- Basic functionality of select picker and appearance
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none
-- Switching appearance in :open should close the picker
-- Switching appearance in JS after picker is open should close the picker
-- Test of the test harness
-- The select picker is closed if the ::picker() appearance value is changed via CSS
-  while the picker is open
-- The select picker is closed if the <select> appearance value is changed via CSS
-  while the picker is open
-- The select picker is closed if the <select> inline appearance value is changed while
-  the picker is open
 html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:

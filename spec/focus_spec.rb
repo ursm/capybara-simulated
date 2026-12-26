@@ -176,5 +176,8 @@ RSpec.describe 'focus' do
     expect(s.evaluate_script('L')).to eq(%w[a ed b i z])
     s.execute_script('l.focus()')
     expect(s.evaluate_script('document.activeElement.id')).to eq('z')
+    s.execute_script("ed.replaceWith(Object.assign(document.createElement('option'), {id: 'o', contentEditable: 'true'})); a.focus()")
+    s.send_keys :tab
+    expect(s.evaluate_script('document.activeElement.id')).to eq('o')
   end
 end

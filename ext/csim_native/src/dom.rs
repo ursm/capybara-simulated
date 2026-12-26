@@ -182,11 +182,15 @@ pub(crate) struct Attribute {
 }
 
 // Which generated box of its element a slot is (`NodeData::pseudo_boxes`, `generated_of`), and the pseudo-element each
-// is: `::before`, `::after`, `::marker`.
+// is: `::before`, `::after`, `::marker` — and those of a customizable `<select>`, an option's `::checkmark`, its
+// `::picker-icon` and its `::picker(select)`, the box of its options (pickers.rs).
 pub(crate) const BEFORE: usize = 0;
 pub(crate) const AFTER: usize = 1;
 pub(crate) const MARKER: usize = 2;
-pub(crate) const GENERATED_NAMES: [&str; 3] = ["before", "after", "marker"];
+pub(crate) const CHECKMARK: usize = 3;
+pub(crate) const PICKER_ICON: usize = 4;
+pub(crate) const PICKER: usize = 5;
+pub(crate) const GENERATED_NAMES: [&str; 6] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)"];
 
 // One arena node's data: what the native readers see. Attributes are the source of truth
 // (ordered, as the DOM keeps them); for a non-element, `local_name` / `ns` / the attributes are empty.
@@ -295,8 +299,9 @@ pub(crate) struct NodeData {
     pub(crate) natural_size: Option<NaturalSize>,
     // An element's generated-content boxes, `::before`, `::after` and `::marker` (`BEFORE`, `AFTER`, `MARKER`) — slots of
     // their own, made the first time one renders (`link_generated`), which no tree holds — for the walk to lay out as its
-    // first and last children, and a list item's marker beside or before its content.
-    pub(crate) pseudo_boxes: [Option<NodeId>; 3],
+    // first and last children, and a list item's marker beside or before its content. (…and a customizable select's parts;
+    // none allocated for an element with none of them: `pseudo_box`)
+    pub(crate) pseudo_boxes: Option<Box<[Option<NodeId>; GENERATED_NAMES.len()]>>,
     // …and such a box's element and which of them it is: its parent in the flat tree, and whose style it has.
     pub(crate) generated_of: Option<(NodeId, u8)>,
     // What the style engine keeps on a node (an element's id atom, parsed `style` attribute and computed style; a
@@ -455,12 +460,24 @@ impl NodeData {
             is_value: None,
             value: None,
             natural_size: None,
-            pseudo_boxes: [None; 3],
+            pseudo_boxes: None,
             generated_of: None,
             style: std::cell::OnceCell::new(),
             written_style: None,
             stamp: std::cell::Cell::new(0),
         }
+    }
+    // Its generated box `which` (`BEFORE`…).
+    pub(crate) fn pseudo_box(&self, which: usize) -> Option<NodeId> {
+        self.pseudo_boxes.as_ref().and_then(|boxes| boxes[which])
+    }
+    // …and all it has.
+    pub(crate) fn generated_boxes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.pseudo_boxes.iter().flat_map(|boxes| boxes.iter().flatten().copied())
+    }
+    // Whether it is the picker of a customizable select, which its options are in (pickers.rs).
+    pub(crate) fn is_picker(&self) -> bool {
+        self.generated_of.is_some_and(|(_, which)| usize::from(which) == PICKER)
     }
     // A shadow root's init bit `bit` (`SHADOW_*`).
     pub(crate) fn shadow_is(&self, bit: u8) -> bool {
@@ -514,9 +531,13 @@ impl NodeData {
     }
     // The tag HTML's rendering rules know an element by: its local name in the HTML namespace, `svg` for an SVG root (a
     // replaced element to the HTML around it), and none — "" — for every other element, which CSS lays out by its style
-    // alone (an element of an unknown namespace is no `<img>` and no `<br>`, whatever its local name).
+    // alone (an element of an unknown namespace is no `<img>` and no `<br>`, whatever its local name) — a customizable
+    // `<select>` too, whose rules are all in the style sheet (pickers.rs).
     pub(crate) fn rendering_tag(&self) -> &str {
         let svg_root = self.ns == ns!(svg) && &*self.local_name == "svg";
+        if self.pseudo_boxes.as_ref().is_some_and(|boxes| boxes[PICKER].is_some()) {
+            return "";
+        }
         if self.kind == NodeKind::Element && (self.ns == ns!(html) || svg_root) { &self.local_name } else { "" }
     }
     // The attribute list as the DOM sees it, in its order: each one's namespace, prefix (from its qualified name), local
@@ -1003,6 +1024,9 @@ pub(crate) struct RealmArena {
     // The styles a layout walk laid lazy pseudo-elements out in — a control's placeholder, its file button, a disclosure's
     // contents — by element (style.rs `stamp_walked_lazily`).
     pub(crate) walked_lazily: std::cell::RefCell<crate::style::LazyStyles>,
+    // The style of each `::checkmark` and `::picker-icon` there is, by the option or the select it is of and which of them it
+    // is, as the last flush left it (`StyleEngine::style_select_parts`).
+    pub(crate) part_styles: std::cell::RefCell<rustc_hash::FxHashMap<(NodeId, usize), style::servo_arc::Arc<style::properties::ComputedValues>>>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
     pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
     // What a user has filled in of the fields of a date or time control (temporal_fields.rs), for those one has edited.
@@ -1528,6 +1552,10 @@ pub(crate) struct RealmState {
     // item is stamped later (`NodeData::stamp`): the style engine keeps no style of a marker, and computing one is a cascade
     // of its own. What the geometry's readers take a marker box's style from too (`geometry::box_style`).
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
+    // The selects the last flush found of another appearance than the one they are rendered in (pickers.rs).
+    pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
+    // Where its open pickers are placed (pickers.rs `place_pickers`).
+    pub(crate) picker_places: rustc_hash::FxHashMap<NodeId, crate::pickers::Place>,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
@@ -1629,7 +1657,7 @@ impl RealmArena {
             // (…a shadow host among them makes the realm one whose writes run the slot steps)
             let host = node.shadow_root.is_some();
             stack.extend(node.children.iter().copied());
-            stack.extend(node.shadow_root.into_iter().chain(node.template_content).chain(node.pseudo_boxes.into_iter().flatten()));
+            stack.extend(node.shadow_root.into_iter().chain(node.template_content).chain(node.generated_boxes()));
             hosts |= host;
         }
         self.state.shadow_hosts |= hosts;
@@ -1801,6 +1829,7 @@ impl RealmArena {
         self.custom_states.retain(|id, _| live(slots, id));
         self.chosen_files.retain(|id, _| live(slots, id));
         self.walked_lazily.get_mut().retain(|id, _| live(slots, id));
+        self.part_styles.get_mut().retain(|(id, _), _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
@@ -1855,7 +1884,7 @@ impl RealmArena {
     pub(crate) fn stamp_change(&self, id: NodeId) {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
-        let generated = self.get(id).into_iter().flat_map(|n| n.pseudo_boxes).flatten();
+        let generated = self.get(id).into_iter().flat_map(NodeData::generated_boxes);
         generated.filter_map(|b| self.get(b)).for_each(|b| b.stamp.set(epoch));
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
@@ -1949,7 +1978,7 @@ impl RealmArena {
     // any: that one's text may read the attribute (`attr()`), and its `::marker` style is kept by the stamp
     // (`counters::marker_style`).
     fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
-        if self.get(id)?.pseudo_boxes.iter().any(Option::is_some) {
+        if self.get(id)?.pseudo_boxes.is_some() {
             return self.get_mut(id);
         }
         self.mutations += 1;
@@ -2175,7 +2204,7 @@ impl RealmArena {
         }
         self.unlist(id.idx);
         let slot = &mut self.slots[id.idx as usize];
-        let (assigned_slot, pseudo_boxes) = slot.data.as_ref().map_or((None, [None; 3]), |n| (n.assigned_slot, n.pseudo_boxes));
+        let (assigned_slot, pseudo_boxes) = slot.data.as_mut().map_or((None, None), |n| (n.assigned_slot, n.pseudo_boxes.take()));
         slot.data = None;
         self.external -= NODE_WEIGHT;
         if slot.generation < GEN_MAX {
@@ -2203,6 +2232,11 @@ impl RealmArena {
         if !self.walked_lazily.get_mut().is_empty() {
             self.walked_lazily.get_mut().remove(&id);
         }
+        if !self.part_styles.get_mut().is_empty() {
+            for which in [CHECKMARK, PICKER_ICON] {
+                self.part_styles.get_mut().remove(&(id, which));
+            }
+        }
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);
         }
@@ -2219,7 +2253,7 @@ impl RealmArena {
         }
         // …and its generated boxes' slots go with it: a `::before` / `::after` is no node of its own, held by nothing but
         // its element (`link_generated`)
-        for b in pseudo_boxes.into_iter().flatten() {
+        for b in pseudo_boxes.into_iter().flat_map(|boxes| *boxes).flatten() {
             self.free_node(b);
         }
     }
@@ -2399,12 +2433,12 @@ impl RealmArena {
         id
     }
 
-    // The slot of `el`'s generated box `which` (0 `::before`, 1 `::after`, 2 `::marker`), made the first time it renders
+    // The slot of `el`'s generated box `which` (`BEFORE`, `AFTER`, `MARKER`…), made the first time it renders
     // and kept for the element's life, in its realm: no part of the DOM, and no object holds it — it is freed with its
     // element (`free_node`), and adopted with it — but a box like any other, which the walk names its record by and the
     // geometry keeps.
     pub(crate) fn link_generated(&mut self, el: NodeId, which: usize) -> NodeId {
-        if let Some(at) = self.get(el).and_then(|n| n.pseudo_boxes[which]).filter(|&b| self.get(b).is_some()) {
+        if let Some(at) = self.get(el).and_then(|n| n.pseudo_box(which)).filter(|&b| self.get(b).is_some()) {
             return at;
         }
         let name = format!("::{}", GENERATED_NAMES[which]);
@@ -2413,13 +2447,20 @@ impl RealmArena {
             local_name: LocalName::from(name.as_str()),
             ns: ns!(html),
             realm,
+            // (…a picker's parent, which has it for no child: the events and the states of what is in it go on there)
+            parent: (which == PICKER).then_some(el),
             generated_of: Some((el, which as u8)),
             ..NodeData::of_kind(NodeKind::Element, Vec::new())
         });
         if let Some(node) = self.get_mut_quietly(el) {
-            node.pseudo_boxes[which] = Some(at);
+            node.pseudo_boxes.get_or_insert_default()[which] = Some(at);
         }
         at
+    }
+    // …and let go of, one the element has no more.
+    pub(crate) fn unlink_generated(&mut self, el: NodeId, which: usize) {
+        let taken = self.get_mut_quietly(el).and_then(|node| node.pseudo_boxes.as_mut()?[which].take());
+        taken.into_iter().for_each(|at| self.free_node(at));
     }
 
     // An observable change the engine made — an element's checkedness or selectedness written, a radio group's others
@@ -2816,6 +2857,37 @@ impl RealmArena {
         // (…which a `dir=auto` slot's direction reads)
         self.state_epoch += 1;
         old
+    }
+
+    // …and of the slots given: those whose nodes changed, and the nodes that came to one or left it — what is between the
+    // nodes it begins and ends with as before, so that one added to many is the one looked at.
+    pub(crate) fn reassign(&mut self, slots: Vec<(NodeId, Vec<NodeId>)>) -> (Vec<NodeId>, Vec<NodeId>) {
+        let (mut changed, mut moved, mut came) = (Vec::new(), Vec::new(), Vec::new());
+        for (slot, nodes) in slots {
+            let Some(old) = self.get(slot).map(|s| &s.assigned).filter(|old| **old != nodes) else { continue };
+            let before = old.iter().zip(&nodes).take_while(|(a, b)| a == b).count();
+            let after = old[before..].iter().rev().zip(nodes[before..].iter().rev()).take_while(|(a, b)| a == b).count();
+            let left = old[before..old.len() - after].to_vec();
+            came.extend(nodes[before..nodes.len() - after].iter().map(|&n| (slot, n)));
+            for &n in &left {
+                if let Some(node) = self.get_mut(n).filter(|node| node.assigned_slot == Some(slot)) {
+                    node.assigned_slot = None;
+                }
+            }
+            moved.extend(left);
+            if let Some(s) = self.get_mut(slot) {
+                s.assigned = nodes;
+            }
+            changed.push(slot);
+            self.state_epoch += 1;
+        }
+        for (slot, n) in came {
+            if let Some(node) = self.get_mut(n) {
+                node.assigned_slot = Some(slot);
+            }
+            moved.push(n);
+        }
+        (changed, moved)
     }
 
     // Take `child` out of its parent's children (its own subtree goes with it).
@@ -3831,6 +3903,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::unload_walks::install(scope, ns);
     crate::frame_navigation::install(scope, ns);
     crate::frame_response::install(scope, ns);
+    crate::pickers::install(scope, ns);
     crate::plugins::install(scope, ns);
     crate::color_scheme::install(scope, ns);
     crate::worker_import::install(scope, ns);
@@ -4992,7 +5065,7 @@ fn pseudo_box(
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let which = (args.get(1).number_value(scope).unwrap_or(0.0) as usize).min(1);
-    let at = nid_arg(scope, &args, 0).and_then(|id| dom(scope).arena.get(id)?.pseudo_boxes[which]);
+    let at = nid_arg(scope, &args, 0).and_then(|id| dom(scope).arena.get(id)?.pseudo_box(which));
     match at.filter(|&b| dom(scope).arena.get(b).is_some()) {
         Some(b) => set_nid(scope, &mut rv, b),
         None => rv.set_int32(-1),
@@ -5113,7 +5186,8 @@ pub(crate) fn assign_slots_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: 
 // signaled (DOM insert step 7.5, remove step 9: the parent alone, whose `slotchange` an enclosing slot sees bubble).
 // Nothing in a realm with no shadow host.
 fn slot_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, nodes: &[NodeId], removed: bool) {
-    let arena = realm(scope, cid);
+    let (arena, engine) = arena_and_engine(scope, cid);
+    arena.assign_picker(engine, parent);
     if !arena.shadow_hosts {
         return;
     }
@@ -5200,7 +5274,7 @@ fn assigned_slot_of(
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
-    let slot = arena.get(id).and_then(|n| n.assigned_slot).filter(|&s| arena.get(s).is_some());
+    let slot = crate::event_path::assigned_slot(arena, id);
     let answer = nodes_value(scope, cid, slot.as_slice());
     rv.set(answer);
 }
@@ -6501,7 +6575,7 @@ pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<
         style_op(scope, cid, |scope| {
             let d = dom(scope);
             let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-            engine.flush(arena, now);
+            crate::pickers::flush(engine, arena, now);
             let failures = engine.take_verify_failures();
             let retargeted = engine.web_animations.take_retargeted();
             // (…what the retargeted elements' animations set looked at again, here: the engine keeps it)
@@ -6547,7 +6621,7 @@ fn style_tick_unguarded(
     engine.web_animations_op(|animations| animations.set_timeline_time(now));
     engine.cancel_unstyled(arena);
     engine.web_animations_op(|animations| animations.tick(now));
-    engine.flush(arena, now);
+    crate::pickers::flush(engine, arena, now);
     // (…and then the animations it replaced are removed: what their effects animate, as the flush computed it, is what
     // decides — §4.4 "update animations and send events")
     engine.remove_replaced_animations(arena);
@@ -6574,7 +6648,7 @@ fn style_commit_pending(
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
         engine.web_animations_op(|animations| animations.commit_pending(now));
-        engine.flush(arena, now);
+        crate::pickers::flush(engine, arena, now);
         let failures = engine.take_verify_failures();
         let retargeted = engine.web_animations.take_retargeted();
         let (rekeyed, laid_out) = engine.reconcile_animated(arena, &retargeted);

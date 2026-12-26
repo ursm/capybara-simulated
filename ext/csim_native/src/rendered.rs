@@ -192,7 +192,7 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
         let Some(p) = n.parent.or(n.host).or(n.generated_of.map(|(origin, _)| origin)) else { break false };
         let pn = arena.get(p);
         // (…and a host's light child up the FLAT tree, through the slot it is assigned to — none, and it renders nowhere)
-        if pn.is_some_and(|pn| pn.shadow_root.is_some()) && n.kind == NodeKind::Element && n.generated_of.is_none() {
+        if (pn.is_some_and(|pn| pn.shadow_root.is_some()) || n.assigned_slot.is_some()) && n.kind == NodeKind::Element && n.generated_of.is_none() {
             match n.assigned_slot.filter(|&s| arena.get(s).is_some()) {
                 Some(slot) => cur = slot,
                 None => return false,
@@ -438,7 +438,50 @@ fn is_js_space(u: u16) -> bool {
     char::from_u32(u32::from(u)).is_some_and(char::is_whitespace) || u == 0xFEFF
 }
 
+// The options of a customizable select whose text is read as a line of each, `id` being that select, one of them or a group of
+// them: what an option's own boxes are is no matter (Chrome), nor, in a closed picker, that it has none — a native one's have
+// their style to be read by.
+fn options_as_lines(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Option<Vec<NodeId>> {
+    let node = arena.get(id)?;
+    let option = node.is_html_named("option");
+    let select = if node.is_html_named("select") {
+        id
+    } else if option || node.is_html_named("optgroup") {
+        arena.html_ancestor(id, "select", false)?
+    } else {
+        return None;
+    };
+    let picker = arena.picker_of(select)?;
+    if engine.shown(arena, select, now) == 0 {
+        return None;
+    }
+    if primary_style(arena, picker).is_some_and(|s| !s.get_box().clone_display().is_none()) {
+        return (option && generates_box(arena, id)).then(|| vec![id]);
+    }
+    if option {
+        return Some(vec![id]);
+    }
+    Some(arena.list_of_options(select).into_iter().filter(|&o| arena.html_ancestor(o, &node.local_name, false) == Some(id)).collect())
+}
+
 impl Walk<'_> {
+    // A drop-down's options (`options_as_lines`), each a line of its own.
+    fn lines_of(&mut self, options: &[NodeId], transform: TextTransform) -> Vec<u16> {
+        let mut out = Vec::new();
+        for (i, &option) in options.iter().enumerate() {
+            if i > 0 {
+                out.push(NEWLINE);
+            }
+            (self.at_start, self.in_word, self.break_pending) = (true, false, false);
+            let mut line = self.text(&self.arena.text_content(option), transform, Ws::Normal);
+            if self.ends_collapsible && line.last() == Some(&SPACE) {
+                line.pop();
+            }
+            out.append(&mut line);
+        }
+        (self.last_leading, self.last_owed, self.last_collapsible_only) = (1, 1, out.is_empty());
+        out
+    }
     // A node's rendered text (`collectText`). `hidden`: whether THIS node's `visibility` hides it — a hidden node
     // contributes its CHILDREN's items and nothing of its own: no text, no `<br>` newline, no required breaks.
     fn collect(&mut self, id: NodeId, transform: TextTransform, ws: Ws, hidden: bool) -> Vec<u16> {
@@ -464,6 +507,9 @@ impl Walk<'_> {
         }
         let (mut transform, mut ws) = (transform, ws);
         if node.kind == NodeKind::Element {
+            if let Some(options) = options_as_lines(self.engine, arena, id, self.now) {
+                return if hidden || self.reading != Reading::InnerText { Vec::new() } else { self.lines_of(&options, transform) };
+            }
             if !generates_text_box(self.engine, arena, id, node, self.now) {
                 return Vec::new();
             }
@@ -1041,7 +1087,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         return Vec::new();
     }
     let el = if node.kind == NodeKind::Element { Some(id) } else { node.parent };
-    if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered_in_document(engine, arena, el.unwrap_or(id), true, true, None, now) {
+    if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered_in_document(engine, arena, el.unwrap_or(id), true, true, None, now) && options_as_lines(engine, arena, id, now).is_none() {
         return Vec::new();
     }
     if node.kind == NodeKind::Element && tag(node) == "textarea" {
@@ -1259,26 +1305,29 @@ fn transparent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 
 // One question asked of the realm's arena and its style engine at the event loop's clock `now`: what it answers, or nothing
 // where the realm has no engine or the engine failed a verification (thrown here).
-pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnMut(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
     let cid = crate::dom::realm_id(scope);
     with_engine_in(scope, cid, ask)
 }
 // …of the realm whose tree `el` is in, the sheets its bindings hold fed to it first (cascade.js
 // `feedStyleEngineSheetsOf`): None where a script was terminated, or that realm has no bindings to feed it.
-pub(crate) fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<Option<R>> {
+pub(crate) fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: impl FnMut(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<Option<R>> {
     let target = crate::dom::node_value(scope, Some(el));
     crate::dom::call_host_step(scope, "feedStyleEngineSheetsOf", &[target])?;
     let cid = crate::dom::dom(scope).arena.get(el).map(|n| n.realm)?;
     Some(with_engine_in(scope, cid, ask))
 }
 // …of realm `cid`, whichever realm's op asks.
-pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut ask: impl FnMut(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
     let now = crate::dom::dom(scope).arena.timeline_time(cid);
     let mut answer = None;
     crate::dom::style_op(scope, cid, |scope| {
         let d = crate::dom::dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-        let out = ask(engine, arena, now);
+        let mut out = ask(engine, arena, now);
+        while crate::pickers::settle(engine, arena) {
+            out = ask(engine, arena, now);
+        }
         let failures = engine.take_verify_failures();
         if !crate::dom::threw_verify_failures(scope, failures) {
             answer = Some(out);
@@ -1366,7 +1415,8 @@ fn in_boxless_content(arena: &RealmArena, id: NodeId) -> bool {
     std::iter::successors(crate::geometry::flat_parent(arena, id), |&p| crate::geometry::flat_parent(arena, p)).any(|p| {
         arena.get(p).filter(|n| n.is_html()).is_some_and(|n| match tag(n) {
             "input" | "textarea" | "img" | "br" | "wbr" | "col" => true,
-            "select" => !arena.is_list_box(p) && primary_style(arena, p).is_some_and(|s| crate::walk::native_drop_down(n, &s)),
+            // (…a customizable one's have, in its picker)
+            "select" => !arena.is_list_box(p) && arena.base_picker_of(p).is_none() && primary_style(arena, p).is_some_and(|s| crate::walk::native_drop_down(n, &s)),
             _ => false,
         })
     })

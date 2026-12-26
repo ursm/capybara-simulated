@@ -29,10 +29,14 @@ pub(crate) fn popover_state(value: Option<&str>) -> u32 {
 }
 // …whether an element is a popover: an HTML one whose `popover` is in any state but none (the attribute an HTML
 // element's: none of an SVG or MathML one makes it a popover).
+// (…and a customizable select's picker, an auto one: HTML §4.10.7 "select popover")
 pub(crate) fn is_popover(n: &NodeData) -> bool {
-    n.is_html() && n.plain_attr("popover").is_some()
+    state_of(n) != NONE
 }
 fn state_of(n: &NodeData) -> u32 {
+    if n.is_picker() {
+        return AUTO;
+    }
     if n.is_html() { popover_state(n.plain_attr("popover")) } else { NONE }
 }
 
@@ -151,7 +155,7 @@ impl RealmArena {
     // auto or hint popover — that popover.
     fn nearest_target_popover(&self, id: NodeId) -> Option<NodeId> {
         std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(self, n))
-            .filter_map(|n| crate::activation::invoked_popover(self, n))
+            .filter_map(|n| crate::activation::invoked_popover(self, n).or_else(|| self.picker_of(n)))
             .find(|&p| self.get(p).is_some_and(|d| d.state & STATE_POPOVER_OPEN != 0 && matches!(state_of(d), AUTO | HINT)))
     }
     // HTML "popover stack position" of a popover in document `doc`: past the autos for a hint, 0 for none.
@@ -201,6 +205,10 @@ impl RealmArena {
         let Some((realm, bits)) = self.get(el).map(|n| (n.realm, n.state)) else { return };
         let bits = if open { bits | STATE_POPOVER_OPEN } else { bits & !STATE_POPOVER_OPEN };
         self.enter(realm).set_state(el, bits);
+        // (…a picker goes to its place, or leaves it, whether or not its style says another thing now)
+        if self.get(el).is_some_and(NodeData::is_picker) {
+            self.note_restyled(el);
+        }
     }
 
     // HTML "hide popover" given `el`, false, false and false — no event fired, no focus moved — as its removing steps
@@ -421,9 +429,15 @@ fn hide_steps(
         alive(crate::toggle_tasks::queue_toggle_task(scope, el, Tracker::Popover, true, false, source))?;
     }
     // (…focus back to it where the focus is in the popover still: "the focused area of the document's DOM anchor is a
-    // shadow-including inclusive descendant of element")
+    // shadow-including inclusive descendant of element" — a picker's options slotted into it)
     let arena = &dom(scope).arena;
-    let holds = crate::focus::document_focus(arena, el).is_some_and(|f| arena.shadow_including_ancestor(el, f));
+    let picker = arena.get(el).is_some_and(NodeData::is_picker);
+    let holds = match crate::focus::document_focus(arena, el) {
+        Some(f) if picker => crate::geometry::flat_inclusive_ancestor(arena, el, f),
+        Some(f) => arena.shadow_including_ancestor(el, f),
+        // (…or gone with the option that had it: Chrome)
+        None => picker,
+    };
     if let Some(previous) = previous.filter(|_| focus_previous && holds) {
         alive(crate::focus::run_focusing_steps(scope, previous))?;
     }

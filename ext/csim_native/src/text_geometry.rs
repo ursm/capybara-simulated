@@ -1925,7 +1925,8 @@ impl RealmArena {
     // (after) it in the tree, else a line past the container. (Chrome; Firefox in a grid too, where it leaves a flex container
     // for the line past that)
     fn line_past_item(&self, g: &TextView, root: NodeId, (x, middle): (f64, f64), (node, offset): (NodeId, u32), up: bool, mut own: OwnLine) -> Option<((NodeId, u32), bool)> {
-        let holds_items = |n: NodeId| crate::rendered::holds_items(self, n);
+        // (…a textarea the text of its value, whatever its `display`)
+        let holds_items = |n: NodeId| crate::rendered::holds_items(self, n) && !self.get(n).is_some_and(|d| d.is_html_named("textarea"));
         let item_of = |id: NodeId| std::iter::successors(Some(id), |&n| self.parent_of(n)).take_while(|&n| n != root).find(|&n| self.parent_of(n).is_some_and(holds_items));
         // (…beside items that are atoms, their run one line)
         let mut beside = Some(node).filter(|&n| holds_items(n)).map(|n| (n, offset as usize..offset as usize));

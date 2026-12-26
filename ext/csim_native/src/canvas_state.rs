@@ -678,7 +678,7 @@ fn read_style<R>(
     scope: &mut v8::PinScope<'_, '_>,
     canvas: v8::Local<'_, v8::Value>,
     root: bool,
-    read: impl FnOnce(&StyleEngine, &RealmArena, &ComputedValues) -> R,
+    mut read: impl FnMut(&StyleEngine, &RealmArena, &ComputedValues) -> R,
 ) -> Option<R> {
     let el = styled_element(scope, canvas, root)?;
     crate::rendered::ask_engine(scope, el, |engine, arena, now| {

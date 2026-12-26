@@ -9,7 +9,6 @@
 // its options are elements of the page's, each picked by its own click.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use style::values::computed::Appearance;
 
 use crate::dom::{NodeId, RealmArena, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_USER_INTERACTED};
 use crate::keys::{is_units, ALT, CTRL, META, SHIFT};
@@ -49,7 +48,7 @@ pub(crate) enum Press {
 }
 
 // Where a key goes among a select's options.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Move {
     Next,
     Previous,
@@ -71,7 +70,7 @@ impl RealmArena {
     }
 
     fn has_base_appearance(&self, select: NodeId) -> bool {
-        crate::style::primary_style(self, select).is_some_and(|css| css.get_box().clone_appearance() == Appearance::BaseSelect)
+        crate::style::primary_style(self, select).is_some_and(|css| crate::pickers::is_base(&css))
     }
     // The select a user picks `option` in: none where the option can't be picked, or its select is disabled.
     pub(crate) fn pickable_select(&self, option: NodeId) -> Option<NodeId> {
@@ -80,11 +79,16 @@ impl RealmArena {
     // …at an element click of it, `aimed` at an option that could be picked as the click began — a select the page disables
     // or an option it disables meanwhile no matter (ChromeDriver, geckodriver).
     pub(crate) fn aimed_select(&self, option: NodeId) -> Option<NodeId> {
-        self.option_select(option).filter(|&s| !self.has_base_appearance(s))
+        self.option_select(option).filter(|&s| !self.offers_elements(s))
     }
-    // …and at a click on it: a select of base appearance's options.
+    // …and at a click on it: a list box of base appearance's options.
     pub(crate) fn base_select_of(&self, option: NodeId) -> Option<NodeId> {
-        self.pickable_select(option).filter(|&s| self.has_base_appearance(s))
+        self.pickable_select(option).filter(|&s| self.is_list_box(s) && self.has_base_appearance(s))
+    }
+    // Whether the options of `select` are boxes of the page's, each of them pressed as any element is: a list box of base
+    // appearance's, and a customizable select's while its picker is open.
+    fn offers_elements(&self, select: NodeId) -> bool {
+        if self.is_list_box(select) { self.has_base_appearance(select) } else { self.open_picker_of(select).is_some() }
     }
     // The option a list box's press at `target` is on, and the list box: none where it can't be picked.
     pub(crate) fn pressed_option(&self, target: NodeId) -> Option<(NodeId, NodeId)> {
@@ -92,11 +96,16 @@ impl RealmArena {
         self.pickable_select(option).filter(|&s| self.is_list_box(s) && !self.has_base_appearance(s)).map(|select| (select, option))
     }
     // What an element click of `option` is played at (WebDriver "element click": an option's container element for its
-    // select): the select of a drop-down, whose options have no box, the option itself in a list box. None where the pick is
-    // no click's: in a select not rendered, or of base appearance, or of an option a list box doesn't show.
+    // select): the select of a drop-down, whose options have no box, the option itself in a list box or an open picker. None
+    // where the pick is no click's: in a select not rendered, or a list box of base appearance, or of an option that isn't
+    // shown.
     pub(crate) fn option_click_target(&self, option: NodeId) -> Option<NodeId> {
-        let select = self.option_select(option).filter(|&s| !self.has_base_appearance(s))?;
-        let target = if self.is_list_box(select) { option } else { select };
+        let select = self.option_select(option)?;
+        let list_box = self.is_list_box(select);
+        if list_box && self.has_base_appearance(select) {
+            return None;
+        }
+        let target = if list_box || self.open_picker_of(select).is_some() { option } else { select };
         Some(target).filter(|&t| crate::geometry::rendered_box(self, t).is_some())
     }
 
@@ -114,7 +123,10 @@ impl RealmArena {
     fn takes_picks(&self, select: NodeId) -> impl Fn(NodeId) -> bool + '_ {
         let shown = |id: NodeId| crate::style::primary_style(self, id).is_some_and(|css| !css.get_box().clone_display().is_none());
         let rendered = shown(select);
-        move |option| !self.option_disabled(option) && (!rendered || shown(option))
+        // (…one of a customizable select's hidden too, which can't take the focus: Chrome)
+        let customizable = self.picker_of(select).is_some();
+        let hidden = move |id: NodeId| customizable && crate::style::primary_style(self, id).is_some_and(|css| css.get_inherited_box().visibility != style::computed_values::visibility::T::Visible);
+        move |option| !self.option_disabled(option) && (!rendered || shown(option) && !hidden(option))
     }
 
     // The select's extent as a gesture takes it up, of options still its own; the gesture puts it back (`extend`).
@@ -239,12 +251,29 @@ impl RealmArena {
         }
     }
 
+    // The option a key moves the focus of a customizable select's picker to from `option` in it.
+    pub(crate) fn option_moved(&self, select: NodeId, option: NodeId, key: &[u16]) -> Option<NodeId> {
+        match self.move_of(select, key)? {
+            to @ (Move::PageDown | Move::PageUp) => {
+                let takes = self.takes_picks(select);
+                let options: Vec<NodeId> = self.list_items(select).into_iter().flatten().filter(|&o| takes(o)).collect();
+                self.picker_page(select, option, &options, to == Move::PageDown)
+            }
+            to => self.moved(select, Some(option), to, 0),
+        }
+    }
+
     // Does a key of `select`'s own act on it: where its keydown, or its keypress, was not canceled (`option_key`)?
     pub(crate) fn takes_option_key(&self, select: NodeId, key: &[u16], held: u32) -> bool {
         if !self.get(select).is_some_and(|n| n.is_html_named("select")) || self.is_actually_disabled(select) {
             return false;
         }
         if !self.is_list_box(select) {
+            // (…none of a customizable one's, whose picker its keys open: pickers.rs `picker_key` — or the browser's own, which
+            // is not modelled, where only the select is of base appearance: Chrome)
+            if self.picker_of(select).is_some() {
+                return false;
+            }
             // (…with a modifier key held none: Alt and an arrow open its picker, and the rest do nothing — Chrome)
             return held & (CTRL | META | ALT | SHIFT) == 0 && self.move_of(select, key).is_some();
         }
@@ -254,13 +283,18 @@ impl RealmArena {
                 && ((is(" ") && (held & CTRL != 0 || self.list_boxes.0.get(&select).is_some_and(|e| e.roaming)))
                     || ((is("a") || is("A")) && held & CTRL != 0 && held & SHIFT == 0)))
     }
-    // Where a key moves: a list box's arrows along its block axis, a drop-down's either.
+    // Where a key moves: a list box's arrows along its block axis, a drop-down's either, a customizable one's in its picker
+    // along its block axis and down and up whatever that is (Chrome).
     fn move_of(&self, select: NodeId, key: &[u16]) -> Option<Move> {
         let is = |name: &str| is_units(key, name);
         let (down, up, left, right) = (is("ArrowDown"), is("ArrowUp"), is("ArrowLeft"), is("ArrowRight"));
         if down || up || left || right {
-            if !self.is_list_box(select) {
+            let picker = self.base_picker_of(select).is_some();
+            if !self.is_list_box(select) && !picker {
                 return Some(if down || right { Move::Next } else { Move::Previous });
+            }
+            if picker && (down || up) {
+                return Some(if down { Move::Next } else { Move::Previous });
             }
             let mode = crate::style::primary_style(self, select).map(|css| css.writing_mode);
             let (next, previous) = match mode.filter(|m| m.is_vertical()) {

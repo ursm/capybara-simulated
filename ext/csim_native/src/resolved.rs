@@ -132,19 +132,22 @@ pub(crate) fn custom_property_name(engine: &mut StyleEngine, arena: &RealmArena,
     Some(format!("--{name}"))
 }
 
-// The node whose box a read measures: the element's, or the one its `::before` / `::after` generates (none for another
-// pseudo-element, which no box holds).
+// The node whose box a read measures: the element's, or the one its pseudo-element generates (`generated_index`; none
+// for another, which no box holds).
 fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId> {
     match pseudo {
         None => Some(id),
-        Some(_) => arena.get(id)?.pseudo_boxes[generated_index(pseudo)?].filter(|&b| arena.get(b).is_some()),
+        Some(_) => arena.get(id)?.pseudo_box(generated_index(pseudo)?).filter(|&b| arena.get(b).is_some()),
     }
 }
-// Which generated box a pseudo-element is: `::before`, `::after` — none for any other.
+// Which generated box a pseudo-element is: `::before`, `::after`, a customizable select's — none for any other.
 fn generated_index(pseudo: Option<&str>) -> Option<usize> {
     match pseudo.map(str::to_ascii_lowercase).as_deref() {
         Some("before") => Some(crate::dom::BEFORE),
         Some("after") => Some(crate::dom::AFTER),
+        Some("checkmark") => Some(crate::dom::CHECKMARK),
+        Some("picker-icon") => Some(crate::dom::PICKER_ICON),
+        Some("picker(select)") => Some(crate::dom::PICKER),
         _ => None,
     }
 }

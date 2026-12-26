@@ -28,7 +28,7 @@ use style::values::generics::counters::{GenericContent, GenericContentItem as It
 use style::Atom;
 
 use crate::deep_stack::on_deep_stack;
-use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, MARKER};
+use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, MARKER, PICKER_ICON};
 use crate::style::StyleEngine;
 
 
@@ -147,8 +147,12 @@ impl Pass<'_> {
             self.quote_depth
         });
         self.apply(&style, depth, list_item, Some(id));
-        // (…then what it holds, in tree order: its `::marker`, its `::before`, its children, its `::after`)
+        // (…then what it holds, in tree order: its `::checkmark`, its `::marker`, its `::before`, its children, its
+        // `::after`, its `::picker-icon`)
         let generates = crate::walk::generates_content(self.arena, id);
+        if generates && !self.arena.part_styles.borrow().is_empty() {
+            self.pseudo(id, CHECKMARK, depth + 1);
+        }
         if list_item && generates {
             self.marker(id, &style, depth + 1);
         }
@@ -166,6 +170,9 @@ impl Pass<'_> {
         }
         if generates {
             self.pseudo(id, AFTER, depth + 1);
+            if !self.arena.part_styles.borrow().is_empty() {
+                self.pseudo(id, PICKER_ICON, depth + 1);
+            }
         }
         // (…and the instances its children made go out of scope with it)
         self.counters.retain(|c| c.depth <= depth);
@@ -176,7 +183,7 @@ impl Pass<'_> {
     }
 
     fn pseudo(&mut self, id: NodeId, which: usize, depth: u32) {
-        let Some(style) = crate::style::eager_pseudo(self.arena, id, &crate::walk::PSEUDOS[which]) else { return };
+        let Some(style) = crate::style::generated_style(self.arena, id, which) else { return };
         if !matches!(style.get_counters().content, GenericContent::Items(_)) || style.get_box().clone_display().is_none() {
             return;
         }

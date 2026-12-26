@@ -68,7 +68,7 @@ dialog:modal {
    take an absolute position where they declare no other, and a `display: contents` one a box: the style engine's
    adjustment of an internal property only this sheet can set, as Firefox's sheet sets its `-moz-top-layer` — but for the
    root made fullscreen, laid out as it was) */
-:modal:not(:root), :popover-open, :modal::backdrop, :popover-open::backdrop { -servo-top-layer: top !important; }
+:modal:not(:root), :popover-open, :modal::backdrop, :popover-open::backdrop, ::picker(select):popover-open { -servo-top-layer: top !important; }
 /* (Fullscreen API, "User-agent level style sheet defaults") */
 *|*:not(:root):fullscreen {
   position: fixed !important;
@@ -344,7 +344,8 @@ label { cursor: default; }
    row the list box's height counts — where Firefox pads 2px all round and makes it 22; the spec leaves the row to the
    engine, and the list box is sized by Chrome's. Only there: an option anywhere else renders as the block it is, as
    `standalone-option-no-shadow-tree.html` holds it to, where both engines pad it. And a row is as wide as its text in a
-   box narrower than that, which scrolls to it. An `<optgroup>`'s label is a row above its options', which are indented:
+   box narrower than that, which scrolls to it. An `<optgroup>`'s label is a row above its options', which are indented
+   (its empty string after it what the walk knows it by: walk.rs `is_label`):
    HTML §15.5.16; Chrome's and Firefox's 20px.) */
 select:-servo-list-box option, select:-servo-list-box optgroup::before {
   padding-block-end: 1px;
@@ -353,7 +354,7 @@ select:-servo-list-box option, select:-servo-list-box optgroup::before {
   min-block-size: 1.2em;
   min-inline-size: min-content;
 }
-select:-servo-list-box optgroup::before { content: attr(label); display: block; }
+select:-servo-list-box optgroup::before { content: attr(label) ''; display: block; }
 select:-servo-list-box :is(option, optgroup) { line-height: normal !important; }
 select:-servo-list-box optgroup option { padding-inline-start: 20px; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }
@@ -429,6 +430,7 @@ select {
   overflow: clip;
   overflow-clip-margin: content-box;
 }
+select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); opacity: 0.7; }
 select:-servo-list-box {
   background-color: rgb(255, 255, 255);
   overflow-x: hidden;
@@ -438,6 +440,89 @@ select:-servo-list-box {
   white-space: nowrap;
 }
 textarea { resize: both; }
+/* A CUSTOMIZABLE select, a drop-down of `appearance: base-select` (HTML §15.5.16, pickers.rs): the sheet of what is rendered
+   with base appearance there, and Chrome's where that says nothing — the page's own font and colours. The rules of
+   `@appearance-base` are an element's whose own appearance is, or the select's or the picker's it is in; what
+   `-moz-default-appearance` gives one to have: no list box yet. */
+select:not(:-servo-list-box), ::picker(select) { -moz-default-appearance: menulist; }
+/* (…a picker as a popover is, but for what it declares of its own; an `auto` minimum width of its select's and its place beside it
+   are the layout's: `Walk::picker_place`) */
+::picker(select) {
+  display: block;
+  position: fixed;
+  box-sizing: border-box;
+  inline-size: fit-content;
+  block-size: fit-content;
+  min-block-size: 1lh;
+  max-block-size: stretch;
+  border: 1px solid;
+  color: CanvasText;
+  background-color: Canvas;
+  overflow: auto;
+}
+::picker(select):not(:popover-open) { display: none; }
+/* (…its least size, `calc-size(auto, max(size, 24px))` either way, as the walk knows it: walk.rs `least_target`) */
+@appearance-base {
+  select {
+    display: inline-flex;
+    gap: 0.5em;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 0.5em;
+    padding-block: 0.25em;
+    padding-inline: 0.5em;
+    min-inline-size: calc(24px + 0%);
+    min-block-size: calc(max(24px, 1lh) + 0%);
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    line-height: inherit;
+    text-transform: inherit;
+    text-indent: inherit;
+    text-shadow: inherit;
+    text-align: inherit;
+    text-wrap-mode: inherit;
+    cursor: inherit;
+    user-select: none;
+    overflow: visible;
+    overflow-clip-margin: 0;
+    field-sizing: content !important;
+  }
+  select > button:first-child { all: unset; display: contents; }
+  select:enabled:hover { background-color: color-mix(currentColor 10%, transparent); }
+  select:enabled:active { background-color: color-mix(currentColor 20%, transparent); }
+  select:disabled { color: color-mix(currentColor 50%, transparent); border-color: currentColor; opacity: 1; }
+  select::picker-icon {
+    content: counter(fake-counter-name, disclosure-open);
+    display: block;
+    margin-inline-start: auto;
+  }
+  select option:not(selectedcontent option) {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    min-inline-size: 24px;
+    min-block-size: max(24px, 1lh);
+    padding-inline: 0.5em;
+    padding-block-end: 0;
+    white-space: nowrap;
+  }
+  select option:not(selectedcontent option):enabled:hover { background-color: color-mix(currentColor 10%, transparent); }
+  select option:not(selectedcontent option):enabled:active { background-color: color-mix(currentColor 20%, transparent); }
+  select option:not(selectedcontent option):disabled { color: color-mix(currentColor 50%, transparent); }
+  select option::checkmark { content: '\2713' / ''; }
+  select option:not(:checked)::checkmark { visibility: hidden; }
+  select optgroup::before {
+    content: attr(label) '';
+    display: block;
+    padding-inline: 0.5em;
+    min-block-size: 1lh;
+  }
+  select optgroup legend { padding-inline: 0.5em; min-block-size: 1lh; }
+}
+select selectedcontent > option:not(:checked) { display: none; }
 /* (…a list box's selected options, over the page's own colours while it has the focus) */
 select:-servo-list-box option:checked { color: rgb(16, 16, 16); background-color: rgb(206, 206, 206); }
 select:-servo-list-box:focus option:checked { color: rgb(255, 255, 255) !important; background-color: rgb(25, 103, 210) !important; }
@@ -461,7 +546,6 @@ input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disab
   border-color: rgba(118, 118, 118, 0.3);
   background-color: rgba(239, 239, 239, 0.3);
 }
-select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); opacity: 0.7; }
 input:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3); }
 select:-servo-list-box :is(option, optgroup):disabled, select:-servo-list-box:disabled option { color: rgb(128, 128, 128); }
 input[type=file i]::file-selector-button {

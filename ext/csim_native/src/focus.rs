@@ -16,10 +16,10 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
 // The HTML elements focusable by what they are (an `<input type=hidden>` excepted; a `<summary>` only as its details'
-// summary, below). A `<dialog>` among them — rendered only while open — is the UA's to decide (HTML: "if the user agent
-// decided that dialog elements were not generally focusable"), and Chrome and Firefox both focus one, by `focus()` and
-// by the dialog focusing steps where it holds nothing else that can take focus; Chrome leaves it out of the sequential
-// order (its `tabIndex` -1), as `classify` does.
+// summary, and an `<option>` while it is shown in its select's picker, below). A `<dialog>` among them — rendered only while
+// open — is the UA's to decide (HTML: "if the user agent decided that dialog elements were not generally focusable"), and
+// Chrome and Firefox both focus one, by `focus()` and by the dialog focusing steps where it holds nothing else that can take
+// focus; Chrome leaves it out of the sequential order (its `tabIndex` -1), as `classify` does.
 const FOCUSABLE_TAGS: [&str; 10] = ["input", "textarea", "select", "button", "iframe", "embed", "object", "audio", "video", "dialog"];
 
 // Is `id` a focusable area: an element not actually disabled, with a valid `tabindex` — else focusable by its kind, a
@@ -77,6 +77,9 @@ fn candidate(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
         if tag == "summary" && arena.is_details_summary(id) {
             return true;
         }
+        if tag == "option" && arena.picker_option(id).is_some() {
+            return true;
+        }
     }
     // (…a link in an editing host is text its user edits: no focus stop, nor does `focus()` move to it — Chrome, Firefox)
     (n.is_hyperlink() && !arena.is_editable(id)) || editing_host(arena, id)
@@ -86,10 +89,10 @@ fn candidate(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
 fn tabindex(n: &NodeData) -> Option<i64> {
     n.plain_attr("tabindex").and_then(crate::validity::parse_html_integer).filter(|t| i32::try_from(*t).is_ok())
 }
-// Whether a focusable element is left out of the sequential order: a negative `tabindex`, or a `<dialog>` with none
-// that is no editing host.
+// Whether a focusable element is left out of the sequential order: a negative `tabindex`, or a `<dialog>` or an
+// `<option>` with none that is no editing host.
 fn out_of_sequence(n: &NodeData) -> bool {
-    tabindex(n).map_or(n.is_html_named("dialog") && n.contenteditable_state() != Some(true), |t| t < 0)
+    tabindex(n).map_or((n.is_html_named("option") || n.is_html_named("dialog")) && n.contenteditable_state() != Some(true), |t| t < 0)
 }
 // An editing host itself (element_state.rs `editing_host`): one its own attribute makes one, or a design-mode
 // document's document element.
