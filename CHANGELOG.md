@@ -35,6 +35,13 @@
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
 - A percentage in the `transform` or `transform-origin` of an SVG element is of its `transform-box`.
+- `getComputedStyle(el).transform` has an SVG element's `transform` attribute, and a gradient's and a pattern's too, which an
+  animation or a transition of it starts from.
+- `transform-box: content-box` and `fill-box` are followed on HTML boxes.
+- What a `<use>` shows is measured by the rules that match in its own shadow tree.
+- A `clip-path` on an inline box broken over lines or around a block clips what is in it by its first piece.
+- `box-decoration-break: clone` gives an inline box its margins, borders and padding on every line, and its lines room for
+  them.
 
 ### Embedded documents
 

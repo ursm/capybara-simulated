@@ -459,9 +459,7 @@ fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 
 // A box's CONTENT box, `[x, y, width, height]`: its border box less the borders and padding the pass laid it out with.
 pub(crate) fn content_box(b: &Box) -> [f64; 4] {
-    let e = b.edges.unwrap_or([0.0; 12]);
-    let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
-    [b.x + left, b.y + top, (b.w - left - right).max(0.0), (b.h - top - bottom).max(0.0)]
+    within([b.x, b.y, b.w, b.h], &b.edges.unwrap_or([0.0; 12]))
 }
 
 // What a pass laid out, kept on the nodes for the geometry: each record's box (`NodeData::layout_box`), each INLINE
@@ -780,10 +778,26 @@ impl Frame {
     }
 }
 
-// …with its own size: what its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
-// is about 96px in).
-fn reference_box(arena: &RealmArena, id: NodeId, frame: Frame) -> Option<[f64; 4]> {
-    Some(frame.of(arena, id, own_box(arena, id)?))
+// …with its own size, the box its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
+// is about 96px in): its border box, or the content box where its `transform-box` is that or `fill-box` (CSS Transforms 1 §5).
+// A table's is its wrapper's border box in either case, as the text and Firefox have it — Chrome goes by the content box of
+// its grid — and a row's, a row group's or a column's, which has no padding or border of its own, its border box.
+pub(crate) fn reference_box(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<[f64; 4]> {
+    use style::values::computed::TransformBox;
+    let whole = own_box(arena, id)?;
+    if !matches!(style.get_box().transform_box, TransformBox::ContentBox | TransformBox::FillBox) {
+        return Some(whole);
+    }
+    let display = style.get_box().clone_display();
+    if is_table_box(arena, id, style) || display.outside() == DisplayOutside::InternalTable && display.inside() != DisplayInside::TableCell {
+        return Some(whole);
+    }
+    Some(within(whole, &declared_edges(arena, id).unwrap_or([0.0; 12])))
+}
+// Rect `[x, y, w, h]` less the padding and the borders of edges `e`.
+fn within([x, y, w, h]: [f64; 4], e: &[f64; 12]) -> [f64; 4] {
+    let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
+    [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)]
 }
 
 // ── transforms ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1035,7 +1049,8 @@ fn will_change_groups(b: &style::properties::style_structs::Box) -> bool {
 }
 
 // The parent's `perspective`, about its `perspective-origin`, in the coordinates of `frame` — None for `none` (a negative depth
-// is no value; zero is one, floored at a pixel as the function is).
+// is no value; zero is one, floored at a pixel as the function is). (Its percentages are of its reference box; its place is
+// from its border box's corner all the same: Chrome and Firefox, where css-transforms-2 §9 has the reference box's.)
 fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> {
     use style::values::generics::box_::Perspective;
     let style = box_style(arena, node)?;
@@ -1044,7 +1059,8 @@ fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4
     if is_boxless(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node, frame)?;
+    let [x, y, ..] = frame.of(arena, node, own_box(arena, node)?);
+    let [_, _, w, h] = reference_box(arena, node, &style)?;
     let origin = &b.perspective_origin;
     let ox = resolve(&origin.horizontal, w);
     let oy = resolve(&origin.vertical, h);
@@ -1077,7 +1093,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node, frame)?;
+    let [x, y, w, h] = frame.of(arena, node, reference_box(arena, node, &style)?);
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
@@ -1319,9 +1335,11 @@ pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &Realm
     use crate::layout::{CLIP_X, CLIP_Y};
     let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
     let first = laid_out.then(|| {
-        client_rects(arena, id)
-            .and_then(|rects| rects.iter().find(|&&[_, _, w, h]| w > 0.0 && h > 0.0).or(rects.first()).copied())
-            .or_else(|| rendered_box(arena, id))
+        crate::svg_geometry::with_instance_styles(engine, || {
+            client_rects(arena, id)
+                .and_then(|rects| rects.iter().find(|&&[_, _, w, h]| w > 0.0 && h > 0.0).or(rects.first()).copied())
+                .or_else(|| rendered_box(arena, id))
+        })
     });
     let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
     // (…as edges, `[left, top, right, bottom]`, each cut in turn)
@@ -2143,12 +2161,12 @@ pub(crate) fn content_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
         Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)].map(|v| v / zoom_of(arena, id)))
     })
 }
-// What `read` measures of `id` in realm `cid` — a graphics element's again once a face it is measured by is told.
+// What `read` measures of `id` in realm `cid` — a graphics element's as svg_geometry.rs `measured` has it.
 fn of_element<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, read: fn(&RealmArena, NodeId) -> R) -> R {
     if !crate::dom::realm(scope, cid).get(id).is_some_and(crate::svg_geometry::is_svg) {
         return read(crate::dom::realm(scope, cid), id);
     }
-    crate::font_resolve::with_style_faces(scope, cid, |scope| read(crate::dom::realm(scope, cid), id))
+    crate::svg_geometry::measured_in(scope, cid, |arena| read(arena, id))
 }
 fn answer_into<const N: usize>(
     scope: &mut v8::PinScope<'_, '_>,

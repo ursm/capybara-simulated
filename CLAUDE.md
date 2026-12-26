@@ -489,6 +489,10 @@ Firefox 162, but for those that give a date:
   `z-index` or `opacity` of its own to make it one, it leaves the hit, and so the click,
   to a positioned box or a stacking context in it that nothing is over, where the text
   hides all it holds — as the paint does: Chrome's, Firefox showing it (2026-12-26).
+- `perspective-origin` is placed from the corner of the border box whatever `transform-box`
+  says, where css-transforms-2 §9 has the reference box's; and a `clip-path` on an inline box
+  in pieces takes the size of its first piece whatever `box-decoration-break` says, where
+  css-masking §5.1 goes by that property (2026-12-26).
 - The name of a transform function is serialized with its capitals (`translateX()`),
   which CSSOM lowercases.
 - An SVG transform list is written as its functions, SVG 2's as each item's

@@ -1677,12 +1677,17 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "selectionModifyTarget", selection_modify_target);
 }
 
-// What a query of the realm's text asks of its arena and its text geometry (`RealmArena::with_text`).
+// What a query of the realm's text asks of its arena and its text geometry (`RealmArena::with_text`), the engine lent to it
+// for what a `<use>` shows (svg_geometry.rs `with_instance_styles`).
 pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&RealmArena, &TextView) -> R) -> Option<R> {
     let d = crate::dom::dom(scope);
     let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
     let arena = d.arena.enter_known(cid)?;
-    arena.with_text(prior, |g| ask(arena, g))
+    let ask = || arena.with_text(prior, |g| ask(arena, g));
+    match d.styles.get(&cid) {
+        Some(engine) => crate::svg_geometry::with_instance_styles(engine, ask),
+        None => ask(),
+    }
 }
 
 // The caret position at the viewport point (`x`, `y`) of realm `cid` (`caret_from_point`), in the element a hit there

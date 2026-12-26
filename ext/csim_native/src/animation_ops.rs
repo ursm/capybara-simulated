@@ -574,7 +574,7 @@ fn anim_commit_values(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         if as_matrix && !laid_out {
             return rv.set_null();
         }
-        let reference = as_matrix.then(|| border_box_size(engine, arena, id)).flatten();
+        let reference = as_matrix.then(|| reference_size(engine, arena, id)).flatten();
         let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
         for value in values {
             let declaration = value.uncompute();
@@ -615,13 +615,15 @@ fn mixed_as_matrix(transform: &style::values::computed::Transform) -> bool {
     use style::values::computed::transform::TransformOperation;
     transform.0.iter().any(|op| matches!(op, TransformOperation::InterpolateMatrix { .. } | TransformOperation::AccumulateMatrix { .. }))
 }
-// …and the `[width, height]` of the border box the last layout gave the target of animation `id`'s effect, the
-// reference box a percentage in a transform resolves against: none where it has no box.
-fn border_box_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) -> Option<[f64; 2]> {
+// …and the `[width, height]` of the reference box a percentage in the transform of animation `id`'s target resolves
+// against, as the last layout placed it: none where it has no box.
+fn reference_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) -> Option<[f64; 2]> {
     let model = &engine.web_animations;
     let effect = model.animations.get(&id)?.effect?;
     let target = model.effects.get(&effect)?.target.as_ref()?.node;
-    let [_, _, w, h] = crate::rendered::has_own_box(arena, target).then(|| crate::geometry::own_box(arena, target)).flatten()?;
+    let [_, _, w, h] = crate::rendered::has_own_box(arena, target)
+        .then(|| crate::geometry::reference_box(arena, target, &*crate::style::primary_style(arena, target)?))
+        .flatten()?;
     Some([w, h])
 }
 

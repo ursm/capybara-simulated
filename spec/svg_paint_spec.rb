@@ -356,6 +356,18 @@ RSpec.describe 'painted SVG' do
     expect_pixels(image, {[20, 20] => [0, 0, 255], [60, 20] => [0, 0, 255], [100, 20] => [0, 128, 0]})
   end
 
+  # (…a gradient's and a pattern's transform the property's, which a rule sets as the attribute does: Chrome and Firefox)
+  it 'transforms a gradient and a pattern by the transform property' do
+    image = painted(<<~HTML, css: '#g{transform:rotate(90deg)} #p{transform:translate(10px)}')
+      <svg width=100 height=100>
+        <linearGradient id=g gradientTransform="rotate(0)"><stop offset=.5 stop-color="red"/><stop offset=.5 stop-color="blue"/></linearGradient>
+        <pattern id=p width=20 height=20 patternUnits="userSpaceOnUse"><rect width=10 height=20 fill="lime"/></pattern>
+        <rect width=40 height=40 fill="url(#g)"/><rect y=50 width=40 height=40 fill="url(#p)"/>
+      </svg>
+    HTML
+    expect_pixels(image, {[35, 5] => [255, 0, 0], [5, 35] => [0, 0, 255], [5, 60] => white, [15, 60] => [0, 255, 0], [25, 60] => white})
+  end
+
   # (…whose viewport is another at every level)
   it 'ends a resource that comes back to itself' do
     image = painted(<<~HTML)

@@ -245,6 +245,29 @@ RSpec.describe 'intrinsic widths' do
     expect(height).to be_within(0.01).of(2 * measure('<div id=t>a</div>')[0][1])
   end
 
+  # The edges of an inline box beside a break: `[min-content, max-content]` in characters 12px wide, Chrome 159's, and Firefox
+  # 162's but where it is named.
+  it 'counts an inline box\'s edges with what a break leaves them beside' do
+    s = page('<div id=t></div>', '#t{font:20px/20px "Liberation Mono"}')
+    widths = ->(html, css = '') {
+      s.evaluate_script("['min-content', 'max-content'].map((w) => { t.style.cssText = #{"#{css};width:".to_json} + w; t.innerHTML = #{html.to_json}; return Math.round(t.getBoundingClientRect().width); })")
+    }
+    # (…an opening one before a forced break on the line it ends, and a closing one after it: Firefox measures that on the next, 80)
+    expect(widths['<span style="padding-left:6px"><br>日本</span>']).to eq([20, 40])
+    expect(widths['<span style="margin-left:12px"><br>a</span>', 'overflow-wrap:anywhere']).to eq([12, 12])
+    expect(widths['<span style="padding:0 20px 0 3px">bbbb<br></span>acccc']).to eq([71, 71])
+    # (…a closing one of a negative margin, past the space before it)
+    expect(widths['<span style="margin-left:-12px">aaaa </span>bb', 'direction:rtl']).to eq([36, 72])
+    expect(widths['<span style="margin-right:-12px">aaaa </span>bb']).to eq([36, 72])
+    # (…an empty box's with what the opportunity between it and that is after, as no line would begin with it)
+    expect(widths['日<span style="padding-right:20px"></span>']).to eq([40, 40])
+    expect(widths['日<span style="padding:0 10px"></span>本']).to eq([40, 60])
+    expect(widths['日<span style="padding-left:20px"><b style="padding-left:4px"></b></span>']).to eq([44, 44])
+    expect(widths['a<wbr><span style="padding:0 20px"></span>b']).to eq([52, 64])
+    expect(widths['b<span style="padding-right:20px"></span><span style="margin:0 12px">ff</span>', 'overflow-wrap:anywhere']).to eq([32, 80])
+    expect(widths['日<span style="padding-left:20px">本</span>']).to eq([40, 60])
+  end
+
   it 'fills the room an inline-block\'s content overflows' do
     width = measure('<div style="width:100px"><span id=t style="display:inline-block">aaaa bbbb cccc</span></div>')[0][0]
     expect(width).to eq(100)

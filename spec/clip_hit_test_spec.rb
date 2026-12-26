@@ -258,6 +258,18 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(corners['box-decoration-break:clone']).to eq(['....', '....'])
   end
 
+  # An inline box in pieces, over lines or around a block, is clipped by its first piece (Chrome; Firefox takes the size of
+  # it too, and puts it at the corner of all of them, the same place here) — and what is in it, a block too.
+  it 'clips an inline box in pieces by the first of them' do
+    around = ->(css) { %(<div style="font:20px/20px 'Liberation Mono';width:110px;height:70px"><span id="m" style="#{css}">FOO<div style="height:20px"></div>BAR</span></div>) }
+    first = '####....... ####....... ........... ........... ........... ........... ...........'
+    expect(map_of(around[''])).to eq('####....... ####....... ########### ########### ####....... ####....... ...........')
+    expect(map_of(around['clip-path:inset(0)'])).to eq(first)
+    expect(map_of(around['clip-path:circle(0)'])).to eq(none)
+    expect(map_of(around['clip-path:inset(0 18px 0 0)'])).to eq('##......... ##......... ........... ........... ........... ........... ...........')
+    expect(map_of(%(<div style="font:20px/20px 'Liberation Mono'"><span id="m" style="clip-path:inset(0)">FOO<br>FOOBAR</span></div>))).to eq(first)
+  end
+
   # (…a box that clips what overflows it clips it to the curve of its padding edge; a native checkbox is its own shape)
   it 'clips what overflows at the corners, and no native checkbox' do
     inside = ->(css) { map_of(%(<div style="width:60px;height:60px;border-radius:50%;#{css}"><div id="m" style="width:60px;height:60px">a</div></div>)) }

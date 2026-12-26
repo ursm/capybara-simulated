@@ -463,6 +463,66 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script('outer.getBoundingClientRect().width')).to eq(100)
   end
 
+  # …and is a presentation attribute of the `transform` property (SVG 2 §8.5: `gradientTransform` and `patternTransform` too),
+  # which the computed style shows, a rule overrides and an animation starts from. Chrome's and Firefox's figures alike.
+  it "has the transform attribute in the element's computed style" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block}</style>
+      <svg width=300 height=200>
+        <g id=g transform="translate(10 20)"><rect id=turned width=10 height=10 transform="rotate(90 10 10)"/><rect id=inherits width=10 height=10 style="transform:inherit"/></g>
+        <rect id=list width=10 height=10 transform="translate(1e2,-.5e1),scale(.5.5)"/>
+        <rect id=over width=10 height=10 transform="translate(10)" style="transform:none"/>
+        <rect id=css width=10 height=10 transform="translate(10px, 5px)"/>
+        <text id=text transform="translate(1 2)">a</text>
+        <defs id=defs transform="translate(1 1)"><linearGradient id=gradient gradientTransform="rotate(90)" transform="translate(7 7)"/><pattern id=pattern patternTransform="translate(3 3)"/><clipPath id=clip transform="translate(2 2)"/><mask id=mask transform="translate(2 2)"/><marker id=marker transform="translate(2 2)"/></defs>
+        <foo id=foo transform="translate(4 5)"/>
+      </svg>
+      <div id=div transform="translate(2 3)"></div>
+    HTML
+    s.visit '/'
+    expected = {
+      'g'        => 'matrix(1, 0, 0, 1, 10, 20)',
+      'turned'   => 'matrix(0, 1, -1, 0, 20, 0)',
+      'inherits' => 'matrix(1, 0, 0, 1, 10, 20)',
+      'list'     => 'matrix(0.5, 0, 0, 0.5, 100, -5)',
+      'over'     => 'none',
+      'css'      => 'none',
+      'text'     => 'matrix(1, 0, 0, 1, 1, 2)',
+      'defs'     => 'matrix(1, 0, 0, 1, 1, 1)',
+      'gradient' => 'matrix(0, 1, -1, 0, 0, 0)',
+      'pattern'  => 'matrix(1, 0, 0, 1, 3, 3)',
+      'clip'     => 'matrix(1, 0, 0, 1, 2, 2)',
+      'mask'     => 'none',
+      'marker'   => 'none',
+      'foo'      => 'none',
+      'div'      => 'none'
+    }
+    transforms = "Object.fromEntries(#{expected.keys.to_json}.map((i) => [i, getComputedStyle(document.getElementById(i)).transform]))"
+    expect(s.evaluate_script(transforms)).to eq(expected)
+
+    animated = s.evaluate_script(<<~JS)
+      (() => {
+        list.setAttribute('transform', 'translate(10 0)');
+        const a = list.animate({transform: 'translate(100px)'}, 1000);
+        a.pause();
+        a.currentTime = 500;
+        const half = getComputedStyle(list).transform;
+        a.cancel();
+        css.style.transition = 'transform 1s linear';
+        getComputedStyle(css).transform;
+        css.setAttribute('transform', 'translate(50 0)');
+        getComputedStyle(css).transform;
+        // (…a `matrix()` one function of the list, which a list of two others is interpolated with as a whole)
+        turned.setAttribute('transform', 'matrix(1.5 0 0 1.5 10 10)');
+        const b = turned.animate([{}, {transform: 'scale(3) translate(10px)'}], 1000);
+        b.pause();
+        b.currentTime = 500;
+        return [half, css.getAnimations().length, getComputedStyle(turned).transform];
+      })()
+    JS
+    expect(animated).to eq(['matrix(1, 0, 0, 1, 55, 0)', 1, 'matrix(2.25, 0, 0, 2.25, 20, 5)'])
+  end
+
   # The percentages of a `transform` and of the origins resolve against the `transform-box` (css-transforms-1 §7), of
   # nothing where the element has no geometry: Chrome's and Firefox's figures, `perspective-origin`'s Firefox's alone —
   # Chrome has it of a CSS box, which these have none of.
@@ -793,6 +853,37 @@ RSpec.describe 'SVG geometry' do
   end
 
   # (…an icon of a sprite, which is no element of the page there)
+  # The instance is in a shadow tree of its own (SVG 2 §5.6.3), whose elements the rules match as the clones they are, with
+  # no `svg` or `.on` around them that is around the `<use>` alone — for a client rect as for a painting.
+  it "measures a use's instance by the rules that match in its own tree" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block} rect{width:10px;height:10px} .off rect{width:40px} .on rect{height:50px} rect:nth-child(2){x:20px}</style>
+      <svg width=0 height=0 class=off><defs><path/><rect id=shape /></defs></svg>
+      <svg width=100 height=100 class=on><use id=use href="#shape"/></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('(({x, y, width, height}) => [x, y, width, height])(use.getBoundingClientRect())')).to eq([0, 0, 10, 10])
+    expect(s.evaluate_script('[document.elementFromPoint(5, 5)?.id, document.elementFromPoint(5, 30)?.id, document.elementFromPoint(25, 5)?.id]')).to eq(['use', '', ''])
+  end
+
+  # (…a scroll to it too, and a range's rects, the referenced element in a tree that is not rendered: Chrome and Firefox)
+  it "scrolls to a use by its instance's transforms" do
+    page = <<~HTML
+      <svg style="display:none"><g id=gg><rect width=10 height=10 transform="translate(20 30)"/></g></svg>
+      <div style="height:3000px"></div><svg style="display:block" width=200 height=100><use id=u href=#gg y=60 /></svg><div style="height:3000px"></div>
+    HTML
+    got = on_page(page, <<~JS)
+      (() => {
+        u.scrollIntoView();
+        const range = document.createRange();
+        range.selectNode(u);
+        const {x, y, width, height} = range.getBoundingClientRect();
+        return [scrollY, [x, y, width, height]];
+      })()
+    JS
+    expect(got).to eq([3090, [20, 0, 10, 10]])
+  end
+
   it 'finds a use by what its instance draws' do
     hits = on_page(<<~HTML, '[[5, 5], [55, 5], [80, 5], [115, 15], [105, 5], [135, 15], [205, 45], [5, 65], [55, 65], [105, 65], [155, 65]].map(([x, y]) => document.elementFromPoint(x, y).id)')
       <svg id=sv width=300 height=100 style="display:block"><defs><rect id=dr width=30 height=30 /><g id=dg><rect width=20 height=20 /></g><rect id=dn width=30 height=30 pointer-events=none /><use id=du href=#dr /></defs>

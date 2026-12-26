@@ -1459,100 +1459,18 @@ css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offse
 css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html:
 - container > item 2
 - container > item 3
-css/css-box/margin-trim/computed-margin-values/block-container-block-end-nested-child.html:
-- item 10
-- item 11
-- item 2
-- item 4
-- item 5
-- item 6
-- item 7
-- item 8
-- item 9
-css/css-box/margin-trim/computed-margin-values/block-container-block-end-with-self-collapsing-children.html:
-- item 10
-- item 11
-- item 12
-- item 13
-- item 14
-- item 15
-- item 16
-- item 17
-- item 18
-- item 2
-- item 3
-- item 4
-- item 5
-- item 6
-- item 7
-- item 8
-- item 9
-css/css-box/margin-trim/computed-margin-values/block-container-block-end.html:
-- item 1
-css/css-box/margin-trim/computed-margin-values/block-container-block-start-child-with-border.html:
-- item 1
-- item 2
-- item 3
-- item 4
-css/css-box/margin-trim/computed-margin-values/block-container-block-start-self-collapsing-nested.html:
-- container, item 1
-- container, item 2
-- container, item 3
-- container, item 4
-- container, item 5
-- container, item 6
-- container, item 7
-css/css-box/margin-trim/computed-margin-values/block-container-block-start.html:
-- item 1
 css/css-box/parsing/margin-trim-computed.html:
 - Property margin-trim value 'block'
 - Property margin-trim value 'block-end'
-- Property margin-trim value 'block-start block-end inline-end inline-start'
-- Property margin-trim value 'block-start block-end inline-start inline-end'
-- Property margin-trim value 'block-start block-end inline-start'
 - Property margin-trim value 'block-start block-end'
-- Property margin-trim value 'block-start inline-start block-end inline-end'
-- Property margin-trim value 'block-start inline-start'
 - Property margin-trim value 'block-start'
-- Property margin-trim value 'inline'
-- Property margin-trim value 'inline-end block-end inline-start block-start'
-- Property margin-trim value 'inline-end block-end'
-- Property margin-trim value 'inline-end block-start'
-- Property margin-trim value 'inline-end'
-- Property margin-trim value 'inline-start block-end block-start inline-end'
-- Property margin-trim value 'inline-start block-start'
-- Property margin-trim value 'inline-start inline-end block-start block-end'
-- Property margin-trim value 'inline-start inline-end'
-- Property margin-trim value 'inline-start'
 - Property margin-trim value 'none'
 css/css-box/parsing/margin-trim.html:
-- e.style['margin-trim'] = "block inline" should set the property value
 - e.style['margin-trim'] = "block" should set the property value
 - e.style['margin-trim'] = "block-end block-start" should set the property value
 - e.style['margin-trim'] = "block-end" should set the property value
-- e.style['margin-trim'] = "block-start block-end inline-end inline-start" should
-  set the property value
-- e.style['margin-trim'] = "block-start block-end inline-start inline-end" should
-  set the property value
 - e.style['margin-trim'] = "block-start block-end" should set the property value
-- e.style['margin-trim'] = "block-start inline-start block-end inline-end" should
-  set the property value
 - e.style['margin-trim'] = "block-start" should set the property value
-- e.style['margin-trim'] = "inline block" should set the property value
-- e.style['margin-trim'] = "inline" should set the property value
-- e.style['margin-trim'] = "inline-end block-end inline-start block-start" should
-  set the property value
-- e.style['margin-trim'] = "inline-end block-start block-end" should set the property
-  value
-- e.style['margin-trim'] = "inline-end inline-start" should set the property value
-- e.style['margin-trim'] = "inline-end" should set the property value
-- e.style['margin-trim'] = "inline-start block-end block-start inline-end" should
-  set the property value
-- e.style['margin-trim'] = "inline-start block-start" should set the property value
-- e.style['margin-trim'] = "inline-start inline-end block-start block-end" should
-  set the property value
-- e.style['margin-trim'] = "inline-start inline-end" should set the property value
-- e.style['margin-trim'] = "inline-start" should set the property value
 - e.style['margin-trim'] = "none" should set the property value
 css/css-break/abspos-in-opacity-003.html:
 - "== css/reference/ref-filled-greenish-100px-square.html"
@@ -1640,8 +1558,6 @@ css/css-break/box-decoration-break-clone-033.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/box-decoration-break-clone-034.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-inline-001.html:
-- "== css/css-break/box-decoration-break-clone-inline-001-ref.html"
 css/css-break/class-c-breakpoint-after-float-003.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/clearance-parallel-flow-001.html:
@@ -2884,24 +2800,14 @@ css/css-masking/clip-path/clip-path-fillBox-1b.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
 css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html:
 - "== css/css-masking/clip-path/reference/green-100x100.html"
-css/css-masking/clip-path/clip-path-inline-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-masking/clip-path/clip-path-inline-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-masking/clip-path/clip-path-inline-003.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-masking/clip-path/clip-path-inline-007.html:
 - "== css/css-masking/clip-path/clip-path-inline-007-ref.html"
-css/css-masking/clip-path/clip-path-inline-010.html:
-- "== css/css-masking/clip-path/clip-path-inline-010-ref.html"
 css/css-masking/clip-path/clip-path-marginBox-1c.html:
 - "== css/css-masking/clip-path/reference/green-circle-100x100.html"
 css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-polygon-014.html:
 - "== css/css-masking/clip-path/reference/clip-path-polygon-014-ref.html"
-css/css-masking/clip-path/clip-path-reference-box-004.html:
-- "== css/css-masking/clip-path/reference/clip-path-reference-box-004-ref.html"
 css/css-masking/clip-path/clip-path-scaled-video.html:
 - "== css/css-masking/clip-path/clip-path-scaled-video-ref.html (never ready to capture)"
 css/css-masking/clip-path/clip-path-strokeBox-1a.html:
@@ -3695,10 +3601,6 @@ css/css-transforms/3d-point-mapping-origins.html:
 css/css-transforms/animation/canvas-webgl-translate-in-animation.html:
 - "== css/css-transforms/animation/canvas-webgl-translate-in-animation-ref.html (both
   renderings blank)"
-css/css-transforms/animation/transform-box-will-change-transform-layer.html:
-- "== css/css-transforms/animation/transform-box-ref.html"
-css/css-transforms/animation/transform-box.html:
-- "== css/css-transforms/animation/transform-box-ref.html"
 css/css-transforms/animation/transform-interpolation-computed-value.html:
 - Interpolation between matrix(2, 0, 0, 2, 10, 30) and matrix(4, 0, 0, 6, 14, 10)
   gives the correct computed value halfway according to computedStyleMap with zoom
@@ -3903,14 +3805,6 @@ css/css-transforms/preserve3d-backface-hit-test-2.html:
 css/css-transforms/scroll-preserve-3d.html:
 - Element is scrollable over preserve-3d descendant
 - "[harness] TIMEOUT"
-css/css-transforms/transform-box/content-box-mutation-001.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-content-box-001.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-content-box-002.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-fill-box.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform3d-sorting-006.html:
 - "== css/css-transforms/transform3d-sorting-006-ref.html"
 css/css-transforms/ttwf-css-3d-polygon-cycle.html:
@@ -10722,7 +10616,6 @@ svg/types/scripted/SVGGeometryElement.isPointInStroke-02.svg:
 svg/types/scripted/SVGGraphicsElement-clone.svg:
 - check clone does not copy the animated value
 svg/types/scripted/SVGGraphicsElement-padding.svg:
-- getScreenCTM with padding-left, rotation and content-box
 - getScreenCTM with padding-left, scale
 svg/types/scripted/SVGGraphicsElement.getBBox-03.html:
 - circle

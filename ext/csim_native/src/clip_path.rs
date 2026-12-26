@@ -13,7 +13,7 @@ use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_style, declared_edges, is_boxless, laid_frags, laid_out_box, render_parent};
+use crate::geometry::{box_style, declared_edges, is_boxless, laid, laid_frags, laid_out_box, render_parent, Frame};
 use crate::intersection::intersect;
 use crate::svg_geometry::{Shape, Within};
 use style::properties::ComputedValues;
@@ -77,7 +77,7 @@ pub(crate) fn clip_bounds(arena: &RealmArena, id: NodeId, kept: &Clips, grow: im
 // …before them.
 fn own_bounds(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let left = own_region(arena, id)?.bounds().map(|[left, top, right, bottom]| [left, top, right - left, bottom - top]).filter(|r| r[2] > 0.0 && r[3] > 0.0);
-    let [x, y, ..] = laid_out_box(arena, id)?;
+    let [x, y, ..] = clipped_box(arena, id)?;
     Some(left.unwrap_or([x, y, 0.0, 0.0]))
 }
 
@@ -126,6 +126,16 @@ impl Left {
     }
 }
 
+// The border box `id`'s `clip-path` goes by, in the viewport: an inline box's first piece, broken over lines or around a block —
+// Chrome, whatever its `box-decoration-break`, and Firefox for the size, which it places at the corner of all of them; §5.1
+// has a reference box "for each fragment individually" or "sliced together with the box's decorations".
+fn clipped_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let node = arena.get(id)?;
+    match laid_frags(arena, node).filter(|_| laid(arena, node).is_none()) {
+        Some(pieces) => Some(Frame::Viewport.of(arena, id, *pieces.first()?)),
+        None => laid_out_box(arena, id),
+    }
+}
 // Whether a style has a `clip-path`…
 pub(crate) fn clips(s: &ComputedValues) -> bool {
     !matches!(s.get_svg().clip_path, ClipPath::None)
@@ -138,7 +148,7 @@ pub(crate) fn clip_applies(s: &ComputedValues) -> bool {
 // Whether `id`'s own `clip` or `clip-path` clips the viewport point away from it.
 fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
     let Some(s) = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s)) else { return false };
-    let Some(border) = laid_out_box(arena, id) else { return false };
+    let Some(border) = clipped_box(arena, id) else { return false };
     let Some(p) = crate::hit_test::untransformed(arena, id, x, y) else { return true };
     if let ClipRectOrAuto::Rect(rect) = &s.get_effects().clip {
         let [bx, by, bw, bh] = border;
@@ -171,7 +181,7 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
         return None;
     }
     let s = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s))?;
-    let border @ [bx, by, bw, bh] = laid_out_box(arena, id)?;
+    let border @ [bx, by, bw, bh] = clipped_box(arena, id)?;
     let mut regions = Vec::new();
     if let (true, ClipRectOrAuto::Rect(rect)) = (clip_applies(&s), &s.get_effects().clip) {
         let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));

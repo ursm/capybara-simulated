@@ -6,7 +6,7 @@
 // geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two views of the same box.
 
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_style, inline_by_display, is_boxless, own_box, used_value};
+use crate::geometry::{box_style, inline_by_display, is_boxless, used_value};
 use crate::rendered::with_engine;
 use crate::style::StyleEngine;
 use crate::svg_geometry;
@@ -298,13 +298,14 @@ impl Reader<'_> {
     fn boxless_origin(&self, b: NodeId) -> bool {
         svg_geometry::outer_svg(self.arena, b).is_none() && box_style(self.arena, b).is_some_and(|style| inline_by_display(self.arena, b, &style))
     }
-    // The size of the element's reference box (css-transforms-1 §7): the border box the layout placed, or the
+    // The size of the element's reference box (css-transforms-1 §7): the box its transform goes by, or the
     // `transform-box` of one inside an `<svg>` — its `perspective-origin`'s too, as in Firefox; Chrome has that of its CSS
-    // box, which it has none of.
+    // box, and resolves a CSS box's percentages against its border box whatever its `transform-box` is, though it draws by
+    // that.
     fn reference_box(&self, b: NodeId) -> Option<[f64; 2]> {
         match svg_geometry::outer_svg(self.arena, b) {
             Some(outer) => svg_geometry::reference_size(self.arena, b, outer, self.style).map(|size| size.map(|v| v * self.zoom())),
-            None => own_box(self.arena, b).map(|[_, _, w, h]| [w, h]),
+            None => crate::geometry::reference_box(self.arena, b, self.style).map(|[_, _, w, h]| [w, h]),
         }
     }
 

@@ -30867,6 +30867,285 @@ css/css-animations/event-dispatch.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-box/margin-trim/computed-margin-values/block-container-block-end-nested-child.html:
+- name: item 10
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 11
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 5
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 6
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 7
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 8
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 9
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+css/css-box/margin-trim/computed-margin-values/block-container-block-end-with-self-collapsing-children.html:
+- name: item 10
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 11
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 12
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 13
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 14
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 15
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 16
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 17
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 18
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 5
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 6
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 7
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 8
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 9
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+css/css-box/margin-trim/computed-margin-values/block-container-block-end.html:
+- name: item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+css/css-box/margin-trim/computed-margin-values/block-container-block-start-child-with-border.html:
+- name: item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+css/css-box/margin-trim/computed-margin-values/block-container-block-start-self-collapsing-nested.html:
+- name: container, item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 5
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 6
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+- name: container, item 7
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
+css/css-box/margin-trim/computed-margin-values/block-container-block-start.html:
+- name: item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The test holds getComputedStyle
+    to the trimmed margin, by CSSOM''s "The resolved value is the used value" for
+    the margins; the CSSWG has resolved the opposite on 5 August 2026 (csswg-drafts#11506):
+    "margin-trim doesn''t affect the resolved value of margin properties", "the tests
+    need to be fixed". Chrome, the one engine of the two with the property, reports
+    the margin as declared.'
 css/css-box/margin-trim/computed-margin-values/flexbox-column-block-end.html:
 - name: flexbox > item 2
   reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
@@ -31430,6 +31709,228 @@ css/css-box/margin-trim/computed-margin-values/grid-inline-start.html:
     margin-trim discards the corresponding margin of each grid item in the grid track
     adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
     section, and "Applies to: block containers, multi-column containers".'
+css/css-box/parsing/margin-trim-computed.html:
+- name: Property margin-trim value 'block-start block-end inline-end inline-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'block-start block-end inline-start inline-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'block-start block-end inline-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'block-start inline-start block-end inline-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'block-start inline-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-end block-end inline-start block-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-end block-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-end block-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-start block-end block-start inline-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-start block-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-start inline-end block-start block-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-start inline-end'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: Property margin-trim value 'inline-start'
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+css/css-box/parsing/margin-trim.html:
+- name: e.style['margin-trim'] = "block inline" should set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "block-start block-end inline-end inline-start" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "block-start block-end inline-start inline-end" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "block-start inline-start block-end inline-end" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline block" should set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline" should set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-end block-end inline-start block-start" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-end block-start block-end" should set the
+    property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-end inline-start" should set the property
+    value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-end" should set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-start block-end block-start inline-end" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-start block-start" should set the property
+    value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-start inline-end block-start block-end" should
+    set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-start inline-end" should set the property
+    value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
+- name: e.style['margin-trim'] = "inline-start" should set the property value
+  reason: Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had the value of margin-trim "none | [ block || inline ] | [
+    block-start || inline-start || block-end || inline-end ]"; the Editor's Draft
+    of 6 August 2026 has "none | block | [ block-start || block-end ]", the `inline*`
+    keywords gone with the flex and grid containers they were for (csswg-drafts#13731).
+    Chrome takes none of them.
 css/css-break/break-inside-avoid-multicol-001-print.html:
 - name: "== css/css-break/break-inside-avoid-multicol-001-print-ref.html"
   reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`

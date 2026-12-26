@@ -229,9 +229,9 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 // its children's (`StyleEngine::inheriting_style`) — an icon of a sprite in the `fill` and the `currentColor` of its
 // `<use>`, a `<text>` of a `<defs>` used with `font-size: 40px` set at 40. In a `<clipPath>`'s, a pattern's, a mask's,
 // a marker's content it is the element's in place, resolved on its own where the traversal styled none of it, as it
-// does nothing under a `display: none` (`StyleEngine::undisplayed_style`). Asked where a geometry read or the painter
-// lent the engine (`with_instance_styles`), each element's resolved once an expansion; elsewhere — a client rect, a hit
-// test, no engine at hand — none, and an element of an instance has the style it has in place, or is rendered with none.
+// does nothing under a `display: none` (`StyleEngine::undisplayed_style`). Asked where a geometry read, a scroll or the
+// painter lent the engine (`with_instance_styles`), each element's resolved once an expansion; elsewhere, no engine at hand,
+// none, and an element of an instance has the style it has in place, or is rendered with none.
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
 }
@@ -322,16 +322,19 @@ pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
     ([s, 0.0, 0.0, s, tx - vb[0] * s, ty - vb[1] * s], [vb[2], vb[3]])
 }
 
-// A `transform` attribute's list, composed left to right; and a `gradientTransform`'s, a `patternTransform`'s. One that is
-// not of the attribute's grammar — a unit, a function of as many arguments as it does not take — transforms nothing (CSS
-// Transforms 1 §8.1; Chrome and Firefox).
-fn transform_attr(n: &NodeData) -> Affine {
-    n.plain_attr("transform").map_or(IDENTITY, transform_list)
+// The attribute the SVG element named `tag` has its `transform` property from (SVG 2 §6.6's presentation attributes; CSS
+// Transforms 1 §8): `transform` on what is drawn or holds it and on a `<clipPath>`, `gradientTransform` or `patternTransform`
+// on a paint server, and none on any other (a `<mask>`, a `<marker>`: Chrome and Firefox).
+pub(crate) fn transform_attribute(tag: &str) -> Option<&'static str> {
+    match tag {
+        "linearGradient" | "radialGradient" => Some("gradientTransform"),
+        "pattern" => Some("patternTransform"),
+        "defs" | "symbol" | "foreignObject" | "clipPath" => Some("transform"),
+        _ => DRAWN.contains(&tag).then_some("transform"),
+    }
 }
-pub(crate) fn transform_list(list: &str) -> Affine {
-    transform_functions(list).map_or(IDENTITY, |functions| functions.iter().fold(IDENTITY, |m, f| then(&m, &f.matrix())))
-}
-// …its functions, each with its numbers; none for a list that is not of the grammar.
+// The functions of such an attribute's list, each with its numbers; none for a list that is not of the attribute's grammar — a
+// unit, a function of as many arguments as it does not take (CSS Transforms 1 §8.1; Chrome and Firefox).
 pub(crate) fn transform_functions(list: &str) -> Option<Vec<TransformFunction>> {
     let mut functions = Vec::new();
     let mut rest = list.trim_ascii();
@@ -407,24 +410,35 @@ impl TransformFunction {
             Self::SkewY(angle) => [1.0, angle.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
         }
     }
+    // …as the `transform` property's functions write it.
+    pub(crate) fn css(&self) -> String {
+        match *self {
+            Self::Matrix([a, b, c, d, e, f]) => format!("matrix({a},{b},{c},{d},{e},{f})"),
+            Self::Translate(x, y) => format!("translate({x}px,{y}px)"),
+            Self::Scale(x, y) => format!("scale({x},{y})"),
+            Self::Rotate(angle, cx, cy) if cx == 0.0 && cy == 0.0 => format!("rotate({angle}deg)"),
+            Self::Rotate(angle, cx, cy) => format!("translate({cx}px,{cy}px) rotate({angle}deg) translate({}px,{}px)", -cx, -cy),
+            Self::SkewX(angle) => format!("skewX({angle}deg)"),
+            Self::SkewY(angle) => format!("skewY({angle}deg)"),
+        }
+    }
 }
 
 // An element's own transform in its parent's user space: `translate`, `rotate` and `scale`, then the `transform` property's
-// functions — the `transform` attribute's list where it has none — about its `transform-origin` in its `transform-box`: its
+// functions — the `transform` attribute's a presentational hint of it (hints.rs) — about its `transform-origin` in its `transform-box`: its
 // geometry's box (`fill-box`), that and its stroke's (`stroke-box`) or its viewport's (`view-box`, the initial: the origin
 // the UA sheet's `0 0`), a CSS box's name the one it stands for on an SVG element (CSS Transforms 1 §7); none for one with
 // no box of its own (`boxless`). (A `matrix()`'s translation is numbers, which no zoom multiplies.)
 pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Affine {
-    let Some(s) = s else { return transform_attr(n) };
-    if boxless(s) {
-        return IDENTITY;
-    }
+    s.filter(|s| !boxless(s)).map_or(IDENTITY, |s| declared_transform(arena, id, n, s, vp))
+}
+// …whatever box it has: a paint server's too.
+pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
     let b = s.get_box();
-    let ops = crate::geometry::individual_transforms(b);
-    let attribute = if b.transform.0.is_empty() { transform_attr(n) } else { IDENTITY };
-    if ops.is_empty() && b.transform.0.is_empty() && attribute == IDENTITY {
+    if !crate::geometry::has_transform(b) {
         return IDENTITY;
     }
+    let ops = crate::geometry::individual_transforms(b);
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
@@ -453,7 +467,6 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
         let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
         m = then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]);
     }
-    m = then(&m, &attribute);
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
@@ -2540,9 +2553,9 @@ mod tests {
 
     #[test]
     fn transforms_and_viewboxes() {
+        let list = transform_functions("translate(10, 5) scale(2)").unwrap().iter().fold(IDENTITY, |m, f| then(&m, &f.matrix()));
+        assert_eq!(apply(&list, 1.0, 1.0), [12.0, 7.0]);
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
-        n.attributes = vec![("transform".into(), "translate(10, 5) scale(2)".into())];
-        assert_eq!(apply(&transform_attr(&n), 1.0, 1.0), [12.0, 7.0]);
         n.attributes = vec![("viewBox".into(), "0 0 50 50".into())];
         assert_eq!(apply(&viewbox_map(&n, 100.0, 100.0).0, 5.0, 5.0), [10.0, 10.0]);
         // (meet, centred: a 100x50 viewport over a square viewBox scales by 1 and centres x)
@@ -2874,21 +2887,21 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
 }
 
-// What `ask` measures of the realm the op works in, again once a face it is measured by is told.
+// What `ask` measures of the realm the op works in — of `cid` — the clones of a `<use>` styled as in its instance
+// (`with_instance_styles`), again once a face it is measured by is told.
 pub(crate) fn measured<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&RealmArena) -> R) -> R {
     let cid = crate::dom::realm_id(scope);
-    crate::font_resolve::with_style_faces(scope, cid, |scope| ask(crate::dom::realm(scope, cid)))
+    measured_in(scope, cid, ask)
+}
+pub(crate) fn measured_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&RealmArena) -> R) -> R {
+    crate::font_resolve::with_style_faces(scope, cid, |scope| crate::rendered::styling_instances(scope, cid, &ask))
 }
 
 // __dom.svgBBox(element, fill, stroke) -> `bbox`'s [x, y, w, h], or null for an empty box.
 fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let (fill, stroke) = (args.get(1).is_true(), args.get(2).is_true());
-    let cid = crate::dom::realm_id(scope);
-    let answer = crate::font_resolve::with_style_faces(scope, cid, |scope| {
-        crate::rendered::with_engine_in(scope, cid, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)))
-    });
-    match answer.flatten() {
+    match measured(scope, |arena| bbox(arena, id, fill, stroke)) {
         Some(b) => {
             let value = numbers_value(scope, &b);
             rv.set(value);

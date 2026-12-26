@@ -564,10 +564,16 @@ impl<'a> Writer<'a> {
             let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
             let lengths = Lengths::new(arena, s.as_deref());
             let length = |name: &str, basis: f64, or: f64| attr(name).and_then(|v| lengths.px(v, basis)).unwrap_or(or * basis);
+            // (…the transform of the first of them that has one, its attribute's or a rule's)
+            let declared = chain.iter().find_map(|&(server, n)| {
+                let s = geometry::style(arena, server).filter(|s| crate::geometry::has_transform(s.get_box()))?;
+                Some(geometry::declared_transform(arena, server, n, &s, vp))
+            });
+            let declared = declared.unwrap_or(IDENTITY);
             let to_box = bbox.map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
             let of_box = if boxed && bbox.is_none() { "objectBoundingBox" } else { "userSpaceOnUse" };
             if tag == "pattern" {
-                let own = geometry::then(&m, &attr("patternTransform").map_or(IDENTITY, geometry::transform_list));
+                let own = geometry::then(&m, &declared);
                 let [x, y, width, height] = [length("x", fx, 0.0), length("y", fy, 0.0), length("width", fx, 0.0), length("height", fy, 0.0)];
                 let ([x, y], [width, height]) = (geometry::apply(&to_box, x, y), [width * to_box[0], height * to_box[3]]);
                 if !(width > 0.0 && height > 0.0) {
@@ -595,7 +601,7 @@ impl<'a> Writer<'a> {
                 w.out.push_str("</pattern>");
                 return Some(());
             }
-            let own = transform("gradientTransform", &geometry::then(&geometry::then(&m, &to_box), &attr("gradientTransform").map_or(IDENTITY, geometry::transform_list)));
+            let own = transform("gradientTransform", &geometry::then(&geometry::then(&m, &to_box), &declared));
             let spread = attr("spreadMethod").map_or_else(String::new, |v| format!(r#" spreadMethod="{}""#, escaped(v)));
             let _ = write!(w.out, r#"<{tag} id="{name}" gradientUnits="{of_box}"{own}{spread}"#);
             if tag == "linearGradient" {
