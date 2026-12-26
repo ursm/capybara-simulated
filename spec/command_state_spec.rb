@@ -93,11 +93,13 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     expect(session.evaluate_script("['1.', '1e1'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq([[true, '<font size="1">bold</font>']] * 2)
   end
 
-  it 'wraps nothing where the selection is the size already' do
+  # (…where the draft leaves text its element, or none, has made that size: Chrome 159, Firefox 162)
+  it 'says a size the text has by no `<font>` in one, once' do
     session.visit('/')
-    untouched = session.evaluate_script("(inside(t('b')), t('p1').innerHTML)")
-    expect(session.evaluate_script("['3', '+0', '-0'].map((v) => document.execCommand('fontSize', false, v))")).to eq([true] * 3)
-    expect(session.evaluate_script("t('p1').innerHTML")).to eq(untouched)
+    session.execute_script("inside(t('b'))")
+    expect(session.evaluate_script("['3', '+0', '-0'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq(
+      [[true, '<font size="3">bold</font>']] * 3
+    )
   end
 
   # Chrome and Firefox keep `[foo]` selected through a list command (the draft's "restore the values").

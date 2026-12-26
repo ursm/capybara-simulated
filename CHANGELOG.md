@@ -103,7 +103,8 @@
 - `insertHTML` at the end of a paragraph or a heading leaves what its markup ends with in no copy of that; a link amid text
   that is given a colour keeps its own; and what is typed after a line break that ends a styled part is in that style no more.
 - **The arrows** step over an emoji sequence or a letter with its accent as one character, and with Control over images side
-  by side as one word; Up or Down out of a row of flex or grid items and back returns to the item left.
+  by side as one word; Up or Down out of a row of flex or grid items and back returns to the item left. `fontSize` puts its
+  `<font>` on text that has the size already, an `<h2>`'s say.
 - **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
   `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
