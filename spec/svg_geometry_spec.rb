@@ -387,6 +387,26 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script('document.elementFromPoint(70, 10).id')).to eq('ir')
   end
 
+  # …but an `<a>` in a text and a `<textPath>` are not drawn, nor what is in them, where the appendix hoists it (Chrome 159 and
+  # Firefox 162 alike; a `<tspan>`'s is hoisted, by the appendix and Chrome).
+  it 'renders nothing of a link or a textPath in a text that is display: contents' do
+    body = ['a', 'textPath href="#p"', 'tspan'].map {|tag|
+      "<svg width=200 height=40><path id=p d='M0 30H190' /><text y=30>x<#{tag} style='display:contents'>ab<tspan>c</tspan></#{tag[/\w+/]}>y</text></svg>"
+    }.join
+    got = with_simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body style='margin:0;font:30px \"Liberation Sans\"'>#{body}"]] }) do |s|
+      s.visit '/'
+      s.evaluate_script(<<~JS)
+        [...document.querySelectorAll('text')].map((text) => {
+          const range = document.createRange();
+          range.selectNodeContents(text.children[0]);
+          return [text.getNumberOfChars(), Math.round(text.getComputedTextLength()), range.getClientRects().length];
+        })
+      JS
+    end
+    expect(got.first(2)).to eq([[2, 30, 0]] * 2)
+    expect(got[2].first(2)).to eq([5, 78])
+  end
+
   # What conditional processing excludes (SVG 2 §5.6) is not visible, nor anything in it (Chrome and Firefox).
   it 'answers checkVisibility() of conditionally excluded content' do
     s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
