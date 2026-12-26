@@ -2026,7 +2026,8 @@ pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
 // figures left in that frame: its x along its line and its y across it, as a horizontal line's are, which `text_row_rect`
 // and `text_row_point` turn into the page's and back. A horizontal piece's writing mode is 0 and its figures the page's.
 // Last, what its line was justified by: how much wider each space beside the piece is, where the line holds that; and where the
-// white space before it and after it starts, from where the piece does, on a line that reorders (`LineOrder::spaces`).
+// white space before it and after it starts, from where the piece does — after it on a line that reorders alone
+// (`LineOrder::spaces`), and before it, elsewhere, as the pen went, a justified line's share not in it.
 pub(crate) const TEXT_ROW_LEN: usize = 24;
 pub(crate) const TEXT_ROW_WM: usize = 16;
 pub(crate) const TEXT_ROW_SPREAD: usize = 21;
@@ -3018,13 +3019,15 @@ fn line_layout(
             // (…a hyphen after every gap the line has)
             let gaps = if start == end { line_gaps.len() } else { gaps_before };
             // (…the white space before it is beside it)
-            if last_piece.replace((ri, false)) == Some((ri, true)) {
+            let last = last_piece.replace((ri, false));
+            let after = line_pieces.last().filter(|p| recording && p.run == ri).map_or(at, |p| if p.white { p.x } else { p.x + p.w });
+            if last == Some((ri, true)) {
                 line_pieces.pop();
             }
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push(LinePiece { run: ri, start, end, x: at, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps_before: gaps, white: false });
+                        line_pieces.push(LinePiece { run: ri, start, end, x: at, after, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps_before: gaps, white: false });
                     }
                 }
                 Some(levels) => {
@@ -3034,7 +3037,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&now[ri], &now_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps, white: false });
+                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, after: x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps, white: false });
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -3061,7 +3064,7 @@ fn line_layout(
                         Some(last) => (last.end, last.w) = (end, to - last.x),
                         None => {
                             let rel = open.last().map_or([0.0; 2], |o| [frags[o.frag].ib.rel_x, frags[o.frag].ib.rel_y]);
-                            line_pieces.push(LinePiece { run: ri, start, end, x: at, w: to - at, rel, levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps_before: 0, white: true });
+                            line_pieces.push(LinePiece { run: ri, start, end, x: at, after: at, w: to - at, rel, levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps_before: 0, white: true });
                         }
                     }
                 }
@@ -3071,9 +3074,9 @@ fn line_layout(
     // …the newline at `$at`, which gives each box around it a fragment there too (Chrome and Firefox).
     macro_rules! note_newline {
         ($ri:expr, $at:expr) => {{
-            let pen = band_l!(total) + line_x;
+            let (at, pen) = ($at, band_l!(total) + line_x);
             note_open!(pen, pen, false);
-            note_white!($ri, $at, $at, pen, pen);
+            note_white!($ri, at, at, pen, pen);
         }};
     }
     // Move the pen past a placement `$w` wide, and say where it began and ended — the end read as the pen's new
@@ -3540,7 +3543,7 @@ fn line_layout(
             if hang > 0.0 && line_pieces.last().is_some_and(|p| p.white) {
                 line_pieces.pop();
             }
-            for LinePiece { run: ri, start, end, x, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before, white } in line_pieces.drain(..) {
+            for LinePiece { run: ri, start, end, x, after: white_from, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before, white } in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().skip(gaps_before).filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
@@ -3564,8 +3567,9 @@ fn line_layout(
                 let mut row = [0.0; TEXT_ROW_LEN];
                 row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 row[TEXT_ROW_SPREAD] = extra;
-                if let Some(o) = &order {
-                    row[TEXT_ROW_SPACES..].copy_from_slice(&o.spaces(item));
+                match &order {
+                    Some(o) => row[TEXT_ROW_SPACES..].copy_from_slice(&o.spaces(item)),
+                    None => row[TEXT_ROW_SPACES] = white_from - x,
                 }
                 // (…a `break-spaces` run's spaces are text on the line, as its words are)
                 let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
@@ -5383,8 +5387,9 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
     }
     Some(furthest.max(width))
 }
-// A piece of text on the line being laid out (`line_layout`): `start..end` of run `run` from `x`, `w` wide — `white` for white
-// space alone (`note_white!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
+// A piece of text on the line being laid out (`line_layout`): `start..end` of run `run` from `x`, `w` wide, the white
+// space of its run before it on the line from `after` (told where the line reorders nothing) — `white` for white space
+// alone (`note_white!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
 // and those either side, `item` which of the line's reordered stretches it is, `follows` whether anything on the line is
 // before it, `hung` the vertical alignment it has and `gaps_before` how many of the line's justification gaps come before it.
 struct LinePiece {
@@ -5392,6 +5397,7 @@ struct LinePiece {
     start: usize,
     end: usize,
     x: f64,
+    after: f64,
     w: f64,
     rel: [f64; 2],
     levels: [u8; 3],

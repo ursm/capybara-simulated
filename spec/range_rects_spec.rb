@@ -231,6 +231,37 @@ RSpec.describe 'range rects' do
     expect(shapes.keys.zip(got).to_h).to eq(shapes)
   end
 
+  # A tab is as wide as from the pen to its stop, whatever is before it, and what a line removes or ends at — the white space at its
+  # start or its end, a second collapsed space, a newline — is there with no width: at the end of what is before it, or at the
+  # start of what comes after it. (Each character's `[x, y, width]`, Chrome 159 and Firefox 162 alike.)
+  it 'has a tab from the pen to its stop, and what a line removes or ends at with no width' do
+    shapes = {
+      ['ltr', 'pre', "a\tb"]          => [[[0, 0, 10]], [[10, 0, 67]], [[77, 0, 10]]],
+      ['ltr', 'pre', "ab\t\tc"]       => [[[0, 0, 10]], [[10, 0, 10]], [[19, 0, 58]], [[77, 0, 77]], [[154, 0, 10]]],
+      ['ltr', 'normal', ' a  b ']     => [[[0, 0, 0]], [[0, 0, 10]], [[10, 0, 10]], [[19, 0, 0]], [[19, 0, 10]], [[29, 0, 0]]],
+      ['ltr', 'pre-line', "a\n\nb"]   => [[[0, 0, 10]], [[10, 0, 0]], [[0, 22, 0]], [[0, 44, 10]]],
+      ['ltr', 'pre-line', "a \n b"]   => [[[0, 0, 10]], [[10, 0, 0]], [[10, 0, 0]], [[0, 22, 0]], [[0, 22, 10]]],
+      ['ltr', 'pre', "\n\na"]         => [[[0, 0, 0]], [[0, 22, 0]], [[0, 44, 10]]]
+    }
+    sections = shapes.keys.map {|dir, white_space, text| "<section dir=#{dir} style=\"white-space:#{white_space}\">#{text}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace }</style>#{sections}"
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [...document.querySelectorAll('section')].map((s) => {
+          const [node, top] = [s.firstChild, s.getBoundingClientRect().y];
+          return [...node.data].map((_, at) => {
+            const range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + 1);
+            return [...range.getClientRects()].map((r) => [r.x, r.y - top, r.width].map(Math.round));
+          });
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
   # A point on white space finds the text node it is in, and of the places in one spot — either side of white space collapsed
   # away or a zero-width space, the end of a text node and the start of the next — the one on the point's side.
   # (Chrome 159 and Firefox 162 alike, `[node, offset]` at each `x`.)

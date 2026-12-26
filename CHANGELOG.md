@@ -54,6 +54,8 @@
 - **White space alone in its element** (`a<b> </b>b`), or between two images, has its rect, its carets and its place under a
   point, and stays between its element's margins in right-to-left text. A point where one text node ends and the next starts
   finds the one it is on.
+- A Range over a tab in preserved text is as wide as the tab, and one over white space its line removed, or over a line feed,
+  has a rect of no width there.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
