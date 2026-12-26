@@ -177,4 +177,24 @@ RSpec.describe 'CSSOM resolved values' do
     expect(read(s, 't', 'letterSpacing', 'quotes', 'gridTemplateAreas'))
       .to eq(['48px', '"<1em>" "</1em>"', '"a 1em"'])
   end
+  # A border of no style takes no room, and `getComputedStyle` says so (css-backgrounds-3 §3.3: the used width is 0) — where
+  # the computed value, the Typed OM's, stays what was declared, and an outline's and a column rule's are resolved to
+  # it. (Chrome 159 and Firefox 162, 2026-12-26.)
+  it "resolves a styleless border's widths to the 0px they take, an outline's and a column rule's to the declared ones" do
+    s = session_for('')
+    read = lambda do |css|
+      s.evaluate_script(<<~JS)
+        (() => {
+          const e = document.body.appendChild(document.createElement('div'));
+          e.style.cssText = 'width: 10px; border-width: 1px; outline-width: 2px; column-rule-width: 3px; #{css}';
+          const style = getComputedStyle(e), map = e.computedStyleMap();
+          const widths = ['Top', 'Right', 'Bottom', 'Left', ''].map((side) => style[`border${side}Width`]);
+          return [...widths, style.outlineWidth, style.columnRuleWidth, `${map.get('border-top-width')}`, e.offsetWidth];
+        })()
+      JS
+    end
+    expect(read.call('')).to eq(['0px', '0px', '0px', '0px', '0px', '2px', '3px', '1px', 10])
+    expect(read.call('border-style: hidden; outline-style: none')).to eq(['0px', '0px', '0px', '0px', '0px', '2px', '3px', '1px', 10])
+    expect(read.call('border-style: solid')).to eq(['1px', '1px', '1px', '1px', '1px', '2px', '3px', '1px', 12])
+  end
 end
