@@ -4826,9 +4826,6 @@ editing/run/inserthtml.html:
   compare innerHTML'
 - '[["inserthtml","<pre>abc</pre>"]] "<pre>12[]34</pre>" compare innerHTML'
 - '[["inserthtml","<pre>abc</pre>"]] "<pre>1[23]4</pre>" compare innerHTML'
-- '[["inserthtml","X"],["inserthtml","Y"]] "<div style=white-space:pre-line>abc []\n</div>"
-  compare innerHTML'
-- '[["inserthtml","X"]] "<div style=white-space:pre-line>abc []\n</div>" compare innerHTML'
 - '[["inserthtml","abc"]] "<p><!--foo--><span><br></span>{}<!--bar--></p>" compare
   innerHTML'
 - '[["inserthtml","abc"]] "<p><span><!--foo--><br><!--bar--></span>{}</p>" compare

@@ -102,6 +102,9 @@
   of its own splits the element.
 - `insertHTML` at the end of a paragraph or a heading leaves what its markup ends with in no copy of that; a link amid text
   that is given a colour keeps its own; and what is typed after a line break that ends a styled part is in that style no more.
+- **White space beside an edit** is left as the browsers leave it: a line feed of the source becomes the space it shows as, a
+  space hidden at a line's end goes with what is typed or deleted there, and one beside an inserted image, rule or fragment is
+  kept as `&nbsp;`. An image is inserted outside a link it is at the edge of, and Enter in a link goes on in it.
 - **The arrows** step over an emoji sequence or a letter with its accent as one character, and with Control over images side
   by side as one word; Up or Down out of a row of flex or grid items and back returns to the item left. `fontSize` puts its
   `<font>` on text that has the size already, an `<h2>`'s say.

@@ -1086,8 +1086,10 @@ fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
             }
             let now = draft.range();
             let overrides = std::mem::take(draft.overrides());
-            if !(changes.is_empty() && written.is_empty()) {
-                fire = true;
+            let changed = !(changes.is_empty() && written.is_empty());
+            fire |= changed;
+            // (…nor a caret moved by one that changed nothing)
+            if changed || (range.0 != range.1 && now != range) {
                 caret = Caret::Around(now.0 .0, now.0 .1, now.1 .0, now.1 .1);
             }
             crate::dom::dom(scope).arena.document_states.set_overrides(doc, overrides);
@@ -1170,8 +1172,9 @@ fn format_edit(scope: &mut v8::PinScope<'_, '_>, draft: &mut Draft<'_, '_>, form
             draft.format_block(scope, name)?;
         }
         Format::Rule => {
+            let (from, to) = draft.range();
             draft.delete_apart(scope)?;
-            draft.horizontal_rule(scope)?;
+            draft.horizontal_rule(scope, from != to)?;
         }
         Format::Image if value.is_empty() => return Some(Formatted::Refused),
         Format::Image => {

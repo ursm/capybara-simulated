@@ -92,6 +92,9 @@ pub(crate) struct Overrides {
     // Whether they are those of the last of a style's text taken back, with text of another after it: the next deletion's no
     // more (Chrome, Firefox; the draft keeps them through any number).
     pub(crate) fleeting: bool,
+    // The element the caret is at an edge of that what goes in there goes outside: one its line starts with, or a link it
+    // came into from outside.
+    pub(crate) ahead: Option<NodeId>,
 }
 #[derive(Clone, PartialEq)]
 pub(crate) enum Override {
@@ -119,6 +122,9 @@ impl Overrides {
     // Whether the selection `range` has any.
     pub(crate) fn any_of(&self, range: Range) -> bool {
         self.at == Some(range) && !self.is_empty()
+    }
+    pub(crate) fn ahead_of(&self, range: Range) -> Option<NodeId> {
+        self.ahead.filter(|_| self.at == Some(range))
     }
     // …those of the selection `range` its caret's at `place`, which is where they are for (editing_insert.rs
     // `typing_place`).
@@ -154,7 +160,7 @@ impl Overrides {
         values
     }
     pub(crate) fn is_empty(&self) -> bool {
-        self.states.is_empty() && self.values.is_empty()
+        self.states.is_empty() && self.values.is_empty() && self.ahead.is_none()
     }
     pub(crate) fn state(&self, style: Style) -> Option<bool> {
         self.states.iter().find(|(s, _)| *s == style).map(|&(_, state)| state)

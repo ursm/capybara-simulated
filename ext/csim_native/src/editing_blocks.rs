@@ -2,7 +2,7 @@
 // block-extended selection: lists made, changed and undone (`toggle_lists`), blocks indented and outdented, aligned
 // (`justify`) and given another name (`format_block`); and a horizontal rule, an image, and a fragment inserted.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::dom::{realm, NodeId, NodeKind, RealmArena};
 use crate::editing_draft::Draft;
@@ -581,7 +581,7 @@ impl Draft<'_, '_> {
             return Some(());
         }
         let took = crate::editing_delete::Took::Step;
-        if let Some(at) = crate::editing_delete::delete(scope, &mut self.edit, range, took, false, Default::default())? {
+        if let Some(at) = crate::editing_delete::delete(scope, &mut self.edit, range, took, None, Default::default())? {
             self.moved_to(at);
         }
         Some(())
@@ -666,25 +666,65 @@ impl Draft<'_, '_> {
         Some(())
     }
     // "insertHorizontalRule", the selection's contents deleted.
-    pub(crate) fn horizontal_rule(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+    pub(crate) fn horizontal_rule(&mut self, scope: &mut Scope<'_, '_>, deleted: bool) -> Option<()> {
+        self.settle_space(scope, false, deleted)?;
         self.past_last_line(scope);
         let ended = self.ended_line(scope);
         let rule = self.element(scope, "hr");
         self.insert_node(scope, rule)?;
+        self.keep_space_beside(scope, rule, rule)?;
         self.fix_disallowed_ancestors(scope, rule)?;
         self.keep_ended(scope, ended)?;
         self.collapse_after(scope, rule)
     }
-    // "insertImage", likewise: outside the elements that style the place, as a fragment is (Chrome, Firefox).
+    // The white space about the place as it shows there, before what goes in makes more of it show — a text that held
+    // nothing else gone —, one space of one between content, or, `apart`, one of each side's: with text going in, or where
+    // what was between them was `deleted` (Chrome, Firefox);
+    fn settle_space(&mut self, scope: &mut Scope<'_, '_>, deleted: bool, apart: bool) -> Option<()> {
+        let place = self.points[0];
+        let arena = realm(scope, self.edit.cid);
+        let beside: Vec<NodeId> = [false, true].into_iter().flat_map(|forward| crate::editing::line_space(arena, place, forward).0).map(|(text, ..)| text).collect();
+        let place = crate::editing::collapse_sides(scope, self.edit.caller, place, deleted, apart)?;
+        self.collapse(place);
+        let empty = crate::editing_insert::empty_text_after(realm(scope, self.edit.cid), place);
+        for text in beside.into_iter().chain(empty) {
+            if text != place.0 && self.parent(scope, text).is_some() && self.length(scope, text) == 0 {
+                self.remove(scope, text)?;
+            }
+        }
+        self.leave_empty_text(scope)
+    }
+    // and what then ends or starts the texts beside what went in, from `first` to `last`, showing as it did
+    // (`a&nbsp;<i>z</i>b`: Chrome, Firefox).
+    fn keep_space_beside(&mut self, scope: &mut Scope<'_, '_>, first: NodeId, last: NodeId) -> Option<()> {
+        let places = [(self.parent(scope, first)?, self.index(scope, first)), (self.parent(scope, last)?, self.index(scope, last) + 1)];
+        self.keep_space(scope, places[0], false)?;
+        self.keep_space(scope, places[1], true)
+    }
+    // …the nearest going on from `place`, or back.
+    fn keep_space(&mut self, scope: &mut Scope<'_, '_>, place: Point, forward: bool) -> Option<()> {
+        let beside = crate::editing::line_space(realm(scope, self.edit.cid), place, forward).0.first().copied();
+        if let Some((text, from, to)) = beside {
+            let edge = if forward { from } else { to } as u32;
+            crate::editing::rebalance_typed(scope, self.edit.caller, text, edge, edge)?;
+        }
+        Some(())
+    }
+    // "insertImage", likewise: outside the elements that style the place, as a fragment is, and those it is at the start or
+    // the end of, a link too (Chrome, Firefox).
     pub(crate) fn image(&mut self, scope: &mut Scope<'_, '_>, source: &[u16]) -> Option<()> {
+        self.settle_space(scope, false, false)?;
         self.join_last_line(scope);
         self.fill_placeholder(scope)?;
+        let place = crate::editing_insert::out_of_edges(realm(scope, self.edit.cid), self.points[0], |_| true);
+        self.collapse(place.unwrap_or(self.points[0]));
         let image = self.element(scope, "img");
         self.set_attribute(scope, image, "src", Some(source));
         let (parent, before) = self.edit.split_at(scope, self.points[0])?;
         let (parent, before) = self.out_of_styles(scope, parent, before)?;
         let index = before.map_or(u32::MAX, |b| self.index(scope, b));
         self.insert(scope, parent, image, index)?;
+        self.keep_space_beside(scope, image, image)?;
         self.collapse_after(scope, image)
     }
     // (…the place after the `<br>` that ends its block's last line before it, for what goes on a line, as for what is typed
@@ -713,7 +753,7 @@ impl Draft<'_, '_> {
     // another block's, which leaves a block no `<br>` beside it to keep: Chrome, Firefox.)
     pub(crate) fn fragment(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId], descendants: &[NodeId], joined: bool) -> Option<()> {
         let mut last;
-        self.leave_empty_text(scope)?;
+        self.settle_space(scope, joined, true)?;
         let arena = &crate::dom::dom(scope).arena;
         let starts = kids.iter().copied().find(|&n| !crate::editing::blank(arena, n));
         let block = starts.is_some_and(|n| crate::editing::inline_level(arena, n) == Some(false));
@@ -733,30 +773,32 @@ impl Draft<'_, '_> {
             }
         }
         let ended = if after { self.ended_line(scope) } else { None };
-        let (at, offset) = self.points[0];
-        let text = Some(at).filter(|&at| self.is_text(scope, at));
-        let within = text.is_some() && offset != 0 && offset < self.length(scope, at);
-        let (parent, before) = if within { (self.parent(scope, at)?, Some(self.split_text(scope, at, offset)?)) } else { self.edit.split_at(scope, (at, offset))? };
-        // (…the text either side)
-        let (left, right) = (text.filter(|_| offset != 0), if within { before } else { text.filter(|_| offset == 0) });
+        // (…past what it is at an edge of, a link but for — and that too where a step on from outside it left the caret in it:
+        // `<a>x</a>[]y`, Delete, is `<a>x</a>` with what is inserted after it, Chrome, Firefox)
+        let range = self.range();
+        let ahead = self.overrides().ahead_of(range);
+        let arena = realm(scope, self.edit.cid);
+        let place = self.points[0];
+        let link = crate::editing_insert::link_of(arena, place.0);
+        let outside = if link.is_none() || link == ahead { crate::editing_insert::out_of_edges(arena, place, |_| true) } else { None };
+        let (parent, before) = self.edit.split_at(scope, outside.unwrap_or(place))?;
         let (mut parent, mut before) = self.out_of_styles(scope, parent, before)?;
         let items = self.ask(scope, |t| t.items_for(kids, parent));
         if items.is_some() {
             (parent, before) = self.between_items(scope, parent, before)?;
         }
         let kids = items.as_deref().unwrap_or(kids);
-        let ends = self.ends(scope, parent, before);
         last = *kids.last()?;
         for &kid in kids {
             self.edit.remove(scope, kid)?;
             let index = before.map_or(u32::MAX, |b| self.index(scope, b));
             self.insert(scope, parent, kid, index)?;
         }
+        self.keep_space_beside(scope, *kids.first()?, last)?;
         if self.ask(scope, |t| t.is_block(parent) && !t.children(parent).to_vec().into_iter().any(|c| t.is_visible(c))) {
             let br = self.element(scope, "br");
             self.append(scope, parent, br)?;
         }
-        self.collapse_after(scope, last)?;
         for &node in descendants {
             // (…the list its items came without)
             if self.parent(scope, node).is_none() {
@@ -767,47 +809,66 @@ impl Draft<'_, '_> {
                 last = fixed;
             }
         }
-        if ends {
-            self.leave_ended(scope, last, kids)?;
-        }
+        self.lift_lines(scope, kids)?;
+        self.collapse_after(scope, last)?;
         self.keep_ended(scope, ended)?;
-        // (…whose spaces beside it show as they did, `a&nbsp;<i>z</i>b`: Chrome, Firefox)
-        for (text, end) in [(left, true), (right, false)] {
-            if let Some(text) = text.filter(|&n| self.parent(scope, n).is_some()) {
-                let edge = if end { self.length(scope, text) } else { 0 };
-                let data = &realm(scope, self.edit.cid).get(text)?.data;
-                if (if end { data.last() } else { data.first() }) == Some(&0x20) {
-                    crate::editing::rebalance_typed(scope, self.edit.caller, text, edge, edge)?;
-                }
-            }
-        }
         Some(())
     }
-    // Whether the place before `before` in `block` ends what that shows, but for the `<br>` that ends its last line.
-    fn ends(&self, scope: &mut Scope<'_, '_>, block: NodeId, before: Option<NodeId>) -> bool {
-        let children = self.children(scope, block);
-        let at = before.and_then(|b| children.iter().position(|&c| c == b)).unwrap_or(children.len());
-        let arena = &crate::dom::dom(scope).arena;
-        let mut rest = children[at..].iter().filter(|&&n| takes_room(arena, n) || crate::rendered::is_line_break(arena, n));
-        children[..at].iter().any(|&n| takes_room(arena, n)) && rest.next().is_none_or(|&n| crate::rendered::is_line_break(arena, n)) && rest.next().is_none()
-    }
-    // What follows the last block of the fragment's children `kids`, `last` its end, inserted at the end of a block, in no
-    // copy of that one: `<h1>a[]</h1>`, `x<p>y</p>z` inserted, is `<h1>ax</h1><p>y</p>z` (Chrome, Firefox, where the draft
-    // has `<h1>z</h1>`) — what shows nothing after it, the `<br>` that ended the line too, still that block's (Chrome).
-    fn leave_ended(&mut self, scope: &mut Scope<'_, '_>, last: NodeId, kids: &[NodeId]) -> Option<()> {
-        let block = self.parent(scope, last)?;
-        let rest = self.children(scope, block);
-        let before: Vec<NodeId> = std::iter::successors(self.sibling(scope, block, -1), |&n| self.sibling(scope, n, -1)).collect();
-        if !before.first().is_some_and(|n| kids.contains(n)) {
-            return Some(());
+    // The lines of the fragment's children `kids` after a block of theirs, in no copy of the block the place was in, but where
+    // the last goes on with what followed the place: `<h1>a[]</h1>`, `x<p>y</p>z` inserted, is `<h1>ax</h1><p>y</p>z`
+    // (Chrome, Firefox, where the draft has `<h1>z</h1>`) — what shows nothing after it, the `<br>` that ended the line too,
+    // still that block's (Chrome).
+    fn lift_lines(&mut self, scope: &mut Scope<'_, '_>, kids: &[NodeId]) -> Option<()> {
+        let inserted: HashSet<NodeId> = kids.iter().copied().collect();
+        // (…the nearest before a line that is none of the fragment's, from where it was last looked for, and whether it holds
+        // anything else)
+        let mut before: Option<(NodeId, NodeId, bool)> = None;
+        let blocks: Vec<bool> = kids.iter().map(|&n| crate::editing::inline_level(&crate::dom::dom(scope).arena, n) == Some(false)).collect();
+        for at in (1..kids.len()).filter(|&at| blocks[at - 1] && !blocks[at]) {
+            let line = kids[at..].iter().zip(&blocks[at..]).take_while(|(_, block)| !**block).count();
+            let line = &kids[at..at + line];
+            let lifted: HashSet<NodeId> = line.iter().copied().collect();
+            let (Some(level), Some(holder)) = (self.parent(scope, kids[at - 1]), self.parent(scope, line[0])) else { continue };
+            let arena = &crate::dom::dom(scope).arena;
+            let holders: Vec<NodeId> = std::iter::successors(Some(holder), |&n| arena.parent_of(n)).take_while(|&n| n != level).collect();
+            let Some(&copy) = holders.last().filter(|&&n| arena.parent_of(n) == Some(level)) else { continue };
+            let rest = || holders.iter().filter_map(|&n| arena.get(n)).flat_map(|n| &n.children).filter(|&n| !lifted.contains(n) && !holders.contains(n));
+            if rest().any(|&n| takes_room(arena, n)) || rest().filter(|&&n| crate::rendered::is_line_break(arena, n)).count() > 1 {
+                // (…out of the inline elements what followed is in, a link of the place's: Chrome, Firefox)
+                let styled = holders.iter().copied().take_while(|&n| crate::editing::inline_level(arena, n) == Some(true)).last();
+                let ahead = |&&n: &&NodeId| arena.sibling(line[0], -1).is_none() && holders.iter().take_while(|&&h| h != n).all(|&h| arena.sibling(h, -1).is_none());
+                if let Some(styled) = styled.as_ref().filter(ahead).copied() {
+                    let parent = self.parent(scope, styled)?;
+                    for &child in line {
+                        let index = self.index(scope, styled);
+                        self.move_to(scope, child, parent, index)?;
+                    }
+                }
+                continue;
+            }
+            // (…with nothing of that block before the fragment, in what is left of it: Chrome, the draft)
+            let Some(from) = arena.sibling(copy, -1) else { continue };
+            let known = |n: NodeId| before.filter(|&(from, ..)| from == n);
+            let Some(near) = std::iter::successors(Some(from), |&n| arena.sibling(n, -1)).find(|&n| known(n).is_some() || !inserted.contains(&n)) else { continue };
+            let (first, holds) = match known(near) {
+                Some((_, first, holds)) => (first, holds),
+                None => (near, holds_other(arena, near, &inserted)),
+            };
+            before = Some((from, first, holds));
+            if !holds {
+                continue;
+            }
+            for child in self.children(scope, holder) {
+                let (parent, index) = match first {
+                    _ if lifted.contains(&child) => (level, self.index(scope, copy)),
+                    _ if realm(scope, self.edit.cid).is_element(first) => (first, self.length(scope, first)),
+                    _ => continue,
+                };
+                self.move_to(scope, child, parent, index)?;
+            }
+            self.remove(scope, copy)?;
         }
-        let first = before.into_iter().find(|n| !kids.contains(n))?;
-        for child in rest {
-            let (parent, index) = if kids.contains(&child) { (self.parent(scope, block)?, self.index(scope, block)) } else { (first, self.length(scope, first)) };
-            self.move_to(scope, child, parent, index)?;
-        }
-        self.remove(scope, block)?;
-        self.collapse_after(scope, last)
+        Some(())
     }
     // A block inserted at the end of its block's last line goes after that line, which keeps the `<br>` that ends it, where
     // the draft takes that for one that shows nothing (`<p>a[]<br></p>`, an `<hr>` inserted, is `<p>a<br></p><hr>`: Chrome,
@@ -849,8 +910,13 @@ impl Draft<'_, '_> {
         let arena = &crate::dom::dom(scope).arena;
         let shows = |nodes: &[NodeId]| nodes.iter().any(|&n| crate::editing::has_content(arena, n));
         match (shows(&children[..at]), shows(&children[at..])) {
+            // (…the space either side showing as it did)
             (true, true) => {
                 self.part(scope, item, before?)?;
+                let first = self.sibling(scope, item, -1)?;
+                let end = self.length(scope, first);
+                self.keep_space(scope, (first, end), false)?;
+                self.keep_space(scope, (item, 0), true)?;
                 Some((list, Some(item)))
             }
             (false, true) => Some((list, Some(item))),
@@ -907,6 +973,19 @@ impl Draft<'_, '_> {
     }
 }
 
+// Whether `id` shows something else than what was `inserted`.
+fn holds_other(arena: &RealmArena, id: NodeId, inserted: &HashSet<NodeId>) -> bool {
+    let mut stack = vec![id];
+    while let Some(at) = stack.pop() {
+        match arena.get(at) {
+            _ if inserted.contains(&at) => {}
+            Some(n) if !n.children.is_empty() => stack.extend(n.children.iter().copied()),
+            _ if takes_room(arena, at) => return true,
+            _ => {}
+        }
+    }
+    false
+}
 // Whether `id` shows something on its line, or a box with nothing in it: a control, an inline-block, a non-editable island.
 fn takes_room(arena: &RealmArena, id: NodeId) -> bool {
     let island = || arena.is_element(id) && arena.editing_host(id).is_none();
