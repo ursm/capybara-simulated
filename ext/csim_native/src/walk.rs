@@ -2763,14 +2763,16 @@ impl<'a> Walk<'a> {
         let (flow, own) = (Flow::in_frame(&container, frame), Flow::in_frame(&style, frame));
         let far = |side| matches!(side, Side::Right | Side::Bottom);
         let own_far = far(own.starts[0]);
+        // (…`safe` whichever side its alignment comes to: the room may start at the other)
+        let code = |flags: AlignFlags, code: u8| if flags.contains(AlignFlags::SAFE) { code | crate::layout::GRID_SAFE } else { code };
         let aligned = [(across, 0), (pos.align_self.0, 1)].map(|(flags, axis)| match align_kw(flags) {
             _ if at_start(flags) => crate::layout::GRID_STRETCH,
             kw @ (Kw::SelfStart | Kw::SelfEnd) if in_line && axis == 0 => match (kw == Kw::SelfEnd) != own_far {
-                true => safe_code(flags, self_code(Kw::End, false, far(flow.starts[0]), own_far)),
+                true => code(flags, self_code(Kw::End, false, far(flow.starts[0]), own_far)),
                 false => crate::layout::GRID_STRETCH,
             },
             Kw::Right if flow.line_left == Side::Bottom => crate::layout::GRID_START,
-            kw => safe_code(flags, self_code(kw, false, far(flow.starts[axis]), far(own.starts[axis]))),
+            kw => code(flags, self_code(kw, false, far(flow.starts[axis]), far(own.starts[axis]))),
         });
         self.inputs[at as usize].grid_self = aligned;
         Ok(())

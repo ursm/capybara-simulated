@@ -3506,11 +3506,11 @@ fn line_layout(
             match &order {
                 Some(o) => {
                     let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(closed_up(x)), level)).collect::<Vec<_>>());
-                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, level, ..), at)| (ci, at + base + rx, y, line_h, (level % 2 == 1) != line_rtl.get())));
+                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, level, ..), at)| (ci, at + base + rx, y, line_h, (level % 2 == 1) != rtl)));
                 }
                 None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| {
                     let x = closed_up(x);
-                    (ci, x + shift_at(x) + rx, y, line_h, false)
+                    (ci, x + shift_at(x) + rx, y, line_h, line_rtl.get() != rtl)
                 })),
             }
             for at in over_line.drain(..) {
@@ -13190,10 +13190,11 @@ fn place_out_of_flow(
     } else {
         (px + static_rx + mx_lead, py + static_ry + my_lead)
     };
-    // (…a `safe` one kept in that room, any other where its alignment puts it whatever it overflows, §4.3)
+    // (…a `safe` one kept in that room, from the side its containing block's lines start at where it is longer: Chrome — any
+    // other where its alignment puts it whatever it overflows, §4.3)
     let in_static = |axis: usize, size: f64, room: [f64; 2], margins: [f64; 2]| {
         let overflow = if aligned(axis) & GRID_SAFE != 0 { 0 } else { GRID_UNSAFE };
-        let run_back = if axis == 0 && from_right { GRID_REVERSED } else { 0 };
+        let run_back = if from_far(axis) { GRID_REVERSED } else { 0 };
         between_insets(size, room, [0.0; 2], f64::NAN, margins, [false; 2], aligned(axis) | overflow | run_back, axis == 0).0
     };
     let static_x = static_across.map_or(static_x, |room| cb_x + in_static(0, w, room, [mx_lead, mx_trail]));

@@ -249,6 +249,11 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     expect(word.('justify-self:self-start;direction:ltr')).to eq([112, 0])
   end
 
+  # (…Chrome's and Firefox's.)
+  it 'goes by the direction of the block, whatever the one its text gives the line is' do
+    expect(at('justify-self:end', before: 'abc ', after: 'def', tag: 'span', container: 'direction:rtl;unicode-bidi:plaintext')).to eq([4, 0])
+  end
+
   it 'aligns no inline-level box before anything has opened a line' do
     ['', '<div style="height:20px"></div>'].each do |before|
       expect(at('place-self:center', before:, tag: 'span')).to eq([10, before.empty? ? 0 : 20]), before
@@ -285,6 +290,10 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     expect(at('justify-self:center', size: wide)).to   eq([-65, 20])
     expect(at('justify-self:end', size: wide)).to      eq([-140, 20])
     expect(at('justify-self:safe end', size: wide)).to eq([0, 20])
+
+    # (…`safe` from the side the lines of the containing block start at)
+    expect(at('justify-self:safe end', container: 'direction:rtl', size: wide)).to                                   eq([10, 20])
+    expect(at('justify-self:safe end', container: 'position:relative;margin:0;width:200px;direction:rtl', size: wide)).to eq([-100, 20])
   end
 
   # (…its insets are what place it in the other axis)
