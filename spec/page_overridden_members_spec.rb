@@ -625,4 +625,52 @@ RSpec.describe 'members a page overrides', engine_global: true do
     JS
     expect(got).to eq(1)
   end
+  # …and an argument no script passed is undefined, whatever `Object.prototype` has at its index: an operation's, an
+  # overloaded one's, a constructor's (Chrome 159, Firefox 162).
+  it 'takes an argument that was not passed for undefined, not for a property of Object.prototype' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><p id="p"></p>']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], p = document.getElementById('p'), indices = [0, 1, 2, 3, 4, 5, 6];
+      for (const i of indices) Object.defineProperty(Object.prototype, i, {value: `page's ${i}`, configurable: true, writable: true});
+      const headers = new Headers({a: 'b'});
+      let self = 'none', answers;
+      headers.forEach(function () { self = this === undefined || this === window; });
+      const fetched = fetch('/');
+      try {
+        answers = [
+          `${new DOMMatrix([1, 2, 3, 4, 5, 6]).translate(1, 2)}`, new DOMPoint(1).w, new Event('x').bubbles, new URL('http://a.test/').href,
+          p.toggleAttribute('hidden'), p.classList.toggle('a'), p.cloneNode().outerHTML, new DOMException('m').name, new Text().data,
+          new Option('a').value, CSS.supports('width: 1px'), self, DOMMatrix.length, Event.length, EventTarget.prototype.addEventListener.length,
+          CSS.supports.length, fetch.length
+        ];
+      } catch (e) {
+        answers = `${e}`;
+      }
+      for (const i of indices) delete Object.prototype[i];
+      fetched.then((r) => done([answers, r.status]), (e) => done([answers, `${e}`]));
+    JS
+    expect(got).to eq([
+      ['matrix(1, 2, 3, 4, 12, 16)', 1, false, 'http://a.test/', true, true, '<p id="p" hidden="" class="a"></p>', 'Error', '', 'a', true, true,
+       0, 1, 2, 1, 1],
+      200
+    ])
+  end
+
+  it 'reads no property of Object.prototype for one an empty string or an element without a name has not' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><p></p>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        let read = 0;
+        const asked = {configurable: true, get() { read++; return 'x'; }};
+        for (const name of [0, 'id', 'name']) Object.defineProperty(Object.prototype, name, asked);
+        const params = `${new URLSearchParams()}`;
+        document.importNode(document.querySelector('p'));
+        for (const name of [0, 'id', 'name']) delete Object.prototype[name];
+        return [params, read];
+      })()
+    JS
+    expect(got).to eq(['', 0])
+  end
 end

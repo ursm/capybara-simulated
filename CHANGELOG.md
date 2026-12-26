@@ -451,6 +451,7 @@ A page that works in every browser is to work here, so what both engines do goes
 - The `load` of a document written into a frame comes after its `DOMContentLoaded`, not amid it, where a handler of that
   removes the last frame it waits for.
 - `selectionDirection` is `forward` where it said `none`.
+- A page that sets a property such as `Object.prototype[2]` no longer has it taken for an argument a call left out.
 - In the CSS Typed OM, a gradient, a shorthand and a list one of whose items has no object of its own are plain
   `CSSStyleValue`s, and a two-dimensional `CSSScale` is written with both of its factors.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
