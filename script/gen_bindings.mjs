@@ -966,7 +966,7 @@ const RUNTIME = [
   'PLATFORM', 'createObject', 'rootInterface', 'inheritInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
-  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
+  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'makeIterableSlots', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
   'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace', 'makeNamespace'
 ];
@@ -2049,7 +2049,7 @@ function generateInterface(def, options = {}) {
     if (m.type === 'iterable') {
       // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)` or each by its index,
       // `impl.pairAt(self, i)`, read live)
-      if (m.idlType.length === 2) {
+      if (isPairIterable(m)) {
         if (!options.install) throw new Error(`${label}: a pair iterator of an interface the binding makes is not generated yet`);
         pairIterator = true;
         continue;
@@ -2360,6 +2360,7 @@ function generateNamespace(def, options) {
 // The event handler IDL attributes each installed interface has, by its name — the elements' the engine's table of
 // event handler content attributes is made from (`rustSource`).
 const EVENT_HANDLERS_OF = new Map();
+const isPairIterable = (m) => m.type === 'iterable' && m.idlType.length === 2;
 function isGlobal(def) { return (def.extAttrs || []).some((e) => e.name === 'Global'); }
 function installInterface(def, iface, { body, statics, unforgeables, incumbentSetters, incumbentOperations, unscopables, constructors, constants, handlers, lenientHandlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
   const name = def.name;
@@ -2554,6 +2555,7 @@ function shellClass(def, constructors, installed, checks, legacy) {
   // (…the interfaces it inherits that are shells too, the topmost first: the record stamped by that one's brand)
   const chain = [];
   for (let d = def; d && interfaceOptions(d.name).shell; d = definitions.get(d.inheritance)) chain.unshift(d.name);
+  const iterable = chain.some((n) => definitions.get(n).members.some(isPairIterable));
   const { platform, record } = interfaceOptions(name);
   const before = [
     `  checkPlatformSteps('${name}', impl, ${platform}${record ? ', true' : ''});`,
@@ -2564,7 +2566,7 @@ function shellClass(def, constructors, installed, checks, legacy) {
   // of it where its `init` made one)
   // (…a legacy platform object made of it, its slots' owner then, before its `init` sees them)
   const made = [
-    `const slots = makeSlots(createObject(new.target), '${chain[0]}'${record ? ', impl.record()' : ''});`,
+    `const slots = ${iterable ? 'makeIterableSlots' : 'makeSlots'}(createObject(new.target), '${chain[0]}'${record ? ', impl.record()' : ''});`,
     ...chain.slice(1).map((n) => `slots.${n} = true;`),
     ...(legacy ? [`legacyObject(slots.owner);`] : [])
   ];

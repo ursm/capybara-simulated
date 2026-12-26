@@ -6,7 +6,7 @@ require_relative 'support/session_teardown'
 
 # What an object another realm made, or a node of another document, is to this realm's code — each measured in Chrome 158
 # and Firefox 162 (2026-12-14).
-RSpec.describe "another realm's animations and document's templates" do
+RSpec.describe "another realm's objects" do
   let(:session) {
     simulated_session(lambda {|env|
       body = env['PATH_INFO'] == '/frame' ? '<p id="p">x</p><template id="t"><p></p></template>' : '<body><iframe id="fr" src="/frame"></iframe><p id="q"></p>'
@@ -204,5 +204,96 @@ RSpec.describe "another realm's animations and document's templates" do
         });
       })()
     JS
+  end
+  # What a member borrowed from another realm makes is of the realm of the object it is called on, and what it throws of the
+  # member's own (Web IDL; Chrome 159 and Firefox 162, 2026-12-26).
+  describe "a member of the parent's called on a frame's object" do
+    before do
+      session.execute_script(<<~JS)
+        window.realmOf = (o) => (o instanceof Object || o instanceof Error ? 'parent' : o instanceof fw.Object ? 'frame' : typeof o);
+        window.set = (I, name, o, v) => { Object.getOwnPropertyDescriptor(I.prototype, name).set.call(o, v); return o[name]; };
+        window.get = (I, name, o) => Object.getOwnPropertyDescriptor(I.prototype, name).get.call(o);
+        window.thrown = (f) => { try { f(); return 'nothing'; } catch (e) { return `${realmOf(e)} ${e.name}`; } };
+        window.styled = fw.document.getElementById('p');
+        styled.style.cssText = 'width: 5px; transform: translate(1px, 2px)';
+      JS
+    end
+
+    it "makes the frame's style values, a list of several the parent's" do
+      expect(session.evaluate_script(<<~JS)).to eq([['frame'] * 19, %w[parent frame], %w[parent frame]])
+        (() => {
+          const N = CSSNumericValue.prototype, M = StylePropertyMapReadOnly.prototype, px = fw.CSS.px(1);
+          const transform = new fw.CSSTransformValue([new fw.CSSTranslate(px, px)]);
+          const all = M.getAll.call(styled.computedStyleMap(), 'width');
+          let each;
+          M.forEach.call(styled.attributeStyleMap, (values) => { each ??= values; });
+          return [[
+            N.add.call(px, CSS.px(1)), N.sub.call(px, CSS.em(1)), N.mul.call(px, 2), N.div.call(px, 2), N.min.call(px, CSS.em(1)), N.max.call(px),
+            N.to.call(px, 'cm'), N.toSum.call(px, 'px'), get(CSSMathSum, 'values', N.add.call(px, CSS.em(1))),
+            CSSTransformValue.prototype.toMatrix.call(transform), CSSTransformComponent.prototype.toMatrix.call(transform[0]),
+            set(CSSScale, 'x', new fw.CSSScale(1, 1), 5), set(CSSRotate, 'z', new fw.CSSRotate(fw.CSS.deg(1)), 5),
+            set(CSSPerspective, 'length', new fw.CSSPerspective(px), 'none'),
+            M.get.call(styled.computedStyleMap(), 'width'), M.get.call(styled.attributeStyleMap, 'width'),
+            M.get.call(styled.computedStyleMap(), 'transform'), M.get.call(styled.computedStyleMap(), 'transform')[0].x,
+            Object.setPrototypeOf(fw.CSS.px(1), CSSUnitValue.prototype).add(CSS.px(1))
+          ].map(realmOf), [all, all[0]].map(realmOf), [each, each[0]].map(realmOf)];
+        })()
+      JS
+    end
+
+    it "makes the frame's iterators, their results and their pairs" do
+      expect(session.evaluate_script(<<~JS)).to eq([%w[frame frame frame]] * 5)
+        [
+          [StylePropertyMapReadOnly, styled.attributeStyleMap], [Headers, new fw.Headers({a: 'b'})],
+          [URLSearchParams, new fw.URLSearchParams('a=b')], [URLSearchParams, new fw.URL('http://a.test/?a=b').searchParams],
+          [FormData, (() => { const d = new fw.FormData(); d.append('a', 'b'); return d; })()]
+        ].map(([I, o]) => {
+          const iterator = I.prototype.entries.call(o), result = iterator.next();
+          return [iterator, result, result.value].map(realmOf);
+        })
+      JS
+    end
+
+    it "lets what the page's own code throws through as it is" do
+      session.execute_script(<<~JS)
+        window.caught = [];
+        fw.indexedDB.open('thrown').onupgradeneeded = (e) => {
+          const store = e.target.result.createObjectStore('s');
+          for (const mine of [new fw.TypeError('mine'), new fw.DOMException('mine', 'AbortError'), {name: 'TypeError'}]) {
+            try { IDBObjectStore.prototype.put.call(store, {get a() { throw mine; }}, 1); } catch (thrown) { caught.push(thrown === mine); }
+          }
+        };
+      JS
+      poll_until { session.evaluate_script('caught.length === 3') }
+      expect(session.evaluate_script('caught')).to eq([true, true, true])
+    end
+
+    it "makes the frame's geometry" do
+      expect(session.evaluate_script(<<~JS)).to eq(%w[frame frame frame frame frame])
+        [
+          DOMMatrixReadOnly.prototype.translate.call(new fw.DOMMatrixReadOnly(), 1), DOMMatrixReadOnly.prototype.multiply.call(new fw.DOMMatrix()),
+          DOMMatrixReadOnly.prototype.transformPoint.call(new fw.DOMMatrix()), DOMPointReadOnly.prototype.matrixTransform.call(new fw.DOMPoint()),
+          DOMQuad.prototype.getBounds.call(new fw.DOMQuad())
+        ].map(realmOf)
+      JS
+    end
+
+    it "throws the parent's exceptions" do
+      expect(session.evaluate_script(<<~JS)).to eq(['parent TypeError', 'parent SyntaxError', 'parent TypeError', 'parent SyntaxError', 'parent IndexSizeError', 'parent InvalidStateError'])
+        (() => {
+          const style = fw.document.head.appendChild(fw.document.createElement('style'));
+          const animation = styled.animate([], 1000);
+          animation.playbackRate = 0;
+          return [
+            () => CSSNumericValue.prototype.add.call(fw.CSS.px(1), CSS.deg(1)),
+            () => CSSNumericValue.prototype.to.call(fw.CSS.px(1), 'nope'),
+            () => StylePropertyMapReadOnly.prototype.get.call(styled.attributeStyleMap, 'nope'),
+            () => CSSStyleSheet.prototype.insertRule.call(style.sheet, '!!'),
+            () => CSSStyleSheet.prototype.deleteRule.call(style.sheet, 9),
+            () => Animation.prototype.finish.call(animation)
+          ].map(thrown);
+        })()
+      JS
+    end
   end
 end

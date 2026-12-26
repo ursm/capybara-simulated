@@ -452,6 +452,8 @@ A page that works in every browser is to work here, so what both engines do goes
   removes the last frame it waits for.
 - `selectionDirection` is `forward` where it said `none`.
 - A page that sets a property such as `Object.prototype[2]` no longer has it taken for an argument a call left out.
+- What a member of one window's prototypes makes of a frame's style value, matrix, point, `Headers` or `FormData` is of the
+  frame, and what such a call on a frame's style sheet or animation throws is the caller's.
 - In the CSS Typed OM, a gradient, a shorthand and a list one of whose items has no object of its own are plain
   `CSSStyleValue`s, and a two-dimensional `CSSScale` is written with both of its factors.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
