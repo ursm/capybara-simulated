@@ -460,11 +460,11 @@ pub(crate) fn cluster_edges(text: &[u16], from: u32, to: u32) -> impl Iterator<I
     };
     bounds.into_iter()
 }
-fn cluster_before(value: &[u16], at: usize) -> usize {
+pub(crate) fn cluster_before(value: &[u16], at: usize) -> usize {
     let (from, bounds) = cluster_boundaries(value, at);
     bounds.into_iter().rev().find(|&b| b < at).unwrap_or(from)
 }
-fn cluster_after(value: &[u16], at: usize) -> usize {
+pub(crate) fn cluster_after(value: &[u16], at: usize) -> usize {
     let (_, bounds) = cluster_boundaries(value, at);
     bounds.into_iter().find(|&b| b > at).unwrap_or(value.len())
 }

@@ -129,7 +129,7 @@ impl RealmArena {
     // and an empty line — a `<br>` ending a line with nothing on it — one it stops on, before that `<br>`: on, the line
     // passed ended just before it; back, the next thing back ends one too (or there is none).
     // (…`islands`: an inline non-editable island in the host one stop, as a caret moves; else stepped into, as a deletion
-    // takes it — editing_delete.rs, which deletes it whole or not at all)
+    // takes it — editing_delete.rs, which deletes it whole or not at all — a character one code point of what a user sees)
     pub(crate) fn caret_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, islands: bool) -> Option<(NodeId, u32)> {
         let mut line_end = false;
         let mut walk = self.walk(engine, now, node, offset, forward)?;
@@ -142,11 +142,24 @@ impl RealmArena {
                 Pass::Br { parent, from, .. } if forward && line_end => return Some((parent, from)),
                 Pass::Br { parent, to, .. } if !forward && walk.peek().is_none_or(Pass::ends_line) => return Some((parent, to)),
                 Pass::Br { .. } => line_end = true,
-                Pass::Char { leaf, from, to, .. } => return Some((leaf, if line_end { from } else { to })),
+                Pass::Char { leaf, from, .. } if line_end => return Some((leaf, from)),
+                Pass::Char { leaf, from, to, .. } if islands => return Some((leaf, self.cluster_step(leaf, from, to))),
+                Pass::Char { leaf, to, .. } => return Some((leaf, to)),
                 Pass::Atom { parent, from, to, island } => return Some(self.atom_stop(parent, if line_end { from } else { to }, island && !line_end)),
             }
         }
         None
+    }
+    // Where a step of one character in the text `leaf`, from `from` to `to`, goes to as a caret moves: over all a user sees as
+    // the character, the marks on it too (`|é`, an `e` and its accent, is `é|`: Chrome, Firefox).
+    fn cluster_step(&self, leaf: NodeId, from: u32, to: u32) -> u32 {
+        let data = self.get(leaf).map_or(&[][..], |n| &n.data[..]);
+        let marked = data.get(from.min(to) as usize..(from.max(to) as usize + 1).min(data.len())).is_some_and(|near| near.iter().any(|&u| u >= 0x300));
+        match (marked, from < to) {
+            (false, _) => to,
+            (true, true) => crate::text_selection::cluster_after(data, from as usize) as u32,
+            (true, false) => crate::text_selection::cluster_before(data, from as usize) as u32,
+        }
     }
     // Where a caret at `offset` of the element `node` is drawn, where that is between blocks: the start of the line after it,
     // or the end of the last — what an arrow moves it from (`<p>ab</p>{}<p>xy</p>` to the right is `x|y`: Chrome, Firefox).
@@ -155,6 +168,14 @@ impl RealmArena {
         let block = |k: Option<usize>| k.and_then(|k| kids.get(k)).is_some_and(|&c| crate::rendered::is_inline_level(self, c) == Some(false));
         if !block(Some(offset as usize)) && !block((offset as usize).checked_sub(1)) {
             return None;
+        }
+        // (…in a list item that shows nothing, which its marker holds open)
+        let last = offset as usize >= kids.len();
+        let into = |&n: &NodeId| self.get(n).and_then(|d| if last { d.children.last() } else { d.children.first() }.copied()).filter(|&c| self.is_element(c));
+        let beside = std::iter::successors(if last { kids.last() } else { kids.get(offset as usize) }.copied(), into).last()?;
+        let item = |id| crate::style::primary_style(self, id).is_some_and(|style| crate::walk::is_list_item(self, id, &style));
+        if item(beside) && self.get(beside).is_some_and(|n| n.children.iter().all(|&c| crate::editing::blank(self, c))) {
+            return Some((beside, 0));
         }
         let mut near = |forward: bool| {
             let mut walk = self.walk(engine, now, node, offset, forward)?.peekable();
@@ -198,32 +219,66 @@ impl RealmArena {
         // (…never out of `root`)
         walk.host = Some(root);
         walk.space_seen = true;
+        // (…past a float, which is on no line, where anything else is)
+        let mut float = None;
         for pass in walk {
             match pass {
                 Pass::Char { leaf, from, .. } => return (leaf, from),
                 Pass::Br { parent, from, to } => return (parent, if end { to } else { from }),
-                Pass::Atom { parent, from, .. } => return (parent, from),
+                Pass::Atom { parent, from, to, .. } => {
+                    let atom = self.get(parent).and_then(|n| n.children.get(from.min(to) as usize));
+                    if !atom.is_some_and(|&n| crate::rendered::leaves_flow(self, n)) {
+                        return (parent, from);
+                    }
+                    float.get_or_insert((parent, from));
+                }
                 Pass::LineEnd | Pass::Editable => {}
             }
         }
-        (root, edge)
+        float.unwrap_or((root, edge))
     }
 
     // `Selection.modify` by a word, as Chrome moves: past the white space, then to the end (the start, back) of the word
     // or the punctuation there (`word_length`); an atom is one. Across a line's end before any, to the edge of what is
-    // past it: the next paragraph's start (the last's end, back) — not past an editing host, from outside one.
+    // past it: the next paragraph's start (the last's end, back) — not past an editing host, from outside one. Atoms one
+    // after the other are one stop (`ab|<img><img>`); back, in the text before them, and a line that is empty is one, before
+    // its `<br>` — but the `<br>` that ends the line the place is on is none, the place past it (`ab<br>|` to `|ab<br>`):
+    // Chrome, Firefox.
     pub(crate) fn caret_word_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, islands: bool) -> Option<(NodeId, u32)> {
         let mut walk = self.walk(engine, now, node, offset, forward)?;
         walk.islands = islands;
-        let mut line_end = false;
+        let (mut line_end, mut starts, mut emptied, mut behind) = (false, true, None, false);
         let first = loop {
-            match walk.next()? {
+            let Some(pass) = walk.next() else { return emptied };
+            let from_start = std::mem::take(&mut starts);
+            match pass {
                 Pass::Char { ch, .. } if is_space(ch) => {}
-                Pass::LineEnd | Pass::Br { .. } => line_end = true,
+                Pass::LineEnd => line_end = true,
+                Pass::Br { parent, from, to } => {
+                    let br = self.get(parent).and_then(|n| n.children.get(from.min(to) as usize).copied());
+                    let own = !forward && from_start && br.is_some_and(|br| crate::editing::line_edge(self, br, true) == crate::editing::Edge::Block);
+                    line_end |= !own;
+                    // (…the nearest: the line's own only where no other is)
+                    if !forward && !behind {
+                        emptied = Some((parent, to));
+                    }
+                    behind |= !own;
+                }
                 // (…and nothing past an editing host met from outside one: the focus stays — Chrome)
                 Pass::Editable => return None,
                 Pass::Char { leaf, from, .. } if line_end => return Some((leaf, from)),
-                Pass::Atom { parent, from, to, island } => return Some(self.atom_stop(parent, if line_end { from } else { to }, island && !line_end)),
+                Pass::Atom { parent, from, to, island } if line_end || island => {
+                    return Some(self.atom_stop(parent, if line_end { from } else { to }, island && !line_end));
+                }
+                Pass::Atom { parent, mut to, .. } => {
+                    let mut holder = parent;
+                    while let Some(Pass::Atom { parent, to: past, island: false, .. }) = walk.next() {
+                        (holder, to) = (parent, past);
+                    }
+                    let text = |c: &NodeId| self.get(*c).filter(|n| is_text(n) && !n.data.is_empty()).map(|n| (*c, n.data.len() as u32));
+                    let before = (to as usize).checked_sub(1).filter(|_| !forward).and_then(|k| text(self.get(holder)?.children.get(k)?));
+                    return Some(before.unwrap_or((holder, to)));
+                }
                 Pass::Char { leaf, to, ch, .. } => break (leaf, to, ch),
             }
         };
@@ -537,8 +592,15 @@ impl Walk<'_> {
 // (`東京|都庁`, `食べる|人`: kanji and kana are one text to it).
 pub(crate) fn word_length(run: &[u32], forward: bool, behind: impl FnOnce() -> Vec<u32>) -> usize {
     let ch = |i: usize| run[i];
-    if !is_word(ch(0)) {
-        return run.iter().take_while(|&&c| !is_word(c)).count();
+    // (…a mark is of the word its base is of, or the punctuation: UAX #29's WB4)
+    let mark = |i: usize| crate::unicode::is_combining_mark(run[i]);
+    let in_word = |i: usize| match (mark(i), forward) {
+        (false, _) => is_word(ch(i)),
+        (true, true) => (0..i).rev().find(|&k| !mark(k)).is_none_or(|k| is_word(ch(k))),
+        (true, false) => (i..run.len()).find(|&k| !mark(k)).is_some_and(|k| is_word(ch(k))),
+    };
+    if !in_word(0) {
+        return (0..run.len()).take_while(|&i| !in_word(i)).count();
     }
     let joins = |before: u32, mid: u32, after: u32| {
         (matches!(mid, 0x27 | 0x2019) && crate::unicode::is_letter(before) && crate::unicode::is_letter(after))
@@ -550,7 +612,7 @@ pub(crate) fn word_length(run: &[u32], forward: bool, behind: impl FnOnce() -> V
     let mut n = 1;
     while n < run.len() {
         let c = ch(n);
-        if !is_word(c) {
+        if !in_word(n) {
             if n + 1 < run.len() && joins(ch(n - 1), c, ch(n + 1)) {
                 n += 1;
                 continue;
@@ -610,13 +672,13 @@ pub(crate) fn is_space(ch: u32) -> bool {
     char::from_u32(ch).is_some_and(char::is_whitespace)
 }
 pub(crate) fn is_word(ch: u32) -> bool {
-    ch == u32::from(b'_') || crate::unicode::is_letter(ch) || crate::unicode::is_number(ch)
+    ch == u32::from(b'_') || crate::unicode::is_letter(ch) || crate::unicode::is_number(ch) || crate::unicode::is_combining_mark(ch)
 }
 
-// A word character, as a UTF-16 unit is one (`/[\p{L}\p{N}_]/u` tests the string's units): a letter, a number or `_`;
-// a surrogate half none.
+// A word character, as a UTF-16 unit is one (`/[\p{L}\p{N}\p{M}_]/u` tests the string's units): a letter, a number, a mark on
+// one or `_`; a surrogate half none.
 fn word_unit(u: u16) -> bool {
-    u == u16::from(b'_') || (!(0xD800..=0xDFFF).contains(&u) && (crate::unicode::is_letter(u32::from(u)) || crate::unicode::is_number(u32::from(u))))
+    !(0xD800..=0xDFFF).contains(&u) && is_word(u32::from(u))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

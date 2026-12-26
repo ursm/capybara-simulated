@@ -886,7 +886,7 @@ fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))
 }
 // Does `id` generate a box — anything but `display: contents`?
-fn generates_box(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn generates_box(arena: &RealmArena, id: NodeId) -> bool {
     !primary_style(arena, id).is_some_and(|s| s.get_box().clone_display().is_contents())
 }
 // Is `id` a `<br>` that BREAKS a line — an inline-level one, or a flex or grid item — rather than a block like any other

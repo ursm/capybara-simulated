@@ -7,7 +7,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_SPREAD, TEXT_ROW_WM};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::direction::T as Direction;
 
 pub(crate) struct TextGeometry {
@@ -66,6 +66,15 @@ struct Blank {
     beside: Vec<NodeId>,
     // The left and the right edge of each atom laid out as a block it is made of, where it is of those (`block_atom`).
     blocks: Vec<[f64; 2]>,
+    // …and of each on a line (`atom_line`).
+    atoms: Vec<LineAtom>,
+}
+// What a caret goes beside on a line, never in: its left and its right edge, the places before and past it, and whether it
+// is in a non-editable island.
+struct LineAtom {
+    edges: [f64; 2],
+    places: [(NodeId, u32); 2],
+    island: bool,
 }
 // …of none: figures the page's.
 const HORIZONTAL: TextRow = [0.0; crate::layout::TEXT_ROW_LEN];
@@ -77,6 +86,20 @@ struct OwnLine<'a> {
     row: Option<&'a Blank>,
     top: f64,
     bottom: f64,
+    // The flex and grid items it is in (`line_past_item`).
+    nest: Option<Nest>,
+}
+// The flex and grid items and their containers around a caret, and the innermost of them each text asked of is in.
+struct Nest {
+    around: FxHashSet<NodeId>,
+    innermost: std::cell::RefCell<FxHashMap<NodeId, Option<NodeId>>>,
+}
+impl Nest {
+    // Whether the lines of `node` are those of `item` around the caret, and of none in it that is too.
+    fn of(&self, arena: &RealmArena, item: NodeId, node: NodeId) -> bool {
+        let innermost = || std::iter::successors(Some(node), |&n| crate::geometry::flat_parent(arena, n)).find(|n| self.around.contains(n));
+        *self.innermost.borrow_mut().entry(node).or_insert_with(innermost) == Some(item)
+    }
 }
 
 // Whether the text of `n` starts with white space (or a preserved newline).
@@ -127,11 +150,16 @@ impl Blank {
     fn beside_row(&self, row: &Blank) -> bool {
         !self.blocks.is_empty() && self.owner == row.owner && (self.blocks.len() > 1 || row.blocks.len() > 1)
     }
-    // The place a caret comes to at `x` from below (`up`) or above: of the block atom nearest that the near side.
-    fn come_to(&self, x: f64, up: bool) -> Option<(NodeId, u32)> {
-        let off = |[left, right]: [f64; 2]| (left - x).max(x - right).max(0.0);
-        let nearest = (0..self.blocks.len()).min_by(|&a, &b| off(self.blocks[a]).total_cmp(&off(self.blocks[b])))?;
-        Some(self.places[nearest + usize::from(up)].0)
+    // The place a caret comes to at `x` from below (`up`) or above: of the block atom nearest that the near side; before the
+    // atom nearest on a line (Chrome; Firefox before its first), but at the preserved white space nearer.
+    fn come_to(&self, arena: &RealmArena, x: f64, up: bool) -> Option<(NodeId, u32)> {
+        if let Some(nearest) = (0..self.blocks.len()).min_by(|&a, &b| off_edges(x, self.blocks[a]).total_cmp(&off_edges(x, self.blocks[b]))) {
+            return Some(self.places[nearest + usize::from(up)].0);
+        }
+        let place = before_atom(arena, &self.atoms, x, up)?;
+        let spaces = self.places.iter().filter(|(place, _)| !self.atoms.iter().any(|a| a.places.contains(place)));
+        let kept = spaces.min_by(|(_, a), (_, b)| (a - x).abs().total_cmp(&(b - x).abs()));
+        Some(kept.filter(|(_, at)| (at - x).abs() < place.1).map_or(place.0, |&(space, _)| space))
     }
 }
 
@@ -169,6 +197,23 @@ impl<'a> TextView<'a> {
         }
         lo..hi
     }
+}
+
+// How far `x` is off what is between a left and a right edge — whose right edge is what is after it's.
+fn off_edges(x: f64, [left, right]: [f64; 2]) -> f64 {
+    if x < left { left - x } else if x >= right { (x - right).max(f64::MIN_POSITIVE) } else { 0.0 }
+}
+// The place before the atom of a line nearest `x`, and how far off that is — in none of its islands, but where the line holds
+// nothing else: before the first a caret comes to from below (`up`), past the last from above (Chrome; Firefox into them) or
+// before the `<br>` that ends it (both).
+fn before_atom(arena: &RealmArena, atoms: &[LineAtom], x: f64, up: bool) -> Option<((NodeId, u32), f64)> {
+    let nearest = atoms.iter().filter(|a| !a.island).min_by(|a, b| off_edges(x, a.edges).total_cmp(&off_edges(x, b.edges)));
+    let broken = |(node, at): (NodeId, u32)| arena.get(node).and_then(|n| arena.get(*n.children.get(at as usize)?)).is_some_and(|n| n.is_html_named("br"));
+    let island = || {
+        let last = atoms.last()?.places[1];
+        Some(if up && !broken(last) { atoms.first()?.places[0] } else { last })
+    };
+    nearest.map(|a| (a.places[0], off_edges(x, a.edges))).or_else(|| Some((island()?, f64::INFINITY)))
 }
 
 // Whether a run is text whose newlines are preserved.
@@ -325,7 +370,7 @@ fn blanks(arena: &RealmArena, g: &TextView, prior: &Prior) -> Vec<Blank> {
         let block = lines.block(owner);
         let (band, [left, right]) = br_line(block, entry, around, [x, y, h]);
         let [left, right] = column_at(arena, br, x, middle, [left, right]);
-        out.push(Blank { line: HORIZONTAL, top: y, h, band, left, right, places: vec![((parent, arena.child_index(br) as u32), x)], holder: br, owner: br, beside, blocks: Vec::new() });
+        out.push(Blank { line: HORIZONTAL, top: y, h, band, left, right, places: vec![((parent, arena.child_index(br) as u32), x)], holder: br, owner: br, beside, blocks: Vec::new(), atoms: Vec::new() });
     }
     for block in prior.inputs.iter().filter(|block| block.run_count > 0) {
         block_blanks(arena, g, block, &mut out);
@@ -439,10 +484,12 @@ fn atom_line(lines: &mut Lines, block: &crate::layout::Input, atoms: Vec<(usize,
     // (…in the order of the line's runs)
     let between = |from: usize, to: usize| on_line.iter().filter(move |r| (from..to).contains(&(r[0] as usize))).flat_map(|r| arena.places_in_space(g, r));
     let mut places: Vec<((NodeId, u32), f64)> = between(0, atoms[0].0).collect();
+    let mut line = Vec::new();
     let Some(before) = place(first, false) else { return };
     places.push((before, side(atoms[0].1 .1, false)));
     for (k, &(at, (id, b))) in atoms.iter().enumerate() {
-        let Some(past) = place(id, true) else { return };
+        let (Some(before), Some(past)) = (place(id, false), place(id, true)) else { return };
+        line.push(LineAtom { edges: [b[0], b[0] + b[2]], places: [before, past], island: past.0 != arena.parent_of(id).unwrap_or(id) });
         places.push((past, side(b, true)));
         places.extend(between(at, atoms.get(k + 1).map_or(usize::MAX, |next| next.0)));
     }
@@ -450,7 +497,7 @@ fn atom_line(lines: &mut Lines, block: &crate::layout::Input, atoms: Vec<(usize,
     let [left, right] = column_at(arena, owner, x, middle, [left, right]);
     // (…down to where the strut of their block ends, below the baseline they are on)
     let below = block.strut_lh - block.strut_asc;
-    out.push(Blank { line: HORIZONTAL, top, h: bottom - top, band: (top, bottom + below - top), left, right, places, holder: owner, owner, beside, blocks: Vec::new() });
+    out.push(Blank { line: HORIZONTAL, top, h: bottom - top, band: (top, bottom + below - top), left, right, places, holder: owner, owner, beside, blocks: Vec::new(), atoms: line });
 }
 // The place before (`past` it) the atom `id` — beside a non-editable island it is in, none in one laid out as a block.
 fn place_beside(arena: &RealmArena, id: NodeId, past: bool) -> Option<(NodeId, u32)> {
@@ -480,7 +527,7 @@ fn block_atom(lines: &mut Lines, record: &crate::layout::Input) -> Option<Blank>
     let edges = NodeId::from_i64(holder.nid as i64).and_then(|n| crate::geometry::laid(arena, arena.get(n)?)).map(crate::geometry::content_box);
     let [left, right] = edges.map_or([f64::NEG_INFINITY, f64::INFINITY], |[x, _, w, _]| [x, x + w]);
     let [left, right] = column_at(arena, owner, x, y, [left, right]);
-    Some(Blank { line: HORIZONTAL, top: y, h, band: (y, h), left, right, places, holder: owner, owner, beside, blocks: vec![[x, x + w]] })
+    Some(Blank { line: HORIZONTAL, top: y, h, band: (y, h), left, right, places, holder: owner, owner, beside, blocks: vec![[x, x + w]], atoms: Vec::new() })
 }
 // Whether `atom` is on the line `row` ends: the next flex or grid item of the box that one is in, level with it.
 fn level_items(arena: &RealmArena, row: &Blank, atom: &Blank) -> bool {
@@ -656,7 +703,7 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
                 places.extend([ended, k].into_iter().flatten().map(|k| (place(&mark.sources[k], to), x)));
             }
         }
-        out.push(Blank { line: *frame, top, h, band: (top, h), left: if right.is_finite() { left } else { places[0].1 }, right, places, holder, owner, beside: Vec::new(), blocks: Vec::new() });
+        out.push(Blank { line: *frame, top, h, band: (top, h), left: if right.is_finite() { left } else { places[0].1 }, right, places, holder, owner, beside: Vec::new(), blocks: Vec::new(), atoms: Vec::new() });
     }
 }
 
@@ -733,7 +780,7 @@ impl RealmArena {
         }
         // (…an empty line in it the place before the `<br>` ending it, or after the newline opening it — where nothing on
         // a line with a piece is nearer or its text there; of two as near, the inner block's, a float's over the lines beside it)
-        let blank = self.blanks_in(g, hit).rev().filter_map(|b| {
+        let blank = g.blanks().iter().rev().filter(|b| self.holds_blank(hit, b)).filter_map(|b| {
             let [px, py] = self.frame(b.owner).point(x, y).map(|p| text_row_point(&b.line, p))?;
             Some(((off_band(py, b.band.0, b.band.1), (b.left - px).max(px - b.right).max(0.0)), py < b.band.0, b.place_at(px)))
         }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -787,8 +834,11 @@ impl RealmArena {
                 return place;
             }
         }
-        // (…the place in the piece's reach — its characters and the white space the line renders beside them — nearest
-        // the point: before the first character whose middle is past it, a grapheme cluster one character)
+        self.place_in(g, k, x).unwrap_or((hit, 0))
+    }
+    // The place nearest `x` in the reach of the piece `k` — its characters and the white space the line renders beside them —:
+    // before the first character whose middle is past it, a grapheme cluster one character.
+    fn place_in(&self, g: &TextView, k: usize, x: f64) -> Option<(NodeId, u32)> {
         let r = &g.rows[k];
         let reach = self.reach(g, k);
         let mut at = reach.from;
@@ -799,12 +849,13 @@ impl RealmArena {
         let ways = [(reach.from, start), (start, end), (end, reach.to)].map(|(from, to)| (from, self.pen_stops(g, r, from, to)));
         let moved = |from: u32, to: u32| ways.iter().find(|w| w.0 == from && ((to - from) as usize) < w.1.len()).map_or(0.0, |w| w.1[(to - from) as usize]);
         for p in crate::text_selection::cluster_edges(text, reach.from, reach.to) {
-            let d = (left + place_in_piece(r, &reach, p, moved) - x).abs();
-            if d < nearest {
+            let d = (r[3] + place_in_piece(r, &reach, p, moved) - x).abs();
+            // (…past a zero-width space where the place after it is as near: Chrome, Firefox)
+            if d < nearest || (d == nearest && p > 0 && text.get(p as usize - 1) == Some(&0x200B)) {
                 (at, nearest) = (p, d);
             }
         }
-        self.run_place(g, r[0] as usize, at).unwrap_or((hit, 0))
+        self.run_place(g, r[0] as usize, at)
     }
 
     // The place nearest `x` among the preserved spaces the line of the pieces `line` starts or ends with, where they are of
@@ -1022,7 +1073,14 @@ impl RealmArena {
                 return Some(self.frame(b.owner).rect(b.rect(x)));
             }
         }
-        let rect = self.text_rects(g, node, offset, offset).first().copied();
+        // (…on its line where one that wraps ends there too)
+        let own = piece.and_then(|i| {
+            let r = &g.rows[i];
+            let place = self.run_offset(g.mark(r[0] as usize)?, node, offset)?;
+            let reach = self.reach(g, i);
+            (reach.from <= place && place <= reach.to).then(|| at(i, r[3] + self.place_x(g, r, &reach, place)))?
+        });
+        let rect = own.or_else(|| self.text_rects(g, node, offset, offset).first().copied());
         // (…in the white space of another direction than the text it ends, which no piece reaches: `place_in_spaces`)
         rect.or_else(|| {
             let i = piece?;
@@ -1103,8 +1161,9 @@ impl RealmArena {
             }
             let reach = self.reach(g, i);
             let last = g.rows.get(i + 1).is_none_or(|n| n[11] == 0.0);
-            // (…past the white space a wrapped line leaves hanging the next line starts, where there is text on it)
-            let past = last && r[12] != 0.0 && at == reach.to && reach.to > r[2] as u32;
+            // (…where a wrap ends the line, past the white space it leaves hanging, the next one starts, where there is text on
+            // it: Chrome, Firefox)
+            let past = last && r[12] != 0.0 && at == reach.to;
             if found.is_none() && reach.from <= at && at <= reach.to && !past {
                 found = Some(i);
             }
@@ -1285,33 +1344,40 @@ impl RealmArena {
     // piece of the caret's own line, `own`, which may be all past the middle of an image on it, and no other row of the flex
     // or grid container it is in a row of (Chrome, and Firefox in a flex container).
     fn line_over(&self, g: &TextView, root: NodeId, mid: f64, up: bool, own: &OwnLine) -> Option<f64> {
-        let mut best: Option<(f64, f64)> = None;
+        // (…the nearest that a caret goes on: asked of the nearest alone, then of each where that is none)
+        let offers = |node: NodeId| self.lines_offer(root, node);
+        let (line, node) = self.nearest_line(g, root, mid, up, own, |_| true)?;
+        if offers(node) { Some(line) } else { self.nearest_line(g, root, mid, up, own, offers).map(|(line, _)| line) }
+    }
+    // …the middle of the nearest that `offers` a caret a place, and the node it is of.
+    fn nearest_line(&self, g: &TextView, root: NodeId, mid: f64, up: bool, own: &OwnLine, offers: impl Fn(NodeId) -> bool) -> Option<(f64, NodeId)> {
+        let mut best: Option<(f64, (f64, NodeId))> = None;
+        let nearer = |best: &Option<(f64, (f64, NodeId))>, gap: f64| gap > 0.0 && best.is_none_or(|(d, _)| gap < d);
+        let within = |node: NodeId| own.nest.as_ref().is_none_or(|nest| nest.of(self, root, node));
         for (k, r) in g.rows.iter().enumerate() {
             if r[1] == r[2] || own.pieces.contains(&k) {
                 continue;
             }
             let Some(mark) = g.mark(r[0] as usize) else { continue };
-            if !source_at(&mark.sources, r[1] as u32).is_some_and(|s| self.lines_hold(root, s.node)) {
-                continue;
-            }
+            let Some(node) = source_at(&mark.sources, r[1] as u32).map(|s| s.node).filter(|&n| within(n) && self.lines_hold(root, n)) else { continue };
             let [_, line_top, _, line_h] = self.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [r[3], r[4], r[6], r[9]]));
             let line_bottom = line_top + line_h;
             let gap = if up { mid - line_bottom } else { line_top - mid };
-            if gap > 0.0 && best.is_none_or(|(d, _)| gap < d) {
-                best = Some((gap, (line_top + line_bottom) / 2.0));
+            if nearer(&best, gap) && offers(node) {
+                best = Some((gap, ((line_top + line_bottom) / 2.0, node)));
             }
         }
         // (…an empty line one too)
-        for b in self.blanks_in(g, root).filter(|b| !own.row.is_some_and(|row| b.beside_row(row))) {
+        for b in g.blanks().iter().filter(|b| within(b.holder) && self.holds_blank(root, b) && !own.row.is_some_and(|row| b.beside_row(row))) {
             let [_, line_top, _, line_h] = self.frame(b.owner).rect(b.line_rect());
             let gap = if up { mid - (line_top + line_h) } else { line_top - mid };
             // (…not one beside the caret, that starts and ends with it: a small image next to a tall field in a flex row)
             let level = if up { line_top >= own.top } else { line_top + line_h <= own.bottom };
-            if gap > 0.0 && !level && best.is_none_or(|(d, _)| gap < d) {
-                best = Some((gap, line_top + line_h / 2.0));
+            if nearer(&best, gap) && !level && offers(b.holder) {
+                best = Some((gap, (line_top + line_h / 2.0, b.holder)));
             }
         }
-        best.map(|(_, mid)| mid)
+        best.map(|(_, line)| line)
     }
     // …and of the last line within `page` of it, the next one at least: none where the text ends a line or more before that.
     fn page_over(&self, g: &TextView, root: NodeId, mid: f64, up: bool, own: &OwnLine, page: f64) -> Option<f64> {
@@ -1382,6 +1448,11 @@ impl RealmArena {
         };
         let wrapped = end && r[12] != 0.0;
         let past = self.past_atoms(g, root, place, end, Some((r[4], r[4] + r[9])), wrapped);
+        // (…on with the text past those: a line's pieces go on from one of its atoms to the next)
+        let on = |text: NodeId, at: u32| self.caret_piece(g, text, at, false).is_some_and(|i| if end { i > k } else { i < k });
+        if let Some((text, at)) = past.text.filter(|&(text, at)| !wrapped && self.holds(root, text) && on(text, at)) {
+            return on_deep_stack(|| self.line_edge(g, root, text, at, false, end));
+        }
         Some((self.editable_place(root, past.place, end), wrapped && (past.place == place || past.hung)))
     }
     // Whether a soft wrap ends the line the caret at (`node`, `offset`) is on — the next line is of its paragraph, which
@@ -1468,7 +1539,7 @@ impl RealmArena {
             let child = if end { p.children.get(index) } else { index.checked_sub(1).and_then(|k| p.children.get(k)) };
             let Some(&c) = child else {
                 // (…out of an inline element's edge)
-                match p.parent.filter(|_| parent != root && !crate::rendered::is_block_level(self, parent)) {
+                match p.parent.filter(|_| parent != root && (crate::rendered::is_inline_level(self, parent) != Some(false) || !crate::rendered::generates_box(self, parent))) {
                     Some(up) => (index, parent) = (self.child_index(parent) + usize::from(end), up),
                     None => break,
                 }
@@ -1483,12 +1554,29 @@ impl RealmArena {
                     }
                     let mut pieces = g.pieces_of(c).filter(|&i| g.rows[i][1] != g.rows[i][2]);
                     let near = if end { pieces.next() } else { pieces.last() };
+                    // (…past white space alone between two atoms, or after the line's last: to the far side of what of it the
+                    // text keeps, up to the newline that ends the line)
+                    if near.is_none() && !wrapped {
+                        let on_band = |r: &&TextRow| band.is_none_or(|(top, bottom)| r[4] < bottom && r[4] + r[9] > top);
+                        let mut kept = g.spaces_of(c).map(|i| &g.spaces[i].1);
+                        if let Some(r) = if end { kept.next() } else { kept.last() }.filter(on_band) {
+                            let places = self.places_in_space(g, r);
+                            out = if end { places.last() } else { places.first() }.map_or(out, |&(place, _)| place);
+                        }
+                        if !crate::rendered::collapses_white_space(self, cn.parent) && cn.data.contains(&0x0A) {
+                            break;
+                        }
+                        index = step;
+                        continue;
+                    }
                     text = match band {
                         Some((top, bottom)) => near.filter(|&i| g.rows[i][4] < bottom && g.rows[i][4] + g.rows[i][9] > top).and_then(|i| self.line_side(g, i, !end)),
                         None => Some((c, if end { 0 } else { cn.data.len() as u32 })),
                     };
                     break;
                 }
+                // (…and past a float, which is on no line)
+                NodeKind::Element if crate::rendered::leaves_flow(self, c) => index = step,
                 NodeKind::Element if cn.local_name.as_ref() == "br" || crate::rendered::is_block_level(self, c) => break,
                 NodeKind::Element if crate::caret::CARET_VOID_TAGS.contains(&&*cn.local_name) || crate::rendered::is_atomic_inline(self, c) => {
                     // (…one not rendered is passed over; one on another line stops it)
@@ -1585,9 +1673,24 @@ impl RealmArena {
         (node == root || !self.get(node).is_some_and(crate::caret::holds_value)) && self.holds(root, node)
     }
 
-    // The empty lines in `root`: none level with text of another box there, which has the line.
-    fn blanks_in<'a>(&'a self, g: &TextView<'a>, root: NodeId) -> impl DoubleEndedIterator<Item = &'a Blank> {
-        g.blanks().iter().filter(move |b| self.lines_hold(root, b.holder) && !b.beside.iter().any(|&text| self.holds(root, text)))
+    // The non-editable island in the editing host `root` that `id` is, or is in.
+    fn island_in(&self, root: NodeId, id: NodeId) -> Option<NodeId> {
+        let host = self.editing_host(root)?;
+        let holder = if self.is_element(id) { id } else { self.parent_of(id)? };
+        if self.editing_host(holder) == Some(host) {
+            return None;
+        }
+        std::iter::successors(Some(holder), |&n| self.parent_of(n)).take_while(|&n| n != root).filter(|&n| self.editing_host(n) != Some(host)).last()
+    }
+    // Whether a caret in `root` has a place on the lines of `node`: none of a non-editable island's laid out as a block, a flex
+    // or grid item (Chrome, Firefox).
+    fn lines_offer(&self, root: NodeId, node: NodeId) -> bool {
+        self.island_in(root, node).is_none_or(|island| crate::rendered::is_inline_level(self, island) == Some(true) || !crate::rendered::generates_box(self, island))
+    }
+
+    // Whether the empty line `b` is one of `root`'s: none level with text of another box there, which has the line.
+    fn holds_blank(&self, root: NodeId, b: &Blank) -> bool {
+        self.lines_hold(root, b.holder) && !b.beside.iter().any(|&text| self.holds(root, text))
     }
 
     // The element a run of `owner`'s moves with: `owner`, or the nearest flat-tree ancestor that carries what is in it (a
@@ -1783,7 +1886,10 @@ impl RealmArena {
     fn caret_on_line(&self, g: &TextView, x: f64, y: f64, root: NodeId, from: NodeId, up: bool) -> ((NodeId, u32), bool) {
         let to = self.place_on_line(g, x, y, root, up);
         let (node, at) = to.0;
-        let holder = self.get(node).and_then(|n| n.children.get((at as usize).saturating_sub(usize::from(up)))).copied().unwrap_or(node);
+        // (…of the items it is between, the one on that line)
+        let child = |back: bool| self.get(node)?.children.get((at as usize).checked_sub(usize::from(back))?).copied();
+        let there = |&id: &NodeId| self.get(id).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| (b.y..b.y + b.h).contains(&y));
+        let holder = child(up).filter(there).or_else(|| child(!up).filter(there)).or_else(|| child(up)).unwrap_or(node);
         let mut around: Vec<NodeId> = std::iter::successors(Some(holder), |&n| self.parent_of(n)).take_while(|&n| n != root).collect();
         around.reverse();
         let entered = around.into_iter().find(|&item| self.parent_of(item).is_some_and(|p| crate::rendered::holds_items(self, p) && !self.holds(p, from)));
@@ -1796,15 +1902,63 @@ impl RealmArena {
         let parent = self.parent_of(item)?;
         let mut row = self.get(parent)?.children.iter().copied().filter(|&n| !crate::rendered::leaves_flow(self, n) && extent(n).is_some_and(|(from, to)| from < bottom && top < to));
         // (…one that shows nothing a caret goes beside passed over)
-        let end = |n: NodeId| {
-            if self.stops_beside(n) {
-                return place_beside(self, n, up).map(|place| (place, false));
-            }
-            let none = OwnLine { pieces: 0..0, row: None, top: f64::INFINITY, bottom: f64::NEG_INFINITY };
-            let y = self.line_over(g, n, if up { PAST_ALL } else { -PAST_ALL }, up, &none)?;
-            Some(self.place_on_line(g, x, y, n, up))
-        };
+        let end = |n: NodeId| self.come_into_item(g, x, n, up);
         if up { row.rev().find_map(end) } else { row.find_map(end) }
+    }
+    // The place at `x` a caret comes to in the item `n` from below (`up`), on its last line, or from above, on its first.
+    fn come_into_item(&self, g: &TextView, x: f64, n: NodeId, up: bool) -> Option<((NodeId, u32), bool)> {
+        if self.stops_beside(n) {
+            // (…after none that may hold content of its own, a `<canvas>`, a video: Chrome, Firefox)
+            let holds = up && self.get(n).is_some_and(|d| matches!(&*d.local_name, "audio" | "canvas" | "svg" | "video"));
+            return place_beside(self, n, up).filter(|_| !holds && !self.is_island(n)).map(|place| (place, false));
+        }
+        // (…nor one of islands alone: Chrome, Firefox)
+        if self.shows_islands_alone(n) {
+            return None;
+        }
+        let none = OwnLine { pieces: 0..0, row: None, top: f64::INFINITY, bottom: f64::NEG_INFINITY, nest: None };
+        let y = self.line_over(g, n, if up { PAST_ALL } else { -PAST_ALL }, up, &none)?;
+        Some(self.place_on_line(g, x, y, n, up))
+    }
+    // The place at `x` a line up or down from the caret on the line `own`, in `node`, its middle at `middle`: item by item in
+    // the flex and grid containers it is in the items of — the next line of its own, else the last (first) of the item before
+    // (after) it in the tree, else a line past the container. (Chrome; Firefox in a grid too, where it leaves a flex container
+    // for the line past that)
+    fn line_past_item(&self, g: &TextView, root: NodeId, (x, middle): (f64, f64), (node, offset): (NodeId, u32), up: bool, mut own: OwnLine) -> Option<((NodeId, u32), bool)> {
+        let holds_items = |n: NodeId| crate::rendered::holds_items(self, n);
+        let item_of = |id: NodeId| std::iter::successors(Some(id), |&n| self.parent_of(n)).take_while(|&n| n != root).find(|&n| self.parent_of(n).is_some_and(holds_items));
+        // (…beside items that are atoms, their run one line)
+        let mut beside = Some(node).filter(|&n| holds_items(n)).map(|n| (n, offset as usize..offset as usize));
+        let mut within = item_of(node);
+        let around = std::iter::successors(within, |&n| self.parent_of(n)).take_while(|&n| n != root).filter(|&n| holds_items(n) || self.parent_of(n).is_some_and(holds_items));
+        own.nest = (beside.is_some() || within.is_some()).then(|| Nest { around: around.chain([node].into_iter().filter(|&n| holds_items(n))).chain([root]).collect(), innermost: Default::default() });
+        while beside.is_some() || within.is_some() {
+            let (container, own_items) = match (beside.take(), within) {
+                (Some(beside), _) => beside,
+                (None, item) => {
+                    let item = item?;
+                    if let Some(y) = self.line_over(g, item, middle, up, &own) {
+                        return Some(self.caret_on_line(g, x, y, item, node, up));
+                    }
+                    let container = self.parent_of(item)?;
+                    let at = self.child_index(item);
+                    (container, at..at + 1)
+                }
+            };
+            let items = &self.get(container)?.children;
+            let come = |&n: &NodeId| (!crate::rendered::leaves_flow(self, n)).then(|| self.come_into_item(g, x, n, up)).flatten();
+            let own_atom = |&&n: &&NodeId| own_items.is_empty() && (self.stops_beside(n) || !self.is_element(n));
+            let next = if up { items[..own_items.start].iter().rev().skip_while(own_atom).find_map(come) } else { items[own_items.end..].iter().skip_while(own_atom).find_map(come) };
+            if next.is_some() {
+                return next;
+            }
+            // (…its lines none past it)
+            if container == root {
+                return None;
+            }
+            within = item_of(container);
+        }
+        self.line_over(g, root, middle, up, &own).map(|y| self.caret_on_line(g, x, y, root, node, up))
     }
     fn place_on_line(&self, g: &TextView, x: f64, y: f64, root: NodeId, up: bool) -> ((NodeId, u32), bool) {
         let place = self.caret_from_point(g, x, y, root, false);
@@ -1812,9 +1966,90 @@ impl RealmArena {
             let [_, top, _, h] = self.frame(b.owner).rect(b.line_rect());
             b.caret(place).is_some() && off_band(y, top, h) == 0.0
         };
-        let Some(line) = g.blanks().iter().find(there) else { return (place, false) };
-        let place = line.come_to(x, up).unwrap_or(place);
+        let Some(line) = g.blanks().iter().find(there) else {
+            let place = self.place_among_atoms(g, (x, y), root, place, up).unwrap_or(place);
+            return (place, self.ends_wrapped(g, place, y));
+        };
+        let across = self.frame(line.owner).point(x, y).map_or(x, |p| text_row_point(&line.line, p)[0]);
+        let place = line.come_to(self, across, up).unwrap_or(place);
         (place, self.ends_blank(g, line, place))
+    }
+    // The piece a caret at `place` is on, and the one whose line a wrap ends there where that starts the next.
+    fn pieces_at(&self, g: &TextView, (node, at): (NodeId, u32)) -> Option<(usize, Option<usize>)> {
+        let i = self.caret_piece(g, node, at, false)?;
+        let before = i.checked_sub(1).filter(|&k| g.rows[i][11] == 0.0 && g.rows[k][12] != 0.0 && self.line_end(g, k, node, at).is_some());
+        Some((i, before))
+    }
+    // How far `y` is off the line of the piece `i`.
+    fn off_line(&self, g: &TextView, i: usize, y: f64) -> Option<f64> {
+        let r = &g.rows[i];
+        let [_, top, _, h] = self.row_frame(g.mark(r[0] as usize)?, r[1] as u32).rect(text_row_rect(r, [r[3], r[4], r[6], r[9]]));
+        Some(off_band(y, top, h))
+    }
+    // Whether `place` is the end of the line at `y`, which a wrap ends, and the start of the next.
+    fn ends_wrapped(&self, g: &TextView, place: (NodeId, u32), y: f64) -> bool {
+        self.pieces_at(g, place).and_then(|(_, before)| self.off_line(g, before?, y)) == Some(0.0)
+    }
+    // …of a line of text with atoms or non-editable islands on it, where `place` is the one nearest `x` in its text: the place
+    // before the atom that is nearer, or in the text nearest that is no island's.
+    fn place_among_atoms(&self, g: &TextView, (x, y): (f64, f64), root: NodeId, place: (NodeId, u32), up: bool) -> Option<(NodeId, u32)> {
+        let source = |i: usize| Some(source_at(&g.mark(g.rows[i][0] as usize)?.sources, g.rows[i][1] as u32)?.node);
+        // (…its text's piece on the line: the place's own, most often)
+        let own = self.pieces_at(g, place).into_iter().flat_map(|(at, before)| [Some(at), before]).flatten();
+        let drawn = own.chain(g.pieces_of(place.0).filter(|&i| g.rows[i][1] != g.rows[i][2]));
+        let (k, [x, _]) = drawn.filter(|&i| g.rows[i][crate::layout::TEXT_ROW_WM] == 0.0).find_map(|i| {
+            let r = &g.rows[i];
+            let point = self.row_frame(g.mark(r[0] as usize)?, r[1] as u32).point(x, y)?;
+            (off_band(point[1], r[4], r[9]) == 0.0).then_some((i, point))
+        })?;
+        let boxed = |run: &Run| NodeId::from_i64(g.prior.inputs.get(usize::try_from(run.font).ok()?)?.nid as i64);
+        // (…of an island laid out as an atom the line that is on)
+        let outer = self.island_in(root, place.0).and_then(|island| g.runs.iter().position(|run| run.kind == RUN_ATOMIC && boxed(run) == Some(island)).map(|at| (at, island)));
+        let extent = |id: NodeId| crate::geometry::laid(self, self.get(id)?).map(|b| [b.x, b.y, b.w, b.h]);
+        let (run, [top, bottom]) = match outer {
+            Some((at, island)) => (at, extent(island).map(|[_, y, _, h]| [y, y + h])?),
+            None => (g.rows[k][0] as usize, [g.rows[k][4], g.rows[k][4] + g.rows[k][9]]),
+        };
+        let block = g.prior.inputs.iter().find(|b| (b.run_start..b.run_start + b.run_count).contains(&(run as i32)))?;
+        let runs = block.run_start as usize..(block.run_start + block.run_count) as usize;
+        let level = |from: f64, h: f64| from + 1.0 < bottom && top + 1.0 < from + h;
+        let mut atoms = Vec::new();
+        let mut text: Option<(f64, usize)> = None;
+        let mut on_line = Vec::new();
+        for run in runs {
+            if g.runs[run].kind == RUN_ATOMIC {
+                let Some((id, [x, y, w, h])) = boxed(&g.runs[run]).and_then(|id| Some((id, extent(id)?))) else { continue };
+                // (…an image an island itself as any other)
+                let atom = self.get(id).is_some_and(|n| crate::caret::caret_atom(self, n));
+                let island = Some(id).filter(|_| !atom).or_else(|| self.parent_of(id)).and_then(|n| self.island_in(root, n)).is_some();
+                if level(y, h) && (island || self.stops_beside(id)) {
+                    atoms.push(LineAtom { edges: [x, x + w], places: [place_beside(self, id, false)?, place_beside(self, id, true)?], island });
+                }
+                continue;
+            }
+            for i in g.by_run.get(run).cloned().unwrap_or(0..0).filter(|&i| g.rows[i][1] != g.rows[i][2] && level(g.rows[i][4], g.rows[i][9])) {
+                let edges = [g.rows[i][3], g.rows[i][3] + g.rows[i][6]];
+                let Some(node) = source(i) else { continue };
+                on_line.push(i);
+                match self.island_in(root, node) {
+                    Some(island) => atoms.push(LineAtom { edges, places: [place_beside(self, island, false)?, place_beside(self, island, true)?], island: true }),
+                    None if text.is_none_or(|(off, _)| off_edges(x, edges) < off) => text = Some((off_edges(x, edges), i)),
+                    None => {}
+                }
+            }
+        }
+        let (beside, off) = before_atom(self, &atoms, x, up)?;
+        match text {
+            // (…in the text it follows on the line, where it does, after the space that shows between: Chrome)
+            Some((near, _)) if off < near => {
+                let before = self.drawn_from(g, root, beside, false, true).filter(|&(node, _)| g.pieces_of(node).any(|i| on_line.contains(&i)));
+                let spaced = |(node, at): (NodeId, u32)| self.get(node).and_then(|n| n.data.get(at as usize)).is_some_and(|&u| crate::rendered::is_collapsible_ws(u));
+                Some(before.map_or(beside, |(node, at)| (node, at + u32::from(spaced((node, at))))))
+            }
+            Some(_) if self.island_in(root, place.0).is_none() => None,
+            Some((_, i)) => self.place_in(g, i, x),
+            None => Some(beside),
+        }
     }
     // The place a caret at `place` in `root` is drawn at. Where nothing is drawn there — in white space a line leaves out, at
     // the edge of a block or of an empty inline — it is, on its line, the end of what is before it, else the start of what is
@@ -1834,6 +2069,7 @@ impl RealmArena {
         let n = self.get(place.0)?;
         let atom = |k: Option<usize>| k.and_then(|k| n.children.get(k)).is_some_and(|&c| self.stops_beside(c));
         let drawn = blank_at(g, place, false).is_some()
+            || n.children.is_empty() && self.stands_open(place.0)
             || if n.kind == NodeKind::Text { self.caret_piece(g, place.0, place.1, false).is_some() } else { atom(Some(place.1 as usize)) || atom((place.1 as usize).checked_sub(1)) };
         if drawn {
             return Some(place);
@@ -1858,24 +2094,61 @@ impl RealmArena {
             }
         }
         let beside = |from, forward, inline| self.drawn_from(g, root, from, forward, inline);
-        if let Some(place) = beside(before, false, true).or(own).or_else(|| beside(after, true, true)) {
+        if let Some(back) = beside(before, false, true) {
+            // (…past a wrap between the two, at the start of the line after it)
+            let next = beside(after, true, true).filter(|_| n.kind == NodeKind::Element);
+            let piece = |(node, at): (NodeId, u32)| self.caret_piece(g, node, at, false);
+            let wraps = next.and_then(piece).zip(piece(back)).is_some_and(|(next, back)| !g.line_of(back).any(|i| i == next));
+            return if wraps { next } else { Some(back) };
+        }
+        if let Some(place) = own.or_else(|| beside(after, true, true)) {
             return Some(place);
         }
         let (next, last) = (beside(after, true, false), beside(before, false, false));
         let block = crate::editing::block_of(self, after.0, root);
         let inside = |place: Option<(NodeId, u32)>| place.is_some_and(|(node, _)| self.holds(block, node));
+        if block != root && !inside(next) && !inside(last) && self.stands_open(block) {
+            return Some((block, 0));
+        }
         if inside(last) && !inside(next) { last } else { next.or(last) }
+    }
+    // Whether `id` is a block with a height of its own, whatever is in it: a list item's is its marker's.
+    fn stands_open(&self, id: NodeId) -> bool {
+        self.get(id).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.h > 0.0) && crate::rendered::is_inline_level(self, id) == Some(false)
+    }
+    // …and `place` the start of one that shows nothing.
+    fn is_open_block(&self, g: &TextView, root: NodeId, place: (NodeId, u32)) -> bool {
+        place.1 == 0 && self.stands_open(place.0) && blank_at(g, place, false).is_none() && self.drawn_from(g, root, place, true, false).is_none_or(|(node, _)| !self.holds(place.0, node))
     }
     // Whether `drawn`, where a caret at `place` in `root` is drawn, is in the block that one is in, or none is.
     fn drawn_in_block(&self, root: NodeId, place: (NodeId, u32), drawn: Option<(NodeId, u32)>) -> bool {
         let block = crate::editing::block_of(self, place.0, root);
         drawn.is_none_or(|(node, _)| crate::editing::block_of(self, node, root) == block || !self.holds(block, node))
     }
+    // Whether `id` is an island no one edits in what someone does.
+    fn is_island(&self, id: NodeId) -> bool {
+        self.editing_host(id).is_none() && self.parent_of(id).is_some_and(|p| self.editing_host(p).is_some())
+    }
+    // Whether all that `id` shows is islands.
+    fn shows_islands_alone(&self, id: NodeId) -> bool {
+        let mut islands = false;
+        let mut stack = vec![id];
+        while let Some(at) = stack.pop() {
+            let Some(n) = self.get(at) else { continue };
+            match n.kind {
+                NodeKind::Text if !crate::editing::blank(self, at) => return false,
+                NodeKind::Element if self.is_island(at) => islands = true,
+                NodeKind::Element if n.is_html_named("br") || self.stops_beside(at) => return false,
+                NodeKind::Element => stack.extend(n.children.iter().copied()),
+                _ => {}
+            }
+        }
+        islands
+    }
     // Whether a caret goes beside `id`, never in it: an atom, or an island no one edits.
     fn stops_beside(&self, id: NodeId) -> bool {
         let Some(n) = self.get(id).filter(|n| n.kind == NodeKind::Element && n.local_name.as_ref() != "br") else { return false };
-        let island = || self.editing_host(id).is_none() && n.parent.is_some_and(|p| self.editing_host(p).is_some());
-        let atom = crate::caret::caret_atom(self, n) || island();
+        let atom = crate::caret::caret_atom(self, n) || self.is_island(id);
         atom && (crate::geometry::laid(self, n).is_some() || crate::geometry::laid_frags(self, n).is_some())
     }
     // …the first drawn place on from `from` in `root` (back, without `forward`): the near end of a text's pieces, of an empty
@@ -1960,7 +2233,9 @@ impl RealmArena {
             }
         }
         let child = n.children.get(offset as usize).copied().filter(|&c| self.get(c).is_some_and(|c| c.kind == crate::dom::NodeKind::Element));
-        let [x, y, _, h] = *crate::geometry::client_rects(self, child.unwrap_or(node))?.first()?;
+        let rect = |id: NodeId| crate::geometry::client_rects(self, id)?.first().copied();
+        // (…an empty inline on no line has none)
+        let [x, y, _, h] = child.and_then(rect).filter(|r| r[3] > 0.0).or_else(|| rect(node))?;
         Some([x, y, 0.0, h])
     }
 }
@@ -1990,14 +2265,24 @@ pub(crate) fn line_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId
         };
         let mut between = [(node, offset), set].into_iter().filter(|&(n, _)| arena.is_element(n));
         let pieces = between.find_map(|place| beside(place, false).or_else(|| beside(place, true))).unwrap_or(0..0);
-        let own = OwnLine { pieces, row: blank_at(g, (node, offset), upstream).map(|(b, _)| b).filter(|b| !b.blocks.is_empty()), top: rect[1], bottom: rect[1] + rect[3] };
-        let line = if page > 0.0 { arena.page_over(g, root, middle, up, &own, page) } else { arena.line_over(g, root, middle, up, &own) };
-        let at = match line {
-            Some(y) => Some(arena.caret_on_line(g, x, y, root, set.0, up)),
+        let own = OwnLine { pieces, row: blank_at(g, (node, offset), upstream).map(|(b, _)| b).filter(|b| !b.blocks.is_empty()), top: rect[1], bottom: rect[1] + rect[3], nest: None };
+        // (…with whether a page goes past the text's first or last line from after it or before it)
+        let (to, passes) = if page > 0.0 {
+            let to = arena.page_over(g, root, middle, up, &own, page).map(|y| arena.caret_on_line(g, x, y, root, set.0, up));
+            let ahead = if up { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+            (to, to.is_none() && edge.and_then(|at| crate::ranges::compare_points(arena, at, set)) == Some(ahead))
+        } else {
+            (arena.line_past_item(g, root, (x, middle), (node, offset), up, own), false)
+        };
+        let open = drawn.filter(|&at| !passes && arena.is_open_block(g, root, at));
+        let at = match to {
+            Some(to) => Some(to),
+            None if page > 0.0 && open.is_some() => Some((set, false)),
             // (…a page's none where the caret is drawn at the text's edge already, in the block that one is in or in one that
             // shows nothing: Chrome — Firefox sets it at that edge, as both do from between blocks to what is typed next)
             None if page > 0.0 && !arena.get(root).is_some_and(crate::caret::holds_value) && edge.is_some_and(|at| arena.drawn_place(g, root, at) == drawn) && arena.drawn_in_block(root, set, drawn) => Some((set, false)),
-            None => edge.map(|at| (at, false)),
+            // (…an empty list item's caret, on the first or the last line, there: Chrome, Firefox)
+            None => open.or(edge).map(|at| (at, false)),
         };
         // (…the next move setting out from where a page's came to: Chrome, Firefox)
         Some(at.map(|(at, upstream)| (at, (page == 0.0).then_some(x), upstream)))
@@ -2014,7 +2299,9 @@ pub(crate) fn line_edge(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId
         // (…but the end of white space a text keeps, where a line leaves that hanging)
         let kept = end && !arena.is_element(node) && !crate::rendered::collapses_spaces(arena, arena.parent_of(node));
         let drawn = Some((node, offset)).filter(|_| kept).or_else(|| arena.drawn_place(g, root, (node, offset))).unwrap_or((node, offset));
-        let edge = arena.line_edge(g, root, drawn.0, drawn.1, upstream, end)?;
+        // (…in an inline-block, whose lines are its own, no further than that: Chrome, Firefox)
+        let own = std::iter::successors(Some(node), |&n| arena.parent_of(n)).take_while(|&n| n != root).find(|&n| arena.is_element(n) && crate::rendered::is_atomic_inline(arena, n));
+        let edge = arena.line_edge(g, own.unwrap_or(root), drawn.0, drawn.1, upstream, end)?;
         // (…a caret in an empty element, drawn there beside an atom, where it is: Chrome, Firefox)
         let empty = arena.is_element(node) && arena.get(node)?.children.is_empty() && arena.is_element(drawn.0);
         Some(if empty && edge.0 == drawn { ((node, offset), edge.1) } else { edge })

@@ -272,4 +272,76 @@ RSpec.describe "a caret on the lines of an editing host" do
     expect(after_keys(s, '<ul><li>a</li><li> {}</li></ul>', :page_down)).to eq('<ul><li>a</li><li> |</li></ul>')
     expect(after_keys(s, '<p>ab  []cd</p>', :page_up)).to eq('<p>^ab  cd</p>')
   end
+
+  it 'returns to the flex or grid item it left, up or down' do
+    expect_edits(session_for(''), [
+      ['<p>efgh</p><div style="display:flex"><div>ab</div><div>c[]d</div></div>', :up, :down, '<p>efgh</p><div style="display:flex"><div>ab</div><div>c^d</div></div>'],
+      ['<p>efgh</p><div style="display:grid;grid-template-columns:1fr 1fr"><div>ab</div><div>c[]d</div></div>', :up, :down, '<p>efgh</p><div style="display:grid;grid-template-columns:1fr 1fr"><div>ab</div><div>c^d</div></div>'],
+      ['<p>efgh</p><div style="display:grid;grid-template-columns:1fr 1fr"><div>ab</div><div>c[]d</div></div>', :up, :up, '<p>efgh^</p><div style="display:grid;grid-template-columns:1fr 1fr"><div>ab</div><div>cd</div></div>']
+    ])
+  end
+
+  it 'passes over a flex item that is a canvas, a video or an SVG image going up' do
+    expect_edits(session_for(''), [
+      ['<div style="display:flex"><input><canvas></canvas></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><input>x^<canvas></canvas></div><p>a</p>'],
+      ['<div style="display:flex"><div>ab</div><canvas></canvas></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><div>ax^b</div><canvas></canvas></div><p>a</p>'],
+      ['<div style="display:flex"><input><video controls></video></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><input>x^<video controls=""></video></div><p>a</p>'],
+      ['<div style="display:flex"><div>ab</div><video controls></video></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><div>ax^b</div><video controls=""></video></div><p>a</p>'],
+      ['<div style="display:flex"><input><audio controls></audio></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><input>x^<audio controls=""></audio></div><p>a</p>'],
+      ['<div style="display:flex"><div>ab</div><audio controls></audio></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><div>ax^b</div><audio controls=""></audio></div><p>a</p>'],
+      ['<div style="display:flex"><input><svg width=30 height=20></svg></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><input>x^<svg width="30" height="20"></svg></div><p>a</p>'],
+      ['<div style="display:flex"><div>ab</div><svg width=30 height=20></svg></div><p>a[]</p>', :up, 'x', '<div style="display:flex"><div>ax^b</div><svg width="30" height="20"></svg></div><p>a</p>']
+    ])
+  end
+
+  it 'goes before the image a line starts with, wherever across the line\'s text it comes from' do
+    expect_edits(session_for(''), [
+      ['<p><img><br>abcdefgh[]</p>', :up, '<p>|<img><br>abcdefgh</p>'],
+      ['<p><img>x<br>[]abc</p>', :up, '<p>|<img>x<br>abc</p>'],
+      ['<p><img>x<br>a[]bc</p>', :up, '<p>|<img>x<br>abc</p>'],
+      ['<p>a[]bc<br><input type=checkbox>x</p>', :down, '<p>abc<br>|<input type="checkbox">x</p>'],
+      ['<p>a[]bc<br><img>x</p>', :down, '<p>abc<br>|<img>x</p>']
+    ])
+  end
+
+  it 'goes past a non-editable island alone on its line, before the `<br>`' do
+    expect_edits(session_for(''), [
+      ['<p><span contenteditable=false>Isl</span><br>def[]</p>', :up, '<p><span contenteditable="false">Isl</span>|<br>def</p>'],
+      ['<p><span contenteditable=false>Isl</span><br>[]def</p>', :up, '<p><span contenteditable="false">Isl</span>|<br>def</p>'],
+      ['<p><span contenteditable=false>Isl</span><br>d[]ef</p>', :up, '<p><span contenteditable="false">Isl</span>|<br>def</p>'],
+      ['<p><span contenteditable=false>Isl</span><br>de[]f</p>', :up, '<p><span contenteditable="false">Isl</span>|<br>def</p>'],
+      ['<p><span contenteditable=false>Isl</span><br>defghi[]</p>', :up, '<p><span contenteditable="false">Isl</span>|<br>defghi</p>']
+    ])
+  end
+
+  it 'ends at an inline-block\'s own line\'s end, and past a wrap at that line\'s' do
+    expect_edits(session_for(''), [
+      ['<p><button>[]bcd</button><img></p>', :end, '<p><button>bcd^</button><img></p>'],
+      ['<p><span style="display:inline-block">[]bcd</span><img></p>', :end, '<p><span style="display:inline-block">bcd^</span><img></p>'],
+      ['<p style="width:60px">aaaa <i>bbbbbb </i>{}&nbsp;<span>cccc</span> dd</p>', :end, '<p style="width:60px">aaaa <i>bbbbbb </i>&nbsp;<span>cccc</span> dd^</p>'],
+      ['<p style="width:60px">aaaa <i>bbbbbb </i>{}<span>cccc</span> dd</p>', :end, '<p style="width:60px">aaaa <i>bbbbbb </i><span>cccc</span> dd^</p>']
+    ])
+  end
+
+  it 'passes over a flex or grid item that is a non-editable island, or shows one alone' do
+    island = '<span contenteditable="false">Isl</span>'
+    grid   = '<div style="display:grid;grid-template-columns:100px 100px"><div>ab</div><div contenteditable="false">D</div><div>cd</div></div>'
+    row    = %(<div style="display:flex"><div>abc</div><div>#{island}</div></div>)
+    expect_edits(session_for(''), [
+      [row.sub('abc', 'ab[]c') + '<p>xyz</p>', :down, row + '<p>xy^z</p>'],
+      [row.sub('abc', 'ab[]c') + '<p>xyz</p><p><img></p>', :down, :down, row + '<p>xyz</p><p>|<img></p>'],
+      ['<p>xyzxyzxy[]z</p>' + grid, :down, '<p>xyzxyzxyz</p>' + grid.sub('ab', 'ab^')]
+    ])
+  end
+
+  it 'leaves an empty list item by a page where there is a line on the way' do
+    expect_edits(session_for(''), [
+      ['<ul><li>{}</li><li>ab</li></ul>', :page_down, '<ul><li></li><li>ab^</li></ul>'],
+      ['<p>ab</p><ul><li>{}</li></ul>', :page_up, '<p>^ab</p><ul><li></li></ul>'],
+      ['<ul><li>{}</li><li>ab</li></ul>', :page_up, '<ul><li>|</li><li>ab</li></ul>'],
+      ['<ul><li>{}</li></ul>', :page_down, '<ul><li>|</li></ul>'],
+      ['<div style="display:flex"><p>x</p><ul><li>{}</li></ul></div>', :page_up, '<div style="display:flex"><p>^x</p><ul><li></li></ul></div>'],
+      ['<ul><li>{}</li></ul><p>x</p>', :page_up, '<ul><li>|</li></ul><p>x</p>']
+    ])
+  end
 end
