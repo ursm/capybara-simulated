@@ -262,7 +262,8 @@ pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<(NodeId, boo
     let b = laid(arena, node);
     let by = match b {
         Some(b) if b.out_of_flow != 0 => node.containing_block.or(arena.layout_root),
-        _ => flat_parent(arena, id),
+        // (…a spanner's the container whose columns it spans: Chrome and Firefox)
+        _ => spanned_columns(arena, id).or_else(|| flat_parent(arena, id)),
     };
     Some((by?, !b.is_some_and(|b| b.legend)))
 }
@@ -440,8 +441,12 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
 }
 
 // A sticky box's containing block: its nearest BLOCK CONTAINER — past a box-less ancestor, past the table parts it sits
-// in (a sticky `<th>` holds for the whole TABLE in a browser, not just its row), and past the inline boxes it sits in.
+// in (a sticky `<th>` holds for the whole TABLE in a browser, not just its row), and past the inline boxes it sits in; a
+// spanner's the container whose columns it spans (CSS Multi-column Layout 1 §6.1).
 fn sticky_containing_block(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    if let Some(columns) = spanned_columns(arena, id) {
+        return Some(columns);
+    }
     let display = |at: NodeId| {
         let node = arena.get(at)?;
         Some(box_style(arena, at)?.get_box().walk_display(node.rendering_tag()))
@@ -770,8 +775,12 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     if arena.in_top_layer(id) {
         return std::iter::successors(flat_parent(arena, id), |&p| flat_parent(arena, p)).find(|&p| is_body(arena, p));
     }
-    let static_id = style.get_box().clone_position() == Position::Static;
-    let mut at = flat_parent(arena, id);
+    let position = style.get_box().clone_position();
+    let static_id = position == Position::Static;
+    // (…by way of what contains a spanner, the multi-column container, past a positioned box between, but for an absolute one in
+    // it: the offsets are from there in Chrome and Firefox, whose `offsetParent` alone goes with them)
+    let around = |p: NodeId| spanned_columns(arena, p).filter(|_| !position.is_absolutely_positioned()).or_else(|| render_parent(arena, p));
+    let mut at = spanned_columns(arena, id).or_else(|| flat_parent(arena, id));
     while let Some(p) = at {
         let pn = arena.get(p)?;
         if pn.kind != crate::dom::NodeKind::Element {
@@ -789,7 +798,7 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         if !hidden && qualifies {
             return Some(p);
         }
-        at = render_parent(arena, p);
+        at = around(p);
     }
     None
 }
@@ -819,8 +828,10 @@ pub(crate) fn box_in_flow(arena: &RealmArena, id: NodeId, around: Option<NodeId>
 // The multi-column container whose columns `id` spans from in a box of one of them, None for any other box: what is in the
 // columns by itself is kept as it is there (`RealmState::stitched`), all but the spanners.
 pub(crate) fn spanned_columns(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    let spans = !arena.stitched.is_empty() && !arena.stitched.contains_key(&id) && arena.get(id).is_some_and(|n| laid(arena, n).is_some());
-    let around = box_parent_or_inline(arena, id).filter(|p| spans && arena.stitched.get(p).is_some_and(|flow| flow.open))?;
+    if arena.stitched.is_empty() || arena.stitched.contains_key(&id) || laid(arena, arena.get(id)?).is_none() {
+        return None;
+    }
+    let around = box_parent_or_inline(arena, id).filter(|p| arena.stitched.get(p).is_some_and(|flow| flow.open))?;
     std::iter::successors(Some(around), |&at| box_parent_or_inline(arena, at)).find(|at| arena.column_gaps.contains_key(at))
 }
 // …where it is with those columns one after the other in one, None for one in none of them: a spanner, and all it holds.

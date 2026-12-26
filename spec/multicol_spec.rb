@@ -881,6 +881,37 @@ RSpec.describe 'multi-column layout' do
     JS
   end
 
+  # (…whose own offset moves no spanner: Chrome and Firefox, but that Chrome's `offsetParent` is the relative box.)
+  it 'reports the offsets of a spanner past a relative box between it and the container' do
+    offsets = lambda {|shift, own = ''|
+      page = laid_out(<<~HTML)
+        <div style="width:400px;columns:2;gap:20px;margin-left:30px"><div style="position:relative;#{shift}"><div style="height:40px"></div><div id="s" style="column-span:all;height:10px;#{own}"><div id="i" style="height:5px"></div></div></div></div>
+      HTML
+      page.evaluate_script('[s.offsetTop, s.offsetLeft, s.offsetParent.tagName]')
+    }
+
+    expect(offsets.('top:7px;left:5px')).to                                       eq([20, 30, 'BODY'])
+    expect(offsets.('top:7px;left:5px', 'position:relative;top:4px;left:3px')).to eq([24, 33, 'BODY'])
+    expect(offsets.('direction:rtl;margin-left:9px')).to                          eq([20, 30, 'BODY'])
+  end
+
+  # (…the box around it being no containing block of its: Chrome and Firefox.)
+  it 'sticks a spanner for as long as its container goes on, whatever the box around it does' do
+    ys = lambda {|style, inside, after = ''|
+      session = laid_out(<<~HTML)
+        <div style="width:400px;columns:2;gap:20px"><div style="#{style}"><div style="height:50px"></div><div id="s" style="column-span:all;position:sticky;top:5px;height:10px"></div>#{inside}</div>#{after}</div>
+        <div style="height:2000px"></div>
+      HTML
+      session.evaluate_script('[0, 20, 40, 60, 100, 200].map((y) => (scrollTo(0, y), s.getBoundingClientRect().y))')
+    }
+    rest = '<div style="height:80px"></div>'
+
+    ['', 'position:relative;top:3px', 'position:sticky;top:5px'].each do |style|
+      expect(ys.(style, rest)).to eq([25, 5, 5, 5, -35, -135]), style
+    end
+    expect(ys.('', '', rest)).to eq([25, 5, 5, 5, -35, -135])
+  end
+
   # (…the second box at 160 is Chrome's: Firefox holds it by the rectangle around the pieces of its `<div>`, at -50.)
   it 'sticks a box in the columns for as long as its containing block goes on in one' do
     held = '<div class="s" style="position:sticky;top:5px;height:10px"></div>'
