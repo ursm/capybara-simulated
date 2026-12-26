@@ -53,6 +53,10 @@ RSpec.describe 'offset-path' do
     'has a `path()` from its own corner whatever box is beside it' => ['offset-path: path("M10 20H110") content-box; offset-distance: 50px', [57, 29, 40, 30]],
     # (…Firefox, SVG 2 §9.4; Chrome is not yet turned)
     'turns where two segments meet'                  => ['offset-path: path("M10 10H60V90"); offset-distance: 50px', [62, 14, 30, 40]],
+    # …and `shape()`, a loop though nothing closes it, which the text ends where it is written to
+    'goes back round a shape from its start'         => ['offset-path: shape(from 10px 20px, hline by 60px, vline by 40px); offset-distance: -20px', [55, 20, 30, 40]],
+    'goes on round it past its end'                  => ['offset-path: shape(from 10px 20px, hline by 60px, vline by 40px); offset-distance: 130px', [20, 5, 40, 30]],
+    'is at its start at the whole of it'             => ['offset-path: shape(from 0 0, line to 50px 20px, hline by 30px); offset-distance: 100%', [-24.14, -21.35, 48.28, 42.71]],
     # its anchor and its other transforms
     'is held by its `offset-anchor`'                 => ['offset-path: path("M10 20H110"); offset-distance: 50px; offset-anchor: right 5px bottom 25%', [42, 21.5, 40, 30]],
     'is held by its `transform-origin`'              => ['offset-path: path("M10 20V110"); offset-distance: 50px; transform-origin: 0 0', [-3, 94, 30, 40]],
@@ -91,6 +95,7 @@ RSpec.describe 'offset-path' do
     'goes along one in the box named beside it'      => ['offset-path: url(#path) content-box; offset-distance: 20px', [27, 15, 40, 30]],
     'goes along one without its transform'           => ['offset-path: url(#moved); offset-distance: 50px', [40, 5, 40, 30]],
     'goes along lines'                               => ['offset-path: url(#lines); offset-distance: 50px', [25, 0, 30, 40]],
+    'goes along one no larger for its own `zoom`'    => ['offset-path: url(#path); offset-distance: 70px; zoom: 2', [30, 60, 60, 80]],
     'goes round one whose percentages are of its own viewport' => ['offset-path: url(#rect); offset-distance: 20px', [-10, 6, 30, 40]],
     # …and what is none: a path of the point at its own corner
     'goes to its own corner for an element that is no shape' => ['offset-path: url(#group); offset-distance: 50px', [-3, 9, 40, 30]],
@@ -198,6 +203,31 @@ RSpec.describe 'offset-path' do
     it what do
       session = page(%(<svg width="300" height="200" viewBox="0 0 150 100" style="position: absolute; left: 0; top: 0">#{element}</svg>))
       expect(rect(session)).to match(near(expected))
+    end
+  end
+
+  # (…Chrome's: Firefox moves nothing that a path it moves is named by)
+  it 'goes along a shape it moves itself' do
+    {
+      'its own'   => '<path id="box" d="M5 5H50" style="offset-path: url(#box)"/>',
+      'one in it' => '<g id="box" style="offset-path: url(#in)"><path id="in" d="M5 5H50"/></g>',
+      'a cycle'   => '<path id="box" d="M5 5H50" style="offset-path: url(#other)"/><path id="other" d="M5 5H50" style="offset-path: url(#box)"/>'
+    }.each do |what, markup|
+      session = page(%(<svg width="200" height="100" style="position: absolute; left: 0; top: 0">#{markup}</svg>))
+      expect(rect(session)).to match(near([10, 10, 45, 0])), what
+    end
+  end
+
+  # (…each group's box of what is in it, and so on down: twice as long a level where each is measured anew)
+  it 'moves groups in groups in no time' do
+    {
+      'offset-path: ray(90deg contain); offset-distance: 0'                        => [26 * 100, 26 * 50, 9, 9],
+      'transform: rotate(90deg); transform-box: fill-box; transform-origin: center' => [0, 0, 9, 9]
+    }.each do |style, expected|
+      session = page(%(<svg width="200" height="100" style="position: absolute; left: 0; top: 0">#{%(<g style="#{style}">) * 26}<rect id="box" width="9" height="9"/>#{'</g>' * 26}</svg>))
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect(rect(session)).to match(near(expected))
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
     end
   end
 end

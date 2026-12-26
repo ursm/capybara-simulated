@@ -644,19 +644,23 @@ fn line_drops(arena: &RealmArena, text: &ComputedValues, stretches: &[Stretch]) 
     }
     Some((0..lines.len()).map(|i| if i == 0 { 0.0 } else { lines[i - 1][1] + lines[i][0] }).collect())
 }
+thread_local! {
+    static SCALING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+// Whether a text's scale is being asked for, a text's box being its at a scale of 1 there.
+pub(crate) fn scaling_text() -> bool {
+    SCALING.get()
+}
 // The scale a text is drawn at: its CTM's — one asked for by its own transform or a container's, which goes by its box,
 // measured at a scale of 1.
 fn drawn_scale(arena: &RealmArena, text: NodeId) -> f64 {
-    thread_local! {
-        static SCALING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
     struct Scaling;
     impl Drop for Scaling {
         fn drop(&mut self) {
             SCALING.set(false);
         }
     }
-    let scaling = (!SCALING.replace(true)).then_some(Scaling);
+    let scaling = (!SCALING.replace(true)).then(|| Scaling);
     scaling.and_then(|_scaling| placed(arena, text, Zoom::Dom)).map_or(1.0, |(m, _, _)| scale_of(&m))
 }
 // The bidi level of each UTF-16 unit of a text (UAX #9), its base direction's `base`, with the `controls` its elements'

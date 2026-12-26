@@ -1151,7 +1151,7 @@ fn placed_on_path(arena: &RealmArena, node: NodeId, style: &ComputedValues, [ox,
         }
         None => ([0.0, 0.0, arena.viewport[0], arena.viewport[1]], [[0.0; 2]; 4]),
     };
-    let setting = crate::motion::Setting { corner: [x, y], reference, half: w.max(h) / 2.0, coord_box: &coord_box };
+    let setting = crate::motion::Setting { corner: [x, y], reference, half: &|| w.max(h) / 2.0, coord_box: &coord_box };
     let [a, b, c, d, e, f] = crate::motion::offset_transform(arena, node, style, [reference[0] + ox, reference[1] + oy], &setting)?;
     Some(exact([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]))
 }

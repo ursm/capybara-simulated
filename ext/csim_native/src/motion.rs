@@ -23,7 +23,7 @@ use crate::svg_geometry::{apply, shape_track, then, translation, url_shape, Affi
 pub(crate) struct Setting<'a> {
     pub(crate) corner: [f64; 2],
     pub(crate) reference: [f64; 4],
-    pub(crate) half: f64,
+    pub(crate) half: &'a dyn Fn() -> f64,
     pub(crate) coord_box: &'a dyn Fn(Reference) -> ReferenceBox,
 }
 
@@ -59,13 +59,14 @@ fn position(arena: &RealmArena, id: NodeId, s: &ComputedValues, setting: &Settin
         CoordBox::StrokeBox => Reference::StrokeBox,
         CoordBox::ViewBox => Reference::ViewBox,
     });
-    let zoom = f64::from(s.effective_zoom.value());
     // (…where a path that names no position of its own starts or is centred, from the corner of the coord box)
     let starting = match &b.offset_position {
         GenericOffsetPosition::Normal => [w / 2.0, h / 2.0],
         GenericOffsetPosition::Auto => [setting.corner[0] - x, setting.corner[1] - y],
         GenericOffsetPosition::Position(at) => in_box(at, [w, h], [0.0; 2]),
     };
+    // (…and whether it is a loop though nothing closes it: a `shape()`, which the text ends as it is written — Chrome and Firefox)
+    let mut is_loop = false;
     let (track, from, unit) = match path {
         None => (Outline::Rounded(rect, corners).track()?, [0.0; 2], 1.0),
         Some(OffsetPathFunction::Ray(ray)) => {
@@ -79,7 +80,7 @@ fn position(arena: &RealmArena, id: NodeId, s: &ComputedValues, setting: &Settin
             let distance = |length: f64| px(&b.offset_distance, length);
             // (…a contained one an interval, as §2.2.1 has it: Firefox ends it at its start alone, Chrome nowhere)
             let distance = if ray.contain {
-                let length = (length - setting.half).max(0.0);
+                let length = (length - (setting.half)()).max(0.0);
                 distance(length).clamp(0.0, length)
             } else {
                 distance(length)
@@ -88,16 +89,18 @@ fn position(arena: &RealmArena, id: NodeId, s: &ComputedValues, setting: &Settin
             return Some((point, bearing - std::f64::consts::FRAC_PI_2));
         }
         Some(OffsetPathFunction::Url(url)) => match url_shape(arena, id, url) {
-            Some(shape) => (shape_track(arena, shape)?, [x, y], zoom),
+            // (…its own, no zoom of the box in it: Chrome and Firefox)
+            Some(shape) => (shape_track(arena, shape)?, [x, y], 1.0),
             // (…a reference to no shape: `path("m 0 0")`)
             None => return Some((setting.corner, 0.0)),
         },
         Some(OffsetPathFunction::Shape(shape)) => {
             let written = matches!(shape, GenericBasicShape::PathOrShape(GenericPathOrShapeFunction::Path(_)));
+            is_loop = !written;
             (outline(shape, [w, h], starting).0.track()?, if written { setting.corner } else { [x, y] }, unit(shape, s))
         }
     };
-    let ([px, py], [along_x, along_y]) = track.at(track.distance(px(&b.offset_distance, track.length * unit) / unit));
+    let ([px, py], [along_x, along_y]) = track.at(track.distance(px(&b.offset_distance, track.length * unit) / unit, is_loop));
     Some((apply(&[unit, 0.0, 0.0, unit, from[0], from[1]], px, py), along_y.atan2(along_x)))
 }
 

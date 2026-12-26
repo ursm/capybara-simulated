@@ -158,6 +158,19 @@ RSpec.describe 'SVG text layout' do
     expect(session.evaluate_script("(({x, y, width, height}) => [x, y, width, height])(document.getElementById('p').getBoundingClientRect())")).to match(near([10, -8, 48, 53.61]))
   end
 
+  # (…Chrome's to the tenth, whose line's box is 17 tall; Firefox's a pixel out all round)
+  it 'is laid out in a container that moves by a path or by its own box' do
+    {
+      %(offset-path: path('M0 0H50V20'))                                                                => [3, 5, 12.45, 17],
+      %(offset-path: path('M10 5H50'); transform-box: fill-box)                                         => [10, 5, 12.45, 17],
+      'transform: rotate(90deg); transform-box: fill-box; transform-origin: center; translate: 40px 20px' => [40.73, 27.27, 17, 12.45]
+    }.each do |style, expected|
+      session = page(%(<g id="g" style="#{style}"><text x="3" y="19" style="font-size: 16px">hi</text></g>))
+      got     = session.evaluate_script("(({x, y, width, height}) => [x, y, width, height])(document.getElementById('g').getBoundingClientRect())")
+      expect(got).to match(near(expected)), style
+    end
+  end
+
   it 'follows its path, its `textLength` and its `xml:space` as they change' do
     session = page(%(<text id="t"><textPath id="p" href="#line">a  b</textPath></text>))
     changed = ->(js) { session.execute_script(js); laid_out(session).first.last }

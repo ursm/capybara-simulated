@@ -29,7 +29,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::geometry::Frame;
 use crate::svg_lengths::Lengths;
-use crate::svg_text_layout::text_layout;
+use crate::svg_text_layout::{scaling_text, text_layout};
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
 pub(crate) type Affine = [f64; 6];
@@ -499,11 +499,13 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
     if !matches!(b.offset_path, style::values::generics::motion::GenericOffsetPath::None) {
         let zoomed = |[x, y, w, h]: [f64; 4]| [x * zoom, y * zoom, w * zoom, h * zoom];
-        let stroked = bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }).map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0));
         let setting = crate::motion::Setting {
             corner: [0.0; 2],
             reference: zoomed(reference),
-            half: stroked * zoom / 2.0,
+            half: &|| {
+                let stroked = transform_box(arena, id, vp, Extent { still: false, ..Extent::STROKED });
+                stroked.map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0)) * zoom / 2.0
+            },
             coord_box: &|_| (zoomed([0.0, 0.0, vp[0], vp[1]]), [[0.0; 2]; 4]),
         };
         if let Some([a, b, c, d, e, f]) = crate::motion::offset_transform(arena, id, s, [ox * zoom, oy * zoom], &setting) {
@@ -516,13 +518,36 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
 // …its `transform-box`, in its user space, whose viewport is of the size `vp`.
 fn reference_bounds(arena: &RealmArena, id: NodeId, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]> {
     use style::values::computed::TransformBox;
-    match s.get_box().transform_box {
-        TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
-        TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
+    let of = match s.get_box().transform_box {
+        TransformBox::ViewBox => return Some([0.0, 0.0, vp[0], vp[1]]),
+        TransformBox::FillBox | TransformBox::ContentBox => Extent::DRAWN,
         // (…a stroke that does not scale is of no size before the transform is known, and none of the box — its own or a
         // container's: WPT's svgbox-stroke-box-003 and -005, and Firefox; Chrome counts one inside a container)
-        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }),
+        TransformBox::StrokeBox | TransformBox::BorderBox => Extent { still: false, ..Extent::STROKED },
+    };
+    transform_box(arena, id, vp, of)
+}
+// A box an element's own transform goes by. The outermost keeps those of the containers in it (`BOXES`): each is of its children
+// under their transforms, which go by their own, so one inside another would be taken twice as often a level down.
+fn transform_box(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
+    let measure = || bbox_in(arena, id, vp, of);
+    if BOXES.with_borrow(Option::is_none) { with_boxes(Some(Default::default()), measure) } else { measure() }
+}
+type Boxes = rustc_hash::FxHashMap<(NodeId, [u64; 2], [bool; 5]), Option<[f64; 4]>>;
+thread_local! {
+    static BOXES: std::cell::RefCell<Option<Boxes>> = const { std::cell::RefCell::new(None) };
+}
+// `take` with `boxes` for those: none where an element's box is another than outside — in a `<use>`'s instance, whose styles are
+// its own.
+fn with_boxes<R>(boxes: Option<Boxes>, take: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Boxes>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BOXES.set(self.0.take());
+        }
     }
+    let _restore = Restore(BOXES.replace(boxes));
+    take()
 }
 // …and its size, zero for an element of no geometry: what the percentages of its `transform` and its origins resolve
 // against, for an element inside the outer `<svg>` `outer`.
@@ -547,12 +572,15 @@ pub(crate) type Space = (Affine, [f64; 2]);
 pub(crate) enum Zoom {
     Drawn,
     Dom,
+    // (…or nothing: a map no element's transform is in, asked for the viewport alone)
+    Sizes,
 }
 impl Zoom {
     fn into(self, arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Space {
         let zoom = match self {
             Zoom::Drawn => s.map_or(1.0, |s| f64::from(s.get_box().zoom.value())),
             Zoom::Dom => 1.0,
+            Zoom::Sizes => return (IDENTITY, vp),
         };
         if zoom == 1.0 {
             return (element_transform(arena, id, n, s, vp), vp);
@@ -626,7 +654,7 @@ fn map_from(arena: &RealmArena, id: NodeId, top: NodeId, start: Space, zoom: Zoo
     }
     let mut space = start;
     // (…to the SVG DOM an element's transform is none of its user space where it has no box: Chrome and Firefox)
-    let dom = matches!(zoom, Zoom::Dom);
+    let dom = !matches!(zoom, Zoom::Drawn);
     let mut boxed = !dom || has_box(arena, top);
     for &el in chain.iter().rev() {
         let n = arena.get(el)?;
@@ -1115,8 +1143,20 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
             _ => fill,
         };
     }
-    let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
-    children_bbox(arena, n, vp, &map, of)
+    let measure = || {
+        let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
+        children_bbox(arena, n, vp, &map, of)
+    };
+    let key = (id, vp.map(f64::to_bits), [of.stroke, of.hit, of.still, matches!(of.zoom, Zoom::Dom), scaling_text()]);
+    match BOXES.with_borrow(|boxes| boxes.as_ref().map(|boxes| boxes.get(&key).copied())) {
+        None => measure(),
+        Some(Some(known)) => known,
+        Some(None) => {
+            let bounds = measure();
+            BOXES.with_borrow_mut(|boxes| boxes.as_mut().map(|boxes| boxes.insert(key, bounds)));
+            bounds
+        }
+    }
 }
 // …a container's: the union of its rendered children's, each under its own transform and `map`, in a viewport of `vp`.
 fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, of: Extent) -> Option<[f64; 4]> {
@@ -1201,7 +1241,7 @@ fn expand_as<R>(root: NodeId, by: Option<NodeId>, inherits: Option<Arc<ComputedV
     }
     EXPANDING.with_borrow_mut(|stack| stack.push(Expansion { root, by, inherits, resolved: Default::default() }));
     let _pop = Pop;
-    on_deep_stack(take)
+    on_deep_stack(|| with_boxes(None, take))
 }
 // …and on the instance the `<use>` `id`, of style `s`, makes of `target`: None for one that makes none.
 pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<ComputedValues>>, target: NodeId, take: impl FnOnce() -> R) -> Option<R> {
@@ -2318,7 +2358,7 @@ mod tests {
         let back = track.reversed().unwrap();
         assert!(near(back.at(0.0), [100.0, 50.0], [0.0, -1.0]));
         assert!(near(back.at(1000.0), [0.0, 0.0], [-1.0, 0.0]));
-        assert_eq!(Track::of(&segments("M0 0H10V10Z")).unwrap().distance(f64::INFINITY), 20.0 + 200f64.sqrt());
+        assert_eq!(Track::of(&segments("M0 0H10V10Z")).unwrap().distance(f64::INFINITY, false), 20.0 + 200f64.sqrt());
     }
     #[test]
     fn rounded_rects() {
@@ -2580,7 +2620,7 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
 // The viewport the percentages of `id`'s lengths are of in the SVG DOM's user space, `bbox`'s, where it is placed
 // (`placed`); none — percentages of 0 — elsewhere.
 pub(crate) fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
-    placed(arena, id, Zoom::Dom).map(|(_, _, vp)| vp)
+    placed(arena, id, Zoom::Sizes).map(|(_, _, vp)| vp)
 }
 // What a length's percentages are of: its viewport's width, its height, or its diagonal (a circle's `r`).
 #[derive(Clone, Copy)]
@@ -2708,10 +2748,15 @@ impl Track {
         let leg = |leg: &Leg| Leg { ends: back(leg.ends), along: back(leg.along.map(|[x, y]| [-x, -y])), ..*leg };
         Self::along(self.legs.iter().rev().map(leg).collect(), self.closed)
     }
-    // How far along it a `distance` is that may be past its ends: round and round a loop, else no further than the end
-    // (css-motion-1 §2.2.1).
-    pub(crate) fn distance(&self, distance: f64) -> f64 {
-        if self.closed && self.length > 0.0 && distance.is_finite() { distance.rem_euclid(self.length) } else { distance.clamp(0.0, self.length) }
+    // How far along it a `distance` is that may be past its ends: round and round a loop, as one that is closed is, else no
+    // further than the end (css-motion-1 §2.2.1).
+    pub(crate) fn distance(&self, distance: f64, is_loop: bool) -> f64 {
+        if !(self.closed || is_loop) || self.length == 0.0 || !distance.is_finite() {
+            return distance.clamp(0.0, self.length);
+        }
+        // (…its whole length, to the rounding of a style's length, being its start)
+        let round = distance.rem_euclid(self.length);
+        if self.length - round < self.length * 1e-6 { 0.0 } else { round }
     }
     // The point `distance` along it, clamped to it, and the direction it goes in there: where two legs meet, the later one's (SVG
     // 2 §9.4).
