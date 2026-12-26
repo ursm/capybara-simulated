@@ -210,6 +210,37 @@ RSpec.describe 'anchor positioning' do
     end
   end
 
+  # (Chrome's, by the text: an `anchor()` computes to a length, and `inherit` takes the computed value. Firefox has the
+  # children inherit what the cascade alone made of it, `auto`.)
+  describe 'what a box placed by an anchor has in it' do
+    define_method(:child) do |style, script = '', styles = '#m { top: anchor(bottom); left: anchor(left); height: anchor-size(height) }'|
+      body = "<div id=o><div id=a></div><div id=m><div id=k style=\"#{style}\"></div></div></div>"
+      answers("#{script}; const s = getComputedStyle(k); return [...R(k), s.top, s.height]", styles, body:)
+    end
+
+    it 'inherits the lengths its anchor functions come to' do
+      expect(child('position: relative; top: inherit; height: inherit')).to eq([100, 240, 30, 20, '120px', '20px'])
+      expect(child('position: absolute; top: inherit; left: inherit; height: inherit; width: 5px')).to eq([200, 240, 5, 20, '120px', '20px'])
+    end
+
+    it 'inherits them through a child that does' do
+      body = '<div id=o><div id=a></div><div id=m><div style="height: inherit"><b id=k style="display: block; height: inherit"></b></div></div></div>'
+      expect(answers('return R(k)', '#m { top: anchor(bottom); left: 0; height: anchor-size(height) }', body:)).to eq([0, 120, 30, 20])
+    end
+
+    it 'inherits what its position option has' do
+      styles = '#m { top: anchor(bottom); left: 0; height: 150px; position-try-fallbacks: --f } @position-try --f { top: 0; height: 42px }'
+      expect(child('height: inherit', '', styles)).to eq([0, 0, 30, 42, 'auto', '42px'])
+    end
+
+    it 'follows it, and stops where it inherits no more' do
+      expect(child('height: inherit', 'a.style.height = "33px"')).to eq([100, 133, 30, 33, 'auto', '33px'])
+      expect(child('height: inherit', 'R(k); m.style.height = "50px"')).to eq([100, 120, 30, 50, 'auto', '50px'])
+      expect(child('height: inherit', 'R(k); k.style.height = "7px"')).to eq([100, 120, 30, 7, 'auto', '7px'])
+      expect(child('height: inherit', 'R(k); m.style.position = "static"')).to eq([0, 0, 30, 0, 'auto', '0px'])
+    end
+  end
+
   describe 'a popover' do
     menu = '<button id=a popovertarget=m>Menu</button><div id=m popover><button id=i onclick="document.title = \'picked\'">Item</button></div>'
 

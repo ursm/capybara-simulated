@@ -2931,7 +2931,7 @@ impl<'a> Walk<'a> {
             return Some(FirstLine { pseudo: own.clone(), root: own.clone() });
         }
         let pseudo = self.firsts.line.as_ref().filter(|_| self.holds_first_line(id, style))?.pseudo.clone();
-        let root = engine.inheriting(self.arena, id, &pseudo, style);
+        let root = engine.inheriting(self.arena, id, &pseudo, style, style);
         Some(FirstLine { pseudo, root })
     }
     // (…the innermost block's where several have one, and none of a control or of a block whose lines run across its own: Chrome
@@ -6249,7 +6249,7 @@ impl<'a> Walk<'a> {
             Some(first) => first,
             None => self.raw_style(holder)?,
         };
-        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around);
+        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around, &around);
         let (len, range) = (self.node(c).data.len() as u32, range.start as u32..range.end as u32);
         let letter = crate::dom::LetterBox { block: of.block, text: c, range: range.clone(), style };
         self.arena.first_letters.borrow_mut().insert(at, letter);
@@ -6534,7 +6534,7 @@ impl<'a> Walk<'a> {
         }
         let mut style = parent.and_then(|p| first.boxes.get(&p)).unwrap_or(&first.root).clone();
         for &at in around.iter().rev() {
-            style = engine.inheriting(self.arena, self.generated.box_info(at).map_or(at, |(origin, ..)| origin), &*self.raw_style(at).ok()?, &style);
+            style = engine.inheriting(self.arena, self.generated.box_info(at).map_or(at, |(origin, ..)| origin), &*self.raw_style(at).ok()?, &style, &style);
             first.boxes.insert(at, style.clone());
         }
         Some(style)

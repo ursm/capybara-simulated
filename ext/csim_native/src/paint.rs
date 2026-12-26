@@ -480,8 +480,8 @@ impl Painter<'_> {
         let holder = std::iter::successors(Some(block.0), |&at| crate::geometry::flat_parent(self.arena, at));
         let Some((at, pseudo)) = holder.filter_map(|at| Some((at, self.engine.first_line_style(at)?.clone()))).next() else { return Some(own) };
         let of = |at: NodeId| crate::geometry::originating_element(self.arena, at);
-        let first = if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of(block.0), &pseudo, &block.1) };
-        Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around)))
+        let first = if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of(block.0), &pseudo, &block.1, &block.1) };
+        Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around, &around)))
     }
     // A colour's place in the list's colours: None for a transparent one, which draws nothing — the common case for a
     // background.
