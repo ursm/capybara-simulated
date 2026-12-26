@@ -917,15 +917,19 @@ pub(crate) fn unshown(arena: &RealmArena, id: NodeId) -> bool {
     for of in pending.into_iter().rev() {
         let shared = boxed_parent(arena, of).is_some_and(|up| shares_context(arena, up));
         let context = if shared && has_own_plane(arena, of) { above.context } else { above.plane };
-        let context = context || transform_step(arena, of, Frame::Viewport).is_some_and(|m| determinant(&m) == 0.0);
+        let context = context || collapsed(arena, of);
         above = Unshown { context, plane: context || turned_away(arena, of) };
         memo(arena).unshown.insert(of, above);
     }
     above.plane
 }
+// Whether `id`'s own transform leaves it no depth or no area.
+pub(crate) fn collapsed(arena: &RealmArena, id: NodeId) -> bool {
+    transform_step(arena, id, Frame::Viewport).is_some_and(|m| determinant(&m) == 0.0)
+}
 // Whether `id`, in the 3D rendering context of the box it is in, is a plane apart from that one's: a box with a transform, or a
 // `will-change` that names one, or `preserve-3d`, a grouped one too — Firefox; Chrome hides every one with the box it is in.
-fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::transform_style::T as TransformStyle;
     use style::values::specified::box_::WillChangeBits;
     box_style(arena, id).is_some_and(|style| {
@@ -936,7 +940,7 @@ fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
 }
 // Whether `id` is `backface-visibility: hidden` and its back is to the viewer: whether the normal of its plane points away
 // once the 3D rendering context it is in has turned it, by the transforms and the perspectives of what shares it.
-fn turned_away(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn turned_away(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::backface_visibility::T as Backface;
     if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden) {
         return false;

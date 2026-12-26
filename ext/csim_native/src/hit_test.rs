@@ -17,6 +17,7 @@ use crate::layout::{TRAIT_ORDERS, TRAIT_SKIPS};
 use crate::scene_order::{back_to_front, seen_through, Plane};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
@@ -127,6 +128,8 @@ pub(crate) struct Painting<'a> {
     point: Option<[f64; 2]>,
     // …and each box's painted rect, as an occlusion test found it (`painted_rect`).
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
+    // …and whether a box takes no hit for how it is turned, for each way it is come to from below (`unseen`).
+    unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
     // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
     // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
     skipped: Vec<bool>,
@@ -138,7 +141,7 @@ impl<'a> Painting<'a> {
             arena,
             engine,
             stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
-            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2], plane: None }], chains: FxHashMap::default(), scenes: Vec::new(), planes: FxHashMap::default(), places: Vec::new(), point: None, painted: FxHashMap::default(),
+            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2], plane: None }], chains: FxHashMap::default(), scenes: Vec::new(), planes: FxHashMap::default(), places: Vec::new(), point: None, painted: FxHashMap::default(), unseen: RefCell::default(),
             skipped: Vec::new()
         };
         if let Some(root) = arena.layout_root {
@@ -855,9 +858,38 @@ impl<'a> Painting<'a> {
             tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object")
         })
     }
+    // Whether `id` takes no hit for how a transform turns it: what one leaves unshown (geometry.rs `unshown`), but a layer of
+    // its own — positioned, or a stacking context — in a `backface-visibility: hidden` box that makes no stacking context:
+    // Chrome and Firefox hit that by its own side alone, though Chrome paints none of it.
+    fn unseen(&self, id: NodeId) -> bool {
+        use crate::geometry::{boxed_parent, collapsed, has_own_plane, shares_context, turned_away, unshown};
+        if !unshown(self.arena, id) {
+            return false;
+        }
+        // (…whether what is asked about is a layer under `at`, and a plane apart from its)
+        let (mut at, mut layer, mut apart) = (id, false, false);
+        let mut passed = Vec::new();
+        let unseen = loop {
+            if let Some(&known) = self.unseen.borrow().get(&(at, layer, apart)) {
+                break known;
+            }
+            passed.push((at, layer, apart));
+            let [establishes, positioned] = self.style(at).map_or([false; 2], |s| [self.establishes(at, &s), self.positioned(&s)]);
+            if collapsed(self.arena, at) || !apart && (!layer || establishes) && turned_away(self.arena, at) {
+                break true;
+            }
+            layer |= establishes || positioned;
+            let Some(up) = boxed_parent(self.arena, at) else { break false };
+            // (…its own side is not that of the box around it, in whose context it is)
+            apart = shares_context(self.arena, up) && has_own_plane(self.arena, at);
+            at = up;
+        };
+        self.unseen.borrow_mut().extend(passed.into_iter().map(|state| (state, unseen)));
+        unseen
+    }
     fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
         // (…first what most boxes of a page fail: to be around the point)
-        if !contains_point(self.arena, id, x, y) || crate::geometry::unshown(self.arena, id) {
+        if !contains_point(self.arena, id, x, y) || self.unseen(id) {
             return false;
         }
         let Some(s) = self.style(id) else { return false };

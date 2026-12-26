@@ -33,7 +33,7 @@ RSpec.describe '3D rendering contexts' do
 
   def hit(session, x) = session.evaluate_script("document.elementFromPoint(#{x}, 50).id")
 
-  let(:colors) { {'lime' => [0, 255, 0], 'red' => [255, 0, 0], '' => [255, 255, 255]} }
+  let(:colors) { {'lime' => [0, 255, 0], 'red' => [255, 0, 0], 'blue' => [0, 0, 255], '' => [255, 255, 255]} }
 
   def painted(session)
     Dir.mktmpdir {|dir|
@@ -85,11 +85,56 @@ RSpec.describe '3D rendering contexts' do
       end
     end
 
-    # (…Chrome's: what it holds is flattened into its plane. Firefox shows the content: WPT's preserve3d-backface-hit-test-2.
-    # Where the content is positioned and the box has no transform, Chrome paints none of it either but hits it.)
+    # (…Chrome's: what it holds is flattened into its plane. Firefox shows the content: WPT's preserve3d-backface-hit-test-2.)
     it 'hides the content of a box that is turned away' do
-      s = visit('<div class="scene" style="transform: rotateY(-180deg)"><div class="front" id="lime"><div id="red" style="height: 100px"></div></div></div>')
+      s = visit('<div class="scene" style="transform: rotateY(-180deg)"><div class="front" id="lime"><div id="red" style="position: static; height: 100px"></div></div></div>')
       expect(hit(s, 50)).to eq('')
+    end
+
+    # Chrome and Firefox both hit it (2026-12-26), where css-transforms-2 §5 hides all of the box. Chrome paints none of it,
+    # as here; Firefox does.
+    describe 'the hit on a layer in a box that is turned away' do
+      let(:layers) { ['position: relative', 'opacity: .99', 'transform: translateX(0)', 'will-change: transform'] }
+
+      def card(front, content, back = '')
+        %(<div class="scene turned"><div class="front" id="red" style="#{front}"><div id="lime" style="position: static; height: 100px; #{content}"></div></div>#{back}</div>)
+      end
+
+      it 'is the layer’s, where the box makes no stacking context' do
+        ['', 'position: static; height: 100px', 'position: relative; height: 100px', 'overflow: hidden'].product(layers) do |front, content|
+          s = visit(card(front, content))
+          expect([front, content, hit(s, 50), painted(s)]).to eq([front, content, 'lime', ''])
+        end
+        expect(hit(visit(card('', 'position: relative; backface-visibility: hidden')), 50)).to eq('lime')
+      end
+
+      # (…under a `transform` or a `will-change: transform` both engines; under the others, and `z-index: 0`, Chrome and the
+      # text, where Firefox hits it)
+      it 'is not, where the box makes one, or the layer has its own back to the viewer' do
+        ['transform: translateX(0)', 'will-change: transform', 'z-index: 0', 'opacity: .99'].product(layers) do |front, content|
+          expect([front, content, hit(visit(card(front, content)), 50)]).to eq([front, content, ''])
+        end
+        expect(hit(visit(card('', 'transform: rotateY(180deg); backface-visibility: hidden')), 50)).to eq('')
+        expect(hit(visit(card('', 'transform: scaleX(0)')), 50)).to eq('')
+      end
+
+      # (…the back being a stacking context, over what comes before it but for a z-index above 0)
+      it 'is the back’s, where one is over the layer' do
+        back = '<div class="front turned" id="blue"></div>'
+        layers.each do |content|
+          s = visit(card('', content, back))
+          expect([content, hit(s, 50), painted(s)]).to eq([content, 'blue', 'blue'])
+        end
+        s = visit(card('', 'position: relative; z-index: 1', back))
+        expect([hit(s, 50), painted(s)]).to eq(['lime', 'blue'])
+      end
+
+      it 'is a click’s too' do
+        s = visit(card('', 'position: relative; z-index: 1', '<div class="front turned" id="blue"></div>'))
+        s.execute_script("addEventListener('click', (e) => { window.clicked = e.target.id })")
+        s.find('section').click(x: 0, y: 0)
+        expect(s.evaluate_script('clicked')).to eq('lime')
+      end
     end
 
     # (…Firefox's: each box in the context is a plane of its own. Chrome hides it with the box it is in.)
