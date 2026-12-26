@@ -159,6 +159,12 @@ pub(crate) fn is_emoji_base(cp: u32) -> bool {
     matches!(cp, 0x23 | 0x2A | 0x30..=0x39) || is_extended_pictographic(cp)
 }
 
+// A currency sign, a percent sign or another that an amount is written with (UAX #14's PR and PO).
+pub(crate) fn is_sign(cp: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    matches!(icu_properties::CodePointMapData::<Lb>::new().get32(cp), Lb::PrefixNumeric | Lb::PostfixNumeric)
+}
+
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
 // its rules, as it does beside an ideograph anywhere): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/`
@@ -167,7 +173,7 @@ pub(crate) fn is_emoji_base(cp: u32) -> bool {
 // or on either side of a joiner (LB8a, LB9, which bind one across an element boundary too), none around a no-break space
 // (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after character), and none after a
 // currency sign or before a `%` / `°` beside what an amount is written with, no other sign (LB23a / LB25, with letters read as
-// ideographs: `ab$cd` is "ab" / "$cd"), nor before a Hebrew letter after a slash (LB21b).
+// ideographs: `ab$cd` is "ab" / "$cd"), nor between two em dashes (LB17), nor before a Hebrew letter after a slash (LB21b).
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
 pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
@@ -197,6 +203,7 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::ZWJ)
         || (p == Lb::PrefixNumeric && !sign(n) && n != Lb::BreakBoth)
         || (p == Lb::BreakSymbols && n == Lb::HebrewLetter)
+        || (p == Lb::BreakBoth && n == Lb::BreakBoth)
         || (n == Lb::PostfixNumeric && amount(p))
         || matches!(
             n,

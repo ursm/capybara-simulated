@@ -1527,7 +1527,8 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout('<div style="width:70px">ab-&#x1F600; more</div>')           # …and an emoji is neither
     end
     # …and they are the REGEX's classes, not Rust's `is_alphanumeric`: a combining mark is Alphabetic and no
-    # letter, an enclosed one (U+24B6) is So and no letter, and reading either as one moved the boxes.
+    # letter, and an enclosed one (U+24B6) is So, a symbol: the hyphen breaks before it inside a word and not at its start, where
+    # it breaks before a letter in both.
     it 'reads a combining or enclosed character after a hyphen as no letter' do
       # …and A7F1 / 0C5C, which Rust std calls letters and this V8 does not: asking `char::is_alphabetic`
       # rather than `\p{L}` itself made the answer depend on the rustc the extension was built with.

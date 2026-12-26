@@ -753,14 +753,19 @@ fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
     (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
 }
+// (…a pictograph's modifier and its variation selector with it)
+fn ends_pictograph(prev: i64) -> bool {
+    let cp = prev.unsigned_abs() as u32;
+    matches!(cp, 0xFE0F | 0x1F3FB..=0x1F3FF) || crate::unicode::is_extended_pictographic(cp)
+}
 fn flag(cp: u32, prev: i64) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
 }
 // What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
-// comes next adds nothing to — or nothing it joins where `cp` ended a flag.
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph.
 fn after(cp: u32, prev: i64) -> i64 {
     match () {
-        _ if flag(cp, prev) => -1,
+        _ if flag(cp, prev) || cp == 0x200D && !ends_pictograph(prev) => -1,
         _ if joined(cp, prev) => -i64::from(cp),
         _ => i64::from(cp),
     }

@@ -262,6 +262,33 @@ RSpec.describe 'range rects' do
     expect(shapes.keys.zip(got).to_h).to eq(shapes)
   end
 
+  # …a newline after white space alone in its text too, which the line removes: where that white space went. (The `[x, y, width]` of
+  # the newline, Chrome 159 and Firefox 162 alike.)
+  it 'has the newline a line ends at after an element' do
+    shapes = {
+      "<img> \nb"                                        => [7, 0, 0],
+      "a<img> \n"                                        => [17, 0, 0],
+      "<b>a</b> \n<i> \n </i>b"                          => [10, 0, 0],
+      "<span style=\"white-space:pre\">a </span> \n b"   => [19, 0, 0]
+    }
+    sections = shapes.keys.map {|body| "<section>#{body}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { font: 16px/22px monospace; white-space: pre-line } img { width: 7px; height: 7px }</style>#{sections}"
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [...document.querySelectorAll('section')].map((s) => {
+          const node = [...s.childNodes].find((n) => n.nodeType === 3 && n.data.includes('\n'));
+          const range = document.createRange();
+          range.setStart(node, 1);
+          range.setEnd(node, 2);
+          const r = range.getBoundingClientRect();
+          return [r.x, r.y - s.getBoundingClientRect().y, r.width].map(Math.round);
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
   # A point on white space finds the text node it is in, and of the places in one spot — either side of white space collapsed
   # away or a zero-width space, the end of a text node and the start of the next — the one on the point's side.
   # (Chrome 159 and Firefox 162 alike, `[node, offset]` at each `x`.)
