@@ -546,6 +546,13 @@ Firefox 162, but for those that give a date:
   `!` or `|` and a letter that is not ASCII, and a hyphen and a symbol; and not after a `/` before an ASCII
   letter. After a text of `overflow-wrap: anywhere` or `word-break: break-all` one may break whatever the
   `white-space` of the element round both (`line_breaking_spec.rb`; 2026-12-27).
+- A block has no `::first-letter` where a tab, a line break or an ideographic space follows its opening
+  punctuation, nor where its text starts with an invisible character or a mark on nothing; the space after a
+  text of punctuation alone is in the letter; of nested blocks that each have one, the innermost's alone
+  applies; and `innerText` has the letter's `text-transform`, and not the collapsible space after a floated
+  one: `I am` is `Iam` (`first_letter_spec.rb`; 2026-12-27).
+- The `innerText` of an option of a closed drop-down is its text as written (`inner_text_breaks_spec.rb`;
+  2026-12-27).
 - In css-anchor-position-1 (`anchor_positioning_spec.rb`, `native_layout_anchor_spec.rb`; 2026-12-26):
   the anchor of a name is the last acceptable box of that name in tree order, a near ancestor's no
   sooner (csswg-drafts#13364), and one that is not the default anchor, nor scrolled with it, is where it
