@@ -313,6 +313,21 @@ RSpec.describe 'line breaking' do
     expect(broken(shapes.keys)).to eq(shapes)
   end
 
+  # An emoji is a character a line breaks on either side of, as a wide one is (UAX #14's ID and EB) — a whole cluster of them, a
+  # flag's two letters, and none after a joiner whatever follows (Chrome 159 and Firefox 162 alike).
+  it 'breaks on either side of an emoji, and never inside one' do
+    shapes = {
+      'a😀b'               => ['a|😀|b', 20],
+      '(😀)'               => ['(😀)', 39],
+      '😀👨‍👩‍👧😀'      => ['😀|👨‍👩‍👧|😀', 20],
+      '👍🏽<b>b</b>'       => ['👍🏽|b', 20],
+      '👨‍<b>👩</b>'      => ['👨‍👩', 40],
+      '🇯🇵🇫🇷'            => ['🇯🇵|🇫🇷', 20],
+      '日‍本'              => ['日‍本', 32]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
   # `word-break: break-all` breaks between any two characters, a soft hyphen's own opportunity among them (Chrome 159 and Firefox
   # 162: each line filled, the hyphen shown at its break alone).
   it 'fills the lines of a break-all text that has soft hyphens' do

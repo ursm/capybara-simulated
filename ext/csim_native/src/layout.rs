@@ -4682,7 +4682,7 @@ fn line_layout(
                                 let (mut emergency_end, mut cut_to) = (u, u);
                                 while u < pend {
                                     let per_char = per_char || u < cut_to;
-                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, !break_all || u < emergency_end);
+                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, per_char && (!break_all || u < emergency_end));
                                     if u + ulen == cut_end && cut_end < pend {
                                         ulen = pend - u;
                                     }
@@ -5774,8 +5774,8 @@ pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -
     let mut pictograph = pict(first);
     let mut p = at + len(first);
     let mut after_zwj = false;
-    // (…a flag's two letters, UAX #29 GB12)
-    if grapheme && p < end && [first, code_point(text, p, end)].iter().all(|c| (0x1F1E6..=0x1F1FF).contains(c)) {
+    // (…a flag's two letters, UAX #14 LB30a, UAX #29 GB12)
+    if p < end && [first, code_point(text, p, end)].iter().all(|c| (0x1F1E6..=0x1F1FF).contains(c)) {
         p += 2;
     }
     while p < end {
@@ -5805,11 +5805,15 @@ fn attaches(cp: u32) -> bool {
         || (0x1F3FB..=0x1F3FF).contains(&cp)
         || (0xE0020..=0xE007F).contains(&cp)
 }
-// A UTF-16 unit whose code point is a WIDE character, and so a break unit of its own. One definition, shared
-// with the metrics (`font::is_wide_char`, BMP-only): a second copy that counted a high surrogate as wide would
-// make every astral emoji its own break unit and split a ZWJ sequence into three full-em glyphs.
+// A UTF-16 unit that starts a character a line may break on either side of (UAX #14's ID): a WIDE one of the metrics
+// (`font::is_wide_char`), a pictograph (`☃`, and by their first surrogate the emoji of 1F000–1FBFF), an ideograph of planes 2
+// and 3.
 fn is_wide_unit(u: u16) -> bool {
-    crate::font::is_wide_char(u as u32)
+    // (…asked of every character of every text: one compare for most)
+    u >= 0x1100
+        && (crate::font::is_wide_char(u.into())
+            || matches!(u, 0xD83C..=0xD83E | 0xD840..=0xD8BF)
+            || (0x2300..0x2C00).contains(&u) && crate::unicode::is_ideographic(u.into()))
 }
 
 // The FLOAT CONTEXT of one block formatting context (§9.5): the margin boxes of the floats placed in

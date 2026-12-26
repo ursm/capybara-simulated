@@ -1379,9 +1379,9 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout('<table style="border-spacing:0"><tr><td style="padding:0">日本語のテキスト</td><td style="padding:0">bb</td></tr></table>')
     end
     # A wide character is an opportunity on BOTH sides, across a run boundary too — two text nodes, or a
-    # `<span>` between them, are one word to the flow otherwise. An astral emoji is NOT one (`is_wide_char`
-    # is BMP-only), and a ZWJ sequence must not be split into per-surrogate units.
-    it 'breaks beside a wide character across a run boundary, and not around an astral one' do
+    # `<span>` between them, are one word to the flow otherwise. An emoji is one, and a ZWJ sequence of them must not
+    # be split into per-surrogate units.
+    it 'breaks beside a wide character across a run boundary, and round an emoji' do
       expect_layout('<div style="width:60px">日本語<span>abcdefghijkl</span></div>')
       expect_layout('<div style="width:60px"><span>日本語</span>abcdefghijkl</div>')
       expect_layout('<div style="width:60px">abc<span>defghijkl</span></div>')

@@ -82,6 +82,11 @@ pub(crate) fn is_number(cp: u32) -> bool {
 pub(crate) fn is_digit(cp: u32) -> bool {
     icu_properties::CodePointMapData::<icu_properties::props::LineBreak>::new().get32(cp) == icu_properties::props::LineBreak::Numeric
 }
+// Whether a line may break on either side of `cp` as of an ideograph (UAX #14's ID, and the emoji that take a modifier, EB).
+pub(crate) fn is_ideographic(cp: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    matches!(icu_properties::CodePointMapData::<Lb>::new().get32(cp), Lb::Ideographic | Lb::EBase)
+}
 // The Script of `cp` (UAX #24) — None for Common and Inherited, which every script's text shares: where one script's
 // text meets another's, a caret moving by words finds a word's edge (Chrome: `희진DJ` is two words).
 pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
