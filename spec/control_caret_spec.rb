@@ -337,6 +337,14 @@ RSpec.describe 'pressing a text control', :engine_global do
     expect(selected('i').first(2)).to eq([8, 8])
   end
 
+  it 'goes line by line in a textarea laid out as a flex or a grid container too' do
+    js "t.value = 'one\\ntwo\\nthree'"
+    %w[block flex grid].each do |display|
+      js "t.style.display = '#{display}'; t.focus(); t.setSelectionRange(2, 2)"
+      expect(Array.new(3) { session.send_keys(:down); selected('t').first }).to eq([6, 10, 13]), display
+    end
+  end
+
   # (…an element clicked at its center, as WebDriver clicks it: Chrome's figure, Firefox's input a little narrower)
   it "places it at the center of a control clicked, where the keys go on from" do
     js "i.size = 10"
