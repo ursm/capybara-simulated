@@ -41,7 +41,7 @@
 - What a `<use>` shows is measured by the rules that match in its own shadow tree.
 - A `clip-path` on an inline box broken over lines or around a block clips what is in it by its first piece.
 - `box-decoration-break: clone` gives an inline box its margins, borders and padding on every line, and its lines room for
-  them.
+  them — and on each part right-to-left text splits it into.
 - **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
   Chrome.
 - **A block's first line is broken in its `::first-line`'s font and spacing**, the lines after it in the block's own, and is

@@ -86,6 +86,27 @@ RSpec.describe 'box-decoration-break' do
     expect(widths['<span class=c style="padding:0 20px 0 3px"><br></span>acccc']).to eq([60, 60])
   end
 
+  # (…css-break-3 §5.4: "UAs should also apply box-decoration-break to control rendering at bidi-imposed breaks — i.e. when bidi
+  # reordering causes an inline to split into non-contiguous fragments". Firefox's figures: Chrome slices the box there, 48 and
+  # 42 of the first, whatever its value)
+  it 'has them on each part the bidi reordering splits the box into' do
+    parted = ->(box) { "aa <span id=s #{box}>bb אבג</span> דהו cc" }
+    expect(pieces_of(parted['class=p'], 'width:360px')).to eq([[36, 48], [132, 42]])
+    expect(pieces_of(parted['class="c p"'], 'width:360px')).to eq([[36, 54], [138, 54]])
+    expect(pieces_of(parted['class=c style="margin:0 6px 0 12px"'], 'width:360px')).to eq([[48, 36], [150, 36]])
+    expect(pieces_of(parted['class="c p"'], 'width:360px;text-align:right')).to eq([[168, 54], [270, 54]])
+    expect(pieces_of('אבג <span id=s class="c p">דהו bb</span> cc אבג', 'width:360px;direction:rtl')).to eq([[246, 66], [168, 42]])
+    # (…where its parts stand side by side it is not split: Firefox gives each run of one direction its edges all the same)
+    expect(pieces_of('aa <span id=s class="c p">bb אבג</span> cc', 'width:360px').then {|all| [all.first[0], all.last.sum] }).to eq([36, 126])
+  end
+
+  it 'moves what is beside the parts by them, and has them of a box in the box too' do
+    s = session_of(%(<div id=host style="width:360px">aa <span id=s class="c p"><i id=t class="c p">bb אבג</i></span> דהו <b id=u>cc</b></div>))
+    expect(pieces(s)).to eq([[36, 72], [156, 72]])
+    expect(pieces(s, 't')).to eq([[48, 54], [168, 54]])
+    expect(pieces(s, 'u')).to eq([[240, 24]])
+  end
+
   it 'lays its lines out again as the value changes' do
     s = session_of(%(<div id=host><span id=s class=p>#{text}</span></div>))
     expect(pieces(s).first).to eq([0, 84])

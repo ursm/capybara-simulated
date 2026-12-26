@@ -1978,6 +1978,11 @@ impl InlineBox {
         }
         self
     }
+    // …its left and its right edge, each `[border and padding, margin]`, whichever of them it opens with.
+    fn sides(&self) -> [[f64; 2]; 2] {
+        let (start, end) = ([self.left, self.ml], [self.right, self.mr]);
+        if self.rtl { [end, start] } else { [start, end] }
+    }
 }
 // …and what the pass answers for one: [inline index, x, y, w, h] per fragment, in document coordinates.
 pub(crate) type FragRow = [f64; 5];
@@ -3393,7 +3398,20 @@ fn line_layout(
             // close has a collapsible hang to take off only where a space pending at an edge went down BEFORE the
             // edge.)
             let end = line_x - hang - if $wrap { hang_pre } else { 0.0 };
-            let free = line_w(total) - end;
+            // (…and what a box that takes its edges on every fragment has where the line's reordering parts it)
+            let boxes: Vec<(usize, usize, usize)> = if bidi.is_some() {
+                let mut boxes: Vec<_> = line_frags.iter().map(|&fi| (fi, frags[fi].segs[0].min(line_segs.len()), frags[fi].segs[1].min(line_segs.len()))).collect();
+                boxes.sort_unstable_by_key(|b| b.0);
+                boxes
+            } else {
+                Vec::new()
+            };
+            let clones: Vec<crate::bidi::CloneEdges> = boxes.iter().filter(|(fi, ..)| frags[*fi].ib.clone).map(|&(fi, ..)| (fi, frags[fi].ib.sides())).collect();
+            let parted = if clones.is_empty() { 0.0 } else {
+                let origin = band_l(total);
+                crate::bidi::LineOrder::new(&line_segs, boxes.clone(), &clones, origin, origin + end, line_rtl.get()).cloned_width()
+            };
+            let free = line_w(total) - end - parted;
             // `justify` (align 3) spreads the free space over this line's gaps — only a line that WRAPPED, with
             // room to give and a gap that is not the hanging one at its end (CSS Text 3 §7.1; the last line and
             // one a `<br>` or a newline ends keep their natural spacing). A line it leaves alone is START-aligned.
@@ -3418,7 +3436,7 @@ fn line_layout(
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
             if on_line {
                 let left = band_l(total) + dx;
-                reach = [reach[0].min(left), reach[1].max(left + end + gaps.len() as f64 * extra)];
+                reach = [reach[0].min(left), reach[1].max(left + end + parted + gaps.len() as f64 * extra)];
             }
             let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
             // An out-of-flow MARKER is not a box on the line — it records a static position, which may sit
@@ -3436,9 +3454,7 @@ fn line_layout(
             let order = bidi.as_ref().map(|_| {
                 let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: justified(p.to), ..p }).collect();
                 let origin = band_l(total);
-                let mut boxes: Vec<(usize, usize, usize)> = line_frags.iter().map(|&fi| (fi, frags[fi].segs[0].min(n_items), frags[fi].segs[1].min(n_items))).collect();
-                boxes.sort_unstable_by_key(|b| b.0);
-                crate::bidi::LineOrder::new(&items, boxes, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
+                crate::bidi::LineOrder::new(&items, boxes, &clones, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
             for (run, x, before, item, hung) in line_atomics.drain(..) {
