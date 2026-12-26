@@ -184,3 +184,69 @@ RSpec.describe 'the static position of an abspos box in inline content' do
     end
   end
 end
+
+# CSS Positioned Layout 3 §3.5.3: between blocks, the static position is a rectangle as wide as the container's lines and of
+# no height, which the box's own alignment places it in. The figures are Chrome 159's: Firefox 162 aligns nothing there, so
+# where the box starts at the start is both's.
+RSpec.describe 'the self-alignment of an abspos box at its static position in a block container' do
+  # The box 30x16, 20px down a container 150px wide, 10px into its 200px containing block: its left, top, width and height.
+  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', size: 'width:30px;height:16px')
+    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<div id="m" style="position:absolute;#{size};#{style}">#{content}</div><div style="height:20px"></div></div></div>)
+    s    = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0">#{body}</body>)]] })
+    s.visit '/'
+    s.evaluate_script('(r => [r.x, r.y, r.width, r.height])(m.getBoundingClientRect())')
+  end
+  def at(style, **) = box(style, **).first(2)
+
+  it 'goes along the lines by justify-self' do
+    expect(at('justify-self:center')).to eq([70, 20])
+    expect(at('justify-self:end')).to    eq([130, 20])
+    expect(at('justify-self:right')).to  eq([130, 20])
+    %w[start left normal stretch baseline].each {|value| expect(at("justify-self:#{value}")).to eq([10, 20]), value }
+
+    expect(at('justify-self:end;margin:1px 2px 3px 4px')).to                    eq([128, 21])
+    expect(at('justify-self:self-end;direction:rtl')).to                        eq([10, 20])
+    expect(at('justify-self:end', container: 'direction:rtl')).to               eq([10, 20])
+    expect(at('justify-self:center', container: 'columns:2;column-gap:10px')).to eq([30, 20])
+  end
+
+  it 'goes across them by align-self, about its own place in the flow' do
+    expect(at('align-self:center')).to eq([10, 12])
+    expect(at('align-self:end')).to    eq([10, 4])
+    expect(at('align-self:start')).to  eq([10, 20])
+
+    expect(at('align-self:end;margin:1px 2px 3px 4px')).to eq([14, 1])
+    expect(at('place-self:end', before: '<div style="width:20px"></div>', container: 'writing-mode:vertical-rl;height:100px')).to eq([140, 84])
+  end
+
+  # (…`align-items` in neither browser)
+  it 'follows the justify-items of its container between blocks, and not in a line' do
+    expect(at('', container: 'justify-items:center;align-items:end')).to eq([70, 20])
+    expect(at('', container: 'justify-items:legacy right')).to           eq([130, 20])
+    expect(at('', container: 'justify-items:center', before: 'text')).to eq([10, 10])
+  end
+
+  it 'has the room between where it is aligned and the edge of its containing block' do
+    expect(box('justify-self:end', size: 'width:stretch;height:9px')).to    eq([0, 20, 160, 9])
+    expect(box('justify-self:center', size: 'width:stretch;height:9px')).to eq([0, 20, 170, 9])
+  end
+
+  it 'overflows its containing block as its alignment has it, but where that is safe' do
+    wide = 'width:300px;height:16px'
+
+    expect(at('justify-self:center', size: wide)).to   eq([-65, 20])
+    expect(at('justify-self:end', size: wide)).to      eq([-140, 20])
+    expect(at('justify-self:safe end', size: wide)).to eq([0, 20])
+  end
+
+  # (…its insets are what place it in the other axis)
+  it 'aligns it only in an axis neither of whose insets is given' do
+    expect(at('justify-self:end;align-self:end;top:5px')).to  eq([130, 5])
+    expect(at('justify-self:end;align-self:end;left:5px')).to eq([5, 4])
+  end
+
+  # §4.4 of CSS Box Alignment 3: Chrome puts it at 10, Firefox where the text does.
+  it 'takes right for the side of the page it is' do
+    expect(at('justify-self:right', container: 'direction:rtl')).to eq([130, 20])
+  end
+end

@@ -33,6 +33,7 @@ use style::computed_values::{
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::{Length, LengthPercentage};
+use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -1218,9 +1219,9 @@ fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
     }
 }
 // …`safe` (CSS Box Alignment 3 §5.4): not past the room's start where the box does not fit in it.
-fn safe_code(flags: style::values::specified::align::AlignFlags, code: u8) -> u8 {
+fn safe_code(flags: AlignFlags, code: u8) -> u8 {
     use crate::layout::{GRID_CENTER, GRID_END, GRID_SAFE};
-    let safe = flags.contains(style::values::specified::align::AlignFlags::SAFE) && matches!(code, GRID_CENTER | GRID_END);
+    let safe = flags.contains(AlignFlags::SAFE) && matches!(code, GRID_CENTER | GRID_END);
     if safe { code | GRID_SAFE } else { code }
 }
 // …a grid's anonymous item's, `auto` in both axes: its container's `justify-items` / `align-items`.
@@ -1278,7 +1279,7 @@ fn max_size_kw(size: &style::values::computed::MaxSize) -> u8 {
         _ => 0,
     }
 }
-fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
+fn align_kw(flags: AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
     match flags.value() {
         F::AUTO => Kw::Auto,
@@ -1303,7 +1304,7 @@ fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     }
 }
 // `align-content` as the code the layout reads.
-fn align_content_code(flags: style::values::specified::align::AlignFlags) -> u8 {
+fn align_content_code(flags: AlignFlags) -> u8 {
     match align_kw(flags) {
         Kw::FlexStart | Kw::Baseline => 0,
         Kw::Center => 1,
@@ -1453,7 +1454,7 @@ impl FlexPlan {
     }
     // `justify-content` as the code the layout reads: `left` / `right` resolved against the
     // main axis, a flow-relative keyword turned by a reversed direction — of a container of writing mode `wm`.
-    fn justify_code(&self, flags: style::values::specified::align::AlignFlags, wm: u8) -> u8 {
+    fn justify_code(&self, flags: AlignFlags, wm: u8) -> u8 {
         let mut k = align_kw(flags);
         let mut physical = false;
         if matches!(k, Kw::Left | Kw::Right) {
@@ -1829,7 +1830,6 @@ fn plain_percentage(lp: &LengthPercentage) -> Option<f64> {
 // `align-content: center` in the UA sheet for that, which would centre the rows of a `display: grid` button too, and leave
 // one of `all: unset` uncentred; `getComputedStyle` reports `normal` in every engine.
 fn block_align(style: &ComputedValues, button: bool) -> u8 {
-    use style::values::specified::align::AlignFlags;
     let flags = style.get_position().align_content.primary();
     let at = match align_kw(flags) {
         Kw::Normal if button => BLOCK_CENTER,
@@ -2712,7 +2712,6 @@ impl<'a> Walk<'a> {
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
     // column and is 100 tall); a baseline the side it falls back to, flagged (`GRID_BASELINE`).
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
-        use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
         // — but for one the UA style sizes, and an image button showing its image: Chrome's keeps its 50x30 at the start
@@ -2745,10 +2744,38 @@ impl<'a> Walk<'a> {
         ]
     }
 
+    // …and that of the out-of-flow box `id`, of record `at`, at its static position in a BLOCK CONTAINER, which `justify-self`
+    // moves along the lines and `align-self` across them (CSS Positioned Layout 3 §3.5.3: Chrome; Firefox has none of it),
+    // `auto` as `items` has it, its container's `justify-items` between blocks — and nothing in a line, nor by `align-items`,
+    // against the text of CSS Box Alignment 3 §6: Chrome and Firefox. A `left` or a `baseline` is the start whichever way
+    // the lines run, in both.
+    fn static_self(&mut self, at: i32, id: NodeId, items: AlignFlags) -> Step {
+        if !self.inputs[at as usize].block_level {
+            return Ok(());
+        }
+        let style = self.raw_style(id)?;
+        let pos = style.get_position();
+        let across = if pos.justify_self.0.value() == AlignFlags::AUTO { items } else { pos.justify_self.0 };
+        let at_start = |flags| matches!(align_kw(flags), Kw::Normal | Kw::Auto | Kw::Other | Kw::Stretch | Kw::Start | Kw::FlexStart | Kw::Left | Kw::Baseline);
+        if at_start(across) && at_start(pos.align_self.0) {
+            return Ok(());
+        }
+        let frame = self.outer_wm(id);
+        let container = self.raw_style(self.layout_parent(id).ok_or("staticParent")?)?;
+        let (flow, own) = (Flow::in_frame(&container, frame), Flow::in_frame(&style, frame));
+        let far = |side| matches!(side, Side::Right | Side::Bottom);
+        let aligned = [(across, 0), (pos.align_self.0, 1)].map(|(flags, axis)| match align_kw(flags) {
+            _ if at_start(flags) => crate::layout::GRID_STRETCH,
+            Kw::Right if flow.line_left == Side::Bottom => crate::layout::GRID_START,
+            kw => safe_code(flags, self_code(kw, false, far(flow.starts[axis]), far(own.starts[axis]))),
+        });
+        self.inputs[at as usize].grid_self = aligned;
+        Ok(())
+    }
+
     // Whether `id` is a GRID ITEM stretched explicitly, across and down its container: `justify-self: stretch`, or `auto`
     // under its container's `justify-items: stretch`, and `align-self` / `align-items` likewise (`Input::stretch`).
     fn grid_stretched(&self, id: NodeId, style: &ComputedValues) -> [bool; 2] {
-        use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [false; 2] };
         let (pos, ppos) = (style.get_position(), ps.get_position());
         let stretched = |own: AlignFlags, items: AlignFlags| match own.value() {
@@ -2775,7 +2802,6 @@ impl<'a> Walk<'a> {
     // How a rendered legend sits across its fieldset (`Input::legend_align`): by its `justify-self`
     // where that is `left` / `center` / `right`, by its margins otherwise; 0 for any other element.
     fn legend_align(&self, id: NodeId, style: &ComputedValues) -> u8 {
-        use style::values::specified::align::AlignFlags;
         if !self.rendered_legend(id) {
             return 0;
         }
@@ -3314,7 +3340,11 @@ impl<'a> Walk<'a> {
         for (c, kid) in blocks {
             match kid {
                 Kid::OutOfFlow => {
-                    self.out_of_flow(c, idx)?;
+                    let at = self.out_of_flow(c, idx)?;
+                    // (…between blocks its container's `justify-items` too, but no table's: Chrome and Firefox)
+                    let of_blocks = matches!(style.get_box().clone_display().inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell);
+                    let items = if of_blocks { style.get_position().justify_items.computed.0.0 } else { AlignFlags::NORMAL };
+                    self.static_self(at, c, items)?;
                 }
                 Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
@@ -5638,7 +5668,6 @@ impl<'a> Walk<'a> {
     // What places the absolutely positioned box `id`, of record `at` — the root's too — in its containing block, `cb`'s or the
     // viewport: which that is, its insets, and its own alignment between them.
     fn positioned(&mut self, id: NodeId, at: i32, cb: Option<NodeId>, style: &ComputedValues) -> Step {
-        use style::values::specified::align::AlignFlags;
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
         let pos = style.get_position();
         for (k, inset) in [&pos.top, &pos.right, &pos.bottom, &pos.left].into_iter().enumerate() {
@@ -6124,6 +6153,7 @@ impl<'a> Walk<'a> {
                     }
                     if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
                         let rec = self.out_of_flow(c, g.idx)?;
+                        self.static_self(rec, c, AlignFlags::NORMAL)?;
                         g.runs.push(Pending::Oof { ws: ws_mode, rec, rel: g.rel.clone() });
                         continue;
                     }

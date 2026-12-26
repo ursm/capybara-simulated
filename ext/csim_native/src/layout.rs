@@ -473,7 +473,8 @@ pub(crate) struct Input {
     pub(crate) stretch: [bool; 2],
     // A GRID ITEM's self-alignment in its area, `[inline, block]` (`GRID_STRETCH` … `GRID_END`, `GRID_BY_RATIO`):
     // stretched to fill it, or its own size placed at its left or top, centre, right or bottom (CSS Box Alignment 3 §6.1,
-    // §6.2).
+    // §6.2). An out-of-flow box's, the one that places it where neither inset of an axis is given: in a block container too,
+    // `GRID_STRETCH` the start there.
     pub(crate) grid_self: [u8; 2],
     // …and an OUT-OF-FLOW box's between its insets, where neither of an axis is `auto` (CSS Positioned Layout 3 §4.1).
     pub(crate) inset_self: [u8; 2],
@@ -12970,17 +12971,44 @@ fn place_out_of_flow(
     let pn = inputs[parent].get();
     let boxed = matches!(pn.display, DISPLAY_FLEX | DISPLAY_GRID);
     let in_area = pn.display == DISPLAY_GRID && n.cb_index == parent as i32;
+    let from_right = pn.from_right() && pn.display != DISPLAY_TABLE;
+    // (…in a block container its own alignment is in the lines' room across, and at the one place down: CSS Positioned
+    // Layout 3 §3.5.3 — the room it has what is from the edge it is at there to its containing block's on the other side, or
+    // as far from its middle as the nearer one is, both ways, §3.5.1)
+    let aligned = |axis: usize| if boxed || n.static_corner != 0 { GRID_STRETCH } else { n.grid_self[axis] };
+    let lines = [pn.bl + pn.pl, frame.size[0] - pn.br - pn.pr];
+    // (…in the columns of a multi-column container, one of them wide)
+    let column = match pn.column_plan(lines[1] - lines[0]).map(|plan| plan.width) {
+        Some(width) if from_right => [lines[1] - width, lines[1]],
+        Some(width) => [lines[0], lines[0] + width],
+        None => lines,
+    };
+    let between_static = |align: u8, [start, end]: [f64; 2], size: f64| match align & GRID_END {
+        GRID_START => Some([start, size - start]),
+        GRID_END => Some([0.0, end]),
+        GRID_CENTER => {
+            let middle = (start + end) / 2.0;
+            let half = middle.min(size - middle);
+            Some([middle - half, 2.0 * half])
+        }
+        _ => None,
+    };
+    let static_across = between_static(aligned(0), column.map(|x| x - cb_x), cb_w).filter(|_| is_auto(left) && is_auto(right));
+    let static_down = between_static(aligned(1), [static_ry - cb_y; 2], cb_h).filter(|_| is_auto(top) && is_auto(bottom));
     let past_static = if n.static_corner != 0 || !is_auto(left) || !is_auto(right) || in_area {
         avail_w
+    } else if let Some([_, room]) = static_across {
+        room
+    } else if from_right {
+        (if boxed { lines[1] } else { static_rx }) - cb_x
     } else {
-        match pn.from_right() && pn.display != DISPLAY_TABLE {
-            true => (if boxed { frame.size[0] - pn.br - pn.pr } else { static_rx }) - cb_x,
-            false => cb_x + cb_w - if boxed { pn.bl + pn.pl } else { static_rx },
-        }
+        cb_x + cb_w - if boxed { lines[0] } else { static_rx }
     };
     // (…a `stretch` size what its insets, or its static position, leave of its containing block)
     let room_h = if n.static_corner != 0 || !is_auto(top) || !is_auto(bottom) || in_area {
         cb_h - or0(top) - or0(bottom)
+    } else if let Some([_, room]) = static_down {
+        room
     } else {
         cb_y + cb_h - if boxed { pn.bt + pn.pt } else { static_ry }
     };
@@ -13136,7 +13164,7 @@ fn place_out_of_flow(
         let (x, _) = item_place(w, room_w, [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
         let (y, _) = item_place(h, room_h, [mt, mb], [false; 2], n.grid_self[1], false);
         (at_x + x, at_y + y)
-    } else if pn.from_right() && pn.display != DISPLAY_TABLE {
+    } else if from_right {
         // …and an inline axis running from the RIGHT puts the static corner at the content's right edge, less
         // the box (`from_right`, which asks for that physical side — a vertical mode's rtl has none).
         // KNOWN GAP: a TABLE is the one container that does NOT — an rtl table leaves an out-of-flow child at its
@@ -13145,6 +13173,14 @@ fn place_out_of_flow(
     } else {
         (px + static_rx + mx_lead, py + static_ry + my_lead)
     };
+    // (…a `safe` one kept in that room, any other where its alignment puts it whatever it overflows, §4.3)
+    let in_static = |axis: usize, size: f64, room: [f64; 2], margins: [f64; 2]| {
+        let overflow = if aligned(axis) & GRID_SAFE != 0 { 0 } else { GRID_UNSAFE };
+        let run_back = if axis == 0 && from_right { GRID_REVERSED } else { 0 };
+        between_insets(size, room, [0.0; 2], f64::NAN, margins, [false; 2], aligned(axis) | overflow | run_back, axis == 0).0
+    };
+    let static_x = static_across.map_or(static_x, |room| cb_x + in_static(0, w, room, [mx_lead, mx_trail]));
+    let static_y = static_down.map_or(static_y, |room| cb_y + in_static(1, h, room, [my_lead, my_trail]));
     let x = if let Some((at, _)) = across {
         cb_x + at
     } else if !is_auto(left) {
