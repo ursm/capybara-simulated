@@ -226,13 +226,13 @@ the stylo style engine and its crates, from the modified fork named.
 | safe_arch | 1.2.0 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | crates.io |
 | sec1 | 0.8.1 | Apache-2.0 OR MIT | crates.io |
-| selectors | 0.40.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
+| selectors | 0.40.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
 | seq-macro | 0.3.6 | MIT OR Apache-2.0 | crates.io |
 | serde | 1.0.229 | MIT OR Apache-2.0 | crates.io |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | crates.io |
 | serde_json | 1.0.151 | MIT OR Apache-2.0 | crates.io |
 | serdect | 0.4.3 | Apache-2.0 OR MIT | crates.io |
-| servo_arc | 0.4.3 | MIT OR Apache-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
+| servo_arc | 0.4.3 | MIT OR Apache-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | crates.io |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | crates.io |
 | signature | 3.0.0 | Apache-2.0 OR MIT | crates.io |
@@ -252,12 +252,12 @@ the stylo style engine and its crates, from the modified fork named.
 | string_cache | 0.9.0 | MIT OR Apache-2.0 | crates.io |
 | strum | 0.26.3 | MIT | crates.io |
 | strum | 0.28.0 | MIT | crates.io |
-| stylo | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
-| stylo_atoms | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
-| stylo_dom | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
-| stylo_malloc_size_of | 0.21.0 | MIT OR Apache-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
-| stylo_static_prefs | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
-| stylo_traits | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
+| stylo | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
+| stylo_atoms | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
+| stylo_dom | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
+| stylo_malloc_size_of | 0.21.0 | MIT OR Apache-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
+| stylo_static_prefs | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
+| stylo_traits | 0.21.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
 | subtle | 2.6.1 | BSD-3-Clause | crates.io |
 | svgtypes | 0.16.1 | Apache-2.0 OR MIT | crates.io |
 | syn | 2.0.119 | MIT OR Apache-2.0 | crates.io |
@@ -273,7 +273,7 @@ the stylo style engine and its crates, from the modified fork named.
 | tinystr | 0.8.4 | Unicode-3.0 | crates.io |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | to_method | 1.1.0 | CC0-1.0 | crates.io |
-| to_shmem | 0.5.0 | MPL-2.0 | https://github.com/ursm/stylo (d217250aa88a) |
+| to_shmem | 0.5.0 | MPL-2.0 | https://github.com/ursm/stylo (7ce255ec63fe) |
 | typed-arena | 2.0.2 | MIT | crates.io |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | crates.io |
 | uluru | 3.1.0 | MPL-2.0 | crates.io |

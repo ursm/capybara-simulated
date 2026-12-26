@@ -32,6 +32,7 @@ RSpec.describe 'what a nest of containers costs to lay out', engine_global: true
     'a first box that clears a float'          => '<div><div style="float:right;width:9px;height:900px"></div><div style="float:left">f</div><i style="display:block">a</i><div><div style="clear:left;margin-top:3px">',
     'a first box clear of its float'           => '<div><div style="float:left;height:3px">f</div><p>a</p><div><div style="clear:left;margin-top:3px">',
     'a first box its margin and its floats send to and fro' => '<div style="float:right;width:9px"></div><div><div style="clear:right"></div><div><div style="margin-top:-10px;float:left;width:120px;height:10px"></div><div style="float:right;width:90%;height:50px"></div><div style="margin-top:-10px;display:flow-root">',
+    'a trimmed end every other box'            => ['<div style="margin-trim:block-end"><p>a</p><div>', '<b style="float:left">f</b><p></p></div><p></p></div>'],
     'a body beside stacked floats'             => '<div><div style="float:left"><b>User name</b></div><div style="float:left;clear:left"><small>three days ago</small></div><div style="overflow:hidden;padding:0 2%">a',
     'a body beside a tall and a wide float'    => '<div><div style="float:left;width:9px;height:99px"></div><div style="float:left;clear:left;width:20px;height:9px"></div><div style="overflow:hidden;padding:0 2%">a',
     'a row beside floats'                      => '<div><div style="float:left;width:9px;height:14px"></div><div style="float:left;clear:left;width:20px;height:900px"></div><div style="display:flex;padding:0 2%"><img style="width:4px;height:9px"><div>',
@@ -49,9 +50,11 @@ RSpec.describe 'what a nest of containers costs to lay out', engine_global: true
     'a vertical block of a percentage height'  => '<div style="writing-mode:vertical-rl;height:90%"><div style="writing-mode:horizontal-tb;max-width:max-content">'
   }.freeze
 
-  # How many times the boxes of `nest`, `depth` deep, are laid out: the page's first layout, then one at another width.
+  # How many times the boxes of `nest`, `depth` deep — with what comes after the box in each, where that tells — are laid
+  # out: the page's first layout, then one at another width.
   def layouts(nest, depth)
-    html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0;height:500px"><div id="r">#{nest * depth}#{LEAF})
+    before, after = nest
+    html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0;height:500px"><div id="r">#{before * depth}#{LEAF}#{after.to_s * depth})
     s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
     s.visit '/'
     s.evaluate_script(<<~JS)

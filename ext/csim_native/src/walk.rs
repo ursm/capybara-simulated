@@ -2854,6 +2854,9 @@ impl<'a> Walk<'a> {
             // (…an image button's text stays at the top: Chrome, Firefox)
             rec.block_align = block_align(&style, tag == "button");
         }
+        if !items {
+            rec.margin_trim = style.get_margin().clone_margin_trim().bits();
+        }
         // (…the root's percentages of the viewport, in its own frame)
         let room = self.basis.in_frame(self.wm(id));
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
@@ -6612,6 +6615,7 @@ pub(crate) fn fresh_record() -> Input {
         clip: 0,
         is_button: false,
         block_align: 0,
+        margin_trim: 0,
         self_sizes: false,
         orthogonal: false,
         wm: 0,
