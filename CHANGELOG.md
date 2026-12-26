@@ -39,6 +39,7 @@
   animation or a transition of it starts from.
 - `transform-box: content-box` and `fill-box` are followed on HTML boxes.
 - What a `<use>` shows is measured by the rules that match in its own shadow tree.
+- A `clip-path` on an inline box broken over lines or around a block clips what is in it by its first piece.
 
 ### Embedded documents
 

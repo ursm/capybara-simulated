@@ -2884,16 +2884,8 @@ css/css-masking/clip-path/clip-path-fillBox-1b.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
 css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html:
 - "== css/css-masking/clip-path/reference/green-100x100.html"
-css/css-masking/clip-path/clip-path-inline-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-masking/clip-path/clip-path-inline-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-masking/clip-path/clip-path-inline-003.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-masking/clip-path/clip-path-inline-007.html:
 - "== css/css-masking/clip-path/clip-path-inline-007-ref.html"
-css/css-masking/clip-path/clip-path-inline-010.html:
-- "== css/css-masking/clip-path/clip-path-inline-010-ref.html"
 css/css-masking/clip-path/clip-path-marginBox-1c.html:
 - "== css/css-masking/clip-path/reference/green-circle-100x100.html"
 css/css-masking/clip-path/clip-path-marginBox-1d.html:
