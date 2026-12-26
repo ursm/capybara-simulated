@@ -528,6 +528,11 @@ Firefox 162, but for those that give a date:
   written with both factors, a matrix component whose `is2D` is false as `matrix3d()`, and `toMatrix()`
   of a 3D component is 2D where its matrix is flat; setting a custom property to `''` and a
   `CSSNumericValue` as an effect's `duration` are TypeErrors.
+- `registerProperty()` and `@property` need `inherits`, and an initial value for any syntax but
+  `*`, and an `@property` in a shadow tree registers nothing; `transition: all` leaves the custom
+  properties out; and the computed value of a registered one that is a transform function, or a
+  list with an item no Typed OM object describes (colours aside), is one plain `CSSStyleValue`
+  (`registered_properties_spec.rb`; 2026-12-26).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
