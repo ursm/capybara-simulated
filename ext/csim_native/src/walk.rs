@@ -218,10 +218,13 @@ impl SharedFaces {
 
 // A style's face key: its family list as it serializes, and its weight, slant and stretch.
 pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
-    use crate::font_faces::{Slant, Styling};
     use style_traits::ToCss;
+    (f.font_family.to_css_string(), styling_of(f))
+}
+fn styling_of(f: &style::properties::style_structs::Font) -> crate::font_faces::Styling {
+    use crate::font_faces::{Slant, Styling};
     let stretch = f64::from(f.font_stretch.to_percentage().0) * 100.0;
-    (f.font_family.to_css_string(), Styling::of(f64::from(f.font_weight.value()), Slant::of(f.font_style), stretch))
+    Styling::of(f64::from(f.font_weight.value()), Slant::of(f.font_style), stretch)
 }
 
 // The face each key was told last in any realm of the thread — whose face handles (font.rs) its realms share — as far
@@ -236,6 +239,8 @@ thread_local! {
     static TOLD_LAST: RefCell<HashMap<(FaceKey, u32), Face>> = RefCell::new(HashMap::new());
 }
 const TOLD_KEPT: usize = 4096;
+// How many faces a walk has at hand (`Walk::last_faces`).
+const LAST_FACES: usize = 4;
 
 impl Faces {
     // A face resolved (font_resolve.rs `teach`) — and whether the style engine had asked for it and computed with a stand-in, for
@@ -748,6 +753,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         engine,
         generated: &generated,
         faces,
+        last_faces: Vec::with_capacity(LAST_FACES),
         basis,
         principal,
         inputs: Vec::new(),
@@ -1115,6 +1121,8 @@ struct Walk<'a> {
     engine: Option<&'a StyleEngine>,
     generated: &'a Generated<'a>,
     faces: &'a SharedFaces,
+    // …and those it asked for last, which nearly every box is of one of.
+    last_faces: Vec<(style::values::computed::FontFamily, crate::font_faces::Styling, Face)>,
     basis: Basis,
     // …and the principal writing mode's style, whose flow is that block's.
     principal: Option<Arc<ComputedValues>>,
@@ -5928,7 +5936,7 @@ impl<'a> Walk<'a> {
         // (…none for a line of no runs, `keeps_line`'s: a start is moved with the runs it is the start of)
         rec.run_start = if g.runs.is_empty() { -1 } else { self.runs.len() as i32 };
         rec.run_count = g.runs.len() as i32;
-        let mut table: Vec<Option<usize>> = Vec::new();
+        let mut table = FxHashMap::default();
         for r in g.runs {
             let run = match r {
                 Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
@@ -5974,7 +5982,7 @@ impl<'a> Walk<'a> {
                 }
                 Pending::Close { plain, ws, entry, lands } => {
                     self.run_texts.push(None);
-                    let at = table[entry].expect("a CLOSE follows its OPEN");
+                    let at = *table.get(&entry).expect("a CLOSE follows its OPEN");
                     Run { lands, ..edge_run(RUN_CLOSE, at, plain, ws) }
                 }
                 Pending::Br { ws, clear, entry } => {
@@ -6022,16 +6030,8 @@ impl<'a> Walk<'a> {
     }
 
     // An inline box's entry in the pass's inline table, the first time a run names it.
-    fn inline(&mut self, entry: usize, table: &mut Vec<Option<usize>>) -> usize {
-        if table.len() <= entry {
-            table.resize(entry + 1, None);
-        }
-        if let Some(at) = table[entry] {
-            return at;
-        }
-        let at = self.table_inline(entry);
-        table[entry] = Some(at);
-        at
+    fn inline(&mut self, entry: usize, table: &mut FxHashMap<usize, usize>) -> usize {
+        *table.entry(entry).or_insert_with(|| self.table_inline(entry))
     }
     // …tabled.
     fn table_inline(&mut self, entry: usize) -> usize {
@@ -6283,7 +6283,9 @@ impl<'a> Walk<'a> {
             Some(first) => first,
             None => self.raw_style(holder)?,
         };
-        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around, &around);
+        // (…the engine's own where that is the block, as it mostly is)
+        let own = self.raw_style(of.block).is_ok_and(|block| Arc::ptr_eq(&block, &around));
+        let style = if own { of.pseudo.clone() } else { engine.inheriting(self.arena, of.block, &of.pseudo, &around, &around) };
         let (len, range) = (self.node(c).data.len() as u32, range.start as u32..range.end as u32);
         let letter = crate::dom::LetterBox { block: of.block, text: c, range: range.clone(), style };
         self.arena.first_letters.borrow_mut().insert(at, letter);
@@ -6577,8 +6579,16 @@ impl<'a> Walk<'a> {
     // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
     fn face(&mut self, style: &ComputedValues) -> Result<Face, &'static str> {
         let font = style.get_font();
+        let styling = styling_of(font);
+        if let Some((.., face)) = self.last_faces.iter().find(|(family, of, _)| *of == styling && *family == font.font_family) {
+            return Ok(face.setting(font));
+        }
         match self.faces.with(|faces| faces.for_walk(face_key(font))) {
-            Some(Some(face)) => Ok(face.setting(font)),
+            Some(Some(face)) => {
+                self.last_faces.truncate(LAST_FACES - 1);
+                self.last_faces.insert(0, (font.font_family.clone(), styling, face));
+                Ok(face.setting(font))
+            }
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
             // needs: `build` answers NeedsFaces rather than records built with it — or with its guess, `Faces::for_walk`)

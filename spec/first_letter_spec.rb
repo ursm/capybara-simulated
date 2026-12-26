@@ -215,6 +215,17 @@ RSpec.describe '::first-letter' do
         expect(widths.call).to eq(expected), step
       end
     end
+
+    # (…in Dutch `ij` is one letter, and the rules' own style of it is what it was)
+    it 'is laid out anew with the language of its text' do
+      session = session_of('<style>p { margin: 0 } p::first-letter { font-size: 20px }</style><section lang="en"><p>ijs</p></section>')
+      widths  = -> { rects_of(session, 'p').map {|rect| rect[2] } }
+      expect(widths.call).to eq([12, 6, 6])
+      session.execute_script("document.querySelector('section').lang = 'nl'")
+      expect(widths.call).to eq([12, 12, 6])
+      session.execute_script("document.querySelector('p').lang = 'en'")
+      expect(widths.call).to eq([12, 6, 6])
+    end
   end
 
   describe 'what the page sees of it' do
@@ -278,5 +289,25 @@ RSpec.describe '::first-letter' do
       expect(raster[10, 20]).to eq([0, 128, 0, 255])
       expect(raster[30, 5]).to eq([255, 255, 255, 255])
     end
+  end
+
+  # (…one whose style comes out as it was is laid out no more: any other is, were it to differ in its colour alone)
+  it 'is painted as its block, or a rule, makes it since' do
+    session = session_of(<<~HTML)
+      <style>
+        body { margin: 0; color: red } p { margin: 0 } p::first-letter { font-size: 40px; line-height: 40px; background: currentcolor }
+        .b p { color: blue } .g p::first-letter { background: rgb(0, 128, 0) } .g { width: 100px }
+      </style><p><i>abc</i></p>
+    HTML
+    letter = lambda {
+      Dir.mktmpdir {|dir| Raster.read(session.save_screenshot(File.join(dir, 'letter.png')))[2, 3] }
+    }
+    expect(letter.()).to eq([255, 0, 0, 255])
+    session.execute_script("document.body.className = 'b'")
+    expect(letter.()).to eq([0, 0, 255, 255])
+    session.execute_script("document.body.className = 'g'")
+    expect(letter.()).to eq([0, 128, 0, 255])
+    session.execute_script("document.body.className = ''")
+    expect(letter.()).to eq([255, 0, 0, 255])
   end
 end

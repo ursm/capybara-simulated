@@ -363,6 +363,8 @@ pub(crate) struct StyleEngine {
     // …and `::first-letter`'s.
     first_letter_ruled: bool,
     first_letters: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
+    // Whether a `lang` was written since those were styled.
+    lang_written: bool,
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
@@ -800,6 +802,7 @@ impl StyleEngine {
             first_lines: Default::default(),
             first_letter_ruled: false,
             first_letters: Default::default(),
+            lang_written: false,
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
@@ -1763,6 +1766,7 @@ impl StyleEngine {
             return;
         }
         let Some(slot) = arena.existing_style_slot(id) else { return };
+        self.lang_written |= names.iter().any(|&name| matches!(name, "lang" | "xml:lang"));
         let this: *const StyleEngine = self;
         let snapshots = &mut self.snapshots;
         in_arena(arena, this, || {
@@ -3465,6 +3469,7 @@ impl StyleEngine {
                 self.lazy_styles.insert(node, styles);
             }
         }
+        self.lang_written &= values;
     }
     // …and the `::first-line` of one, of the style `originating`, whose line the walk lays out by it (walk.rs `FirstLine`).
     fn style_first_line(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
@@ -3482,18 +3487,21 @@ impl StyleEngine {
         }
     }
     // …and its `::first-letter`, whose box the walk makes in that line (walk.rs `place_letter`) — of the style it had then, so
-    // walked again whatever of it changed.
+    // walked again whatever of it changed, or of what language the text is, which says what letter it is.
     fn style_first_letter(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
-        let styled = match self.first_style(arena, node, &PseudoElement::FirstLetter, originating) {
-            Some(new) => {
-                self.first_letters.insert(node, new);
-                true
-            }
-            None => self.first_letters.remove(&node).is_some(),
-        };
-        if styled {
-            arena.note_restyled(node);
+        let new = self.first_style(arena, node, &PseudoElement::FirstLetter, originating);
+        let old = self.first_letters.get(&node);
+        if match (old, &new) {
+            (Some(old), Some(new)) => same_values(old, new) && !self.lang_written,
+            (old, new) => old.is_none() && new.is_none(),
+        } {
+            return;
         }
+        match new {
+            Some(new) => self.first_letters.insert(node, new),
+            None => self.first_letters.remove(&node),
+        };
+        arena.note_restyled(node);
     }
     // The style the page's rules give `node`'s `pseudo`: None where none names it, as on most elements.
     fn first_style(&self, arena: &RealmArena, node: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
@@ -4743,6 +4751,17 @@ pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues)
         && same_but!(get_inherited_text, color, text_shadow, text_emphasis_color, _webkit_text_fill_color, _webkit_text_stroke_color)
         && same_but!(get_inherited_ui, accent_color, caret_color, cursor, scrollbar_color)
         && same_but!(get_text, text_decoration_color, text_decoration_style))
+}
+
+// …and whether they are alike in those values too, and of the same rules: one style as good as the other wherever it is read.
+fn same_values(a: &ComputedValues, b: &ComputedValues) -> bool {
+    macro_rules! same {
+        ($($get:ident)+) => { true $( && (std::ptr::eq(a.$get(), b.$get()) || a.$get() == b.$get()) )+ };
+    }
+    a.rules() == b.rules()
+        && a.custom_properties() == b.custom_properties()
+        && !layout_relevant_change(a, b)
+        && same!(get_background get_border get_effects get_inherited_text get_inherited_ui get_outline get_text)
 }
 
 // …and the longhands of those values, by the names an animation sets them under (`animated_properties`): an animation
