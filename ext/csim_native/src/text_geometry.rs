@@ -175,7 +175,11 @@ impl<'a> TextView<'a> {
         self.blanks.get_or_init(|| blanks(self.arena, &TextView { blanks: &std::cell::OnceCell::from(Vec::new()), ..*self }, self.prior))
     }
     fn mark(&self, run: usize) -> Option<&PaintMark> {
-        self.marks.binary_search_by_key(&run, |m| m.run).ok().map(|k| &self.marks[k])
+        crate::walk::mark_of(self.marks, run)
+    }
+    // The run of the piece `r`, as its line has it.
+    fn run_of(&self, r: &TextRow) -> Option<&Run> {
+        crate::walk::run_of(self.marks, self.runs, r)
     }
     // The pieces `node`'s text is on, in run and line order, as indices into `rows`.
     fn pieces_of(&self, node: NodeId) -> impl Iterator<Item = usize> + '_ {
@@ -770,8 +774,8 @@ impl RealmArena {
             let (left, top) = (r[3], r[4]);
             let dy = off_band(py, top, r[9]);
             let dx = if px < left { left - px } else if px > left + r[6] { px - (left + r[6]) } else { 0.0 };
-            let glyphs = mark.top_of(r);
-            if pressed && dx == 0.0 && (glyphs..glyphs + mark.content[1]).contains(&py) && on.is_none_or(|(d, ..)| (dy, dx) < d) {
+            let [glyphs, h] = mark.band_of(r);
+            if pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| (dy, dx) < d) {
                 on = Some(((dy, dx), k, [px, py]));
             }
             if best.is_none_or(|(d, ..)| (dy, dx) < d) {
@@ -972,8 +976,8 @@ impl RealmArena {
             let x0 = self.place_x(g, r, &reach, lo);
             let x1 = if lo == hi { x0 } else { self.place_x(g, r, &reach, hi) };
             let (x0, x1) = (x0.min(x1), x0.max(x1));
-            let top = mark.top_of(r);
-            let rect = self.row_frame(mark, start).rect(text_row_rect(r, [r[3] + x0, top, x1 - x0, mark.content[1]]));
+            let [top, h] = mark.band_of(r);
+            let rect = self.row_frame(mark, start).rect(text_row_rect(r, [r[3] + x0, top, x1 - x0, h]));
             if a == b {
                 out.push(rect);
                 break;
@@ -1014,8 +1018,8 @@ impl RealmArena {
         // (…how far each end is from where the white space ends)
         let [far, near] = [lo, hi.min(end)].map(|at| self.advance(g, r, at, end, r[TEXT_ROW_SPREAD]));
         let left = if r[13] % 2.0 == 1.0 { r[3] + near } else { r[3] - far };
-        let top = mark.top_of(r);
-        Some(self.row_frame(mark, lo).rect(text_row_rect(r, [left, top, far - near, mark.content[1]])))
+        let [top, h] = mark.band_of(r);
+        Some(self.row_frame(mark, lo).rect(text_row_rect(r, [left, top, far - near, h])))
     }
 
     // Where the white space of the row `r` starts in its run…
@@ -1055,8 +1059,8 @@ impl RealmArena {
         let at = |i: usize, x: f64| {
             let r = &g.rows[i];
             let mark = g.mark(r[0] as usize)?;
-            let top = mark.top_of(r);
-            Some(self.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [x, top, 0.0, mark.content[1]])))
+            let [top, h] = mark.band_of(r);
+            Some(self.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [x, top, 0.0, h])))
         };
         let piece = self.caret_piece(g, node, offset, upstream);
         if let Some(i) = piece.filter(|&i| self.place_ends(g, i, node, offset)) {
@@ -1295,13 +1299,13 @@ impl RealmArena {
         let run = r[0] as usize;
         let text = g.texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(from as usize..to as usize)).unwrap_or(&[]);
         let spaces = if justify == 0.0 { 0 } else { text.iter().filter(|&&u| matches!(u, 0x20 | 0xA0 | 0x09)).count() };
-        g.runs.get(run).map_or(0.0, |ri| row_width(ri, r, text) + justify * spaces as f64)
+        g.run_of(r).map_or(0.0, |ri| row_width(ri, r, text) + justify * spaces as f64)
     }
     // …and to each unit on the way there, `from` first — a surrogate pair's two moved past together.
     fn pen_stops(&self, g: &TextView, r: &TextRow, from: u32, to: u32) -> Vec<f64> {
         let run = r[0] as usize;
         let text = g.texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(from as usize..to as usize)).unwrap_or(&[]);
-        let steps = g.runs.get(run).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(text, ri.size, ri.ls, ri.ws, justify_from(r, from), r[8], ri.tab_px, ri.tab_min))).unwrap_or_default();
+        let steps = g.run_of(r).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(text, ri.size, ri.ls, ri.ws, justify_from(r, from), r[8], ri.tab_px, ri.tab_min))).unwrap_or_default();
         let mut pen = 0.0;
         let mut stops = vec![pen];
         for (c, step) in char::decode_utf16(text.iter().copied()).zip(steps.chunks(3)) {
@@ -1313,7 +1317,7 @@ impl RealmArena {
 
     // …and how far one space its line adds `justify` to moves it: what a collapsible run of white space renders as.
     fn space(&self, g: &TextView, r: &TextRow, justify: f64) -> f64 {
-        g.runs.get(r[0] as usize).map_or(0.0, |ri| row_width(ri, r, &[0x20]) + justify)
+        g.run_of(r).map_or(0.0, |ri| row_width(ri, r, &[0x20]) + justify)
     }
 
     // What moves the box a piece starting at the run's offset `start` is in from the document into the viewport…
@@ -2261,7 +2265,8 @@ pub(crate) fn line_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId
             let i = arena.caret_piece(g, text, at, false)?;
             let r = &g.rows[i];
             let mark = g.mark(r[0] as usize)?;
-            let [_, top, _, h] = arena.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [r[3], mark.top_of(r), 0.0, mark.content[1]]));
+            let [top, h] = mark.band_of(r);
+            let [_, top, _, h] = arena.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [r[3], top, 0.0, h]));
             (top < rect[1] + rect[3] && rect[1] < top + h).then(|| g.line_of(i))
         };
         let mut between = [(node, offset), set].into_iter().filter(|&(n, _)| arena.is_element(n));

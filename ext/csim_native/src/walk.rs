@@ -426,13 +426,34 @@ pub(crate) struct PaintMark {
     pub(crate) owners: std::rc::Rc<[(u32, f64)]>,
     pub(crate) sources: std::rc::Rc<[Source]>,
     pub(crate) placeholder: bool,
+    // (…and what a `::first-line` makes of the run and of those two on the first line, where it styles its font)
+    pub(crate) first: Option<std::rc::Rc<(Run, f64, [f64; 2])>>,
 }
 impl PaintMark {
-    // Where across its line, in the frame of a piece of the run, the run's content box starts there.
-    pub(crate) fn top_of(&self, piece: &crate::layout::TextRow) -> f64 {
-        let [ascent, h] = self.content;
-        crate::layout::text_row_top(piece, self.shift + ascent, h)
+    // What the run is on the first line, where that is the line of `piece`.
+    fn first_of(&self, piece: &crate::layout::TextRow) -> Option<&(Run, f64, [f64; 2])> {
+        self.first.as_deref().filter(|_| piece[10] as u8 & crate::layout::ON_FIRST_LINE != 0)
     }
+    // How far the run's glyphs are raised there,
+    pub(crate) fn shift_of(&self, piece: &crate::layout::TextRow) -> f64 {
+        self.first_of(piece).map_or(self.shift, |first| first.1)
+    }
+    // …and where across its line, in the frame of the piece, the run's content box starts there, and how tall it is.
+    pub(crate) fn band_of(&self, piece: &crate::layout::TextRow) -> [f64; 2] {
+        let [ascent, h] = self.first_of(piece).map_or(self.content, |first| first.2);
+        [crate::layout::text_row_top(piece, self.shift_of(piece) + ascent, h), h]
+    }
+}
+// The mark of run `run` among `marks`, which are in run order.
+pub(crate) fn mark_of(marks: &[PaintMark], run: usize) -> Option<&PaintMark> {
+    marks.binary_search_by_key(&run, |m| m.run).ok().map(|k| &marks[k])
+}
+// The run of a piece as its line has it: one of `runs`, or what a `::first-line` makes of it.
+pub(crate) fn run_of<'a>(marks: &'a [PaintMark], runs: &'a [Run], piece: &crate::layout::TextRow) -> Option<&'a Run> {
+    let run = piece[0] as usize;
+    let styled = piece[10] as u8 & crate::layout::ON_FIRST_LINE != 0;
+    let first = styled.then(|| mark_of(marks, run)?.first_of(piece)).flatten();
+    first.map(|first| &first.0).or_else(|| runs.get(run))
 }
 // Where a part of a run's text, from its `offset` in the run on, came from: a text node's data — less what the walk took
 // out of it (`STRIPPED_CR_FF`, `STRIPPED_SHY`) — or a form control's shown value (`CONTROL_VALUE`), `node` the control.
@@ -1941,15 +1962,18 @@ struct Gather<'s> {
     pieces: Vec<(NodeId, Piece)>,
     // Whether the lines' dominant baseline is `central` (`Walk::central_baseline`).
     central: bool,
-    // What a `::first-line` makes of the first of them, where it makes its font another.
+    // What a `::first-line` makes of the first of them.
     first: Option<FirstStyles>,
 }
 
-// What `first_line` makes of the lines of a block of style `block`: nothing where it leaves its font as it is, as one of a
-// colour does.
-fn first_styles(first_line: Option<&FirstLine>, block: &ComputedValues) -> Option<FirstStyles> {
-    let root = &first_line?.root;
-    (root.get_font() != block.get_font()).then(|| FirstStyles { root: root.clone(), boxes: FxHashMap::default() })
+// What `first_line` makes of the lines of a block.
+fn first_styles(first_line: Option<&FirstLine>) -> Option<FirstStyles> {
+    Some(FirstStyles { root: first_line?.root.clone(), boxes: FxHashMap::default() })
+}
+// Whether text is as wide and as tall in one style as in another: its font and its spacing.
+fn same_type(a: &ComputedValues, b: &ComputedValues) -> bool {
+    let spacing = |s: &ComputedValues| (s.get_inherited_text().letter_spacing.clone(), s.get_inherited_text().word_spacing.clone());
+    a.get_font() == b.get_font() && spacing(a) == spacing(b)
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -2124,18 +2148,35 @@ struct FontInfo {
     // …and what it is on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
     first: Option<FirstFont>,
 }
-// A font's line height and ascent on such a line, and its content box's.
+// …which is as much of a font as a first line has of its own.
 #[derive(Clone, Copy, PartialEq)]
 struct FirstFont {
+    face: i32,
+    size: f64,
+    ls: f64,
+    ws: f64,
     lh: f64,
     asc: f64,
     content_asc: f64,
     content_h: f64,
+    tab_px: f64,
+    tab_min: f64,
+}
+impl FirstFont {
+    // …a text's figures there, raised by `shift` (`Run::on_first_line`).
+    fn figures(&self, shift: f64) -> [f64; crate::layout::FIRST_FIGURES] {
+        [self.lh, self.asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift]
+    }
 }
 impl FontInfo {
     // What it is on such a first line, in a box raised by `raise`: none where that is what it is on any line.
     fn first_font(&self, raise: Raise) -> Option<FirstFont> {
-        self.first.or((raise[0] != raise[1]).then_some(FirstFont { lh: self.lh, asc: self.asc, content_asc: self.content_asc, content_h: self.content_h }))
+        self.first.or_else(|| (raise[0] != raise[1]).then(|| self.as_first()))
+    }
+    // It as a first line's.
+    fn as_first(&self) -> FirstFont {
+        let FontInfo { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min, .. } = *self;
+        FirstFont { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min }
     }
     // …its line height and its ascent there,
     fn on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
@@ -3508,7 +3549,7 @@ impl<'a> Walk<'a> {
     fn anonymous_run(&mut self, kids: &[NodeId], pieces: Vec<(NodeId, Piece)>, idx: i32, style: &ComputedValues, lines: &RunLines, unspent: &mut bool) -> Step {
         let RunLines { ref font, ws_mode, wrap, ref indent, indent_bits: bits, align } = *lines;
         let first_line = self.first_line.take();
-        let first = first_styles(first_line.as_ref(), style);
+        let first = first_styles(first_line.as_ref());
         let first_font = first.as_ref().map(|f| self.line_font(style, style, font.central, Some(&f.root))).transpose()?;
         let font = first_font.as_ref().unwrap_or(font);
         let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
@@ -5650,7 +5691,7 @@ impl<'a> Walk<'a> {
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let central = self.central_baseline(idx, style);
-        let first = first_styles(self.first_line.take().as_ref(), style);
+        let first = first_styles(self.first_line.take().as_ref());
         let font = self.line_font(style, style, central, first.as_ref().map(|f| &*f.root))?;
         let align = line_align(style);
         let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first };
@@ -5681,18 +5722,28 @@ impl<'a> Walk<'a> {
     }
 
     // A block of lines' runs onto the streams, its inline boxes tabled in the order its runs open them, and onto its
-    // record — with, for a first line a `::first-line` styles, how tall the block's strut and each run is on it, and its
-    // ascent, in the grid stream.
+    // record — with, for a first line a `::first-line` styles, how tall the block's strut is on it and its ascent, and what
+    // each run is there (`Run::on_first_line`), in the grid stream.
     fn commit(&mut self, idx: i32, strut: &FontInfo, g: Gather) {
         let rec = &mut self.inputs[idx as usize];
-        if let Some(strut) = strut.first {
+        let first = g.first.is_some();
+        if first {
+            let strut = strut.first.unwrap_or_else(|| strut.as_first());
             (rec.first_line, rec.grid_start) = (true, self.grids.len() as i32);
             self.grids.extend([strut.lh, strut.asc]);
-            self.grids.extend(g.runs.iter().flat_map(|r| match r {
-                Pending::Text { font, shift, .. } => font.on_first_line(*shift).unwrap_or([f64::NAN; 2]),
-                Pending::Open { first: Some(first), .. } => *first,
-                Pending::Atomic { moved, .. } => [f64::NAN, *moved],
-                _ => [f64::NAN; 2],
+            self.grids.extend(g.runs.iter().flat_map(|r| {
+                let mut figures = [f64::NAN; crate::layout::FIRST_FIGURES];
+                match r {
+                    Pending::Text { font, shift, .. } => {
+                        if let Some(first) = font.first_font(*shift) {
+                            figures = first.figures(shift[1]);
+                        }
+                    }
+                    Pending::Open { first: Some(first), .. } => figures[..2].copy_from_slice(first),
+                    Pending::Atomic { moved, .. } => figures[1] = *moved,
+                    _ => {}
+                }
+                figures
             }));
         }
         // (…none for a line of no runs, `keeps_line`'s: a start is moved with the runs it is the start of)
@@ -5701,14 +5752,13 @@ impl<'a> Walk<'a> {
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, wrap, ws, shift: [shift, _], faces, owners, sources, isolated } => {
+                Pending::Text { font, text, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
                     // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
-                    let mark_shift = shift - font.alphabetic_drop();
-                    self.paint.push(PaintMark { run: self.runs.len(), shift: mark_shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
+                    let drawn = |font: &FontInfo, shift: f64| (shift - font.alphabetic_drop(), [font.content_asc, font.content_h]);
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
-                    Run {
+                    let run = Run {
                         kind: RUN_TEXT,
                         font: font.face,
                         size: font.size,
@@ -5727,7 +5777,15 @@ impl<'a> Walk<'a> {
                         isolated,
                         block_level: false,
                         central: font.central,
-                    }
+                    };
+                    let first = font.first_font([shift, moved]).filter(|_| first).map(|first| {
+                        let there = FontInfo { content_asc: first.content_asc, content_h: first.content_h, ..font };
+                        let (shift, content) = drawn(&there, moved);
+                        (run.on_first_line(&first.figures(moved)), shift, content).into()
+                    });
+                    let (shift, content) = drawn(&font, shift);
+                    self.paint.push(PaintMark { run: self.runs.len(), shift, content, owners: owners.into(), sources: sources.into(), placeholder: false, first });
+                    run
                 }
                 Pending::Open { plain, ws, entry, .. } => {
                     self.run_texts.push(None);
@@ -6170,9 +6228,8 @@ impl<'a> Walk<'a> {
     // …and as a run on one of `block`'s lines takes it, of the style `first` on a first line a `::first-line` styles.
     fn line_font(&mut self, owner: &ComputedValues, block: &ComputedValues, central: bool, first: Option<&ComputedValues>) -> Result<FontInfo, &'static str> {
         let mut font = self.font_info(owner, block)?;
-        if let Some(first) = first.filter(|first| first.get_font() != owner.get_font()) {
-            let FontInfo { lh, asc, content_asc, content_h, .. } = self.font_info(first, block)?;
-            font.first = Some(FirstFont { lh, asc, content_asc, content_h });
+        if let Some(first) = first.filter(|first| !same_type(first, owner)) {
+            font.first = Some(self.font_info(first, block)?.as_first());
         }
         Ok(font.centred(central))
     }

@@ -44,6 +44,8 @@
   them.
 - **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
   Chrome.
+- **A block's first line is broken in its `::first-line`'s font and spacing**, the lines after it in the block's own, and is
+  painted, measured and pointed at in them.
 
 ### Embedded documents
 
