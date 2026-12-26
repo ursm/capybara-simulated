@@ -238,6 +238,8 @@
   view, by a click too, out from under a sticky header.
 - **Scroll anchoring** keeps the page in place under a fixed or an absolutely positioned header too, and where what it shows
   is taken out and put back.
+- **A box that is no scroll container for now** (`overflow: visible`, `display: none` or `table`) reads a `scrollTop` of 0,
+  moves its content by none, and is where it was once it scrolls again.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
 - **A `line-height` keeps its fraction**: lines of `15px` at `1.5` are 22.5px apart, not 23, so what is below them moves up,

@@ -164,7 +164,7 @@ impl Scroller {
     }
     // Its offset in its block axis.
     fn offset(&self, arena: &RealmArena) -> f64 {
-        arena.get(self.id).map_or(0.0, |n| n.scroll[self.axis])
+        crate::scroll_boxes::shown_offset(arena, self.id, self.axis)
     }
     // `rect` of box `node`, in the layout's coordinates, where the transforms on it and around it in this scroller put
     // it: a box is seen, and moved, where it is drawn, not where it was laid out (Chrome, Firefox).

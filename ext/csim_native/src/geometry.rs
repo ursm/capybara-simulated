@@ -281,6 +281,10 @@ pub(crate) fn scrolls_with_page(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn scrolls_content(node: &crate::dom::NodeData, b: &Box) -> bool {
     b.clip & CLIP_SCROLLS != 0 || crate::walk::edits_line(node)
 }
+// …and whether box `id` has a scroll offset as it is laid out: it does so, or it is the root, whose is the viewport's.
+pub(crate) fn has_offset(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).and_then(|node| Some((node, laid(arena, node)?))).is_some_and(|(node, b)| scrolls_content(node, b) || Some(id) == arena.layout_root)
+}
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
 pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
@@ -602,11 +606,15 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
 }
 
 // Every scroll offset the page holds, clamped to the range its box has now — a scroller whose content shrank shows its
-// end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one with no box kept as it is, for the
-// box it gets back (Chrome: a scroller hidden with `display: none` and shown again is where it was).
+// end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one whose box has none now kept as it is,
+// for the box it gets back (Chrome and Firefox: a scroller made `display: none`, a table or `overflow: visible`, and a
+// scroller again, is where it was), as is one whose contents are skipped (Firefox; Chrome has none to show meanwhile).
 pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
     let mut moved = false;
     for id in arena.scrolled_nodes.clone() {
+        if !has_offset(arena, id) || matches!(contents_skipped(arena, id), Skips::All) {
+            continue;
+        }
         let Some(range) = scroll_range(arena, id) else { continue };
         let Some(node) = arena.get_mut_quietly(id) else { continue };
         for (axis, [min, max]) in range.into_iter().enumerate() {

@@ -38,6 +38,63 @@ RSpec.describe 'Scroll boxes' do
     expect(got).to eq([30, 0, 0, 0])
   end
 
+  # The offset is the box's while it scrolls: 0 to read and nothing written while it does not, the kept one again once it
+  # does — but one taken out of the tree starts over (Chrome 159 and Firefox 162, every figure).
+  it 'shows no offset while the box is no scroll container, and the kept one again after' do
+    html = <<~HTML
+      <!doctype html><meta charset=utf-8>
+      <style>#s{overflow:auto;width:100px;height:50px}i{display:block;width:300px;height:300px}</style><div id=s><i></i></div>
+    HTML
+    {
+      "overflow = 'visible'"                          => [0, 0, 40],
+      "overflow = 'clip'"                             => [0, 0, 40],
+      "overflow = 'hidden'"                           => [40, 20, 20],
+      "display = 'none'"                              => [0, 0, 40],
+      "display = 'inline'"                            => [0, 0, 40],
+      "display = 'contents'"                          => [0, 0, 40],
+      "display = 'table'"                             => [0, 0, 40],
+      "position = 'fixed'"                            => [40, 20, 20],
+      "cssText = 'contain: paint; overflow: visible'" => [0, 0, 40]
+    }.each do |style, figures|
+      session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] })
+      session.visit '/'
+      got = session.evaluate_script(<<~JS)
+        (() => {
+          s.scrollTop = 40;
+          s.style.#{style};
+          const seen = [s.scrollTop];
+          s.scrollTop = 20;
+          seen.push(s.scrollTop);
+          s.style.cssText = '';
+          return [...seen, s.scrollTop];
+        })()
+      JS
+      expect(got).to eq(figures), style
+    end
+  end
+
+  it 'moves its content by no offset while it is no scroll container' do
+    html = <<~HTML
+      <!doctype html><meta charset=utf-8>
+      <style>html{overflow:hidden}body{margin:0;height:100px;overflow:auto}</style><div id=d style="height:3000px"></div>
+    HTML
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const seen = [], see = () => seen.push([document.body.scrollTop, scrollY, d.getBoundingClientRect().top]);
+        document.body.scrollTop = 50;
+        see();
+        document.documentElement.style.overflow = 'visible';
+        see();
+        document.documentElement.style.overflow = '';
+        see();
+        return seen;
+      })()
+    JS
+    expect(got).to eq([[50, 0, -50], [0, 0, 0], [50, 0, -50]])
+  end
+
   # A mouse event's offset is from the padding edge of the box an inline target is laid out in — past an element that
   # generates no box at all, a `display: contents` one or a `<slot>`, as the layout passes it.
   it "measures a mouse event's offset from a box, past the elements that generate none" do
