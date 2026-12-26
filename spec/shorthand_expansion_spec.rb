@@ -223,10 +223,11 @@ RSpec.describe 'shorthand expansion' do
 
   it 'reports the shorthand a plain element has' do
     got = both('color: black', %w[animation transition flexFlow textEmphasis placeItems columns columnRule borderRadius gap])
-    # All Firefox measured (Chrome lists `row nowrap` and drops `column-rule`'s `none`). `animation` is `none` and
+    # Firefox's (Chrome lists `row nowrap`), but `column-rule`'s, which it writes `3px none rgb(0, 0, 0)`: Chrome's, the
+    # shortest form CSSOM asks for (measured 2026-12-26, WPT's column-rule-computed.html). `animation` is `none` and
     # `transition` is `all` — the shorthand's own "nothing set" token, not whichever component happens to be listed first.
     expect(got).to eq(['none', 'all', 'row', 'none rgb(0, 0, 0)', 'normal', 'auto',
-                       '3px none rgb(0, 0, 0)', '0px', 'normal'])
+                       '3px rgb(0, 0, 0)', '0px', 'normal'])
   end
 
   it 'drops a transform a browser would reject' do
