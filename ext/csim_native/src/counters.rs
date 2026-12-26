@@ -127,8 +127,19 @@ struct Pass<'a> {
     texts: FxHashMap<(NodeId, usize), Vec<u16>>,
 }
 
+// The texts of the generated boxes under `root`, the page's: those of the pass made before, where nothing in the tree has been
+// stamped since (`Counted::walked`), else of one made now, at the epoch `walked` gives.
+pub(crate) fn counted(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, walked: impl FnOnce() -> u64) -> Rc<Counted> {
+    let stamp = arena.get(root).map_or(u64::MAX, |n| n.stamp.get());
+    if let Some(kept) = arena.counted.borrow().as_ref().filter(|c| stamp <= c.walked) {
+        return kept.clone();
+    }
+    let made = count(arena, engine, root, walked());
+    *arena.counted.borrow_mut() = Some(made.clone());
+    made
+}
 // The texts of every generated box under `root` that reads the tree (`Counted`), made by one pass over it in tree order.
-pub(crate) fn count(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, walked: u64) -> Rc<Counted> {
+fn count(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, walked: u64) -> Rc<Counted> {
     let mut pass = Pass { arena, engine, walked, counters: Vec::new(), contained: Vec::new(), quote_depth: 0, texts: FxHashMap::default() };
     pass.element(root, 0);
     Rc::new(Counted { walked, texts: pass.texts })

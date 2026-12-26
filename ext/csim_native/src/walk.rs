@@ -928,13 +928,7 @@ impl<'a> Generated<'a> {
         if let Some(counted) = &self.state.borrow().counted {
             return counted.clone();
         }
-        let stamp = self.arena.get(self.root).map_or(u64::MAX, |n| n.stamp.get());
-        let kept = self.arena.counted.borrow().clone().filter(|c| stamp <= c.walked);
-        let counted = kept.unwrap_or_else(|| {
-            let made = crate::counters::count(self.arena, self.engine, self.root, self.walked);
-            *self.arena.counted.borrow_mut() = Some(made.clone());
-            made
-        });
+        let counted = crate::counters::counted(self.arena, self.engine, self.root, || self.walked);
         self.state.borrow_mut().counted = Some(counted.clone());
         counted
     }
@@ -980,13 +974,22 @@ pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) ->
     let style = pseudo_rendered(arena, id, which)?;
     generated_text(&style, arena.get(id)?)
 }
+// …a counter's or a quote's from the tree, whether or not a walk has met it.
+pub(crate) fn rendered_generated_text(arena: &RealmArena, engine: &StyleEngine, id: NodeId, which: usize) -> Option<Vec<u16>> {
+    let style = pseudo_rendered(arena, id, which)?;
+    if !crate::counters::reads_tree(&style.get_counters().content) {
+        return generated_text(&style, arena.get(id)?);
+    }
+    let root = std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n).filter(|&p| arena.is_element(p))).last()?;
+    crate::counters::counted(arena, Some(engine), root, || arena.begin_layout_walk()).texts.get(&(id, which)).cloned()
+}
 // Whether an element is a LIST ITEM as the walk lays it out (`walk_display`): one that has a `::marker` and increments
 // the `list-item` counter (CSS Lists 3 §3, §4.6).
 pub(crate) fn is_list_item(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
     arena.get(id).is_some_and(|n| style.get_box().walk_display(n.rendering_tag()).is_list_item())
 }
 // The style of `id`'s generated box `which`, no marker, where the element generates content and the pseudo-element is given some.
-fn pseudo_rendered(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
+pub(crate) fn pseudo_rendered(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
     use style::values::generics::counters::GenericContent;
     if !generates_content(arena, id) {
         return None;
@@ -2039,9 +2042,7 @@ enum Pending {
     Float { ws: u8, rec: i32 },
     // An atomic inline, hung by its `vertical-align`: a baseline shift, an alignment against the parent's font (its
     // code and the parent-font figure it reads), or a line-relative mode (1 top, 2 bottom).
-    // (…`replaced`: a replaced element's or a control's, an object in the line's text that ends a word — an inline-block's
-    // text goes on with the words around it)
-    Atomic { ws: u8, rec: i32, shift: f64, moved: f64, code: u8, figure: f64, line_mode: u8, replaced: bool },
+    Atomic { ws: u8, rec: i32, shift: f64, moved: f64, code: u8, figure: f64, line_mode: u8 },
 }
 
 // An inline box's edges as its entry and its runs carry them (`Walk::entry`): the margins, the border + padding
@@ -5937,15 +5938,15 @@ impl<'a> Walk<'a> {
                     }
                     let there = self.first_owner(c, g).map(|first| first.get_inherited_text().text_transform);
                     // (…in the case its `text-transform` lays it out in — a word going on from the text before it, across
-                    // an inline box's edge, not capitalized again; a line break or a replaced atomic inline before it,
-                    // an object in the line's text, ends one — an inline-block's does not: Chrome's `x` in
-                    // `foo<span style="display:inline-block">x</span>bar` capitalized is "X", its `bar` "bar")
+                    // an inline box's edge, not capitalized again; a line break or an atomic inline before it,
+                    // an object in the line's text, ends one: `foo<span style="display:inline-block">x</span>bar` capitalized
+                    // is "FooXBar", Chrome and Firefox)
                     let starts_word = || {
-                        g.runs.iter().rev().find_map(|r| match r {
-                            Pending::Text { text, .. } => Some(text.last().copied()),
-                            Pending::Br { .. } | Pending::Atomic { replaced: true, .. } => Some(None),
+                        !g.runs.iter().rev().find_map(|r| match r {
+                            Pending::Text { text, .. } => crate::rendered::text_ends_in_word(text),
+                            Pending::Br { .. } | Pending::Atomic { .. } => Some(false),
                             _ => None,
-                        }).flatten().is_none_or(|u| char::from_u32(u32::from(u)).is_none_or(|c| !crate::rendered::continues_word(c)))
+                        }).unwrap_or(false)
                     };
                     let transform = owner.get_inherited_text().text_transform;
                     let cased = transform.intersects(style::values::computed::text::TextTransform::CASE_TRANSFORMS);
@@ -6065,8 +6066,7 @@ impl<'a> Walk<'a> {
             };
             let rec = self.inputs.len() as i32;
             self.inline_level_box(c, g)?;
-            let replaced = replaced_or_control(self.arena, c, node);
-            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, moved, code, figure, line_mode, replaced });
+            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, moved, code, figure, line_mode });
             g.makes_line = true;
             return Ok(());
         }

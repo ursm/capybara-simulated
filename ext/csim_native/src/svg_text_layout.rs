@@ -209,8 +209,7 @@ impl Gathered<'_> {
         if chars.is_empty() {
             return;
         }
-        let last = self.stretches.last().and_then(|st| st.chars.last().copied());
-        let at_word = last.and_then(|u| char::from_u32(u32::from(u))).is_none_or(|c| !crate::rendered::continues_word(c));
+        let at_word = !self.stretches.iter().rev().find_map(|st| crate::rendered::text_ends_in_word(&st.chars)).unwrap_or(false);
         let chars = crate::rendered::case_transformed(&chars, s.get_inherited_text().text_transform, at_word).unwrap_or(chars);
         let paired = |i: usize| i > 0 && (0xDC00..0xE000).contains(&chars[i]) && (0xD800..0xDC00).contains(&chars[i - 1]);
         self.starts.extend((0..chars.len()).filter(|&i| !paired(i)).map(|i| self.count + i));

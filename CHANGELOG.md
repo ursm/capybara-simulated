@@ -44,6 +44,8 @@
   them — and on each part right-to-left text splits it into.
 - **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
   Chrome.
+- `text-transform: capitalize` goes on with a word past a soft hyphen, a mark or a middle dot (`ab&shy;cd` is `Abcd`), and starts
+  one after an inline-block, a block and an apostrophe that begins it (`'tis` is `'Tis`), in `innerText` too.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
