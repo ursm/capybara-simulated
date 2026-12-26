@@ -262,7 +262,8 @@ fn select_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     answer(scope, cid, &reconciled, &mut rv);
 }
 
-// The `<selectedcontent>` elements of `select`, in tree order.
+// The `<selectedcontent>` elements of `select`, in tree order — but one in an option, in another or in a select in it, which
+// is disabled (HTML "recalculate a selectedcontent element's disabledness").
 fn selected_contents(arena: &RealmArena, select: NodeId) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut stack: Vec<NodeId> = arena.get(select).map_or_else(Vec::new, |n| n.children.iter().rev().copied().collect());
@@ -270,8 +271,9 @@ fn selected_contents(arena: &RealmArena, select: NodeId) -> Vec<NodeId> {
         let Some(n) = arena.get(id) else { continue };
         if n.is_html_named("selectedcontent") {
             found.push(id);
+        } else if !(n.is_html_named("option") || n.is_html_named("select")) {
+            stack.extend(n.children.iter().rev());
         }
-        stack.extend(n.children.iter().rev());
     }
     found
 }

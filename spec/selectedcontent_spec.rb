@@ -59,4 +59,9 @@ RSpec.describe '<selectedcontent> mirroring' do
     JS
     expect(html).to eq('Banana')
   end
+  # (HTML "recalculate a selectedcontent element's disabledness": one in an option made the select clone it into itself)
+  it 'leaves one in an option alone' do
+    session.execute_script("document.getElementById('s').innerHTML = '<option id=o>x<selectedcontent></selectedcontent></option>'")
+    expect(session.evaluate_script("document.getElementById('o').innerHTML")).to eq('x<selectedcontent></selectedcontent>')
+  end
 end
