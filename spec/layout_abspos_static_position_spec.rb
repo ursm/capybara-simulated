@@ -190,8 +190,8 @@ end
 # where the box starts at the start is both's.
 RSpec.describe 'the self-alignment of an abspos box at its static position in a block container' do
   # The box 30x16, 20px down a container 150px wide, 10px into its 200px containing block: its left, top, width and height.
-  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', size: 'width:30px;height:16px')
-    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<div id="m" style="position:absolute;#{size};#{style}">#{content}</div><div style="height:20px"></div></div></div>)
+  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', size: 'width:30px;height:16px', tag: 'div')
+    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<#{tag} id="m" style="position:absolute;#{size};#{style}">#{content}</#{tag}><div style="height:20px"></div></div></div>)
     s    = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0">#{body}</body>)]] })
     s.visit '/'
     s.evaluate_script('(r => [r.x, r.y, r.width, r.height])(m.getBoundingClientRect())')
@@ -224,6 +224,30 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     expect(at('', container: 'justify-items:center;align-items:end')).to eq([70, 20])
     expect(at('', container: 'justify-items:legacy right')).to           eq([130, 20])
     expect(at('', container: 'justify-items:center', before: 'text')).to eq([10, 10])
+  end
+
+  # (…an inline-level one's rectangle is as tall as its line and of no width, where the line has come to: Firefox has it at
+  # [64, 0] whatever it says.)
+  it 'aligns an inline-level box in the height of its line, about its place along it' do
+    word = ->(style) { at(style, before: 'some text ', tag: 'span') }
+
+    expect(word.('align-self:center')).to   eq([64, -3])
+    expect(word.('align-self:end')).to      eq([64, -6])
+    expect(word.('justify-self:center')).to eq([49, 0])
+    expect(word.('justify-self:end')).to    eq([34, 0])
+    expect(word.('')).to                    eq([64, 0])
+  end
+
+  it 'aligns no inline-level box before anything has opened a line' do
+    ['', '<div style="height:20px"></div>'].each do |before|
+      expect(at('place-self:center', before:, tag: 'span')).to eq([10, before.empty? ? 0 : 20]), before
+    end
+  end
+
+  # (…and a block-level one's is under its line: Chrome has it about the place where the next line would start, at [-5, 7],
+  # and Firefox at the start, [10, 10].)
+  it 'aligns a block-level box after text under its line' do
+    expect(at('place-self:center', before: 'some text ')).to eq([70, 2])
   end
 
   it 'has the room between where it is aligned and the edge of its containing block' do

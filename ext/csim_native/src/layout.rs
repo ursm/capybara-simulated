@@ -3294,7 +3294,7 @@ fn line_layout(
     // …a BLOCK-LEVEL box's written after something on the line (record index, the relative offset across and down): the
     // line ends before a block, so its static position is the content's start edge UNDER the line, which its close knows.
     let mut under_line: Vec<(usize, f64, f64)> = Vec::new();
-    let mut oofs: Vec<(usize, f64, f64)> = Vec::new();
+    let mut oofs: Vec<(usize, f64, f64, f64)> = Vec::new();
     // …and the markers that cannot know that yet, because an inline box around them still holds an UNPLACED
     // opening edge. Where the flow has reached is then wherever that edge turns out to be placed — which may be a
     // later line — settled from the inline's first fragment.
@@ -3504,15 +3504,15 @@ fn line_layout(
             match &order {
                 Some(o) => {
                     let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(closed_up(x)), level)).collect::<Vec<_>>());
-                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, ..), at)| (ci, at + base + rx, y)));
+                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, ..), at)| (ci, at + base + rx, y, line_h)));
                 }
                 None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| {
                     let x = closed_up(x);
-                    (ci, x + shift_at(x) + rx, y)
+                    (ci, x + shift_at(x) + rx, y, line_h)
                 })),
             }
             for (ci, rx, ry) in under_line.drain(..) {
-                oofs.push((ci, start_edge + rx, total + line_h + ry));
+                oofs.push((ci, start_edge + rx, total + line_h + ry, 0.0));
             }
             // …and the text pieces, by the gaps before each, as the atomics: a piece with a gap INSIDE it —
             // a no-break space — widens by that gap's share, which the painter spreads over it; every piece sits on the
@@ -5009,7 +5009,7 @@ fn line_layout(
                 } else if line_placed {
                     under_line.push((ci, rx, ry));
                 } else {
-                    oofs.push((ci, start_edge + rx, total + ry));
+                    oofs.push((ci, start_edge + rx, total + ry, 0.0));
                 }
             }
             RUN_FLOAT => {
@@ -5107,7 +5107,7 @@ fn line_layout(
     // A marker still waiting, in an inline that closed with nothing on a line that never opened, keeps the cursor read at it.
     for m in pending_oofs.drain(..) {
         if m.block_level {
-            oofs.push((m.ci, start_edge + m.rx, total + m.ry));
+            oofs.push((m.ci, start_edge + m.rx, total + m.ry, 0.0));
         } else {
             line_oofs.push((m.ci, band_l!(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0, false));
         }
@@ -5122,7 +5122,7 @@ fn line_layout(
         left - cl - raw_band_l(total) + align_shift(align, line_rtl.get(), right - left - indent_now.get())
     };
     for (ci, x, rx, y, ..) in line_oofs.drain(..) {
-        oofs.push((ci, x + empty + rx, y));
+        oofs.push((ci, x + empty + rx, y, 0.0));
     }
     // The inline boxes' fragments: a rect per line the box's content
     // reached — from its leftmost extent to the furthest of what it placed and what still hangs there, hung from the
@@ -5555,9 +5555,10 @@ struct LineLayout {
     reach: Option<[f64; 2]>,
     // Where each ATOMIC run landed — the text arm drops a natively laid-out atomic onto its line from these.
     atomics: Vec<PlacedAtomic>,
-    // Where each OUT-OF-FLOW marker's flow position fell: (record index, x from the content edge, line top).
-    // `place_out_of_flow` reads it as the static corner, exactly as block flow's cursor is read.
-    oofs: Vec<(usize, f64, f64)>,
+    // Where each OUT-OF-FLOW marker's flow position fell: (record index, x from the content edge, line top, and how tall
+    // the line is that an inline-level one is in). `place_out_of_flow` reads it as the static corner, exactly as block
+    // flow's cursor is read.
+    oofs: Vec<(usize, f64, f64, f64)>,
     // Where each inline FLOAT landed: (record index, border-box x, border-box y) in the float context's frame.
     floats: Vec<(usize, f64, f64)>,
     // Each inline box's fragments: (inline index, [x, y, w, h] from the content box's origin).
@@ -7847,10 +7848,11 @@ fn measure_contents(
                     // `hello ` on a 200px block it is x = 57.6, y = 0; wrapped onto the
                     // second line, x = 153.6, y = 22; under `text-align: right`, the aligned offset). Same
                     // contract as block flow's `(content_left_rel, cursor)`, which `place_out_of_flow` reads
-                    // once every box is final.
-                    for (ci, x, top) in ll.oofs {
+                    // once every box is final — and the height of the line, for one that aligns itself in it.
+                    for (ci, x, top, line_h) in ll.oofs {
                         boxes[ci].x = n.bl + n.pl + x;
                         boxes[ci].y = content_top_rel + top;
+                        boxes[ci].h = line_h;
                     }
                     for (ci, x, y) in ll.floats {
                         boxes[ci].x = x - bfc_x;
@@ -12961,7 +12963,7 @@ fn place_out_of_flow(
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
-    let (static_rx, static_ry) = (boxes[c].x, boxes[c].y);
+    let (static_rx, static_ry, static_h) = (boxes[c].x, boxes[c].y, boxes[c].h);
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
     // intrinsic-size keyword measures against. A keyword width is no `auto`, though: it takes its own figure of that
     // room rather than filling it.
@@ -12973,9 +12975,11 @@ fn place_out_of_flow(
     let in_area = pn.display == DISPLAY_GRID && n.cb_index == parent as i32;
     let from_right = pn.from_right() && pn.display != DISPLAY_TABLE;
     // (…in a block container its own alignment is in the lines' room across, and at the one place down: CSS Positioned
-    // Layout 3 §3.5.3 — the room it has what is from the edge it is at there to its containing block's on the other side, or
+    // Layout 3 §3.5.3; an inline-level one's in the height of its line, and at the one place along it — the room it has what is from the edge it is at there to its containing block's on the other side, or
     // as far from its middle as the nearer one is, both ways, §3.5.1)
-    let aligned = |axis: usize| if boxed || n.static_corner != 0 { GRID_STRETCH } else { n.grid_self[axis] };
+    let in_line = pn.display == DISPLAY_TEXT_BLOCK && !n.block_level;
+    // (…but where no line has opened, in Chrome and Firefox)
+    let aligned = |axis: usize| if boxed || n.static_corner != 0 || in_line && static_h == 0.0 { GRID_STRETCH } else { n.grid_self[axis] };
     let lines = [pn.bl + pn.pl, frame.size[0] - pn.br - pn.pr];
     // (…in the columns of a multi-column container, one of them wide)
     let column = match pn.column_plan(lines[1] - lines[0]).map(|plan| plan.width) {
@@ -12993,8 +12997,9 @@ fn place_out_of_flow(
         }
         _ => None,
     };
-    let static_across = between_static(aligned(0), column.map(|x| x - cb_x), cb_w).filter(|_| is_auto(left) && is_auto(right));
-    let static_down = between_static(aligned(1), [static_ry - cb_y; 2], cb_h).filter(|_| is_auto(top) && is_auto(bottom));
+    let (along, line_h) = if in_line { ([static_rx; 2], static_h) } else { (column, 0.0) };
+    let static_across = between_static(aligned(0), along.map(|x| x - cb_x), cb_w).filter(|_| is_auto(left) && is_auto(right));
+    let static_down = between_static(aligned(1), [static_ry, static_ry + line_h].map(|y| y - cb_y), cb_h).filter(|_| is_auto(top) && is_auto(bottom));
     let past_static = if n.static_corner != 0 || !is_auto(left) || !is_auto(right) || in_area {
         avail_w
     } else if let Some([_, room]) = static_across {

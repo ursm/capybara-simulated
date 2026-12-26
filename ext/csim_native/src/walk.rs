@@ -2750,9 +2750,6 @@ impl<'a> Walk<'a> {
     // against the text of CSS Box Alignment 3 §6: Chrome and Firefox. A `left` or a `baseline` is the start whichever way
     // the lines run, in both.
     fn static_self(&mut self, at: i32, id: NodeId, items: AlignFlags) -> Step {
-        if !self.inputs[at as usize].block_level {
-            return Ok(());
-        }
         let style = self.raw_style(id)?;
         let pos = style.get_position();
         let across = if pos.justify_self.0.value() == AlignFlags::AUTO { items } else { pos.justify_self.0 };
@@ -3344,7 +3341,10 @@ impl<'a> Walk<'a> {
                     // (…between blocks its container's `justify-items` too, but no table's: Chrome and Firefox)
                     let of_blocks = matches!(style.get_box().clone_display().inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell);
                     let items = if of_blocks { style.get_position().justify_items.computed.0.0 } else { AlignFlags::NORMAL };
-                    self.static_self(at, c, items)?;
+                    // (…and an inline-level one is not aligned there: Chrome and Firefox)
+                    if self.inputs[at as usize].block_level {
+                        self.static_self(at, c, items)?;
+                    }
                 }
                 Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
