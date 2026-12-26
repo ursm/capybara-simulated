@@ -448,8 +448,8 @@ pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: Str
 fn words(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> Vec<crate::layout::TextRow> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
-        let piece = run_texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(start..end)).unwrap_or(&[]);
+        let (start, end) = (r[1] as usize, r[2] as usize);
+        let piece = walk::text_of(paint, run_texts, r).get(start..end).unwrap_or(&[]);
         let per = (start < end && piece.iter().any(|u| matches!(u, 0x20 | 0x09)))
             .then(|| walk::run_of(paint, runs, r).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(piece, ri.size, ri.ls, ri.ws, r[7], r[8], ri.tab_px, ri.tab_min))))
             .flatten();
@@ -581,9 +581,9 @@ fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: 
     let mut strings = Vec::new();
     let mut steps = Vec::new();
     for r in &words {
-        let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
+        let (start, end) = (r[1] as usize, r[2] as usize);
         let hyphen = start == end;
-        let text = run_texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
+        let text = walk::text_of(paint, run_texts, r);
         let piece = if hyphen { vec![u16::from(b'-')] } else { text.get(start..end).unwrap_or(&[]).to_vec() };
         let at = if hyphen { start.saturating_sub(1) } else { start } as u32;
         let from = steps.len();

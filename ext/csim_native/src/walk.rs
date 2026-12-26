@@ -426,21 +426,28 @@ pub(crate) struct PaintMark {
     pub(crate) owners: std::rc::Rc<[(u32, f64)]>,
     pub(crate) sources: std::rc::Rc<[Source]>,
     pub(crate) placeholder: bool,
-    // (…and what a `::first-line` makes of the run and of those two on the first line, where it styles its font)
-    pub(crate) first: Option<std::rc::Rc<(Run, f64, [f64; 2])>>,
+    pub(crate) first: Option<std::rc::Rc<FirstMark>>,
+}
+// …and what a `::first-line` makes of the run, of those two and of its text — none where it is as on any line — on the first
+// line, where it styles its font or its case.
+pub(crate) struct FirstMark {
+    run: Run,
+    shift: f64,
+    content: [f64; 2],
+    text: crate::layout::RunText,
 }
 impl PaintMark {
     // What the run is on the first line, where that is the line of `piece`.
-    fn first_of(&self, piece: &crate::layout::TextRow) -> Option<&(Run, f64, [f64; 2])> {
+    fn first_of(&self, piece: &crate::layout::TextRow) -> Option<&FirstMark> {
         self.first.as_deref().filter(|_| piece[10] as u8 & crate::layout::ON_FIRST_LINE != 0)
     }
     // How far the run's glyphs are raised there,
     pub(crate) fn shift_of(&self, piece: &crate::layout::TextRow) -> f64 {
-        self.first_of(piece).map_or(self.shift, |first| first.1)
+        self.first_of(piece).map_or(self.shift, |first| first.shift)
     }
     // …and where across its line, in the frame of the piece, the run's content box starts there, and how tall it is.
     pub(crate) fn band_of(&self, piece: &crate::layout::TextRow) -> [f64; 2] {
-        let [ascent, h] = self.first_of(piece).map_or(self.content, |first| first.2);
+        let [ascent, h] = self.first_of(piece).map_or(self.content, |first| first.content);
         [crate::layout::text_row_top(piece, self.shift_of(piece) + ascent, h), h]
     }
 }
@@ -450,10 +457,15 @@ pub(crate) fn mark_of(marks: &[PaintMark], run: usize) -> Option<&PaintMark> {
 }
 // The run of a piece as its line has it: one of `runs`, or what a `::first-line` makes of it.
 pub(crate) fn run_of<'a>(marks: &'a [PaintMark], runs: &'a [Run], piece: &crate::layout::TextRow) -> Option<&'a Run> {
-    let run = piece[0] as usize;
+    first_mark(marks, piece).map(|first| &first.run).or_else(|| runs.get(piece[0] as usize))
+}
+// …and that run's text, of `texts`.
+pub(crate) fn text_of<'a>(marks: &'a [PaintMark], texts: &'a [crate::layout::RunText], piece: &crate::layout::TextRow) -> &'a [u16] {
+    first_mark(marks, piece).and_then(|first| first.text.as_deref()).or_else(|| texts.get(piece[0] as usize)?.as_deref()).unwrap_or_default()
+}
+fn first_mark<'a>(marks: &'a [PaintMark], piece: &crate::layout::TextRow) -> Option<&'a FirstMark> {
     let styled = piece[10] as u8 & crate::layout::ON_FIRST_LINE != 0;
-    let first = styled.then(|| mark_of(marks, run)?.first_of(piece)).flatten();
-    first.map(|first| &first.0).or_else(|| runs.get(run))
+    styled.then(|| mark_of(marks, piece[0] as usize)?.first_of(piece)).flatten()
 }
 // Where a part of a run's text, from its `offset` in the run on, came from: a text node's data — less what the walk took
 // out of it (`STRIPPED_CR_FF`, `STRIPPED_SHY`) — or a form control's shown value (`CONTROL_VALUE`), `node` the control.
@@ -2014,7 +2026,8 @@ enum Pending {
     // (…and whether some of its characters are set in faces other than its own, which raise the lines they are on:
     // `other_faces`)
     // (…and whether an inline box around it isolates it: `Run::isolated`)
-    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
+    // (…and its text on a first line, where a `::first-line` has another `text-transform`)
+    Text { font: FontInfo, text: Vec<u16>, first: Option<Vec<u16>>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
     // (…and its strut on a first line a `::first-line` styles: `FontInfo::first`)
     Open { plain: f64, ws: u8, entry: usize, first: Option<[f64; 2]> },
     Close { plain: f64, ws: u8, entry: usize, lands: bool },
@@ -2165,7 +2178,7 @@ struct FirstFont {
 impl FirstFont {
     // …a text's figures there, raised by `shift` (`Run::on_first_line`).
     fn figures(&self, shift: f64) -> [f64; crate::layout::FIRST_FIGURES] {
-        [self.lh, self.asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift]
+        [self.lh, self.asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift, f64::NAN]
     }
 }
 impl FontInfo {
@@ -4357,7 +4370,7 @@ impl<'a> Walk<'a> {
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
-        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
+        let run = Pending::Text { font, text, first: None, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
@@ -5731,20 +5744,26 @@ impl<'a> Walk<'a> {
             let strut = strut.first.unwrap_or_else(|| strut.as_first());
             (rec.first_line, rec.grid_start) = (true, self.grids.len() as i32);
             self.grids.extend([strut.lh, strut.asc]);
-            self.grids.extend(g.runs.iter().flat_map(|r| {
+            let mut texts = Vec::new();
+            for r in &g.runs {
                 let mut figures = [f64::NAN; crate::layout::FIRST_FIGURES];
                 match r {
-                    Pending::Text { font, shift, .. } => {
+                    Pending::Text { font, shift, first, .. } => {
                         if let Some(first) = font.first_font(*shift) {
                             figures = first.figures(shift[1]);
+                        }
+                        if let Some(first) = first {
+                            figures[crate::layout::FIRST_FIGURES - 1] = (2 + g.runs.len() * crate::layout::FIRST_FIGURES + texts.len()) as f64;
+                            texts.extend(first.iter().map(|&u| f64::from(u)));
                         }
                     }
                     Pending::Open { first: Some(first), .. } => figures[..2].copy_from_slice(first),
                     Pending::Atomic { moved, .. } => figures[1] = *moved,
                     _ => {}
                 }
-                figures
-            }));
+                self.grids.extend(figures);
+            }
+            self.grids.extend(texts);
         }
         // (…none for a line of no runs, `keeps_line`'s: a start is moved with the runs it is the start of)
         rec.run_start = if g.runs.is_empty() { -1 } else { self.runs.len() as i32 };
@@ -5752,7 +5771,7 @@ impl<'a> Walk<'a> {
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
+                Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
                     // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
                     let drawn = |font: &FontInfo, shift: f64| (shift - font.alphabetic_drop(), [font.content_asc, font.content_h]);
                     self.run_texts.push(Some(text.into()));
@@ -5778,10 +5797,11 @@ impl<'a> Walk<'a> {
                         block_level: false,
                         central: font.central,
                     };
-                    let first = font.first_font([shift, moved]).filter(|_| first).map(|first| {
-                        let there = FontInfo { content_asc: first.content_asc, content_h: first.content_h, ..font };
-                        let (shift, content) = drawn(&there, moved);
-                        (run.on_first_line(&first.figures(moved)), shift, content).into()
+                    let styled = font.first_font([shift, moved]).filter(|_| first);
+                    let first = (styled.is_some() || cased.is_some()).then(|| {
+                        let there = styled.unwrap_or_else(|| font.as_first());
+                        let (shift, content) = drawn(&FontInfo { content_asc: there.content_asc, content_h: there.content_h, ..font }, moved);
+                        FirstMark { run: run.on_first_line(&there.figures(moved)), shift, content, text: cased.map(Into::into) }.into()
                     });
                     let (shift, content) = drawn(&font, shift);
                     self.paint.push(PaintMark { run: self.runs.len(), shift, content, owners: owners.into(), sources: sources.into(), placeholder: false, first });
@@ -5915,6 +5935,7 @@ impl<'a> Walk<'a> {
                     if td.is_empty() {
                         continue;
                     }
+                    let there = self.first_owner(c, g).map(|first| first.get_inherited_text().text_transform);
                     // (…in the case its `text-transform` lays it out in — a word going on from the text before it, across
                     // an inline box's edge, not capitalized again; a line break or a replaced atomic inline before it,
                     // an object in the line's text, ends one — an inline-block's does not: Chrome's `x` in
@@ -5928,6 +5949,8 @@ impl<'a> Walk<'a> {
                     };
                     let transform = owner.get_inherited_text().text_transform;
                     let cased = transform.intersects(style::values::computed::text::TextTransform::CASE_TRANSFORMS);
+                    // (…and in the first line's, where that is another)
+                    let first = there.filter(|&there| there != transform).map(|there| crate::rendered::case_transformed(&td, there, starts_word()).unwrap_or_else(|| td.to_vec()));
                     let td: Cow<[u16]> = match cased.then(|| crate::rendered::case_transformed(&td, transform, starts_word())).flatten() {
                         Some(t) => Cow::Owned(t),
                         None => td,
@@ -5943,7 +5966,7 @@ impl<'a> Walk<'a> {
                     let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
-                    if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
+                    if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
                             && *isolated == g.isolated
                             && *ls == shift
@@ -5958,12 +5981,15 @@ impl<'a> Walk<'a> {
                                 owners.push((text.len() as u32, written_in));
                             }
                             sources.push(Source { offset: text.len() as u32, node: c, flags });
+                            if lfirst.is_some() || first.is_some() {
+                                lfirst.get_or_insert_with(|| text.clone()).extend_from_slice(first.as_deref().unwrap_or(&td));
+                            }
                             text.extend_from_slice(&td);
                             continue;
                         }
                     }
                     let (owners, sources) = (vec![(0, written_in)], vec![Source { offset: 0, node: c, flags }]);
-                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
+                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
                 }
                 NodeKind::Element => {
                     let cs = self.style(c)?;
@@ -6247,6 +6273,13 @@ impl<'a> Walk<'a> {
     fn first_parent(&self, id: NodeId, g: &Gather) -> Option<Arc<ComputedValues>> {
         let first = g.first.as_ref()?;
         Some(self.layout_parent(id).and_then(|p| first.boxes.get(&p)).unwrap_or(&first.root).clone())
+    }
+    // …that of the element the text `id` is in the flat tree,
+    fn first_owner(&self, id: NodeId, g: &mut Gather) -> Option<Arc<ComputedValues>> {
+        match self.parent_of(id).filter(|&p| self.boxless(p)) {
+            Some(p) => self.first_style(p, g),
+            None => self.first_parent(id, g),
+        }
     }
     // …and its own, as it inherits from its parent's there: a box around it, whose gather asked for it already, one that makes
     // none (`display: contents`), or the block.

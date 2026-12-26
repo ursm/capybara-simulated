@@ -181,6 +181,10 @@ impl<'a> TextView<'a> {
     fn run_of(&self, r: &TextRow) -> Option<&Run> {
         crate::walk::run_of(self.marks, self.runs, r)
     }
+    // …and that run's text.
+    fn text_of(&self, r: &TextRow) -> &[u16] {
+        crate::walk::text_of(self.marks, self.texts, r)
+    }
     // The pieces `node`'s text is on, in run and line order, as indices into `rows`.
     fn pieces_of(&self, node: NodeId) -> impl Iterator<Item = usize> + '_ {
         self.by_node.get(&node).into_iter().flatten().flat_map(|&run| self.by_run.get(run).cloned().unwrap_or(0..0))
@@ -1296,15 +1300,13 @@ impl RealmArena {
     // …and how far it moves over the run's text from `from` to `to`, as from the piece's pen, its line adding `justify` to each
     // space there.
     fn advance(&self, g: &TextView, r: &TextRow, from: u32, to: u32, justify: f64) -> f64 {
-        let run = r[0] as usize;
-        let text = g.texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(from as usize..to as usize)).unwrap_or(&[]);
+        let text = g.text_of(r).get(from as usize..to as usize).unwrap_or(&[]);
         let spaces = if justify == 0.0 { 0 } else { text.iter().filter(|&&u| matches!(u, 0x20 | 0xA0 | 0x09)).count() };
         g.run_of(r).map_or(0.0, |ri| row_width(ri, r, text) + justify * spaces as f64)
     }
     // …and to each unit on the way there, `from` first — a surrogate pair's two moved past together.
     fn pen_stops(&self, g: &TextView, r: &TextRow, from: u32, to: u32) -> Vec<f64> {
-        let run = r[0] as usize;
-        let text = g.texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(from as usize..to as usize)).unwrap_or(&[]);
+        let text = g.text_of(r).get(from as usize..to as usize).unwrap_or(&[]);
         let steps = g.run_of(r).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(text, ri.size, ri.ls, ri.ws, justify_from(r, from), r[8], ri.tab_px, ri.tab_min))).unwrap_or_default();
         let mut pen = 0.0;
         let mut stops = vec![pen];

@@ -983,11 +983,12 @@ pub(crate) const RUN_FLOAT: u8 = 7;
 pub(crate) type RunText = Option<std::rc::Rc<[u16]>>;
 // What a `::first-line` makes of a run on the first line, where that is another: a TEXT's line height, its ascent, its face,
 // size, letter and word spacing and tab stops, and the shift that raises it; the strut of an OPEN's box, its first two; and
-// how much further up an ATOMIC is, the second alone. NaN first where it is as on any line.
-pub(crate) const FIRST_FIGURES: usize = 9;
+// how much further up an ATOMIC is, the second alone. NaN first where it is as on any line. Then where from their start its text
+// is, past the figures of all the runs, where its `text-transform` makes it another there: a unit each, as many as it has.
+pub(crate) const FIRST_FIGURES: usize = 10;
 impl Run {
     pub(crate) fn on_first_line(&self, figures: &[f64]) -> Run {
-        let [lh, asc, face, size, ls, ws, tab_px, tab_min, shift] = *figures else { return *self };
+        let [lh, asc, face, size, ls, ws, tab_px, tab_min, shift, _] = *figures else { return *self };
         match self.kind {
             RUN_TEXT if !lh.is_nan() => Run { font: face as i32, size, ls, ws, line_height: lh, asc, other_faces: self.other_faces.map(|_| shift), tab_px, tab_min, ..*self },
             RUN_OPEN => Run { line_height: lh, asc, ..*self },
@@ -996,10 +997,18 @@ impl Run {
         }
     }
 }
-// …and all of a block's `runs`, of the figures `first` it has for them (`Input::first_line_in`): none where no
-// `::first-line` styles its font.
-fn on_first_line(runs: &[Run], first: &[f64]) -> Vec<Run> {
-    first.get(2..).map_or_else(Vec::new, |figures| runs.iter().zip(figures.chunks_exact(FIRST_FIGURES)).map(|(run, own)| run.on_first_line(own)).collect())
+// …and all of a block's `runs`, with their texts, of the figures `first` it has for them (`Input::first_line_in`): none where
+// no `::first-line` styles them.
+fn on_first_line(runs: &[Run], run_texts: &[RunText], first: &[f64]) -> (Vec<Run>, Vec<RunText>) {
+    let figures = first.get(2..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
+    let of = |((run, text), own): ((&Run, &RunText), &[f64])| {
+        let cased = text.as_deref().filter(|_| !own[FIRST_FIGURES - 1].is_nan()).map(|text| {
+            let at = own[FIRST_FIGURES - 1] as usize;
+            first[at..at + text.len()].iter().map(|&u| u as u16).collect()
+        });
+        (run.on_first_line(own), cased.or_else(|| text.clone()))
+    };
+    runs.iter().zip(run_texts).zip(figures).map(of).unzip()
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Run {
@@ -1159,8 +1168,7 @@ impl Input {
     }
     // What a `::first-line` makes of this block of lines' first (`first_line`), in the grid stream.
     fn first_line_in<'a>(&self, grids: &'a [f64]) -> &'a [f64] {
-        let at = self.grid_start as usize;
-        if self.first_line { &grids[at..at + 2 + FIRST_FIGURES * self.run_count as usize] } else { &[] }
+        if self.first_line { &grids[self.grid_start as usize..] } else { &[] }
     }
     // Whether a table's columns are the FIXED algorithm's: those of `table-layout: fixed` and a width of anything but
     // `auto` or `max-content` (CSS Tables 3 §3.5.1).
@@ -2846,9 +2854,10 @@ fn line_layout(
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
-    // The runs as the line the flow is on has them: on a first line a `::first-line` styles, in its fonts (`on_first_line`).
-    let styled = on_first_line(runs, first);
-    let mut now: &[Run] = if styled.is_empty() { runs } else { &styled };
+    // The runs and their texts as the line the flow is on has them: on a first line a `::first-line` styles, in its fonts and
+    // its case (`on_first_line`).
+    let (styled, styled_texts) = on_first_line(runs, run_texts, first);
+    let (mut now, mut now_texts): (&[Run], &[RunText]) = if styled.is_empty() { (runs, run_texts) } else { (&styled, &styled_texts) };
     // The current line's box, seeded to the strut and grown by each placed run's ascent / descent.
     let (mut line_asc, mut line_desc) = match *first {
         [lh, asc, ..] => (asc, lh - asc),
@@ -3010,7 +3019,7 @@ fn line_layout(
                     let stretches = if start == end { vec![(start, end, levels.of(ri, start.saturating_sub(1)))] } else { levels.stretches(ri, start, end) };
                     let mut x = at;
                     for (k, &(s, e, level)) in stretches.iter().enumerate() {
-                        let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&now[ri], &run_texts[ri].as_deref()?[s..e], x)? };
+                        let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&now[ri], &now_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
                             line_pieces.push(LinePiece { run: ri, start: s, end: e, x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps });
@@ -3086,7 +3095,7 @@ fn line_layout(
         ($ri:expr, $after:expr, $gap:expr, $emergency:expr) => {{
             let wraps_at = |d: usize| -> Option<bool> { Some(if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }) };
             let before = run_texts[$ri].as_deref().map_or((0x20, false), |text| (last_base_code_point(text), breaks_all(&runs[$ri])));
-            glued_width(&now[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after: $after, before, gap: $gap, emergency: $emergency, reorders: bidi.is_some() })?
+            glued_width(&now[$ri + 1..], &now_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after: $after, before, gap: $gap, emergency: $emergency, reorders: bidi.is_some() })?
         }};
     }
     let mut pending_space: Option<PendingSpace> = None;
@@ -3618,7 +3627,7 @@ fn line_layout(
             // (…where the macro closes the last line, nothing reads it after: the reset is for the line to come)
             #[allow(unused_assignments)]
             {
-                (hang_gap, now) = (None, runs);
+                (hang_gap, now, now_texts) = (None, runs, run_texts);
             }
             tail_gaps.clear();
             if on_line && counts_lines {
@@ -4008,7 +4017,7 @@ fn line_layout(
                 // Chrome says 28.8).
                 let mut body_started = false;
                 let mut body_space = false;
-                let text = run_texts.get(ri).and_then(|t| t.as_ref())?;
+                let mut text = now_texts.get(ri).and_then(|t| t.as_ref())?;
                 // A run that does not soft-wrap is ONE token — its collapsed text less a trailing collapsible
                 // space — and the only decision the line makes about it is whether to break BEFORE it. So the
                 // fit test is asked ONCE, of the whole run, rather than word by word, or a
@@ -4028,6 +4037,7 @@ fn line_layout(
                         let other = !std::ptr::eq(was, run);
                         if other {
                             space_w = space_width(run)?;
+                            text = now_texts[ri].as_ref()?;
                         }
                         other
                     }};
@@ -4888,10 +4898,15 @@ fn line_layout(
                 let may_break_here = !space_is_hard && (space_breaks || (atomic_break && !after_atomic) || boundary_wraps!());
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
                 // — has to fit beside it, and goes with it where it does not.
-                let glued = if may_break_here && (may_end!()) || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
+                let mut glued = if may_break_here && (may_end!()) || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
                 if may_break_here && (may_end!()) && line_x + ow + width + glued > band_w!(total) + LINE_FIT_EPS {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
+                    // (…on a line of the block's own style, after a styled first one: both as they are there)
+                    if !std::ptr::eq(run, &now[ri]) {
+                        run = &now[ri];
+                        glued = glued!(ri, After::Atomic, None);
+                    }
                 }
                 if space_on_line && !broke {
                     grow!(space_extent); // the space stayed: its run's metrics grow the line
@@ -4901,6 +4916,7 @@ fn line_layout(
                 // 90px float of 80 is 60 tall).
                 if !space_is_hard && outer_wraps {
                     drop_below_floats!(width + unplaced(&open) + glued);
+                    run = &now[ri];
                 }
                 settle_pending_oofs!();
                 flush_open_edges!();
@@ -11309,8 +11325,8 @@ fn runs_intrinsic(n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[
     // …the indent CLAMPED at a basis of ZERO, which is what an intrinsic measure has: a `clamp(5px, 50%, 30px)`
     // indent contributes its LOWER bound there (5), not its constant term (0).
     let indent_px = bounded(n.indent_px, n.indent_math, 0.0);
-    let first = on_first_line(&runs[rs..re], n.first_line_in(grids));
-    let (min, max) = text_intrinsic(&runs[rs..re], &first, &run_texts[rs..re], n.ws_mode,
+    let (first, first_texts) = on_first_line(&runs[rs..re], &run_texts[rs..re], n.first_line_in(grids));
+    let (min, max) = text_intrinsic(&runs[rs..re], (&first, &first_texts), &run_texts[rs..re], n.ws_mode,
                                     (indent_px, n.indent_hanging, n.indent_each_line, n.indent_spent),
                                     inputs, runs, run_texts, grids, children)?;
     Some((min.max(0.0), max.max(0.0)))
@@ -11655,7 +11671,7 @@ fn closing_edge(runs: &[Run]) -> f64 {
     }
     0.0
 }
-fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64, bool, bool, bool), inputs: &[Cell<Input>], all_runs: &[Run], all_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
+fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), run_texts: &[RunText], ws_mode: u8, indent: (f64, bool, bool, bool), inputs: &[Cell<Input>], all_runs: &[Run], all_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     // …per RUN, because an inline may declare its own `white-space` (`Run::ws_mode`) and every one of these is
     // about the run it belongs to.
     // …(wraps, preserves, a newline forces a break, and `break-spaces`' own rule for what a preserved space
@@ -11935,12 +11951,12 @@ fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: 
                 // min-content counts between grapheme clusters (Chrome: `ab.` is 9.6 under break-all + anywhere).
                 let grapheme = matches!(run.metric as u8, 3 | 5);
                 let space_w = space_width(run)?;
-                // How far the run's `$text` goes on the line, and in the word.
+                // How far the run's text from `$from` to `$to` goes on the line, and in the word.
                 macro_rules! widths {
-                    ($text:expr) => {{
-                        let text: &[u16] = $text;
-                        let own = if first_line && first_word { 0.0 } else { measure_word(run, text)? };
-                        let first = if first_line || first_word { measure_word(&styled[ri], text)? } else { 0.0 };
+                    ($from:expr, $to:expr) => {{
+                        let (from, to) = ($from, $to);
+                        let own = if first_line && first_word { 0.0 } else { measure_word(run, &text[from..to])? };
+                        let first = if first_line || first_word { measure_word(&styled[ri], &styled_texts[ri].as_ref()?[from..to])? } else { 0.0 };
                         [if first_line { first } else { own }, if first_word { first } else { own }]
                     }};
                 }
@@ -12053,7 +12069,7 @@ fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: 
                             let mut u = start;
                             while u < i {
                                 let pend = piece_end(text, u, i);
-                                let [on_line, in_word] = widths!(&text[u..pend]);
+                                let [on_line, in_word] = widths!(u, pend);
                                 line += on_line;
                                 word += in_word;
                                 if text[pend - 1] == SOFT_HYPHEN {
@@ -12091,7 +12107,7 @@ fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: 
                                         opportunity!();
                                     }
                                 }
-                                let [on_line, in_word] = widths!(&text[u..u + ulen]);
+                                let [on_line, in_word] = widths!(u, u + ulen);
                                 line += on_line;
                                 word += in_word;
                                 if own || is_wide_unit(text[u + ulen - 1]) {
@@ -12104,7 +12120,7 @@ fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: 
                                 u += ulen;
                             }
                         } else {
-                            let [on_line, in_word] = widths!(&text[start..i]);
+                            let [on_line, in_word] = widths!(start, i);
                             line += on_line;
                             word += in_word;
                         }

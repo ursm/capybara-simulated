@@ -46,7 +46,7 @@
   Chrome.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
-- **A block's first line is broken in its `::first-line`'s font and spacing**, the lines after it in the block's own, and is
+- **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
   painted, measured and pointed at in them.
 
 ### Embedded documents

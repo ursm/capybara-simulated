@@ -84,6 +84,45 @@ RSpec.describe 'a line broken in its ::first-line font' do
     expect(width.(text, 'width: min-content')).to eq(41)
   end
 
+  it 'measures it in the case it has there' do
+    expect(lines_of(text, first_line: 'font-size: 24px; text-transform: uppercase')).to eq([['The quick', 129], ['brown fox jumps over the lazy', 196], ['dog and runs', 83]])
+    expect(lines_of(text, first_line: 'text-transform: uppercase')).to eq([['The quick brown fox', 185], ['jumps over the lazy dog and', 181], ['runs', 28]])
+    expect(lines_of('thequickbrownfoxjumpsoverthelazydog and', block: 'width: 120px; overflow-wrap: anywhere', first_line: 'text-transform: capitalize')).to eq([['thequickbrownfo', 115], ['xjumpsoverthelaz', 114], ['ydog and', 59]])
+    expect(lines_of("quick  brown\tfox jumps over the lazy dog", block: 'white-space: pre-wrap', first_line: 'text-transform: uppercase')).to eq([["quick  brown\tfox", 164], ['jumps over the lazy dog', 154]])
+    expect(lines_of('quick brown fox', block: 'width: max-content', first_line: 'text-transform: uppercase')).to eq([['quick brown fox', 150]])
+    # (…Firefox's, CSS Pseudo-Elements 4 §2.1.2: Chrome has the text the block's own case made, "THE QUICK BROWN")
+    expect(lines_of('the quick brown fox jumps over the lazy dog', block: 'text-transform: uppercase', first_line: 'text-transform: none')).to eq([['the quick brown fox jumps', 172], ['over the lazy dog', 164]])
+  end
+
+  it 'has the lines a rule for its case makes as that comes and goes' do
+    session = session_of('the <b>quick</b> brown fox jumps over the lazy dog', '', '')
+    width   = -> { session.evaluate_script("document.querySelector('#b b').getBoundingClientRect().width").round }
+    expect(width.()).to eq(38)
+    session.execute_script "document.styleSheets[0].insertRule('#b::first-line { text-transform: uppercase }', 0)"
+    expect(width.()).to eq(54)
+    session.execute_script 'document.styleSheets[0].deleteRule(0)'
+    expect(width.()).to eq(38)
+  end
+
+  it 'has an inline-block that wraps off it in the block\'s own' do
+    box     = ->(align) { %(The quick b <i style="display: inline-block; width: 100px; height: 20px; vertical-align: #{align}"></i> dog runs) }
+    figures = %w[super sub 50%].to_h {|align|
+      session = session_of(box.(align), "font-family: 'Liberation Sans'", 'font-size: 28px')
+      [align, session.evaluate_script("[document.querySelector('#b i').getBoundingClientRect().y, document.getElementById('b').getBoundingClientRect().height]").map {|figure| figure.round(2) }]
+    }
+    # (…Chrome's heights: Firefox's lines are up to 1 apart from them)
+    expect(figures).to eq('super' => [32, 62.33], 'sub' => [32, 52], '50%' => [32, 65])
+  end
+
+  it 'paints it in the case it has there' do
+    shot = ->(html, first_line) {
+      path = File.join(Dir.mktmpdir, 'case.png')
+      session_of(html, '', first_line).save_screenshot path
+      Raster.read(path).rgba
+    }
+    expect(shot.('the quick <u>brown fox jumps</u> over the lazy dog', 'text-transform: uppercase')).to eq(shot.('THE QUICK <u>BROWN FOX<br>jumps</u> over the lazy dog', ''))
+  end
+
   # (…the ink of each line, by its colour: the first's as wide as the text on it is in its own font)
   it 'paints each line where it is laid out, in its own font and colour' do
     session = session_of(text, 'color: rgb(0, 0, 255)', 'font-size: 24px; color: rgb(255, 0, 0)')
