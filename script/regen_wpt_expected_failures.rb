@@ -123,6 +123,16 @@ def proposal_reason(rel)
   PROPOSAL_OUT[rel] || PROPOSAL_OUT.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
 end
 
+# A feature of a stable spec that NO engine ships, ruled out of scope by the user: a test of it says nothing of what a page
+# does in a browser. Routed by the name of the file or, in a file that asks about others too, of the subtest.
+MASK_BORDER_REASON =
+  'No engine ships it: `mask-border` and its longhands (CSS Masking 1 §7) are supported by neither Chrome 159 (which has ' \
+  'its own `-webkit-mask-box-image` alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both; ' \
+  'measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26); re-audit when an engine ships it.'
+def unshipped_reason(rel, name = '')
+  MASK_BORDER_REASON if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
+end
+
 # The note of the transformed-iframe files that hold an edge-on frame's target to be out of sight.
 TARGET_IN_A_FRAME_ON_EDGE =
   'IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does ' \
@@ -425,7 +435,7 @@ def record_harness_error(rel, out_existing, in_map, out_map)
   reason = if kept && !kept.empty? then kept.shift.to_s
            elsif tentative_path?(rel) then TENTATIVE_REASON
            elsif print_path?(rel) then PRINT_REASON
-           else WICG_OUT[rel] || proposal_reason(rel)
+           else WICG_OUT[rel] || proposal_reason(rel) || unshipped_reason(rel)
            end
   if reason
     out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason }]
@@ -466,6 +476,8 @@ files.each do |rel|
       elsif WICG_OUT.key?(rel)
         out_list << { 'name' => name, 'reason' => WICG_OUT[rel] }
       elsif (reason = proposal_reason(rel))
+        out_list << { 'name' => name, 'reason' => reason }
+      elsif (reason = unshipped_reason(rel, name))
         out_list << { 'name' => name, 'reason' => reason }
       else
         in_list << name
