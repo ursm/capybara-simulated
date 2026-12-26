@@ -7566,8 +7566,6 @@ fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
-// A line height of `normal` at `size`: a face's ascent, descent and line gap (in ems), each rounded at the size — a line
-// box's and a canvas's `lh`.
 // The line height an element's `line-height` comes to in the face `face`.
 pub(crate) fn line_height(style: &ComputedValues, face: &Face) -> f64 {
     use style::values::generics::font::GenericLineHeight as LineHeight;
@@ -7589,6 +7587,8 @@ pub(crate) fn tab_stop(style: &ComputedValues, space: f64, letter_spacing: f64) 
     let stop = if stop.is_finite() { if stop > 0.0 { stop } else { letter_spacing } } else { 8.0 * space };
     stop.max(0.0)
 }
+// A line height of `normal` at `size`: a face's ascent, descent and line gap (in ems), each rounded at the size — a line
+// box's and a canvas's `lh`.
 pub(crate) fn normal_line_height(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
     js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
 }

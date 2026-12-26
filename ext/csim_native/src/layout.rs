@@ -2538,6 +2538,10 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
 fn measure_at(run: &Run, text: &[u16], from: f64) -> Option<f64> {
     crate::font::with_font(run.font, |fm| fm.measure_run(text, run.size, run.ls, run.ws, from, run.tab_px, run.tab_min))
 }
+// How wide a run's space is. (`line_layout` asks it once a run, and where its first line ends.)
+fn space_width(run: &Run) -> Option<f64> {
+    crate::font::probing(|| measure_word(run, &[0x20]))
+}
 // …and the same for text that CANNOT hold a tab, which needs no pen. The tokenizer splits on white space and
 // a tab is white space, so every WORD is tab-free by construction; a literal space is one character that is
 // not a tab. Two names rather than one `from` argument every caller has to reason about: measuring at the
@@ -2788,13 +2792,24 @@ fn line_layout(
     // (`InlineBox::clone`), and beside those the opening edges it starts the next with: `[starts, ends]`, 0 with none.
     let cloned = std::cell::Cell::new([0.0f64; 2]);
     let line_w = |t: f64| raw_band_w(t) - indent_now.get();
-    let band_w = |t: f64| line_w(t) - cloned.get()[1];
+    // …for the line being filled. (No closure: each word asks, most of them on a page with no float, and a closure asked in as
+    // many places is a call the compiler doesn't inline.)
+    macro_rules! band_w {
+        ($t:expr) => {
+            (if floats.borrow().is_empty() { content_w - indent_now.get() } else { line_w($t) }) - cloned.get()[1]
+        };
+    }
     // A left float placed beside the content already on the line moves that content past it (§9.5: the line box is
     // shortened, and its content starts after the float) — `line_lead`, how far. What the line places is read in
     // the frame the line STARTED in, the band's left edge before those floats, and the close moves all of it by the
     // lead at once, as it moves it by the alignment: what the line holds stays where it was put, relative to itself.
     let line_lead = std::cell::Cell::new(0.0f64);
-    let band_l = |t: f64| raw_band_l(t) - line_lead.get() + if line_rtl.get() { 0.0 } else { indent_now.get() };
+    // (…a macro, as `band_w!` is)
+    macro_rules! band_l {
+        ($t:expr) => {
+            (if floats.borrow().is_empty() { 0.0 } else { raw_band_l($t) }) - line_lead.get() + if line_rtl.get() { 0.0 } else { indent_now.get() }
+        };
+    }
     // A line has closed: the next one takes the indent only under `each-line`, and only after a FORCED break.
     let next_line_indent = |forced: bool| {
         let takes = if indent_each_line && forced { !indent_hanging } else { indent_hanging };
@@ -3013,7 +3028,7 @@ fn line_layout(
         ($ri:expr, $at:expr, $from:expr) => {{
             let (ri, at): (usize, usize) = ($ri, $at);
             if last_piece != Some((ri, false)) {
-                let pen = band_l(total) + line_x;
+                let pen = band_l!(total) + line_x;
                 let goes_on = last_piece.replace((ri, true)) == Some((ri, true));
                 if goes_on {
                     line_pieces.pop();
@@ -3034,7 +3049,7 @@ fn line_layout(
     // …the newline at `$at`, which gives each box around it a fragment there too (Chrome and Firefox).
     macro_rules! note_newline {
         ($ri:expr, $at:expr) => {{
-            let pen = band_l(total) + line_x;
+            let pen = band_l!(total) + line_x;
             note_open!(pen, pen, false);
             note_blank!($ri, $at, pen);
         }};
@@ -3045,9 +3060,9 @@ fn line_layout(
     // and moved by a whole extra share of the spread (46.4 where Chrome says 28).
     macro_rules! advance {
         ($w:expr) => {{
-            let at = band_l(total) + line_x;
+            let at = band_l!(total) + line_x;
             line_x += $w;
-            (at, band_l(total) + line_x)
+            (at, band_l!(total) + line_x)
         }};
     }
     // Settle the boxes' hanging spaces: content after a hanging space keeps it on the line (`false`); a line that
@@ -3093,7 +3108,7 @@ fn line_layout(
     macro_rules! note_isolate {
         ($ri:expr) => {{
             if let Some(level) = bidi.as_ref().and_then(|b| b.of_isolate($ri)) {
-                let at = band_l(total) + line_x + pending_space.filter(|p| !p.placed).map_or(0.0, |p| p.w);
+                let at = band_l!(total) + line_x + pending_space.filter(|p| !p.placed).map_or(0.0, |p| p.w);
                 line_segs.push(crate::bidi::Placed { at, to: at, level, kind: crate::bidi::Kind::Isolate, before: level, after: level });
             }
         }};
@@ -3108,7 +3123,7 @@ fn line_layout(
                 idx,
                 ib: inline_box(idx).resolved(content_w, pct_h).oriented(bidi.is_some()),
                 lines: Vec::new(),
-                open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w) + unplaced(&open),
+                open_x: band_l!(total) + line_x + pending_space.map_or(0.0, |p| p.w) + unplaced(&open),
                 open_past: if hang > 0.0 { hang_no } else { 0 },
                 open_top: total,
                 open_line: line_no,
@@ -3198,11 +3213,11 @@ fn line_layout(
                 if hang_gap.is_none() {
                     hang_gap = Some(line_gaps.len());
                 }
-                note_gap!(band_l(total) + line_x);
+                note_gap!(band_l!(total) + line_x);
                 hang_pre = 0.0;
             }
             if hang == 0.0 {
-                hang_at = band_l(total) + line_x;
+                hang_at = band_l!(total) + line_x;
                 hang_no += 1;
                 hang_segs = line_segs.len();
             }
@@ -3409,7 +3424,7 @@ fn line_layout(
             };
             let clones: Vec<crate::bidi::CloneEdges> = boxes.iter().filter(|(fi, ..)| frags[*fi].ib.clone).map(|&(fi, ..)| (fi, frags[fi].ib.sides())).collect();
             let parted = if clones.is_empty() { 0.0 } else {
-                let origin = band_l(total);
+                let origin = band_l!(total);
                 crate::bidi::LineOrder::new(&line_segs, boxes.clone(), &clones, origin, origin + end, line_rtl.get()).cloned_width()
             };
             let free = line_w(total) - end - parted;
@@ -3436,7 +3451,7 @@ fn line_layout(
             // while leaving the gaps before it exactly as they were. (Chrome puts a `margin-left: -12px`
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
             if on_line {
-                let left = band_l(total) + dx;
+                let left = band_l!(total) + dx;
                 reach = [reach[0].min(left), reach[1].max(left + end + parted + gaps.len() as f64 * extra)];
             }
             let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
@@ -3454,7 +3469,7 @@ fn line_layout(
             let n_items = line_segs.len();
             let order = bidi.as_ref().map(|_| {
                 let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: justified(p.to), ..p }).collect();
-                let origin = band_l(total);
+                let origin = band_l!(total);
                 crate::bidi::LineOrder::new(&items, boxes, &clones, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
@@ -3490,8 +3505,8 @@ fn line_layout(
             // one piece with it: the pen over the run's text puts each character where the line did, and a painter draws
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
             let line_rows = texts.len();
-            let line_end = if hang > 0.0 { hang_at } else { band_l(total) + end };
-            let hang_end = if hang > 0.0 { hang_at } else { band_l(total) + line_x };
+            let line_end = if hang > 0.0 { hang_at } else { band_l!(total) + end };
+            let hang_end = if hang > 0.0 { hang_at } else { band_l!(total) + line_x };
             // (…at the last line's expansion, which none comes after)
             #[allow(unused_assignments)]
             {
@@ -3674,7 +3689,7 @@ fn line_layout(
                     // …measured from the BAND, not from the content edge: a line too narrow for its first word
                     // DROPS below the float (`total` moves with no line closing), and the fragment then starts
                     // in the wider band it landed in. Only the offset along the line survives the drop.
-                    let base = band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 };
+                    let base = band_l!(total) + if m.line_no == line_no { m.pen } else { 0.0 };
                     let edges = unplaced(&open[..m.depth.min(open.len())]);
                     line_oofs.push((m.ci, base + edges, m.rx, total + m.ry, m.level, line_segs.len(), edges != 0.0));
                 }
@@ -3731,7 +3746,7 @@ fn line_layout(
             // (…from where the pen stands on an edge-only line: a negative edge moves it back, and a word behind
             // one fits a band its width alone does not.)
             let used = if line_placed { line_x } else { 0.0 };
-            if !floats.borrow().is_empty() && !line_has_content && used + w > band_w(total) + LINE_FIT_EPS {
+            if !floats.borrow().is_empty() && !line_has_content && used + w > band_w!(total) + LINE_FIT_EPS {
                 let fy = top + total;
                 let taken = || indent_now.get() + cloned.get()[1];
                 if float_fit_y(&floats.borrow(), fy, w + taken(), cl, cr, strut_lh) > fy {
@@ -3744,9 +3759,9 @@ fn line_layout(
                     if at > fy {
                         // (…and what the line noted for its reordering — its isolates and edges, none of them content —
                         // with the band it moves to)
-                        let was = band_l(total);
+                        let was = band_l!(total);
                         total += at - fy;
-                        let shift = band_l(total) - was;
+                        let shift = band_l!(total) - was;
                         for p in &mut line_segs {
                             p.at += shift;
                             p.to += shift;
@@ -3853,7 +3868,7 @@ fn line_layout(
                 if empty && (last_oof > frags[own].run || flushes && awaits_content(&open, &runs[ri + 1..], &run_texts[ri + 1..])) {
                     let ow = unplaced(&open);
                     let (end, space) = before_space!(0.0);
-                    unit_fits = end + ow + glued!(ri - 1, After::Nothing, Some(space)) <= band_w(total) + LINE_FIT_EPS;
+                    unit_fits = end + ow + glued!(ri - 1, After::Nothing, Some(space)) <= band_w!(total) + LINE_FIT_EPS;
                     if !unit_fits {
                         place_pending_space!();
                         take_break!();
@@ -3861,7 +3876,7 @@ fn line_layout(
                         atomic_break = false;
                         ends_open = false;
                         // (…the boxes still empty opening there)
-                        let mut at = band_l(total);
+                        let mut at = band_l!(total);
                         for o in &open {
                             let f = &mut frags[o.frag];
                             if f.lines.is_empty() {
@@ -3940,7 +3955,7 @@ fn line_layout(
                 }
                 flush_open_edges!();
                 // …where each box around it has a fragment, of no width if it holds nothing else there (Chrome and Firefox).
-                let pen = band_l(total) + line_x;
+                let pen = band_l!(total) + line_x;
                 note_open!(pen, pen, false);
                 // …and a `<br>` element's own box — an inline box with nothing in it, like a `<wbr>`'s — an EMPTY
                 // fragment where the line ends (`font` names its inline entry; negative for a segment break the walk
@@ -3948,7 +3963,7 @@ fn line_layout(
                 // (At the pen itself: the space before it is down already, so it is no gap still to come.)
                 if run.font >= 0 {
                     let mut f = frag_here!(run.font as usize, ri);
-                    f.open_x = band_l(total) + line_x;
+                    f.open_x = band_l!(total) + line_x;
                     frags.push(f);
                     line_empties.push(frags.len() - 1);
                 }
@@ -4004,7 +4019,7 @@ fn line_layout(
                 // The unit is the run and what goes on beside it with no opportunity between (`glued_width`): a `<b>`
                 // inside the span is a second run of the same unit. Under a PRESERVING mode the unit is the first
                 // newline-SEGMENT — a newline after it breaks the line regardless.
-                let mut space_w = crate::font::probing(|| measure_word(run, &[0x20]))?;
+                let mut space_w = space_width(run)?;
                 // Whether the line that ended was a styled first one, and the run is another on the next: what was measured in it
                 // is to be measured again.
                 macro_rules! restyled {
@@ -4012,7 +4027,7 @@ fn line_layout(
                         let was = std::mem::replace(&mut run, &now[ri]);
                         let other = !std::ptr::eq(was, run);
                         if other {
-                            space_w = crate::font::probing(|| measure_word(run, &[0x20]))?;
+                            space_w = space_width(run)?;
                         }
                         other
                     }};
@@ -4080,7 +4095,7 @@ fn line_layout(
                                     // space itself only waits (below), but where it will
                                     // sit is where the flow stands now.
                                     // (…its end read as the pen will read it once the space is placed.)
-                                    note_open!(band_l(total) + line_x, band_l(total) + (line_x + space_w), true);
+                                    note_open!(band_l!(total) + line_x, band_l!(total) + (line_x + space_w), true);
                                     // …and it REPLACES the opportunity the text before it left (a hyphen,
                                     // a wide character): trailing white space supersedes any earlier
                                     // opportunity. Whether it breaks is ITS OWN mode's to say (`!no_wrap`).
@@ -4130,7 +4145,7 @@ fn line_layout(
                         };
                         let mut pending_w = pending_space.map_or(0.0, |p| p.w);
                         let ow = unplaced(&open);
-                        let room = band_w(total) + LINE_FIT_EPS;
+                        let room = band_w!(total) + LINE_FIT_EPS;
                         let mut unit = 0.0f64;
                         // …and what of it is the run's own leading space, which a break before it takes away.
                         let mut lead = 0.0f64;
@@ -4154,7 +4169,7 @@ fn line_layout(
                                         // …measured where it will SIT: preserved white space may hold a tab,
                                         // whose advance is the gap to the next stop from the block's content
                                         // edge, so the pen this piece starts at is part of its width.
-                                        unit += measure_at(run, &text[ws_start..k], band_l(total) + line_x + pending_w + ow + unit)?;
+                                        unit += measure_at(run, &text[ws_start..k], band_l!(total) + line_x + pending_w + ow + unit)?;
                                     } else if k < end && !(first && at_line_start) {
                                         // …one space per retained gap; a TRAILING collapsible space hangs outside
                                         // the run, so it is no part of what has to fit.
@@ -4269,8 +4284,8 @@ fn line_layout(
                                             // stack and nothing opens between a newline and the segment it
                                             // starts — so the unit is the segment alone)
                                             if seg_end > from {
-                                                let seg_w = measure_at(run, &text[from..seg_end], band_l(total) + line_x)?;
-                                                if seg_w > band_w(total) + LINE_FIT_EPS {
+                                                let seg_w = measure_at(run, &text[from..seg_end], band_l!(total) + line_x)?;
+                                                if seg_w > band_w!(total) + LINE_FIT_EPS {
                                                     let fy = top + total;
                                                     let at = float_fit_y(&floats.borrow(), fy, seg_w + indent_now.get() + cloned.get()[1], cl, cr, strut_lh);
                                                     if at > fy {
@@ -4296,14 +4311,14 @@ fn line_layout(
                                             let ow = unplaced(&open);
                                             let (end, _) = before_space!(0.0);
                                             let waits = pending_space.map_or(0.0, |p| p.w);
-                                            let adv = measure_at(run, &text[i..i + 1], band_l(total) + end + waits + ow)?;
+                                            let adv = measure_at(run, &text[i..i + 1], band_l!(total) + end + waits + ow)?;
                                             // (…with the edges of the inline boxes it ends)
                                             let ended = if i + 1 == text.len() { &runs[ri + 1..] } else { &[] };
                                             let closing: f64 = ended.iter().take_while(|r| r.kind == RUN_CLOSE).map(|r| {
                                                 let ib = inline_box(r.font as usize).resolved(content_w, pct_h).oriented(bidi.is_some());
                                                 if ib.clone { 0.0 } else { ib.right + ib.mr } // (…a cloned one's the band leaves out)
                                             }).sum();
-                                            if line_x + waits + ow + adv + closing > band_w(total) + LINE_FIT_EPS {
+                                            if line_x + waits + ow + adv + closing > band_w!(total) + LINE_FIT_EPS {
                                                 place_pending_space!();
                                                 take_break!();
                                                 pending_space = None;
@@ -4321,7 +4336,7 @@ fn line_layout(
                                         if let Some(ps) = pending_space.take() {
                                             let (w, extent) = (ps.w, ps.extent);
                                             if ps.sep && !ps.placed {
-                                                note_gap!(band_l(total) + line_x); // (a placed one noted it)
+                                                note_gap!(band_l!(total) + line_x); // (a placed one noted it)
                                             }
                                             line_x += w;
                                             grow!(extent);
@@ -4351,7 +4366,7 @@ fn line_layout(
                                         // content edge, and everything placed before it on this line is part of
                                         // where it stands.
                                         let adv = if text[i] == 0x09 {
-                                            measure_at(run, &text[i..i + 1], band_l(total) + line_x)?
+                                            measure_at(run, &text[i..i + 1], band_l!(total) + line_x)?
                                         } else {
                                             space_w
                                         };
@@ -4361,7 +4376,7 @@ fn line_layout(
                                         if justifying {
                                             // (…as a tab a `break-spaces` line ends in is: Chrome and Firefox)
                                             if no_wrap || spaces_break && text[i] == 0x09 {
-                                                tail_gaps.push(band_l(total) + line_x);
+                                                tail_gaps.push(band_l!(total) + line_x);
                                             } else {
                                                 if spaces_break {
                                                     flush_tail_gaps!();
@@ -4370,7 +4385,7 @@ fn line_layout(
                                                     pre_gap = Some(line_gaps.len());
                                                 }
                                                 gaps_before = line_gaps.len();
-                                                line_gaps.push(band_l(total) + line_x);
+                                                line_gaps.push(band_l!(total) + line_x);
                                             }
                                         }
                                         let (at, to) = advance!(adv);
@@ -4501,7 +4516,7 @@ fn line_layout(
                                     body_started = true;
                                 }
                                 if justifying {
-                                    tail_gaps.push(band_l(total) + line_x);
+                                    tail_gaps.push(band_l!(total) + line_x);
                                 }
                                 hang_space!(false, sw);
                             } else {
@@ -4561,7 +4576,7 @@ fn line_layout(
                         // the text before it, whose head an earlier opportunity took down with the rest of it (`glued!`): what
                         // is left of the line is what the whole is cut in, to the first opportunity inside this part.)
                         // (The band is read once for both questions: `band_w` walks the float list.)
-                        let band = (!no_wrap && (has_wide || word_cut || word_shy || wrap_mode != 0)).then(|| band_w(total));
+                        let band = (!no_wrap && (has_wide || word_cut || word_shy || wrap_mode != 0)).then(|| band_w!(total));
                         // (…a word cut between its characters with what is glued to its last one, in the runs after it — or, under
                         // break-all, the `break-spaces` space after it, which only an emergency break falls before: an
                         // `overflow-wrap`'s, taken there and not in a word that fits. Chrome and Firefox)
@@ -4701,7 +4716,7 @@ fn line_layout(
                                             go_on_restyled!('text, u);
                                         }
                                         let mut ow_at = unplaced(&open);
-                                        let mut room = band_w(total) - line_x - ow_at;
+                                        let mut room = band_w!(total) - line_x - ow_at;
                                         let broke = (may_end!()) && may_break && cw + next_w > room && cw + hy > room;
                                         if broke {
                                             take_break!();
@@ -4710,14 +4725,14 @@ fn line_layout(
                                                 drop_below_floats!(cw + unplaced(&open));
                                             }
                                             ow_at = unplaced(&open);
-                                            room = band_w(total) - line_x - ow_at;
+                                            room = band_w!(total) - line_x - ow_at;
                                         }
                                         if pend < i && cw + next_w > room {
                                             hyphen = Some(hy);
                                         }
                                         broke
                                     } else {
-                                        let broke = (may_end!()) && may_break && line_x + ow_now + cw - past_end + glued > band_w(total) + LINE_FIT_EPS;
+                                        let broke = (may_end!()) && may_break && line_x + ow_now + cw - past_end + glued > band_w!(total) + LINE_FIT_EPS;
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
@@ -4737,7 +4752,7 @@ fn line_layout(
                                     // wrap at all (`outer_wraps`): a `nowrap` block's never drops, a wrapping run in it included.
                                     if outer_wraps {
                                         drop_below_floats!(cw + glued + unplaced(&open));
-                                    go_on_restyled!('text, u);
+                                        go_on_restyled!('text, u);
                                     }
                                     settle_pending_oofs!();
                                     flush_open_edges!();
@@ -4745,7 +4760,7 @@ fn line_layout(
                                     // (…the piece's own text, a soft hyphen it ends in left out: zero-wide and no content,
                                     // it must not make an NBSP before it an inner gap.)
                                     let gap_end = u + ulen - trailing_shys(&text[u..u + ulen]);
-                                    note_nbsp_gaps!(run, &text[u..gap_end], band_l(total) + line_x);
+                                    note_nbsp_gaps!(run, &text[u..gap_end], band_l!(total) + line_x);
                                     let (at, to) = advance!(cw);
                                     if gap_end > u {
                                         note_text!(ri, u, gap_end, at, cw, open.last().map(|o| o.frag));
@@ -4797,7 +4812,7 @@ fn line_layout(
                             // (…asked of the whole unit, where the word goes on in the runs after it)
                             let decides = !no_wrap && if may_end!() { may_break } else { !floats.borrow().is_empty() };
                             let width_glued = width + if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, After::word(text[i - 1]), None) } else { space_after };
-                            if !no_wrap && (may_end!()) && may_break && line_x + ow + width_glued > band_w(total) + LINE_FIT_EPS {
+                            if !no_wrap && (may_end!()) && may_break && line_x + ow + width_glued > band_w!(total) + LINE_FIT_EPS {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 go_on_restyled!('text, start);
                                 broke = true;
@@ -4818,7 +4833,7 @@ fn line_layout(
                             if !(no_wrap && body_started) {
                                 flush_tail_gaps!();
                             }
-                            note_nbsp_gaps!(run, &text[start..i], band_l(total) + line_x);
+                            note_nbsp_gaps!(run, &text[start..i], band_l!(total) + line_x);
                             body_started = true;
                             let (at, to) = advance!(width);
                             note_text!(ri, start, i, at, width, open.last().map(|o| o.frag));
@@ -4874,7 +4889,7 @@ fn line_layout(
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
                 // — has to fit beside it, and goes with it where it does not.
                 let glued = if may_break_here && (may_end!()) || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
-                if may_break_here && (may_end!()) && line_x + ow + width + glued > band_w(total) + LINE_FIT_EPS {
+                if may_break_here && (may_end!()) && line_x + ow + width + glued > band_w!(total) + LINE_FIT_EPS {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                 }
@@ -4959,7 +4974,7 @@ fn line_layout(
                     // (`open.len()` is its own inline's depth.)
                     pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level, level });
                 } else if !run.block_level {
-                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry, level, line_segs.len(), false));
+                    line_oofs.push((ci, band_l!(total) + pen, rx, total + ry, level, line_segs.len(), false));
                 } else if line_placed {
                     under_line.push((ci, rx, ry));
                 } else {
@@ -4977,7 +4992,7 @@ fn line_layout(
                 let f = inline_floats.get(next_float)?;
                 next_float += 1;
                 let used = if line_placed { line_x - hang } else { 0.0 };
-                if !floats_under_line.is_empty() || used + f.w + f.ml + f.mr > band_w(total) + LINE_FIT_EPS && line_placed {
+                if !floats_under_line.is_empty() || used + f.w + f.ml + f.mr > band_w!(total) + LINE_FIT_EPS && line_placed {
                     floats_under_line.push((run.font as usize, f));
                     continue;
                 }
@@ -5012,7 +5027,7 @@ fn line_layout(
                 if wraps && ow != 0.0 {
                     let opens = line_has_content && (pending_space.is_some_and(|p| p.breaks) || atomic_break || ends_open);
                     let waiting = place_pending_space!();
-                    if opens && line_x + ow > band_w(total) + LINE_FIT_EPS {
+                    if opens && line_x + ow > band_w!(total) + LINE_FIT_EPS {
                         take_break!();
                         pending_space = None;
                     } else if let Some(p) = waiting {
@@ -5065,7 +5080,7 @@ fn line_layout(
         if m.block_level {
             oofs.push((m.ci, start_edge + m.rx, total + m.ry));
         } else {
-            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0, false));
+            line_oofs.push((m.ci, band_l!(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0, false));
         }
     }
     // …and a line that never OPENED never closed, so the markers on it are still waiting: a block whose only
@@ -5517,6 +5532,10 @@ fn breaks_all(run: &Run) -> bool {
 // The last code point of a word that is no mark attached to the one before — what UAX #14 asks of a boundary after it
 // (LB9: a combining mark takes the class of the character it attaches to).
 fn last_base_code_point(word: &[u16]) -> u32 {
+    // (…most words end in a printable ASCII character, which is none)
+    if let Some(&last @ 0x20..=0x7E) = word.last() {
+        return last.into();
+    }
     let mut i = word.len();
     while i > 0 {
         let at = if i > 1 && (0xDC00..=0xDFFF).contains(&word[i - 1]) && (0xD800..=0xDBFF).contains(&word[i - 2]) { i - 2 } else { i - 1 };
@@ -11915,7 +11934,7 @@ fn text_intrinsic(runs: &[Run], styled: &[Run], run_texts: &[RunText], ws_mode: 
                 // …whose units are glued by break-all's rules, except under `anywhere`, whose emergency breaks
                 // min-content counts between grapheme clusters (Chrome: `ab.` is 9.6 under break-all + anywhere).
                 let grapheme = matches!(run.metric as u8, 3 | 5);
-                let space_w = crate::font::probing(|| measure_word(run, &[0x20]))?;
+                let space_w = space_width(run)?;
                 // How far the run's `$text` goes on the line, and in the word.
                 macro_rules! widths {
                     ($text:expr) => {{
