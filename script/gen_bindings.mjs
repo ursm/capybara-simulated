@@ -24,7 +24,8 @@ const OUT = join(ROOT, 'lib', 'capybara', 'simulated', 'js', 'src', 'generated',
 const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
-// is made (`exposeInterface`) — but, `asAsked`, as its module is first asked for it (`LAZY_INTERFACES`: svg-values.js).
+// is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
+// svg-values.js, typed-om.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
@@ -89,6 +90,8 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
 // `unconverted`, in a namespace: the arguments (`operation.argument`) handed to `impl` as they were passed, typed `any`
 // whatever their IDL type — where every engine converts none of them, so a value the type would refuse throws nothing.
+// `steps`, in a namespace: by the spec whose partial has them, operations that are all one step of `impl`, handed each's name
+// first (`CSS.px(1)`, `impl.unit('px', 1)`).
 // GlobalEventHandlers' touch handlers, which a desktop with no touch screen — headless Chrome's and Firefox's, measured —
 // exposes on no object: feature detection reads them (flatpickr binds `touchstart` instead of `mousedown` where
 // `window.ontouchstart` is defined).
@@ -120,7 +123,6 @@ const INTERFACES = [
     omit: {
       'css-nav': 'spatial navigation is not implemented',
       'css-pseudo': 'pseudo(): CSSPseudoElement is not implemented',
-      'css-typed-om': 'computedStyleMap(): the Typed OM is not implemented',
       'css-view-transitions': 'startViewTransition / activeViewTransition: View Transitions are not implemented',
       'element-timing': 'elementTiming: Element Timing is not implemented',
       pointerlock: 'requestPointerLock: Pointer Lock is not implemented',
@@ -277,7 +279,6 @@ const INTERFACES = [
     omit: {
       ...NO_TOUCH,
       'container-timing': 'containerTiming / containerTimingIgnore: Container Timing is not implemented (a WICG proposal)',
-      'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented',
       'edit-context': 'editContext: EditContext is not implemented'
     },
     omitMembers: {
@@ -286,7 +287,7 @@ const INTERFACES = [
       scrollParent: 'the scroll container is not exposed'
     }
   }],
-  ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
+  ['SVG', 'SVGElement', { install: true, omit: NO_TOUCH }],
   ['SVG', 'SVGGraphicsElement', { install: true }],
   ['SVG', 'SVGGeometryElement', { install: true }],
   ['SVG', 'SVGSVGElement', {
@@ -380,18 +381,19 @@ const INTERFACES = [
   }],
   ['cssom', 'CSS', {
     namespace: true,
+    asAsked: 'cssNamespace',
+    steps: { 'css-typed-om': 'unit' },
     omit: {
       'css-animation-worklet': 'animationWorklet: Animation Worklet is not implemented',
       'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
       'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
       'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
       'css-properties-values-api': 'registerProperty: custom property registration is not implemented',
-      'css-typed-om': 'the numeric factory functions: the Typed OM is not implemented',
       'css-images-4': 'elementSources: element() images are not implemented',
       'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
   }],
-  ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
+  ['mathml-core', 'MathMLElement', { install: true, omit: NO_TOUCH }],
   ['html', 'Window', {
     classOnly: true,
     incumbent: ['location'],
@@ -528,30 +530,30 @@ const INTERFACES = [
   ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
-  ['engines', 'SVGPoint', { asAsked: true }],
-  ['engines', 'SVGRect', { asAsked: true }],
-  ['engines', 'SVGMatrix', { asAsked: true }],
-  ['SVG', 'SVGNumber', { asAsked: true }],
-  ['SVG', 'SVGLength', { asAsked: true }],
-  ['SVG', 'SVGAngle', { asAsked: true }],
-  ['SVG', 'SVGPreserveAspectRatio', { asAsked: true }],
-  ['SVG', 'SVGTransform', { asAsked: true }],
-  ['SVG', 'SVGNumberList', { asAsked: true }],
-  ['SVG', 'SVGLengthList', { asAsked: true }],
-  ['SVG', 'SVGPointList', { asAsked: true }],
-  ['SVG', 'SVGTransformList', { asAsked: true }],
-  ['SVG', 'SVGStringList', { asAsked: true }],
-  ['SVG', 'SVGAnimatedBoolean', { asAsked: true }],
-  ['SVG', 'SVGAnimatedEnumeration', { asAsked: true }],
-  ['SVG', 'SVGAnimatedInteger', { asAsked: true }],
-  ['SVG', 'SVGAnimatedNumber', { asAsked: true }],
-  ['SVG', 'SVGAnimatedLength', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedAngle', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedRect', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedPreserveAspectRatio', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedNumberList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedLengthList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedTransformList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['engines', 'SVGPoint', { asAsked: 'svgValues' }],
+  ['engines', 'SVGRect', { asAsked: 'svgValues' }],
+  ['engines', 'SVGMatrix', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGNumber', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGLength', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAngle', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGPreserveAspectRatio', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGTransform', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGNumberList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGLengthList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGPointList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGTransformList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGStringList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedBoolean', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedEnumeration', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedInteger', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedNumber', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedLength', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedAngle', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedRect', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedPreserveAspectRatio', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedNumberList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedLengthList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedTransformList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGUnitTypes', { shell: true }],
   ['clipboard-apis', 'ClipboardItem', { shell: true, platform: 1, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
@@ -784,6 +786,34 @@ const INTERFACES = [
   ['cssom', 'CSSPageDescriptors', { classOnly: true, descriptors: true }],
   ['css-fonts-5', 'CSSFontFaceDescriptors', { classOnly: true, descriptors: true }],
   ['css-anchor-position', 'CSSPositionTryDescriptors', { classOnly: true, descriptors: true }],
+  ['css-typed-om', 'CSSStyleValue', { shell: true, platform: 2, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSUnparsedValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSVariableReferenceValue', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['fallback'] }],
+  ['css-typed-om', 'CSSKeywordValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSNumericValue', { shell: true, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSUnitValue', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['unit'] }],
+  ['css-typed-om', 'CSSMathValue', { shell: true, asAsked: 'typedOM', slots: ['operator'] }],
+  ['css-typed-om', 'CSSMathSum', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathProduct', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathNegate', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathInvert', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathMin', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathMax', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathClamp', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSNumericArray', { asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTransformValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTransformComponent', { shell: true, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTranslate', { shell: true, platform: 4, asAsked: 'typedOM', slots: ['x', 'y', 'z'] }],
+  ['css-typed-om', 'CSSRotate', { shell: true, platform: 5, asAsked: 'typedOM', slots: ['x', 'y', 'z', 'angle'] }],
+  ['css-typed-om', 'CSSScale', { shell: true, platform: 4, asAsked: 'typedOM', slots: ['x', 'y', 'z'] }],
+  ['css-typed-om', 'CSSSkew', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['ax', 'ay'] }],
+  ['css-typed-om', 'CSSSkewX', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['ax'] }],
+  ['css-typed-om', 'CSSSkewY', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['ay'] }],
+  ['css-typed-om', 'CSSPerspective', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['length'] }],
+  ['css-typed-om', 'CSSMatrixComponent', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['matrix'] }],
+  ['css-typed-om', 'CSSImageValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'StylePropertyMapReadOnly', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'StylePropertyMap', { shell: true, platform: 1, asAsked: 'typedOM' }],
   ['cssom', 'MediaList'],
   ['cssom', 'StyleSheetList'],
   ['cssom', 'CSSRuleList'],
@@ -936,9 +966,9 @@ const RUNTIME = [
   'PLATFORM', 'createObject', 'rootInterface', 'inheritInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
-  'NO_ARGUMENTS', 'pageList', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
+  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
-  'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace'
+  'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace', 'makeNamespace'
 ];
 
 const all = await parseAll();
@@ -1456,11 +1486,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
-// no member, and anything else converted to one no such object: the Typed OM's values, Animation Triggers', WebCodecs'
+// no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
 // VideoFrame, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
 // Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
 const ABSENT_INTERFACES = new Set([
-  'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'CSSNumericValue', 'CSSKeywordValue', 'AnimationTrigger', 'VideoFrame',
+  'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
   'InputDeviceCapabilities', 'Sanitizer', 'MediaSource', 'ViewTransition'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: the Sanitizer's,
@@ -2017,7 +2047,8 @@ function generateInterface(def, options = {}) {
       continue;
     }
     if (m.type === 'iterable') {
-      // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)`, read live)
+      // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)` or each by its index,
+      // `impl.pairAt(self, i)`, read live)
       if (m.idlType.length === 2) {
         if (!options.install) throw new Error(`${label}: a pair iterator of an interface the binding makes is not generated yet`);
         pairIterator = true;
@@ -2290,6 +2321,9 @@ function generateNamespace(def, options) {
       arguments: m.arguments.map((a) => (unconverted.delete(`${m.name}.${a.name}`) ? asAny(a) : a))
     });
   });
+  // (…the operations of a partial's that are one step of the implementation, by their names)
+  const shared = new Map(Object.entries(options.steps || {}).flatMap(([partial, step]) =>
+    (additions.get(name) || []).filter((a) => a.partial === partial).flatMap((a) => a.def.members.map((m) => [m.name, step]))));
   if (unconverted.size) throw new Error(`${name}: no argument ${[...unconverted].join(', ')} to leave unconverted`);
   for (const m of memberList) {
     const label = `${name}.${m.name || m.type}`;
@@ -2297,7 +2331,7 @@ function generateNamespace(def, options) {
     if (done.has(m.name)) continue;
     done.add(m.name);
     const group = memberList.filter((o) => o.type === 'operation' && o.name === m.name);
-    const steps = (converted) => `return impl.${m.name}(${converted.join(', ')});`;
+    const steps = (converted) => (shared.has(m.name) ? `return impl.${shared.get(m.name)}('${m.name}', ${converted.join(', ')});` : `return impl.${m.name}(${converted.join(', ')});`);
     body.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, null) : operation(name, m, checks, null, m.name, steps)}`);
   }
   const proto = { undefined: 'objectPrototype', 'empty object': 'objectCreate(objectPrototype)' }[options.prototype];
@@ -2310,7 +2344,7 @@ function generateNamespace(def, options) {
     `  class Members {`,
     ...body,
     `  }`,
-    `  return exposeNamespace('${name}', Members.prototype, ${proto});`,
+    `  return ${options.asAsked ? 'makeNamespace' : 'exposeNamespace'}('${name}', Members.prototype, ${proto});`,
     `}`
   ].join('\n');
 }
@@ -2339,7 +2373,7 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   if (body.length) lines.push(`  class Members {`, ...body, `  }`, `  installMembers(${holder}, Members.prototype);`);
   if (statics.length) lines.push(`  class Statics {`, ...statics, `  }`, `  installMembers(${iface}, Statics.prototype);`);
   if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, IS_SELF${lenientHandlers.length ? `, ${JSON.stringify(lenientHandlers)}` : ''});`);
-  if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', (self) => impl.pairs(self), IS_SELF);`);
+  if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', impl.pairAt ?? ((self, i) => listAt(impl.pairs(self), i)), IS_SELF);`);
   if (valueIterator) lines.push(`  defineValueIterator(${iface}.prototype);`);
   else if (indexed) lines.push(`  defineIndexedIterator(${iface}.prototype);`);
   if (setlike) {
@@ -2359,8 +2393,8 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   lines.push(`  defineClassString(${iface}.prototype, '${name}');`);
   if (unscopables.length) lines.push(`  defineUnscopables(${iface}.prototype, ${JSON.stringify(unscopables)});`);
   // (…the global's property of its name: an element interface's the realm's to define, as it makes it or as a page first
-  // reads it — `defineElementInterfaces`, `installLazyElementInterfaces` — and a [Global] interface's its global's)
-  if (!global && !isElementInterface(def)) lines.push(`  exposeInterface('${name}', ${iface});`);
+  // reads it — `defineElementInterfaces`, `installLazyInterfaces` — and a [Global] interface's its global's)
+  if (!global && !isElementInterface(def) && !interfaceOptions(name).asAsked) lines.push(`  exposeInterface('${name}', ${iface});`);
   if (unforgeables.length) lines.push(`  class Unforgeables {`, ...unforgeables, `  }`);
   if (incumbentSetters.length) lines.push(`  class IncumbentSetters {`, ...incumbentSetters, `  }`);
   const defineUnforgeables = !unforgeables.length ? '() => {}'
@@ -2935,6 +2969,9 @@ const parts = [];
 // (…an element interface made as a realm first needs it, its code within the function that makes it —
 // `defineLazyElementInterface` — so a realm that makes none is made with none of its functions either)
 const lazyParts = new Map();
+// …and, for the same, the interfaces a module makes as it is first asked for them (`asAsked`) within one function of the
+// module's, which answers their definers (`typedOMDefinitions()`).
+const partsAsAsked = new Map();
 for (const [spec, name, options] of INTERFACES) {
   const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace') && d.name === name && !d.partial);
   if (!def) throw new Error(`${spec}: no interface ${name}`);
@@ -2942,6 +2979,7 @@ for (const [spec, name, options] of INTERFACES) {
   def.spec = spec;
   const code = def.type === 'namespace' ? generateNamespace(def, options) : def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def);
   if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
+  else if (options?.asAsked && def.type === 'interface') partsAsAsked.set(options.asAsked, [...(partsAsAsked.get(options.asAsked) ?? []), code]);
   else parts.push(code);
 }
 // The interfaces of every spec that a global the bindings make — a Window, a worker's scope of each kind — is not
@@ -3005,6 +3043,16 @@ while (pending.length) {
 for (const [name, iface] of svgElementInterfaces) {
   if (!ordered.has(iface)) throw new Error(`<${name}>: its interface ${iface} is one the bindings do not make`);
 }
+const madeAsAsked = Map.groupBy(INTERFACES.filter(([, , o]) => o?.asAsked), ([, , o]) => o.asAsked);
+for (const [module, list] of madeAsAsked) madeAsAsked.set(module, list.map(([, name]) => name));
+for (const [module, codes] of partsAsAsked) {
+  parts.push(`export function ${module}Definitions() {
+${codes.join('\n\n').replace(/^export /gm, '').replace(/^(?=.)/gm, '  ')}
+  return {
+${wrap(madeAsAsked.get(module).map((name) => `define${name}`)).replace(/^/gm, '  ')}
+  };
+}`);
+}
 const eagerElementInterfaces = elementInterfaceOrder.filter((d) => !inheritsSVGElement(d));
 const lazyElementInterfaces = elementInterfaceOrder.filter(inheritsSVGElement);
 const windowOptions = INTERFACES.find(([, n]) => n === 'Window')[2];
@@ -3057,8 +3105,9 @@ ${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inh
 // …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
 // \`Parent\`, as \`defineElementInterfaces\` makes the others, \`members\` its own.
 export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
-// (…with them the interfaces that are no element's a realm makes so — \`asAsked\` — whose maker is their own module's)
-export const LAZY_INTERFACES = ${JSON.stringify(INTERFACES.filter(([, , options]) => options?.asAsked).map(([, name]) => name))};
+// (…with them the interfaces that are no element's, and the namespace, a realm makes so, by the module that makes them —
+// \`asAsked\`)
+export const LAZY_INTERFACES = ${JSON.stringify(Object.fromEntries(madeAsAsked))};
 export function defineLazyElementInterface(name, Parent, construct, members = NO_MEMBERS) {
   switch (name) {
 ${lazyElementInterfaces.map((d) => `    case '${d.name}': {

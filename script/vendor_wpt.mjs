@@ -287,6 +287,8 @@ const TREES = [
                                        // half is reftests, which this gate renders (see the reftest
                                        // painter), so a transform that lands in the wrong place is visible
                                        // rather than merely un-asserted.
+  'css/css-typed-om',                  // the Typed OM: the numeric values and their arithmetic, the
+                                       // transform components, `parse()`, and the maps over each property
   'clipboard-apis',                    // The Clipboard API: the asynchronous clipboard, the cut / copy / paste
                                        // events and actions (clipboard.js, editing_commands.rs `commandGesture`).
   'html/editing/dnd',                  // HTML's drag and drop: the DataTransfer interfaces, the `draggable`

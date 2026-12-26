@@ -229,7 +229,7 @@ fn exposed(name: &str) -> bool {
 
 // `name` as a property a block of the key's kind may declare (a keyframe takes no animation property, a page no
 // `display`), and one a page can see.
-fn property(name: &str, key: &Key) -> Option<PropertyId> {
+pub(crate) fn property(name: &str, key: &Key) -> Option<PropertyId> {
     let url = url_data(&key.base);
     let id = PropertyId::parse(name, &context(&url, key.kind, key.quirks)).ok()?;
     exposed(&name.to_ascii_lowercase()).then_some(id)
@@ -336,7 +336,7 @@ fn written(block: Block) -> Written {
 // The block a read or a write is of: the one the last write MADE where the caller still holds it (an element's
 // `written_style`, while its attribute holds the text that write wrote) — a parse of that text would round what it
 // said, and lose what its serialization cannot say — else the parse of the key's text.
-fn current(key: &Key, made: Option<Rc<Block>>) -> Rc<Block> {
+pub(crate) fn current(key: &Key, made: Option<Rc<Block>>) -> Rc<Block> {
     made.unwrap_or_else(|| parsed(key))
 }
 

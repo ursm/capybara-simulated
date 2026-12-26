@@ -520,6 +520,14 @@ Firefox 162, but for those that give a date:
   its `orientAngle` takes `'auto'`; `<textPath>` has `side`, and `<filter>` `href`.
 - `inert` on an SVG element does nothing; an SVG `<a>` has `hreflang` and `type`, which
   SVG 2 dropped.
+- In the CSS Typed OM (`typed_om_values_spec.rb`, `typed_om_style_maps_spec.rb`; 2026-12-26): a
+  gradient, a shorthand (a `var()` or a CSS-wide keyword in it too), a list one of whose items has no
+  object of its own, and the properties `typed_om.rs` lists (`TEXT_ALONE`, `KEYWORD_ALONE`) are plain
+  `CSSStyleValue`s, and only the coordinated lists (animation, background, mask, transition) have a
+  value for each item; an image value is taken by any property that takes images; a 2D `CSSScale` is
+  written with both factors, a matrix component whose `is2D` is false as `matrix3d()`, and `toMatrix()`
+  of a 3D component is 2D where its matrix is flat; setting a custom property to `''` and a
+  `CSSNumericValue` as an effect's `duration` are TypeErrors.
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

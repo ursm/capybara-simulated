@@ -4,7 +4,8 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # `console` and `CSS` are Web IDL namespaces, their bindings generated from their IDL (gen_bindings `namespace`): every
-# member the IDL gives — the Console Standard's table / group / count / time / assert, which an app calls — with its
+# member the IDL gives — the Console Standard's table / group / count / time / assert, which an app calls, and the Typed
+# OM's factory for each unit (typed_om_values_spec.rb) — with its
 # arguments converted and its `length`; the namespace object a non-enumerable global of its own class string, its
 # [[Prototype]] %Object.prototype% (console's an empty object over it, as the Console Standard requires). Chrome and
 # Firefox agree on all of it, and neither converts `console.table`'s `properties` nor `console.dir`'s `options`
@@ -29,7 +30,7 @@ RSpec.describe 'the console and CSS namespaces' do
           Object.prototype.toString.call(console), Object.prototype.toString.call(CSS),
           proto !== Object.prototype && Object.getPrototypeOf(proto) === Object.prototype && Object.getOwnPropertyNames(proto).length,
           Object.getPrototypeOf(CSS) === Object.prototype,
-          Object.keys(console).length, Object.keys(CSS),
+          Object.keys(console).length, Object.keys(CSS).slice(0, 2), Object.keys(CSS).length,
           [CSS.supports.length, CSS.escape.length, console.assert.length, console.timeLog.length],
           [threw(() => new console.log()), threw(() => CSS.supports()), threw(() => console.count(Symbol())), threw(() => console.table([], 5)), threw(() => console.dir({}, 5))],
           [CSS.supports('color', 'red'), CSS.supports('display: grid'), CSS.supports('color: nope'), CSS.escape('1a')]
@@ -38,7 +39,7 @@ RSpec.describe 'the console and CSS namespaces' do
     JS
     expect(got).to eq([
       [true, false, true], [true, false, true], [true, true, true], [true, true, true],
-      '[object console]', '[object CSS]', 0, true, 19, %w[escape supports], [1, 1, 0, 0],
+      '[object console]', '[object CSS]', 0, true, 19, %w[escape supports], 65, [1, 1, 0, 0],
       %w[TypeError TypeError TypeError ok ok], [true, true, false, '\\31 a']
     ])
   end

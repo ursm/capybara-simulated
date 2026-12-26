@@ -4025,6 +4025,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::intersection::install(scope, ns);
     crate::node_handle::install_listeners(scope, ns);
     crate::resolved::install(scope, ns);
+    crate::typed_om::install(scope, ns);
     crate::mime::install(scope, ns);
     crate::font_faces::install(scope, ns);
     crate::canvas::install(scope, ns);
@@ -6247,7 +6248,7 @@ fn style_properties(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 // (an element's `style` attribute is one), 1 a keyframe's, 2 a page's, 3 an `@font-face` rule's descriptors; `base` the
 // document's base URL; `nid` the element whose `style` attribute it is and `rule` the handle of the rule whose block it
 // is (cssom_rule.rs), -1 for neither.
-fn decl_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> crate::cssom_decl::Key {
+pub(crate) fn decl_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> crate::cssom_decl::Key {
     let text = args.get(0).to_rust_string_lossy(scope);
     let kind = crate::cssom_decl::Kind::from_u32(args.get(1).uint32_value(scope).unwrap_or(0));
     let base = args.get(3).to_rust_string_lossy(scope);
@@ -6347,7 +6348,7 @@ fn decl_replace(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // The block a read or a write is of where it is not the parse of the text: argument `at + 1` a rule's handle — the
 // rule's own block (cssom_rule.rs) — or argument `at` an element's nid, while its `style` attribute still declares the
 // block its last write made (cssom_decl.rs `WrittenStyle`); -1 for neither.
-fn written_style(
+pub(crate) fn written_style(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments<'_>,
     key: &crate::cssom_decl::Key,
