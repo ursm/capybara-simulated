@@ -47,6 +47,7 @@ RSpec.describe 'Registered custom properties' do
         'name(() => register("--a", "<length>", "red"))'                                    => 'SyntaxError',
         'name(() => register("--a", "<length>", "1em"))'                                    => 'SyntaxError',
         'name(() => register("--a", "<length>", "var(--b)"))'                               => 'SyntaxError',
+        'name(() => register("--a", "<number>", "sibling-index()"))'                        => 'SyntaxError',
         'name(() => CSS.registerProperty({name: "--a", inherits: true}))'                   => 'none',
         'CSS.registerProperty.length'                                                       => 1
       )
@@ -124,6 +125,7 @@ RSpec.describe 'Registered custom properties' do
         sheet(`@property --no-inherits { syntax: "<length>"; initial-value: 1px }
                @property --no-syntax { inherits: false; initial-value: 1px }
                @property --no-initial { syntax: "<length>"; inherits: false }
+               @property --sibling { syntax: "<number>"; inherits: false; initial-value: sibling-index() }
                @property --whole { syntax: "<length>"; inherits: false; initial-value: 1px }`);
         const root = E().attachShadow({mode: 'open'});
         root.innerHTML = '<style>@property --shadow { syntax: "<length>"; inherits: false; initial-value: 1px }</style>';
@@ -132,6 +134,7 @@ RSpec.describe 'Registered custom properties' do
         'at(t, "--no-inherits")' => '',
         'at(t, "--no-syntax")'   => '',
         'at(t, "--no-initial")'  => '',
+        'at(t, "--sibling")'     => '',
         'at(t, "--shadow")'      => '',
         'at(t, "--whole")'       => '1px'
       )
