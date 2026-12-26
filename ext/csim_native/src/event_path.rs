@@ -45,7 +45,7 @@ pub(crate) fn retarget_node(arena: &RealmArena, a: NodeId, b: NodeId) -> NodeId 
 }
 
 // The slot `id` is assigned to — a slottable (an element or text) whose parent is a shadow host.
-fn assigned_slot(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+pub(crate) fn assigned_slot(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let n = arena.get(id)?;
     if !matches!(n.kind, NodeKind::Element | NodeKind::Text) {
         return None;
@@ -362,7 +362,7 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // Chrome fires none at).
 pub(crate) fn hover_chains(arena: &RealmArena, from: Option<NodeId>, to: Option<NodeId>) -> (Vec<NodeId>, Vec<NodeId>) {
     let chain = |start: Option<NodeId>| -> Vec<NodeId> {
-        std::iter::successors(start, |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.is_element(n)).collect()
+        std::iter::successors(start, |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker())).collect()
     };
     let (mut leave, mut enter) = (chain(from), chain(to));
     // (…the one they share, and above, in neither)

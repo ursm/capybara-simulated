@@ -52,6 +52,7 @@ fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = realm(scope, cid);
     arena.generations.bump(GEN_SCROLL);
+    arena.pickers_scrolled();
     if arena.lazy_pending(None) {
         crate::timers::wake(scope);
     }
@@ -145,7 +146,9 @@ fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Re
                 counts.walked += 1;
                 // (…laid out again where a style the walk itself computed, a control's placeholder's, asked a container
                 // nothing had laid out to answer it)
-                return if crate::container_queries::settle_read(scope, cid) { settle_layout(scope, cid, paints) } else { Ok(()) };
+                // (…or a customizable select's picker, now that both have a box, goes elsewhere beside it: pickers.rs)
+                let again = crate::container_queries::settle_read(scope, cid) || realm(scope, cid).place_pickers();
+                return if again { settle_layout(scope, cid, paints) } else { Ok(()) };
             }
             Some(why) => *counts.declined.entry(why).or_default() += 1,
         }

@@ -84157,16 +84157,6 @@ html/semantics/forms/the-select-element/customizable-select-multiple-popup/selec
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select/select-click-picker-light-dismiss.tentative.html:
-- name: Clicking directly on ::picker(select) should not trigger light dismiss.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select/select-display-block.tentative.html:
-- name: "== html/semantics/forms/the-select-element/customizable-select/select-display-block-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/semantics/forms/the-select-element/customizable-select/select-input-parsing.tentative.html:
 - name: Input tags should parse inside select if nested in another tag
   reason: Unratified WPT .tentative spec in active redesign (whatwg/html#12050); implementing
@@ -84176,8 +84166,12 @@ html/semantics/forms/the-select-element/customizable-select/select-input-parsing
   reason: Unratified WPT .tentative spec in active redesign (whatwg/html#12050); implementing
     bakes in churn (tried + reverted). No app dependency. Deferred until it ratifies
     (then re-enters in-scope).
-html/semantics/forms/the-select-element/customizable-select/select-type-to-search.tentative.html:
-- name: Type to search should focus but not select an option until selection is confirmed.
+html/semantics/forms/the-select-element/customizable-select/select-picker-popover-open-invalid.tentative.html:
+- name: '"::picker(select):popover-open" should be an invalid selector'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: '"select::picker(select):popover-open" should be an invalid selector'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -84193,10 +84187,6 @@ html/semantics/forms/the-select-element/filterable-select/filterable-select-appe
     path/suffix. CLAUDE.md rule 1.
 html/semantics/forms/the-select-element/filterable-select/filterable-select-filtered-pseudo.tentative.html:
 - name: Sibling input and select pattern should not support dropdown select elements.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'nested dropdown: Filterable select option:filtered behavior'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -84229,17 +84219,18 @@ html/semantics/forms/the-select-element/select-many-options.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/forms/the-select-element/select-marker-end-aligned.tentative.html:
+- name: "== html/semantics/forms/the-select-element/select-marker-end-aligned-ref.tentative.html
+    (both renderings blank)"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/semantics/forms/the-select-element/select-option-display-inherit.tentative.html:
 - name: display:inherit on option in multiple select computes to contents
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: display:inherit on option in single select computes to contents
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/select-option-focusable.tentative.html:
-- name: Validate <option> is focusable when is a descendant of <select>
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

@@ -109,7 +109,7 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
     matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, MARKER};
+use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, MARKER, PICKER};
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
 use crate::rendered::Skips;
@@ -768,8 +768,8 @@ struct Generated<'a> {
 }
 #[derive(Default)]
 struct GeneratedState<'a> {
-    // Each element resolved so far, with its rendering boxes, `::before`, `::after` and `::marker`…
-    of: FxHashMap<NodeId, [Option<NodeId>; 3]>,
+    // Each element resolved so far, with its rendering boxes, by which each is (`dom::BEFORE`…)…
+    of: FxHashMap<NodeId, [Option<NodeId>; PICKER]>,
     // …and each box's element, which of them it is, and its text (none for an empty one).
     boxes: FxHashMap<NodeId, (NodeId, usize, Option<NodeId>)>,
     texts: Vec<&'a crate::dom::NodeData>,
@@ -777,7 +777,7 @@ struct GeneratedState<'a> {
     // their own beside the item's content (`Walk::marker_record`).
     outside: rustc_hash::FxHashSet<NodeId>,
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
-    // (0 before, 1 after, 2 marker).
+    // (`dom::BEFORE`…).
     unlinked: Vec<(NodeId, usize)>,
     // Each `<img>`, image button and `<option>` resolved so far, with the node of the text it renders instead of an image
     // (`fallback_text`) or of its content (`option_label`) — its one child, as no tree says — or none where it renders no
@@ -805,7 +805,7 @@ pub(crate) fn contents_is_none(arena: &RealmArena, id: NodeId) -> bool {
     if is_svg(n) {
         return has_css_box(arena, n) || !(renders_children(n) || matches!(&*n.local_name, "use" | "tspan" | "textPath"));
     }
-    n.ns == web_atoms::ns!(mathml) || CONTENTS_IS_NONE.contains(&n.rendering_tag())
+    n.ns == web_atoms::ns!(mathml) || CONTENTS_IS_NONE.contains(&n.rendering_tag()) || n.is_html_named("select")
 }
 // The elements that generate no content whatever they declare (`NO_GENERATED_CONTENT`): the replaced ones, the
 // controls, and the breaks — and a `<progress>` / `<meter>`, which the walk lays out as a leaf of its own size, so no
@@ -816,19 +816,22 @@ const NO_GENERATED_CONTENT: [&str; 16] = [
 ];
 
 impl<'a> Generated<'a> {
-    // An element's rendering boxes, `::before`, `::after` and `::marker`, resolved the first time it is asked.
-    fn boxes_of(&self, id: NodeId) -> [Option<NodeId>; 3] {
+    // An element's rendering boxes, by which each is — but a select's picker, a box as its elements' are — resolved the first
+    // time it is asked.
+    fn boxes_of(&self, id: NodeId) -> [Option<NodeId>; PICKER] {
         if let Some(&boxes) = self.state.borrow().of.get(&id) {
             return boxes;
         }
-        let mut boxes = [None; 3];
+        let mut boxes = [None; PICKER];
+        // (…on a page with no customizable select no element has a part of one)
+        let kinds = if self.arena.part_styles.borrow().is_empty() { CHECKMARK } else { PICKER };
         if let Some(node) = self.arena.get(id) {
-            for which in 0..boxes.len() {
+            for which in 0..kinds {
                 let text = if which == MARKER { self.marker_text(id) } else { self.pseudo_text(id, which) };
                 let Some(text) = text else { continue };
                 let outside = which == MARKER && self.marker_outside(id);
                 let mut st = self.state.borrow_mut();
-                let Some(at) = node.pseudo_boxes[which].filter(|&b| self.arena.get(b).is_some()) else {
+                let Some(at) = node.pseudo_box(which).filter(|&b| self.arena.get(b).is_some()) else {
                     st.unlinked.push((id, which));
                     continue;
                 };
@@ -847,7 +850,7 @@ impl<'a> Generated<'a> {
         self.state.borrow_mut().of.insert(id, boxes);
         boxes
     }
-    // What `id`'s `::before` (0) or `::after` (1) renders (`generated_text_of`), a counter's or a quote's from the tree.
+    // What `id`'s generated box `which` renders (`generated_text_of`), but a marker, a counter's or a quote's from the tree.
     fn pseudo_text(&self, id: NodeId, which: usize) -> Option<Vec<u16>> {
         let style = pseudo_rendered(self.arena, id, which)?;
         if crate::counters::reads_tree(&style.get_counters().content) {
@@ -905,13 +908,17 @@ impl<'a> Generated<'a> {
     // The node of the text an `<img>` or an image button renders instead of an image (`fallback_text`), or an `<option>`
     // instead of its content (`option_label`), made the first time it is asked for.
     fn alt_text(&self, id: NodeId, node: &crate::dom::NodeData) -> Option<NodeId> {
-        if !matches!(node.rendering_tag(), "img" | "input" | "option") {
+        if !matches!(&*node.local_name, "img" | "input" | "option" | "select") || !node.is_html() {
             return None;
         }
         if let Some(&text) = self.state.borrow().alts.get(&id) {
             return text;
         }
-        let alt = if node.rendering_tag() == "option" { option_label(self.arena, id, node) } else { fallback_text(self.arena, id, node) };
+        let alt = match &*node.local_name {
+            "option" => option_label(self.arena, id, node),
+            "select" => button_text(self.arena, id, node),
+            _ => fallback_text(self.arena, id, node),
+        };
         let mut st = self.state.borrow_mut();
         let text = alt.map(|t| {
             let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
@@ -945,12 +952,26 @@ pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) ->
 pub(crate) fn is_list_item(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
     arena.get(id).is_some_and(|n| style.get_box().walk_display(n.rendering_tag()).is_list_item())
 }
-// The style of `id`'s `::before` / `::after` where the element generates content and the pseudo-element is given some.
+// The style of `id`'s generated box `which`, no marker, where the element generates content and the pseudo-element is given some.
 fn pseudo_rendered(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
+    use style::values::generics::counters::GenericContent;
     if !generates_content(arena, id) {
         return None;
     }
-    crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).filter(|style| matches!(style.get_counters().content, style::values::generics::counters::GenericContent::Items(_)))
+    let style = crate::style::generated_style(arena, id, which)?;
+    let GenericContent::Items(content) = &style.get_counters().content else { return None };
+    (!(which == BEFORE && is_label(&content.items) && shows_legend(arena, id))).then(|| style.clone())
+}
+// Is `content` the UA sheet's of an `<optgroup>`'s `::before`, its `label`, and no page's?
+fn is_label<I>(content: &[style::values::generics::counters::GenericContentItem<I>]) -> bool {
+    matches!(content, [_, style::values::generics::counters::GenericContentItem::String(end)] if end.is_empty())
+}
+// Whether `id` is an `<optgroup>` whose first child is a `<legend>`, which a select shows in the place of its `label`.
+fn shows_legend(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).filter(|n| n.is_html_named("optgroup")).is_some_and(|n| {
+        let first = n.children.iter().filter_map(|&c| arena.get(c)).find(|c| c.kind == NodeKind::Element);
+        first.is_some_and(|c| c.is_html_named("legend"))
+    })
 }
 // Whether an element generates content at all — not one of `NO_GENERATED_CONTENT`, but for an `<img>` rendering its alt
 // text and a checkbox or a radio button of no native appearance.
@@ -1187,7 +1208,7 @@ fn align_content_code(flags: style::values::specified::align::AlignFlags) -> u8 
 }
 
 // A physical side.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Side {
     Left,
     Right,
@@ -2294,7 +2315,19 @@ pub(crate) fn fallback_text(arena: &RealmArena, id: NodeId, node: &crate::dom::N
 // label").
 fn option_label(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<Vec<u16>> {
     let label = node.plain_attr_units("label").filter(|l| !l.is_empty())?;
-    arena.option_select(id).is_some_and(|select| arena.is_list_box(select)).then_some(label)
+    arena.option_select(id).is_some_and(|select| arena.is_list_box(select) || arena.base_picker_of(select).is_some()).then_some(label)
+}
+// …and the text of a customizable select's button, where the page gives it none: the label of the option it shows (HTML
+// §15.5.16 "select fallback button text").
+fn button_text(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<Vec<u16>> {
+    let picker = node.pseudo_box(PICKER)?;
+    let text = (node.assigned.first() == Some(&picker)).then(|| arena.shown_text(id))?.map(|(text, _)| text).unwrap_or_default();
+    if !text.is_empty() {
+        return Some(text);
+    }
+    // (…a box of its own where that is empty too, with the gap between it and the icon: Chrome)
+    let icon = crate::style::generated_style(arena, id, crate::dom::PICKER_ICON)?;
+    (!icon.get_box().clone_display().is_none()).then(|| vec![0x200B])
 }
 // Whether an `<img>` with no image REPRESENTS NOTHING (HTML §4.8.4.4): its alt text empty, or none and no source — a
 // replaced box of no natural size, as Chrome lays it out: 0x0 with no sizes given, a declared axis kept and the other 0
@@ -2403,7 +2436,7 @@ impl<'a> Walk<'a> {
     fn raw_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         match self.generated.box_info(id) {
             Some((origin, MARKER, _)) => self.generated.marker_style(origin).ok_or("unstyled"),
-            Some((origin, which, _)) => crate::style::eager_pseudo(self.arena, origin, &PSEUDOS[which]).ok_or("unstyled"),
+            Some((origin, which, _)) => crate::style::generated_style(self.arena, origin, which).ok_or("unstyled"),
             None => crate::style::primary_style(self.arena, id).ok_or("unstyled"),
         }
     }
@@ -2481,21 +2514,22 @@ impl<'a> Walk<'a> {
     }
     fn push_children(&self, id: NodeId, out: &mut Vec<NodeId>) {
         let (first, kids, last) = match self.generated.box_info(id) {
-            Some((.., text)) => ([text, None], &[][..], None),
+            Some((.., text)) => ([text, None, None], &[][..], [None; 2]),
             None => {
-                let [before, after, marker] = self.generated.boxes_of(id);
+                let [before, after, marker, checkmark, picker_icon] = self.generated.boxes_of(id);
                 // (…an INSIDE marker first, an inline box at the start of the item's content: CSS Lists 3 §3.5)
                 let inside = marker.filter(|m| !self.generated.state.borrow().outside.contains(m));
-                ([inside, before], flat_children(self.arena, self.node(id)), after)
+                ([checkmark, inside, before], flat_children(self.arena, self.node(id)), [after, picker_icon])
             }
         };
         // (…an image's alt text, its content where it renders it — and an option's label, in place of its own)
         let alt = self.generated.alt_text(id, self.node(id));
-        let kids = if alt.is_some() { &[] } else { kids };
+        // (…and a customizable select's, before its picker, where it has no button)
+        let kids = if alt.is_some() && self.arena.picker_of(id).is_none() { &[] } else { kids };
         // (…a `<details>`'s summary before the rest, wherever it is: HTML's UA shadow tree slots it first)
         let summary = kids.iter().copied().find(|&c| self.arena.is_details_summary(c)).filter(|&c| kids[0] != c);
         let kids = summary.into_iter().chain(kids.iter().copied().filter(|&c| Some(c) != summary));
-        for c in first.into_iter().flatten().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last) {
+        for c in first.into_iter().flatten().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last.into_iter().flatten()) {
             if self.not_rendered(c) {
                 continue;
             }
@@ -2859,7 +2893,7 @@ impl<'a> Walk<'a> {
         }
         // (…the root's percentages of the viewport, in its own frame)
         let room = self.basis.in_frame(self.wm(id));
-        let sizes: [(Option<&LengthPercentage>, f64); 6] = [
+        let mut sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), room.w),
             (size_lp(&pos.height), room.h),
             (size_lp(&pos.min_width), room.w),
@@ -2867,6 +2901,15 @@ impl<'a> Walk<'a> {
             (size_lp(&pos.min_height), room.h),
             (max_size_lp(&pos.max_height), room.h),
         ];
+        // (…a customizable select's least size either way, HTML's `calc-size(auto, max(size, 24px))`, which its sheet writes
+        // with a percentage of nothing: a length, but a flex or grid item's its automatic minimum, its content's, which is no
+        // less than that but for a select of nothing at all)
+        let least_target = |lp: &&LengthPercentage| lp.has_percentage() && at(lp, 0.0).ok() == at(lp, 1000.0).ok();
+        let customizable = tag.is_empty() && self.arena.picker_of(id).is_some();
+        let least_targets = [2, 4].map(|k| sizes[k].0.filter(|lp| customizable && least_target(lp)).map(|lp| LengthPercentage::new_length(lp.resolve(Length::new(0.0)))));
+        for (k, least) in [2, 4].into_iter().zip(&least_targets).filter(|(_, least)| least.is_some()) {
+            sizes[k].0 = least.as_ref().filter(|_| self.item_container(id).is_none());
+        }
         let mut slots = [f64::NAN; 6];
         for (k, (lp, basis)) in sizes.iter().enumerate() {
             if rec.stretch_sizes[k] && native_basis {
@@ -4239,7 +4282,7 @@ impl<'a> Walk<'a> {
     // `::placeholder`'s while that is what it shows.
     fn control_text(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
         // (…but a CUSTOMIZABLE select, `appearance: base-select`, which shows no drop-down face)
-        if style.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect {
+        if crate::pickers::is_base(style) {
             return Ok(());
         }
         let textarea = self.node(id).rendering_tag() == "textarea";
@@ -5464,6 +5507,22 @@ impl<'a> Walk<'a> {
             None => {
                 r.cb_index = crate::layout::CB_RECT;
                 r.cb_rect = [0.0, 0.0, self.basis.w, self.basis.h];
+            }
+        }
+        // (…a customizable select's picker beside it, at the side of its area the picker's own insets are from: an `auto`
+        // one 0 there, and `auto` across from it)
+        if let Some(place) = self.arena.picker_place(id) {
+            r.cb_rect = place.area;
+            if matches!(pos.min_width, style::values::computed::Size::Auto) && !r.orthogonal {
+                r.min_w = place.min_inline;
+            }
+            for side in place.at.map(|side| frame_side(frame, side)) {
+                let index = |side| [Side::Top, Side::Right, Side::Bottom, Side::Left].iter().position(|&s| s == side).expect("a side");
+                let near = index(side);
+                if insets[near].0.is_nan() {
+                    insets[near].0 = 0.0;
+                }
+                insets[(near + 2) % 4] = (f64::NAN, 0.0, crate::layout::NO_MATH);
             }
         }
         [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets.map(|i| i.0);

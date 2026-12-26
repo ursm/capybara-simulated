@@ -174,6 +174,7 @@ mod service_worker;
 mod sw_registry;
 mod sw_request;
 mod integrity;
+mod pickers;
 mod plugins;
 mod pointer;
 mod webcrypto;

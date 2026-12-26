@@ -129,11 +129,11 @@ impl ToCss for PseudoEl {
 impl PseudoElement for PseudoEl {
     type Impl = CsimImpl;
     fn accepts_state_pseudo_classes(&self) -> bool {
-        self.0.starts_with("-webkit-")
+        self.0.starts_with("-webkit-") || self.0 == "picker(select)"
     }
     // A tree-abiding pseudo-element may follow `::slotted()` (CSS Scoping): `::slotted(p)::before`.
     fn valid_after_slotted(&self) -> bool {
-        matches!(self.0.as_str(), "before" | "after" | "marker" | "placeholder" | "file-selector-button")
+        matches!(self.0.as_str(), "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "checkmark" | "picker-icon" | "picker(select)")
     }
 }
 
@@ -252,9 +252,9 @@ impl<'i> Parser<'i> for CsimParser<'_> {
 
     // A pseudo-element is no element, so a selector naming one matches none (`querySelector('div::before')` is null) —
     // but only one the CSS specifications define parses; any other is a SyntaxError. The set Chrome and Firefox both
-    // accept, and `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has neither) — and
-    // any `::-webkit-…`, "valid at parse time" and matching nothing (Selectors 4, "Pseudo-elements … `-webkit-`"; Chrome
-    // and Firefox).
+    // accept, and `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has neither), and a
+    // customizable select's, CSS Forms 1's (Chrome) — and any `::-webkit-…`, "valid at parse time" and matching nothing
+    // (Selectors 4, "Pseudo-elements … `-webkit-`"; Chrome and Firefox).
     fn parse_pseudo_element(
         &self,
         location: SourceLocation,
@@ -265,7 +265,7 @@ impl<'i> Parser<'i> for CsimParser<'_> {
             lower.as_str(),
             "before" | "after" | "marker" | "placeholder" | "selection" | "backdrop" | "target-text" | "cue"
                 | "file-selector-button" | "spelling-error" | "grammar-error" | "first-line" | "first-letter"
-                | "details-content" | "view-transition"
+                | "details-content" | "view-transition" | "checkmark" | "picker-icon"
         ) && !lower.starts_with("-webkit-")
         {
             return Err(location.new_custom_error(SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name)));
@@ -284,6 +284,11 @@ impl<'i> Parser<'i> for CsimParser<'_> {
         match lower.as_str() {
             "highlight" => {
                 arguments.expect_ident()?;
+            }
+            // (…a customizable `<select>`'s, CSS Forms 1 §4.2: Chrome)
+            "picker" => {
+                arguments.expect_ident_matching("select")?;
+                return Ok(PseudoEl(format!("{lower}(select)")));
             }
             "view-transition-group" | "view-transition-image-pair" | "view-transition-old" | "view-transition-new" => {
                 // `<pt-name-and-class-selector>`: `*` or a name, then `.class`es — or the classes alone — each a

@@ -47,6 +47,9 @@ impl RealmArena {
 // fires ONE `toggle`, open → open, where Chrome fires two (WPT popover-events, popover-remove-attribute-during-focusing-
 // steps); no whatwg issue revisits the coalescing.
 pub(crate) fn queue_toggle_task(scope: &mut v8::PinScope<'_, '_>, el: NodeId, tracker: Tracker, old_open: bool, new_open: bool, source: Option<NodeId>) -> Option<()> {
+    if is_picker(scope, el) {
+        return Some(());
+    }
     let old_open = match dom(scope).arena.toggle_tasks.0.remove(&(el, tracker)) {
         Some((key, old)) => {
             crate::timers::cancel_task(scope, key)?;
@@ -93,8 +96,15 @@ pub(crate) fn fire_toggle_event(
     let answer = crate::dom::call_host_step(scope, "fireToggleEvent", &[target, ty, old, new, source, cancelable])?;
     Some(answer.is_true())
 }
+// (…none of a customizable select's picker, in the user agent's shadow tree, where no page listens)
+fn is_picker(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> bool {
+    dom(scope).arena.get(el).is_some_and(|n| n.is_picker())
+}
 // …the `beforetoggle` of `el`'s change, opening it (`opening`) or closing it.
 pub(crate) fn fire_before_toggle(scope: &mut v8::PinScope<'_, '_>, el: NodeId, opening: bool, source: Option<NodeId>) -> Option<bool> {
+    if is_picker(scope, el) {
+        return Some(true);
+    }
     let target = crate::dom::node_value(scope, Some(el));
     let source = crate::dom::node_value(scope, source);
     fire_toggle_event(scope, target, "beforetoggle", !opening, opening, source, opening)

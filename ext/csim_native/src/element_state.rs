@@ -1013,10 +1013,10 @@ impl RealmArena {
         }
         self.get(cur)?.host
     }
-    // `:open`: a `<details>` or `<dialog>` with the `open` attribute.
+    // `:open`: a `<details>` or `<dialog>` with the `open` attribute, or a customizable select whose picker is showing.
     pub(crate) fn is_open(&self, id: NodeId) -> bool {
         self.get(id)
-            .is_some_and(|n| (n.is_html_named("details") || n.is_html_named("dialog")) && n.plain_attr("open").is_some())
+            .is_some_and(|n| ((n.is_html_named("details") || n.is_html_named("dialog")) && n.plain_attr("open").is_some()) || self.open_picker_of(id).is_some())
     }
 
     // HTML "actually disabled": a form control — a form-associated custom element included — with its own
@@ -1345,7 +1345,8 @@ impl RealmArena {
         let mut in_modal = modal.is_none();
         for e in std::iter::successors(Some(id), up) {
             let Some(n) = self.get(e) else { break };
-            if crate::dom::notes_inert(n) {
+            // (…a customizable select's button, whose slot is an inert one: HTML §15.5.16)
+            if crate::dom::notes_inert(n) || (n.is_html_named("button") && n.assigned_slot.is_some_and(|s| self.picker_of(s).is_some())) {
                 return true;
             }
             in_modal |= Some(e) == modal;

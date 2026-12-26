@@ -678,12 +678,17 @@ fn focusing_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             arena.enter(realm).pointer_modality = true;
         }
     }
-    if let Some(area) = focusing_steps(scope, Target::Element(el), By::User) {
-        owe_fixup_of(scope, area);
-        if args.get(2).is_true() {
-            show_focused(scope, area);
-        }
+    let _ = focus_by_user(scope, el, args.get(2).is_true());
+}
+// …of any element the user moves the focus to, the box it is in scrolled to it where it `shows` it (None: a script was
+// terminated).
+pub(crate) fn focus_by_user(scope: &mut v8::PinScope<'_, '_>, el: NodeId, shows: bool) -> Option<()> {
+    let area = focusing_steps(scope, Target::Element(el), By::User)?;
+    owe_fixup_of(scope, area);
+    if shows {
+        show_focused(scope, area);
     }
+    Some(())
 }
 
 // __dom.focusMethod(nid, focusVisible, preventScroll): HTMLOrSVGOrMathMLElement's `focus(options)` — "If the allow focus

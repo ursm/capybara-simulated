@@ -277,7 +277,7 @@ pub(crate) const CUT: u32 = 1 << 13;
 pub(crate) const COPY: u32 = 1 << 14;
 pub(crate) const PASTE: u32 = 1 << 15;
 // A character typed at a `<select>`, no Control / Alt / Meta held: its typeahead — the option its text begins with picked,
-// alone in a `multiple` one (Chrome; Firefox with Shift held extends to it).
+// alone in a `multiple` one (Chrome; Firefox with Shift held extends to it) — or, at an option of an open picker's, focused.
 pub(crate) const TYPEAHEAD: u32 = 1 << 16;
 // ArrowDown / ArrowUp on an `<input list>` of a type a list applies to: its datalist shown (open-ui's customizable
 // combobox) — `<input type=radio list>` none, whose arrows move in its group (`ARROW_CHOICE`).
@@ -293,6 +293,9 @@ pub(crate) const UNDO: u32 = 1 << 20;
 pub(crate) const REDO: u32 = 1 << 21;
 // A date or time control's, whose fields take most keys (`field_key`) — Tab among them, but at the last.
 pub(crate) const FIELDS: u32 = 1 << 22;
+// A key a customizable `<select>`'s picker takes (pickers.rs `picker_key`): one that opens it, or moves, picks or closes
+// it from an option of it.
+pub(crate) const PICKER_KEY: u32 = 1 << 23;
 // The modifiers held, as `plan` takes them.
 pub(crate) const CTRL: u32 = 1;
 pub(crate) const META: u32 = 1 << 1;
@@ -324,7 +327,11 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(EDITING_HOST, host);
     set(CHECK_OR_RADIO, check_or_radio);
     set(INTERACTIVE, matches!(tag, "a" | "button" | "summary" | "select"));
-    set(KEYPRESS, !chord && (is("Enter") || (one_character(key) && char == Some(key))));
+    let picker_key = arena.picker_key(id, key, modifiers);
+    set(PICKER_KEY, picker_key.is_some());
+    // (…the option a key picks is picked by its keydown: Chrome)
+    let picks = matches!(picker_key, Some(crate::pickers::Key::Pick(..)));
+    set(KEYPRESS, !chord && !picks && (is("Enter") || (one_character(key) && char == Some(key))));
     set(CLOSE_REQUEST, is("Escape"));
     let arrow = is("ArrowDown") || is("ArrowUp") || is("ArrowLeft") || is("ArrowRight");
     // (…a range's, a color's or a date's list opened by no arrow, which is the control's own: Chrome, Firefox)
@@ -347,7 +354,7 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(CUT, command && letter(b'x'));
     set(COPY, command && letter(b'c'));
     set(PASTE, command && letter(b'v'));
-    let select = tag == "select" && !arena.is_actually_disabled(id);
+    let select = (tag == "select" && !arena.is_actually_disabled(id)) || arena.picker_option(id).is_some_and(|(_, o)| o == id && !picks);
     set(TYPEAHEAD, select && !option_key && !chord && one_character(key) && char == Some(key));
     let shift = modifiers & SHIFT != 0;
     set(UNDO, command && modifiers & ALT == 0 && letter(b'z') && !shift);
@@ -904,6 +911,9 @@ enum Step {
     Write(NodeId, Vec<u16>, u32),
     // (…an option picked: its select's `input` and `change` fired, or not)
     Pick(NodeId, bool),
+    // (…a customizable select's picker opened or closed, and an option in it focused: pickers.rs)
+    Picker(NodeId, bool),
+    FocusOption(NodeId),
     ClickResolve(NodeId),
     ClearHost(NodeId),
     // (…`set`'s events around its write, in their one order (form-fields.js `setEvents`): a keydown and a keyup of no key
@@ -1428,20 +1438,34 @@ impl KeyGesture {
                     return;
                 }
                 // A character typed at a select: the option its typeahead search finds picked, its `input` and `change`
-                // fired (Chrome and Firefox: "c" picks "cherry") — the search the run of characters typed at it.
-                if p.plan & TYPEAHEAD != 0 {
-                    let now = arena.event_loop.now();
-                    let mut t = self.typeahead.take().filter(|t| t.select == self.to && now - t.at < TYPEAHEAD_TIMEOUT_MS).unwrap_or(Typeahead {
-                        select: self.to,
-                        search: Vec::new(),
-                        at: now,
-                    });
+                // fired (Chrome and Firefox: "c" picks "cherry") — the search the run of characters typed at it. (…a Space
+                // that begins none opens a customizable select's picker, where such a character moves the focus: Chrome)
+                let (now, focused) = (arena.event_loop.now(), arena.picker_option(self.to));
+                let select = focused.map_or(self.to, |(select, _)| select);
+                let search = self.typeahead.take().filter(|t| t.select == select && now - t.at < TYPEAHEAD_TIMEOUT_MS);
+                if p.plan & TYPEAHEAD != 0 && (search.is_some() || p.plan & PICKER_KEY == 0) {
+                    let mut t = search.unwrap_or(Typeahead { select, search: Vec::new(), at: now });
                     t.search.extend_from_slice(&p.key.key);
                     t.at = now;
-                    if let Some(option) = typeahead_option(arena, self.to, &t.search) {
-                        self.tell(Step::Pick(option, true));
+                    if let Some(option) = typeahead_option(arena, select, focused.map(|(_, option)| option), &t.search) {
+                        self.tell(if focused.is_some() { Step::FocusOption(option) } else { Step::Pick(option, true) });
                     }
                     self.typeahead = Some(t);
+                    p.at = PressAt::KeyUp;
+                    return;
+                }
+                if let Some(key) = arena.picker_key(self.to, &p.key.key, p.held) {
+                    use crate::pickers::Key;
+                    match key {
+                        Key::Open(select) => self.tell(Step::Picker(select, true)),
+                        Key::Close(select) => self.tell(Step::Picker(select, false)),
+                        Key::Focus(option) => self.tell(Step::FocusOption(option)),
+                        Key::Stay => {}
+                        Key::Pick(select, option) => {
+                            self.tell(Step::Pick(option, true));
+                            self.tell(Step::Picker(select, false));
+                        }
+                    }
                     p.at = PressAt::KeyUp;
                     return;
                 }
@@ -1732,9 +1756,9 @@ impl KeyGesture {
 }
 
 // The option of the select `select` a typeahead `search` finds: the first that can be picked whose text begins with it,
-// ignoring case — or, where it is one character typed again and again, the next such after the one picked, round to
+// ignoring case — or, where it is one character typed again and again, the next such after the one picked, or `focused`, round to
 // the first (Chrome and Firefox step through the options a letter begins as it is pressed again).
-fn typeahead_option(arena: &RealmArena, select: NodeId, search: &[u16]) -> Option<NodeId> {
+fn typeahead_option(arena: &RealmArena, select: NodeId, focused: Option<NodeId>, search: &[u16]) -> Option<NodeId> {
     let fold = |units: &[u16]| String::from_utf16_lossy(units).to_lowercase();
     let options: Vec<NodeId> = arena.list_of_options(select).into_iter().filter(|&o| !arena.option_disabled(o)).collect();
     let search = fold(search);
@@ -1745,7 +1769,8 @@ fn typeahead_option(arena: &RealmArena, select: NodeId, search: &[u16]) -> Optio
         return options.into_iter().find(|&o| begins(o, &search));
     }
     let with = first.to_string();
-    let picked = options.iter().position(|&o| arena.get(o).is_some_and(|n| n.state & crate::dom::STATE_SELECTED != 0));
+    let current = |o: NodeId| focused.map_or_else(|| arena.get(o).is_some_and(|n| n.state & crate::dom::STATE_SELECTED != 0), |f| f == o);
+    let picked = options.iter().position(|&o| current(o));
     let from = picked.map_or(0, |i| i + 1);
     (0..options.len()).map(|k| options[(from + k) % options.len()]).find(|&o| begins(o, &with))
 }
@@ -1941,6 +1966,8 @@ const COMBOBOX: u32 = 29;
 const OPTION_KEY_STEP: u32 = 30;
 const SCROLL: u32 = 31;
 const REVEAL_FOCUS: u32 = 32;
+const PICKER_STEP: u32 = 33;
+const FOCUS_OPTION: u32 = 34;
 const CANCELABLE: u32 = 1;
 const TARGET_SELECTION: u32 = 2;
 const PLAIN: u32 = 4;
@@ -2003,6 +2030,8 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::Clipboard(op, el) => vec![int(scope, CLIPBOARD), name(scope, op), node(scope, el)],
         Step::Write(el, text, how) => vec![int(scope, WRITE), node(scope, el), crate::dom::utf16_value(scope, &text), int(scope, how)],
         Step::Pick(option, events) => vec![int(scope, PICK), node(scope, option), v8::Boolean::new(scope, events).into()],
+        Step::Picker(select, open) => vec![int(scope, PICKER_STEP), node(scope, select), v8::Boolean::new(scope, open).into()],
+        Step::FocusOption(option) => vec![int(scope, FOCUS_OPTION), node(scope, option)],
         Step::ClickResolve(el) => vec![int(scope, CLICK_RESOLVE), node(scope, el)],
         Step::ClearHost(el) => vec![int(scope, CLEAR_HOST), node(scope, el)],
         Step::RevealFocus => vec![int(scope, REVEAL_FOCUS)],

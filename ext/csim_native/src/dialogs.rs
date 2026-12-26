@@ -84,6 +84,7 @@ impl RealmArena {
                 if n.state & STATE_POPOVER_OPEN != 0 {
                     popovers.push(id);
                 }
+                popovers.extend(self.open_picker_of(id));
                 if n.state & STATE_FULLSCREEN != 0 {
                     fullscreen.push(id);
                 }

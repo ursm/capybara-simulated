@@ -351,6 +351,14 @@
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
   (CVE-2023-49092).
 
+### Customizable selects
+
+- **`appearance: base-select` works**: a `<select>` and its `::picker(select)` with it are the page's to style, with
+  `::picker-icon`, `::checkmark`, `:open` and what the options and the select's own `<button>` hold. A click, a key or
+  `showPicker()` opens the picker over the page, beside the select; its options have boxes, take the focus and are picked
+  as in Chrome, with `input` and `change`; and `select`, `find(:option)` and `text` work on one as on any select. (A list box
+  of base appearance, and CSS anchor positioning of a picker, are not there yet.)
+
 ### Actions
 
 - **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,

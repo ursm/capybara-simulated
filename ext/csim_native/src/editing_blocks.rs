@@ -98,7 +98,7 @@ impl Draft<'_, '_> {
         let (range, host) = (self.range(), self.edit.host);
         self.ask(scope, |t| {
             let extended = t.block_extend(range);
-            t.blocks_in(extended, host, keep)
+            t.blocks_in(extended, host, &keep)
         })
     }
 

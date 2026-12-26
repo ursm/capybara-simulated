@@ -291,6 +291,22 @@ RSpec.describe 'pointer gestures' do
     expect(caret.call).to eq(['ed', '#text', 3, true, 0])
   end
 
+  # (…Chrome's: what a `mouseup` listener does and the `click`'s undoes is never styled)
+  it 'styles nothing between a mouseup and its click' do
+    gesture {
+      <<~JS
+        const c = document.getElementById('c');
+        c.style.transition = 'opacity 50ms';
+        for (const type of ['transitionrun', 'transitioncancel']) c.addEventListener(type, () => log.push(type));
+        addEventListener('mouseup', () => { c.style.opacity = 0.5; });
+        addEventListener('click', () => { c.style.opacity = ''; });
+      JS
+    }
+    session.find('#b').click
+    expect(session.evaluate_script('getComputedStyle(c).opacity')).to eq('1')
+    expect(log.grep(/^transition/)).to eq([])
+  end
+
   it "selects the word at a double click's second press, before its mouseup and dblclick" do
     gesture { "for (const t of ['mousedown', 'mouseup', 'dblclick']) document.getElementById('ed').addEventListener(t, (e) => log.push(t + e.detail + ':' + getSelection())); ''" }
     session.find('#ed').double_click
