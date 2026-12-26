@@ -3295,6 +3295,8 @@ fn line_layout(
     // line ends before a block, so its static position is the content's start edge UNDER the line, which its close knows.
     let mut under_line: Vec<(usize, f64, f64)> = Vec::new();
     let mut oofs: Vec<(usize, f64, f64, f64)> = Vec::new();
+    // …and one written before anything is on it (its place in `oofs`), at the top of the line that opens there, if one does.
+    let mut over_line: Vec<usize> = Vec::new();
     // …and the markers that cannot know that yet, because an inline box around them still holds an UNPLACED
     // opening edge. Where the flow has reached is then wherever that edge turns out to be placed — which may be a
     // later line — settled from the inline's first fragment.
@@ -3511,8 +3513,11 @@ fn line_layout(
                     (ci, x + shift_at(x) + rx, y, line_h)
                 })),
             }
+            for at in over_line.drain(..) {
+                oofs[at].3 = line_h;
+            }
             for (ci, rx, ry) in under_line.drain(..) {
-                oofs.push((ci, start_edge + rx, total + line_h + ry, 0.0));
+                oofs.push((ci, start_edge + rx, total + line_h + ry, line_h));
             }
             // …and the text pieces, by the gaps before each, as the atomics: a piece with a gap INSIDE it —
             // a no-break space — widens by that gap's share, which the painter spreads over it; every piece sits on the
@@ -5009,6 +5014,7 @@ fn line_layout(
                 } else if line_placed {
                     under_line.push((ci, rx, ry));
                 } else {
+                    over_line.push(oofs.len());
                     oofs.push((ci, start_edge + rx, total + ry, 0.0));
                 }
             }
@@ -5556,8 +5562,8 @@ struct LineLayout {
     // Where each ATOMIC run landed — the text arm drops a natively laid-out atomic onto its line from these.
     atomics: Vec<PlacedAtomic>,
     // Where each OUT-OF-FLOW marker's flow position fell: (record index, x from the content edge, line top, and how tall
-    // the line is that an inline-level one is in). `place_out_of_flow` reads it as the static corner, exactly as block
-    // flow's cursor is read.
+    // the line is that it is in, or that a block-level one is before or under). `place_out_of_flow` reads it as the static
+    // corner, exactly as block flow's cursor is read.
     oofs: Vec<(usize, f64, f64, f64)>,
     // Where each inline FLOAT landed: (record index, border-box x, border-box y) in the float context's frame.
     floats: Vec<(usize, f64, f64)>,
@@ -12975,11 +12981,12 @@ fn place_out_of_flow(
     let in_area = pn.display == DISPLAY_GRID && n.cb_index == parent as i32;
     let from_right = pn.from_right() && pn.display != DISPLAY_TABLE;
     // (…in a block container its own alignment is in the lines' room across, and at the one place down: CSS Positioned
-    // Layout 3 §3.5.3; an inline-level one's in the height of its line, and at the one place along it — the room it has what is from the edge it is at there to its containing block's on the other side, or
-    // as far from its middle as the nearer one is, both ways, §3.5.1)
-    let in_line = pn.display == DISPLAY_TEXT_BLOCK && !n.block_level;
-    // (…but where no line has opened, in Chrome and Firefox)
-    let aligned = |axis: usize| if boxed || n.static_corner != 0 || in_line && static_h == 0.0 { GRID_STRETCH } else { n.grid_self[axis] };
+    // Layout 3 §3.5.3; one among text in the height of its line, and at the one place along it, a block-level one in as much
+    // under the line it ends: Chrome — the room it has what is from the edge it is at there to its containing block's on the
+    // other side, or as far from its middle as the nearer one is, both ways, §3.5.1)
+    let in_line = pn.display == DISPLAY_TEXT_BLOCK;
+    // (…but an inline-level one's not where no line has opened, in Chrome and Firefox)
+    let aligned = |axis: usize| if boxed || n.static_corner != 0 || in_line && !n.block_level && static_h == 0.0 { GRID_STRETCH } else { n.grid_self[axis] };
     let lines = [pn.bl + pn.pl, frame.size[0] - pn.br - pn.pr];
     // (…in the columns of a multi-column container, one of them wide)
     let column = match pn.column_plan(lines[1] - lines[0]).map(|plan| plan.width) {

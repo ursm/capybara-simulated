@@ -190,8 +190,8 @@ end
 # where the box starts at the start is both's.
 RSpec.describe 'the self-alignment of an abspos box at its static position in a block container' do
   # The box 30x16, 20px down a container 150px wide, 10px into its 200px containing block: its left, top, width and height.
-  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', size: 'width:30px;height:16px', tag: 'div')
-    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<#{tag} id="m" style="position:absolute;#{size};#{style}">#{content}</#{tag}><div style="height:20px"></div></div></div>)
+  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', after: '<div style="height:20px"></div>', size: 'width:30px;height:16px', tag: 'div')
+    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<#{tag} id="m" style="position:absolute;#{size};#{style}">#{content}</#{tag}>#{after}</div></div>)
     s    = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0">#{body}</body>)]] })
     s.visit '/'
     s.evaluate_script('(r => [r.x, r.y, r.width, r.height])(m.getBoundingClientRect())')
@@ -244,10 +244,23 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     end
   end
 
-  # (…and a block-level one's is under its line: Chrome has it about the place where the next line would start, at [-5, 7],
-  # and Firefox at the start, [10, 10].)
-  it 'aligns a block-level box after text under its line' do
-    expect(at('place-self:center', before: 'some text ')).to eq([70, 2])
+  # (…and a block-level one's is where a line after that would start, as tall as the one it ends — or as the one that opens
+  # there: Firefox has it at [10, 10], and at [10, 0] before the text.)
+  it 'aligns a block-level box after text under its line, about the start of that' do
+    small = ->(style) { at(style, before: 'some text ', size: 'width:30px;height:6px') }
+
+    expect(small.('align-self:center')).to              eq([10, 12])
+    expect(small.('align-self:end')).to                 eq([10, 14])
+    expect(small.('justify-self:center')).to            eq([-5, 10])
+    expect(small.('justify-self:end')).to               eq([-20, 10])
+    expect(at('place-self:end', before: 'some text ')).to eq([-20, 4])
+  end
+
+  it 'aligns a block-level box before text in the line that opens there' do
+    line = ->(style) { box(style, before: '', size: 'width:30px;height:6px', after: 'some text').first(2) }
+
+    expect(line.('align-self:end')).to    eq([10, 4])
+    expect(line.('place-self:center')).to eq([-5, 2])
   end
 
   it 'has the room between where it is aligned and the edge of its containing block' do
