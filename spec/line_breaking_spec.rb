@@ -329,6 +329,34 @@ RSpec.describe 'line breaking' do
     expect(broken(shapes.keys)).to eq(shapes)
   end
 
+  # A percent or a cent sign goes with the letter or the digit after it, wide as it is, and a combining mark is no character of
+  # its own, in an element of its own neither (Chrome 159 and Firefox 162 alike; both break between a hyphen and another, but not
+  # where a mark is on the first).
+  it 'breaks after a full-width sign and a combining mark as after what they go with' do
+    shapes = {
+      'x％5'              => ['x％5', 35],
+      'x％a'              => ['x％a', 35],
+      '％<b>5</b>'        => ['％5', 26],
+      'x％あ'             => ['x％|あ', 26],
+      ")\u0301("          => [")\u0301|(", 10],
+      "a,\u0301(b)"       => ["a,\u0301|(b)", 29],
+      "x–\u03015"         => ["x–\u0301|5", 19],
+      "-<b>\u0301</b>-"   => ["-\u0301-", 19],
+      "日<b>\u0301</b>（" => ["日\u0301|（", 16]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # …nor is a soft hyphen an opportunity before what no line starts with (UAX #14 LB13), in an element of its own too: Chrome's,
+  # Firefox breaking there.
+  it 'does not break at a soft hyphen before a closing mark' do
+    shapes = {
+      'abっ&shy;!cd'        => ["ab|っ\u00ad!cd", 45],
+      'abー<b>&shy;!</b>cd' => ["ab|ー\u00ad!cd", 45]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
   # Between two elements, by one rule for the lines and the min-content width: the text after a space of a `nowrap` one goes on in
   # its line, a wide character too, and one whose words break anywhere may end a line whatever follows and whatever wraps around it
   # (Chrome 159 and Firefox 162 alike; the space `nowrap` ends in is an opportunity to Firefox's measure alone).
