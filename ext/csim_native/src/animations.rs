@@ -17,6 +17,7 @@ use style::shared_lock::Locked;
 use style::values::animated::{Animate, Procedure};
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::{BeforeFlag, TimingKeyword};
+use style::Atom;
 
 use crate::css::{Css, CssEvent, CssKind};
 use crate::dom::NodeId;
@@ -249,7 +250,7 @@ pub(crate) struct Keyframe {
 }
 
 // A keyframe's value of one property, computed against the target's style (§5.3.3 "computing property values").
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ComputedFrame {
     pub(crate) offset: f64,
     pub(crate) easing: Option<ComputedTimingFunction>,
@@ -260,20 +261,22 @@ pub(crate) struct ComputedFrame {
 // An effect's keyframes as values of the target: per property, the keyframes that set it in offset order, and the
 // target's own value of it (its base value, what a neutral keyframe and a non-replace composite stand on when no
 // effect below says otherwise).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComputedKeyframes {
     pub(crate) properties: Vec<(OwnedPropertyDeclarationId, Vec<ComputedFrame>, Option<AnimationValue>)>,
 }
 
 // What an effect's keyframes were computed from: its target's style as it then was, the style it inherits from (the
-// base values a neutral keyframe stands on inherit from it, as does anything the keyframes say `inherit` to), and
-// whether they refer to anything beyond those — the root's font (`rem`), the viewport or a container (their units), an
-// attribute — which a restyle can move without moving either.
+// base values a neutral keyframe stands on inherit from it, as does anything the keyframes say `inherit` to), whether
+// they refer to anything beyond the target's style — that parent's, the root's font (`rem`), the viewport or a container
+// (their units), an attribute — which a restyle can move without moving it, and the custom properties of it their
+// `var()`s name, which other animations move.
 #[derive(Clone, Debug)]
 pub(crate) struct KeyframeInputs {
     pub(crate) style: Arc<ComputedValues>,
     pub(crate) parent: Option<Arc<ComputedValues>>,
     pub(crate) contextual: bool,
+    pub(crate) variables: Vec<Atom>,
 }
 
 // An effect an animation plays (§4.5, §5.3): its timing, the element it animates, its keyframes and how they
@@ -539,6 +542,14 @@ impl Animations {
         }
     }
 
+    // …and the registrations of the custom properties, which say what a keyframe's value of one is: all of them are.
+    pub(crate) fn registrations_moved(&mut self) {
+        for effect in self.effects.values_mut().filter(|e| !e.given) {
+            effect.computed_from = None;
+            effect.restyled = true;
+        }
+    }
+
     // What an effect animates changed (its keyframes, its composite): computed anew, and its target restyled.
     pub(crate) fn keyframes_changed(&mut self, effect: EffectId) {
         let Some(e) = self.effects.get_mut(&effect) else { return };
@@ -609,9 +620,27 @@ impl Animations {
         self.animates(node) || self.css_by_owner.contains_key(&node)
     }
 
+    // Whether any effect's keyframes refer to more than their target's own style (`KeyframeInputs`).
+    pub(crate) fn refers_beyond_targets(&self) -> bool {
+        self.effects.values().any(|e| e.computed_from.as_ref().is_some_and(|inputs| inputs.contextual))
+    }
+
     // The effects targeting `node` or one of its pseudo-elements.
     pub(crate) fn effects_targeting(&self, node: NodeId) -> impl Iterator<Item = &Effect> {
         self.by_target.get(&node).into_iter().flatten().filter_map(|id| self.effects.get(id))
+    }
+
+    // The effects that show in `target` now, the last in composite order first.
+    pub(crate) fn effects_shown(&self, target: &Target, tree_order: &impl Fn(NodeId, NodeId) -> Ordering) -> Vec<&Effect> {
+        let mut shown: Vec<(AnimationId, &Effect)> = self
+            .effects_targeting(target.node)
+            .filter(|e| e.target.as_ref() == Some(target))
+            .filter_map(|e| Some((e.animation?, e)))
+            .filter(|(id, _)| self.animations[id].replace_state != ReplaceState::Removed)
+            .filter(|(_, e)| self.computed_timing_of(e).is_some_and(|timing| timing.progress.is_some()))
+            .collect();
+        shown.sort_by(|(x, _), (y, _)| self.composite_order(*y, *x, tree_order));
+        shown.into_iter().map(|(_, e)| e).collect()
     }
 
     // What `commitStyles()` writes for animation `id` (web-animations §4.4.19 step 5): its target's effect stack up to

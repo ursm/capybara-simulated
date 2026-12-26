@@ -1567,6 +1567,8 @@ pub(crate) struct RealmState {
     // its own face tentatively: both forgotten when the list moves, or a download lands.
     pub(crate) face_files: Vec<Option<crate::font_files::FaceFile>>,
     pub(crate) family_faces: std::collections::HashMap<String, std::collections::HashMap<crate::font_faces::Styling, (crate::font_resolve::Resolved, bool)>>,
+    // The custom properties its document's scripts registered (registered_properties.rs).
+    pub(crate) registered_properties: Vec<style::properties_and_values::registry::PropertyRegistration>,
     // Its performance timeline's entry buffers, ids and registered observers (perf_timeline.rs).
     pub(crate) perf_timeline: crate::perf_timeline::PerfTimeline,
 }
@@ -2265,6 +2267,7 @@ impl RealmArena {
         self.form_facts.get_mut().clear();
         self.directionality.get_mut().1.clear();
         self.sheets.reset();
+        self.registered_properties.clear();
         *self.css_images.get_mut() = Default::default();
         self.timed_resources.clear();
         self.faces_handed = None;
@@ -4026,6 +4029,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::node_handle::install_listeners(scope, ns);
     crate::resolved::install(scope, ns);
     crate::typed_om::install(scope, ns);
+    crate::registered_properties::install(scope, ns);
     crate::mime::install(scope, ns);
     crate::font_faces::install(scope, ns);
     crate::canvas::install(scope, ns);

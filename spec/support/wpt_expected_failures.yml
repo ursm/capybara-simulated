@@ -1400,9 +1400,6 @@ css/css-animations/animate-with-color-mix.html:
 css/css-animations/animate-with-relative-color.html:
 - Animate from absolute oklch to relative oklch
 - Animate from color keyword to relative rgb
-css/css-animations/animation-important-001.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 css/css-animations/animation-important-002.html:
 - "== css/css-animations/animation-important-002-ref.html"
 css/css-animations/display-interpolation.html:
@@ -3464,6 +3461,42 @@ css/css-multicol/spanner-fragmentation-007.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/with-custom-layout-on-same-element.https.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
+# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
+# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
+# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
+# replaced with "the result of combining the property value on the final keyframe … with the property value on
+# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
+# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
+css/css-properties-values-api/animation/custom-property-animation-length-percentage-comma-list.html:
+- Animating a custom property of type <length-percentage># with iterationComposite
+# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
+# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
+# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
+# replaced with "the result of combining the property value on the final keyframe … with the property value on
+# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
+# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
+css/css-properties-values-api/animation/custom-property-animation-length-percentage-space-list.html:
+- Animating a custom property of type <length-percentage>+ with iterationComposite
+# IN SCOPE, against the test: it has the `<transform-function>` `translateX(250px)` added to `translateX(100px)` make
+# `translateX(350px)`, as their accumulation does. Current css-properties-values-api-1 §2.5 has a transform function
+# interpolate "as per the transform property", and css-transforms-2 §15 "Addition of two transform lists Va and Vb is
+# defined as list concatenation": `translateX(100px) translateX(250px)`, as Firefox 162 has it; Chrome 159 has the
+# test's (measured 2026-12-26). Re-check when the test or the text changes.
+css/css-properties-values-api/animation/custom-property-animation-transform-function.html:
+- Animating a custom property of type <transform-function> with a single keyframe
+  and additivity
+- Animating a custom property of type <transform-function> with additivity
+# IN SCOPE, against the test: it has no transition run from `translateX(100px)` to `translateX(200px) rotate(90deg)`
+# for the syntax `<transform-function>|<transform-list>`. Current css-properties-values-api-1 §2.5: "a value that
+# parsed as a <transform-list>, a <transform-function>, or a <transform-function>+ instead interpolates as per the
+# transform property", which interpolates those two. Firefox 162 runs it, Chrome 159 does not (measured 2026-12-26).
+# Re-check when the test or the text changes.
+css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html:
+- A custom property cannot yield a CSS Transition from <transform-function> to <transform-list>
+css/css-properties-values-api/initial-value-unit-arithmetic.html:
+- syntax:'<length>', initialValue:'calc(5px * 3px / 6px)' is valid
+css/css-properties-values-api/registered-property-ident-function.html:
+- The ident() function is resolved in a registered custom property
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:

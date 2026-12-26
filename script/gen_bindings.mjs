@@ -388,7 +388,6 @@ const INTERFACES = [
       'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
       'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
       'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
-      'css-properties-values-api': 'registerProperty: custom property registration is not implemented',
       'css-images-4': 'elementSources: element() images are not implemented',
       'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
@@ -1075,9 +1074,9 @@ all.engines = parseIdl(`
   };
   partial interface SVGFECompositeElement { const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7; };`);
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
-// word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
-// an error (below), and the entry goes.
-const EDITORS_DRAFT_REDEFINITIONS = {
+// word for word, with the draft it is from — or both engines have otherwise than the spec; each member takes the other's
+// place. One @webref/idl has come to agree with is an error (below), and the entry goes.
+const REDEFINITIONS = {
   // https://drafts.csswg.org/cssom-view/#extensions-to-the-mouseevent-interface: of Pointer Events' `long`s, as Chrome and
   // Firefox convert them (a non-finite one a TypeError; what the attributes then answer: events.js `MouseEvent`)
   'cssom-view-ed': `
@@ -1086,7 +1085,10 @@ const EDITORS_DRAFT_REDEFINITIONS = {
       double screenY = 0.0;
       double clientX = 0.0;
       double clientY = 0.0;
-    };`
+    };`,
+  // Chrome and Firefox require `inherits`, which the draft came to default to true
+  'css-properties-values-api-engines': `
+    partial dictionary PropertyDefinition { required boolean inherits; };`
 };
 // Every interface, callback interface, mixin and dictionary of every spec, by name: what an interface type, an
 // `includes` or a dictionary type names. And what adds to one beside its definition — a mixin it includes, a partial
@@ -1117,12 +1119,13 @@ for (const spec of Object.keys(EDITORS_DRAFT_ADDITIONS)) {
   }
 }
 
-for (const [spec, text] of Object.entries(EDITORS_DRAFT_REDEFINITIONS)) {
+for (const [spec, text] of Object.entries(REDEFINITIONS)) {
   for (const d of parseIdl(text)) {
     const { members } = dictionaries.get(d.name);
     for (const m of d.members) {
       const at = members.findIndex((o) => o.name === m.name);
-      if (at === -1 || typeName(members[at].idlType) === typeName(m.idlType)) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from EDITORS_DRAFT_REDEFINITIONS`);
+      const same = (o) => typeName(o.idlType) === typeName(m.idlType) && o.required === m.required;
+      if (at === -1 || same(members[at])) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
       members[at] = m;
     }
   }

@@ -8,6 +8,11 @@ use std::rc::Rc;
 
 use cssparser::{Parser, ParserInput, Token, TokenSerializationType};
 use style::properties::{CustomDeclarationValue, PropertyDeclaration, PropertyDeclarationId, PropertyId};
+use style::custom_properties::AttrTaint;
+use style::properties_and_values::rule::SyntaxDescriptor;
+use style::properties_and_values::syntax::data_type::DataType;
+use style::properties_and_values::syntax::{Component, ComponentName, Multiplier};
+use style::properties_and_values::value::{AllowComputationallyDependent, SpecifiedValue as RegisteredValue};
 use style::stylesheets::CssRuleType;
 use style::typed_om::{
     KeywordValue, MathValue, NumericType, NumericValue, PerspectiveValue, ToTyped, TransformComponent, TypedValue,
@@ -73,7 +78,7 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
             let style = engine.computed_style(arena, id, None, now)?;
             let custom = style.custom_properties();
             let value = custom.inherited.get(wanted).or_else(|| custom.non_inherited.get(wanted))?;
-            return Some(vec![Value::Unparsed(segments(&value.to_css_string()))]);
+            return Some(of_registered(engine.registration_of(wanted).syntax.as_ref(), &value.to_css_string()));
         }
         Err(PropertyDeclarationId::Longhand(longhand)) => longhand,
     };
@@ -84,6 +89,47 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
         return Some(vec![Value::Opaque(text)]);
     }
     Some(of_value(name, style.property_value_to_typed_value_list(longhand), &text))
+}
+
+// The computed value of a custom property, by the syntax it is registered with (css-properties-values-api-1 §6.2) — the
+// first of its components `text` is a value of, as in the parse — or, of any syntax or none, its tokens.
+fn of_registered(syntax: Option<&SyntaxDescriptor>, text: &str) -> Vec<Value> {
+    let takes = |component: &&Component| {
+        let alone = SyntaxDescriptor::from_str(&component.to_css_string(), false);
+        alone.is_ok_and(|alone| {
+            let url = cssom_decl::url_data("about:blank");
+            let mut input = ParserInput::new(text);
+            let mut parser = Parser::new(&mut input);
+            parser
+                .parse_entirely(|input| RegisteredValue::parse(input, &alone, &url, None, AllowComputationallyDependent::Yes, AttrTaint::default()))
+                .is_ok()
+        })
+    };
+    let Some(component) = syntax.and_then(|syntax| syntax.components.iter().find(takes)) else {
+        return vec![Value::Unparsed(segments(text))];
+    };
+    let items = match component.multiplier() {
+        Some(Multiplier::Comma) => list_items(text),
+        Some(Multiplier::Space) => words(text),
+        None => vec![text],
+    };
+    let items: Vec<Value> = items.into_iter().map(|item| of_component(component.name(), item)).collect();
+    // (…a list with an item no object says, a transform function or a gradient among them, its text whole; but of colors, each
+    // its own: both browsers')
+    let whole = !matches!(component.name(), ComponentName::DataType(DataType::Color)) && items.iter().any(|item| matches!(item, Value::Opaque(_)));
+    if whole { vec![Value::Opaque(text.to_owned())] } else { items }
+}
+fn of_component(name: &ComponentName, text: &str) -> Value {
+    let opaque = || Value::Opaque(text.to_owned());
+    match name {
+        ComponentName::Ident(_) | ComponentName::DataType(DataType::CustomIdent) => Value::Keyword(text.to_owned()),
+        ComponentName::DataType(DataType::Color) if text.eq_ignore_ascii_case("currentcolor") => Value::Keyword(text.to_owned()),
+        ComponentName::DataType(DataType::Image) if is_url(text) => Value::Image(text.to_owned()),
+        ComponentName::DataType(
+            DataType::Color | DataType::Image | DataType::Url | DataType::String | DataType::TransformFunction | DataType::TransformList,
+        ) => opaque(),
+        ComponentName::DataType(_) => numeric(text).map_or_else(opaque, Value::Numeric),
+    }
 }
 
 // The name of the `index`th of the custom properties `id` has computed values of, by the code units of a JavaScript
@@ -218,15 +264,17 @@ fn object(name: &str, text: &str) -> Value {
         Token::Ident(ident) if parser.is_exhausted() && (ident.eq_ignore_ascii_case("currentcolor") || !is_color(name, &ident)) => {
             Value::Keyword(ident.to_string())
         }
-        Token::UnquotedUrl(_) if parser.is_exhausted() && takes_images(name) => Value::Image(text.to_owned()),
-        Token::Function(function) if function.eq_ignore_ascii_case("url") && parser.is_exhausted() && takes_images(name) => {
-            Value::Image(text.to_owned())
-        }
+        Token::UnquotedUrl(_) | Token::Function(_) if is_url(text) && takes_images(name) => Value::Image(text.to_owned()),
         _ => match numeric(text) {
             Some(value) => Value::Numeric(value),
             None => Value::Opaque(text.to_owned()),
         },
     }
+}
+fn is_url(text: &str) -> bool {
+    let mut input = ParserInput::new(text);
+    let mut parser = Parser::new(&mut input);
+    parser.expect_url().is_ok() && parser.is_exhausted()
 }
 // (…an image of a `url()` alone an object, a gradient's its text: both browsers', where the draft has any image one)
 fn takes_images(name: &str) -> bool {
@@ -247,6 +295,26 @@ fn list_items(text: &str) -> Vec<&str> {
             Ok(Token::Comma) => {
                 let end = parser.position().byte_index();
                 items.push(text[from..end - 1].trim());
+                from = end;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    items.push(text[from..].trim());
+    items
+}
+
+// …and of a space-separated one, by its top-level white space.
+fn words(text: &str) -> Vec<&str> {
+    let mut input = ParserInput::new(text);
+    let mut parser = Parser::new(&mut input);
+    let (mut items, mut from) = (Vec::new(), 0);
+    loop {
+        match parser.next_including_whitespace_and_comments() {
+            Ok(Token::WhiteSpace(_)) => {
+                let end = parser.position().byte_index();
+                items.push(text[from..end].trim());
                 from = end;
             }
             Ok(_) => {}

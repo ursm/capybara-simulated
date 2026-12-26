@@ -289,6 +289,8 @@ const TREES = [
                                        // rather than merely un-asserted.
   'css/css-typed-om',                  // the Typed OM: the numeric values and their arithmetic, the
                                        // transform components, `parse()`, and the maps over each property
+  'css/css-properties-values-api',     // Custom property registration: `CSS.registerProperty()` and `@property`,
+                                       // and what a registered one computes, inherits and animates to
   'clipboard-apis',                    // The Clipboard API: the asynchronous clipboard, the cut / copy / paste
                                        // events and actions (clipboard.js, editing_commands.rs `commandGesture`).
   'html/editing/dnd',                  // HTML's drag and drop: the DataTransfer interfaces, the `draggable`
