@@ -113,7 +113,7 @@
   and Down and typed on its own (`send_keys('03152026')`), Left, Right and Tab going from one to the next — Tab leaves the
   control after its last and its picker's button; Backspace empties one, and a control half filled in is invalid. Up and Down
   keep to `min`, `max` and `step`, as in Chrome. A value sent whole (`send_keys('2026-03-15')`) is still the field's, in place
-  of the one it had.
+  of the one it had, and `set('')` leaves the keys to come at the first field.
 - A click on a half of a number field's spinner steps it, and a range moves by Left, Right, Page Up, Page Down, Home and End.
 - A number typed as far as its decimal point (`4.`) says `change` as the field is left.
 

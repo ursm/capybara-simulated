@@ -1833,6 +1833,9 @@ impl KeyGesture {
             SetAt::Write => {
                 let (n, text) = (set.n, std::mem::take(&mut set.text));
                 set.at = SetAt::Submit;
+                // (…a date's or a time's cleared first as WebDriver clears it, the focus off it after: the keys to come are its
+                // first field's. ChromeDriver leaves one half filled in as it is, against that text)
+                arena.enter_temporal(n);
                 match set.how & SET_KIND {
                     // (…typed over what it held, CR / CRLF as LF — a textarea's child text, the default `<form>.reset()`
                     // restores, left as it is — cut at `maxlength`, the caret after it, as typing leaves it: Tribute /

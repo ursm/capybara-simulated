@@ -123,6 +123,19 @@ RSpec.describe 'field keys' do
       expect(got).to eq([false, false, false])
     end
 
+    # (…as Selenium's Element Clear of a field with a value leaves it, blurred, in both browsers; one of an empty field they do
+    # nothing for, half filled in or not)
+    it 'takes the keys from its first field on once it is cleared' do
+      ['', ' value=2026-01-02'].each do |value|
+        s     = session_of("<input id=f type=date#{value}>")
+        field = s.find('#f')
+        field.send_keys '09'
+        field.set ''
+        field.send_keys '03152026'
+        expect(field.value).to eq('2026-03-15')
+      end
+    end
+
     # (…a value sent whole: geckodriver's, which sets it; ChromeDriver types it into the fields)
     it 'takes a value sent whole' do
       {'date' => '2026-03-15', 'time' => '13:45', 'month' => '2026-03', 'week' => '2026-W07', 'datetime-local' => '2026-03-15T13:45'}.each do |type, value|
