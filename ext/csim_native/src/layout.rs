@@ -11331,8 +11331,10 @@ fn runs_intrinsic(n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[
     // …the indent CLAMPED at a basis of ZERO, which is what an intrinsic measure has: a `clamp(5px, 50%, 30px)`
     // indent contributes its LOWER bound there (5), not its constant term (0).
     let indent_px = bounded(n.indent_px, n.indent_math, 0.0);
-    let (first, first_texts) = on_first_line(&runs[rs..re], &run_texts[rs..re], n.first_line_in(grids));
-    let (min, max) = text_intrinsic(&runs[rs..re], (&first, &first_texts), &run_texts[rs..re], n.ws_mode,
+    // (…every line in the fonts of a `::first-line` that styles the first, as Chrome and Firefox measure them)
+    let (styled, styled_texts) = on_first_line(&runs[rs..re], &run_texts[rs..re], n.first_line_in(grids));
+    let (own, own_texts) = if styled.is_empty() { (&runs[rs..re], &run_texts[rs..re]) } else { (&styled[..], &styled_texts[..]) };
+    let (min, max) = text_intrinsic(own, own_texts, n.ws_mode,
                                     (indent_px, n.indent_hanging, n.indent_each_line, n.indent_spent),
                                     inputs, runs, run_texts, grids, children)?;
     Some((min.max(0.0), max.max(0.0)))
@@ -11677,7 +11679,7 @@ fn closing_edge(runs: &[Run]) -> f64 {
     }
     0.0
 }
-fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), run_texts: &[RunText], ws_mode: u8, indent: (f64, bool, bool, bool), inputs: &[Cell<Input>], all_runs: &[Run], all_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
+fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64, bool, bool, bool), inputs: &[Cell<Input>], all_runs: &[Run], all_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     // …per RUN, because an inline may declare its own `white-space` (`Run::ws_mode`) and every one of these is
     // about the run it belongs to.
     // …(wraps, preserves, a newline forces a break, and `break-spaces`' own rule for what a preserved space
@@ -11703,9 +11705,6 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
     let (mut wraps, mut preserve, mut break_nl, mut brk_spaces);
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let (mut line, mut word) = (0.0f64, 0.0f64);
-    // Whether the line, and what is between two opportunities, is the first: what is on it is in the fonts of `styled` there, where
-    // a `::first-line` styles them (`on_first_line`). (Firefox's; Chrome has every line in them.)
-    let (mut first_line, mut first_word) = (!styled.is_empty(), !styled.is_empty());
     // The floats beside the line and, of ones a cleared float went below, the widest together; and the widest line without its floats.
     let (mut floats, mut above, mut widest) = (PackedFloats::default(), 0.0f64, 0.0f64);
     // `text-indent` narrows the line it applies to, so both figures carry it — and it is TAKEN by the first thing
@@ -11780,7 +11779,6 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
             settle_last!();
             last = Some(word);
             word = starts;
-            first_word = false;
             split = false;
             no_lead!();
         }};
@@ -11797,7 +11795,6 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
         () => {{
             min = min.max(word - lead + led.1);
             word = lead + led.0;
-            first_word = false;
         }};
     }
     macro_rules! end_line {
@@ -11808,7 +11805,6 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
             min = min.max(word + ends);
             settle_last!();
             ended = Some((line, beside, word));
-            (first_line, first_word) = (false, false);
             above = 0.0;
             line = starts;
             word = starts;
@@ -11957,15 +11953,6 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                 // min-content counts between grapheme clusters (Chrome: `ab.` is 9.6 under break-all + anywhere).
                 let grapheme = matches!(run.metric as u8, 3 | 5);
                 let space_w = space_width(run)?;
-                // How far the run's text from `$from` to `$to` goes on the line, and in the word.
-                macro_rules! widths {
-                    ($from:expr, $to:expr) => {{
-                        let (from, to) = ($from, $to);
-                        let own = if first_line && first_word { 0.0 } else { measure_word(run, &text[from..to])? };
-                        let first = if first_line || first_word { measure_word(&styled[ri], &styled_texts[ri].as_ref()?[from..to])? } else { 0.0 };
-                        [if first_line { first } else { own }, if first_word { first } else { own }]
-                    }};
-                }
                 // (`measure_word` only, so the tab pair it carries is never read — a word holds no tab.)
                 let run_has_wide = wraps && text.iter().any(|&u| is_wide_unit(u)); // once per run, as in the flow arm
                 let run_has_cut = wraps && text.iter().any(|&u| is_cut_unit(u));
@@ -12013,11 +12000,7 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                                     // `line` (`measure_at`'s `from`). Measured per character: the same arithmetic
                                     // and the same opportunities as the whole whitespace TOKEN at once, since
                                     // closing an empty word is a no-op.
-                                    let measured = |first: bool, from: f64| match u {
-                                        0x20 if !first => Some(space_w),
-                                        _ => measure_at(if first { &styled[ri] } else { run }, &[u], from),
-                                    };
-                                    let adv = measured(first_line, line)?;
+                                    let adv = if u == 0x09 { measure_at(run, &[u], line)? } else { space_w };
                                     // …and under `break-spaces` the space is CONTENT: it joins the word like a
                                     // non-wrapping one and takes its opportunity AFTER, where a `pre-wrap` space
                                     // opens one BEFORE and hangs outside the word it follows.
@@ -12025,7 +12008,7 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                                     if wraps && !brk_spaces {
                                         opportunity!();
                                     } else {
-                                        word += if brk_spaces || first_word != first_line { measured(first_word, if brk_spaces { word } else { line })? } else { adv };
+                                        word += if brk_spaces && u == 0x09 { measure_at(run, &[u], word)? } else { adv };
                                     }
                                     line += adv;
                                     if brk_spaces {
@@ -12047,7 +12030,7 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                             // — deleted there (CSS Text 3 §4.1.2), and no break opportunity with it: the word is
                             // not necessarily empty there, since an inline box's edges or the indent it took are in
                             // it.
-                            pend!(if first_line { measure_word(&styled[ri], &[0x20])? } else { space_w });
+                            pend!(space_w);
                         }
                     } else {
                         let start = i;
@@ -12075,11 +12058,11 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                             let mut u = start;
                             while u < i {
                                 let pend = piece_end(text, u, i);
-                                let [on_line, in_word] = widths!(u, pend);
-                                line += on_line;
-                                word += in_word;
+                                let adv = measure_word(run, &text[u..pend])?;
+                                line += adv;
+                                word += adv;
                                 if text[pend - 1] == SOFT_HYPHEN {
-                                    min = min.max(word + soft_hyphen_width(if first_word { &styled[ri] } else { run })? + ends);
+                                    min = min.max(word + soft_hyphen_width(run)? + ends);
                                 }
                                 if pend < i {
                                     opportunity!();
@@ -12103,6 +12086,7 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                                 // `r abc s` under 3px came out 73.2, and wrapped)
                                 let ulen = break_unit_len(text, u, i, per_char, grapheme);
                                 let own = per_char || is_wide_unit(text[u]);
+                                let adv = measure_word(run, &text[u..u + ulen])?;
                                 if own && (u > 0 || opens) && (per_char || text[u] != IDEOGRAPHIC_SPACE) {
                                     // (…the first of the text with the edges of the boxes that open before it)
                                     if u == 0 {
@@ -12113,9 +12097,8 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                                         opportunity!();
                                     }
                                 }
-                                let [on_line, in_word] = widths!(u, u + ulen);
-                                line += on_line;
-                                word += in_word;
+                                line += adv;
+                                word += adv;
                                 if own || is_wide_unit(text[u + ulen - 1]) {
                                     if u + ulen < i {
                                         opportunity!();
@@ -12126,9 +12109,9 @@ fn text_intrinsic(runs: &[Run], (styled, styled_texts): (&[Run], &[RunText]), ru
                                 u += ulen;
                             }
                         } else {
-                            let [on_line, in_word] = widths!(start, i);
-                            line += on_line;
-                            word += in_word;
+                            let w = measure_word(run, &text[start..i])?;
+                            line += w;
+                            word += w;
                         }
                         inline_on_line = true;
                     }

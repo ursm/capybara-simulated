@@ -75,13 +75,12 @@ RSpec.describe 'a line broken in its ::first-line font' do
     expect(lines_of(text, block: 'text-align: justify')).to eq([['The quick brown', 200], ['fox jumps over the lazy dog', 200], ['and runs', 55]])
   end
 
-  it 'asks its widest content in it, of the first line alone' do
+  it 'asks its widest and its least content in it, of every line' do
     width = ->(html, block) { session_of(html, "width: auto; #{block}", 'font-size: 24px').evaluate_script("document.getElementById('b').getBoundingClientRect().width").round }
     expect(width.(text, 'width: max-content')).to eq(527)
     expect(width.('The quick', 'float: left')).to eq(97)
-    # (…Firefox's; Chrome measures every line in it, 159 and 61)
-    expect(width.('The<br>quick brown fox', 'float: left')).to eq(106)
-    expect(width.(text, 'width: min-content')).to eq(41)
+    expect(width.('The<br>quick brown fox', 'float: left')).to eq(159)
+    expect(width.(text, 'width: min-content')).to eq(61)
   end
 
   it 'measures it in the case it has there' do
@@ -102,6 +101,17 @@ RSpec.describe 'a line broken in its ::first-line font' do
     expect(width.()).to eq(54)
     session.execute_script 'document.styleSheets[0].deleteRule(0)'
     expect(width.()).to eq(38)
+  end
+
+  # (…the spec's, and Chrome's of a page loaded so, which it leaves as it was here; Firefox gives a nested block none)
+  it 'has the first line of a nested block as what is before that goes' do
+    {removed: 'a.remove()', hidden: "a.style.display = 'none'", floated: "a.style.float = 'left'"}.each do |how, script|
+      session = session_of('<p id="a" style="margin: 0">x</p><p style="margin: 0"><b>quick</b> brown</p>', '', 'font-size: 24px')
+      width   = -> { session.evaluate_script("document.querySelector('#b b').getBoundingClientRect().width").round }
+      before  = width.()
+      session.execute_script "const a = document.getElementById('a'); #{script}"
+      expect([how, before, width.()]).to eq([how, 38, 57])
+    end
   end
 
   it 'has an inline-block that wraps off it in the block\'s own' do
