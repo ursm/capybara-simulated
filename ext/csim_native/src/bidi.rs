@@ -438,6 +438,7 @@ impl LineOrder {
         if !clones.is_empty() {
             let visual = order.content_order();
             order.cloned = clones.iter().flat_map(|clone| order.split(clone, &visual)).collect();
+            order.cloned.sort_by_key(|c| c.frag);
         }
         let mut x = origin;
         for k in order.arrange(&[]) {
@@ -455,31 +456,28 @@ impl LineOrder {
     pub(crate) fn cloned_width(&self) -> f64 {
         self.cloned.iter().map(|c| c.w).sum()
     }
-    // What holds anything on the line, no edge, in visual order: each its rank and its seg.
-    fn content_order(&self) -> Vec<(usize, usize)> {
+    // What holds anything on the line, no edge, in visual order: each its rank; and the place of each seg among them.
+    fn content_order(&self) -> (Vec<usize>, Vec<Option<usize>>) {
         let chars: Vec<usize> = (0..self.segs.len()).filter(|&k| !matches!(self.segs[k].p.kind, Kind::Edge { .. })).collect();
         let levels: Vec<Level> = chars.iter().map(|&k| Level::new(self.segs[k].p.level).unwrap_or_else(|_| Level::ltr())).collect();
-        let order = BidiInfo::reorder_visual(&levels);
-        order.iter().enumerate().map(|(rank, &j)| (rank, chars[j])).filter(|&(_, k)| self.segs[k].w > SEG_EPS).collect()
+        let (mut ranks, mut places) = (Vec::new(), vec![None; self.segs.len()]);
+        for (rank, &j) in BidiInfo::reorder_visual(&levels).iter().enumerate().filter(|&(_, &j)| self.segs[chars[j]].w > SEG_EPS) {
+            places[chars[j]] = Some(ranks.len());
+            ranks.push(rank);
+        }
+        (ranks, places)
     }
     // The edges of one of those boxes, between each two parts of what it holds that something else on the line is between.
-    fn split(&self, &(frag, [left, right]): &CloneEdges, visual: &[(usize, usize)]) -> Vec<Cloned> {
+    fn split(&self, &(frag, [left, right]): &CloneEdges, (ranks, places): &(Vec<usize>, Vec<Option<usize>>)) -> Vec<Cloned> {
         let Ok(i) = self.boxes.binary_search_by_key(&frag, |bx| bx.0) else { return Vec::new() };
-        let held = self.item_seg[self.boxes[i].1]..=self.item_seg[self.boxes[i].2 - 1];
+        let mut held: Vec<usize> = places[self.item_seg[self.boxes[i].1]..=self.item_seg[self.boxes[i].2 - 1]].iter().flatten().copied().collect();
+        held.sort_unstable();
         let mut out = Vec::new();
-        let (mut last, mut parted) = (None, false);
-        for &(rank, k) in visual {
-            if !held.contains(&k) {
-                parted = true;
-                continue;
+        for parted in held.windows(2).filter(|at| at[1] > at[0] + 1) {
+            for (rank, is_left, edge) in [(ranks[parted[0]], false, right), (ranks[parted[1]], true, left)] {
+                let halves = [(false, edge[0]), (true, edge[1])].into_iter().filter(|(_, w)| *w != 0.0);
+                out.extend(halves.map(|(margin, w)| Cloned { frag, rank, left: is_left, margin, w, start: 0.0 }));
             }
-            if let Some(last) = last.replace(rank).filter(|_| parted) {
-                for (rank, is_left, edge) in [(last, false, right), (rank, true, left)] {
-                    let halves = [(false, edge[0]), (true, edge[1])].into_iter().filter(|(_, w)| *w != 0.0);
-                    out.extend(halves.map(|(margin, w)| Cloned { frag, rank, left: is_left, margin, w, start: 0.0 }));
-                }
-            }
-            parted = false;
         }
         out
     }
@@ -661,7 +659,9 @@ impl LineOrder {
         }
         // (…the edges of its own parts, and all of those of a box in it, innermost first: each touches what the ones in it reach)
         let within = |c: &Cloned| self.boxes.binary_search_by_key(&c.frag, |bx| bx.0).is_ok_and(|i| from <= self.boxes[i].1 && self.boxes[i].2 <= to && c.frag > frag);
-        let mut cloned: Vec<&Cloned> = self.cloned.iter().filter(|c| c.w > 0.0 && (c.frag == frag && !c.margin || within(c))).collect();
+        let inside = self.boxes.iter().skip(self.boxes.partition_point(|bx| bx.0 <= frag)).take_while(|bx| from <= bx.1 && bx.2 <= to).last().map_or(frag, |bx| bx.0);
+        let [first, end] = [frag, inside + 1].map(|f| self.cloned.partition_point(|c| c.frag < f));
+        let mut cloned: Vec<&Cloned> = self.cloned[first..end].iter().filter(|c| c.w > 0.0 && (c.frag == frag && !c.margin || within(c))).collect();
         cloned.sort_by_key(|c| (std::cmp::Reverse(c.frag), c.margin));
         out.extend(cloned.iter().map(|c| ([c.start, c.start + c.w], None)));
         // (…an edge that went beside a piece other than the one before it in the line's order — its box's last word, on the
@@ -724,6 +724,14 @@ impl LineOrder {
     // …and where the item `i` starts: its left edge once reordered.
     pub(crate) fn place(&self, i: usize) -> f64 {
         self.segs[self.item_seg[i]].start
+    }
+    // …and how far from there the white space beside it starts, before it in logical order and after it: 0 where it has none.
+    pub(crate) fn spaces(&self, i: usize) -> [f64; 2] {
+        let k = self.item_seg[i];
+        [k.checked_sub(1), Some(k + 1)].map(|at| {
+            let beside = at.and_then(|at| self.segs.get(at)).filter(|s| s.neutral);
+            beside.map_or(0.0, |s| s.start - self.segs[k].start)
+        })
     }
     // …and where white space placed as the item `i` ends once reordered, on its left where it reads right to left, and its level.
     pub(crate) fn end_of(&self, i: usize) -> (f64, u8) {

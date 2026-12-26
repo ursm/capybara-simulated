@@ -2014,10 +2014,12 @@ pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
 // (writing_modes.rs) — its writing mode, its physical origin and its size, `[inline, block]` — and the piece's other
 // figures left in that frame: its x along its line and its y across it, as a horizontal line's are, which `text_row_rect`
 // and `text_row_point` turn into the page's and back. A horizontal piece's writing mode is 0 and its figures the page's.
-// Last, what its line was justified by: how much wider each space beside the piece is, where the line holds that.
-pub(crate) const TEXT_ROW_LEN: usize = 22;
+// Last, what its line was justified by: how much wider each space beside the piece is, where the line holds that; and where the
+// white space before it and after it starts, from where the piece does, on a line that reorders (`LineOrder::spaces`).
+pub(crate) const TEXT_ROW_LEN: usize = 24;
 pub(crate) const TEXT_ROW_WM: usize = 16;
 pub(crate) const TEXT_ROW_SPREAD: usize = 21;
+pub(crate) const TEXT_ROW_SPACES: usize = 22;
 // …and the sides of a piece its line holds something on: content before it — no edge of an inline box is any, after which
 // a space still starts the line — and anything after it, to where the line's content ends.
 pub(crate) const BESIDE_BEFORE: u8 = 1;
@@ -3510,7 +3512,7 @@ fn line_layout(
             // …and the text pieces, by the gaps before each, as the atomics: a piece with a gap INSIDE it —
             // a no-break space — widens by that gap's share, which the painter spreads over it; every piece sits on the
             // line's baseline.
-            // (…a piece that goes on from the last across one plain space of its run, on a line no justification spreads,
+            // (…a piece that goes on from the last across one plain space of its run and its level, on a line no justification spreads,
             // one piece with it: the pen over the run's text puts each character where the line did, and a painter draws
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
             let line_rows = texts.len();
@@ -3546,16 +3548,20 @@ fn line_layout(
                 let mut row = [0.0; TEXT_ROW_LEN];
                 row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 row[TEXT_ROW_SPREAD] = extra;
+                if let Some(o) = &order {
+                    row[TEXT_ROW_SPACES..].copy_from_slice(&o.spaces(item));
+                }
                 // (…a `break-spaces` run's spaces are text on the line, as its words are)
                 let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
                 let spaced = |at: f64| unspaced == 0.0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
-                match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
+                match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
                     Some(last) => {
                         last[2] = end as f64;
                         last[6] = row[3] + row[6] - last[3];
                         last[10] = f64::from(last[10] as u8 & (BESIDE_BEFORE | ON_FIRST_LINE) | beside & (BESIDE_AFTER | BESIDE_PLAIN));
                         last[15] = row[15];
+                        last[TEXT_ROW_SPACES + 1] = row[3] + row[TEXT_ROW_SPACES + 1] - last[3];
                     }
                     None => texts.push(row),
                 }

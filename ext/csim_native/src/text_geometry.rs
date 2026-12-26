@@ -5,7 +5,7 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
-use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_SPREAD, TEXT_ROW_WM};
+use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::direction::T as Direction;
@@ -967,39 +967,37 @@ impl RealmArena {
             }
             let Some(mark) = g.mark(r[0] as usize) else { continue };
             let (Some(a), Some(b)) = (self.run_offset(mark, node, from), self.run_offset(mark, node, to)) else { continue };
-            if out_of_reach(g, r, a, b) {
-                continue;
-            }
-            let reach = self.reach(g, i);
-            let (lo, hi) = (a.max(reach.from), b.min(reach.to));
-            if lo > hi || (lo == hi && a != b) {
-                continue;
-            }
-            // (…its font's content box on the run's baseline — the line's, less the run's own shift — where its box's
-            // scroll shift and transforms put it)
-            let x0 = self.place_x(g, r, &reach, lo);
-            let x1 = if lo == hi { x0 } else { self.place_x(g, r, &reach, hi) };
-            let (x0, x1) = (x0.min(x1), x0.max(x1));
+            // (…the white space beside it that did not go with it, a run of its own: `12 34` in right-to-left text)
             let [top, h] = mark.band_of(r);
-            let rect = self.row_frame(mark, start).rect(text_row_rect(r, [r[3] + x0, top, x1 - x0, h]));
-            if a == b {
-                out.push(rect);
-                break;
-            }
-            // (…the node's pieces on one line one rect, the white space between them in it: Chrome's line fragment — one for each
-            // run of one bidi level, as the line put the runs where they are, in logical order: Firefox's, Chrome's left to
-            // right)
-            let one_run = joined.is_some_and(|k| g.rows[k][13] == r[13] && g.rows[k + 1..=i].iter().all(|q| q[13] == r[13] && q[11] > 0.0));
-            let (along, across) = if crate::writing_modes::is_vertical(r[TEXT_ROW_WM] as u8) { (1, 0) } else { (0, 1) };
-            match out.last_mut().filter(|last: &&mut [f64; 4]| one_run && last[across] == rect[across] && last[across + 2] == rect[across + 2]) {
-                Some(last) => {
-                    let end = (last[along] + last[along + 2]).max(rect[along] + rect[along + 2]);
-                    last[along] = last[along].min(rect[along]);
-                    last[along + 2] = end - last[along];
+            let turned = |after: bool| {
+                let [left, right] = self.turned_space(g, i, after, a, b)?;
+                Some(self.row_frame(mark, start).rect(text_row_rect(r, [left, top, right - left, h])))
+            };
+            out.extend(turned(false));
+            if let Some([left, right]) = self.piece_rect(g, i, a, b) {
+                // (…its font's content box on the run's baseline — the line's, less the run's own shift — where its box's
+                // scroll shift and transforms put it)
+                let rect = self.row_frame(mark, start).rect(text_row_rect(r, [left, top, right - left, h]));
+                if a == b {
+                    out.push(rect);
+                    break;
                 }
-                None => out.push(rect),
+                // (…the node's pieces on one line one rect, the white space between them in it: Chrome's line fragment — one for each
+                // run of one bidi level, that white space of it too (`12 34` in right-to-left text is two), as the line put the runs where
+                // they are, in logical order: Firefox's, Chrome's left to right)
+                let one_run = joined.is_some_and(|k| g.rows[k][13] == r[13] && g.rows[k + 1..=i].iter().all(|q| q[13] == r[13] && q[14] == r[13] && q[11] > 0.0));
+                let (along, across) = if crate::writing_modes::is_vertical(r[TEXT_ROW_WM] as u8) { (1, 0) } else { (0, 1) };
+                match out.last_mut().filter(|last: &&mut [f64; 4]| one_run && last[across] == rect[across] && last[across + 2] == rect[across + 2]) {
+                    Some(last) => {
+                        let end = (last[along] + last[along + 2]).max(rect[along] + rect[along + 2]);
+                        last[along] = last[along].min(rect[along]);
+                        last[along + 2] = end - last[along];
+                    }
+                    None => out.push(rect),
+                }
+                joined = Some(i);
             }
-            joined = Some(i);
+            out.extend(turned(true));
         }
         out.extend(spaces.filter(|_| from != to).filter_map(|k| self.space_rect(g, &g.spaces[k].1, node, from, to)));
         // (…a caret on an empty line where no piece holds it: zero wide, the line's height)
@@ -1009,7 +1007,23 @@ impl RealmArena {
         out
     }
 
-    // …and the rect of what is in that range of the preserved white space `r`, alone on its line: its spaces up to where the row
+    // Where along the line what the piece `i` holds of its run's places `a..b` is, or the caret at `a` where `b` is the same.
+    fn piece_rect(&self, g: &TextView, i: usize, a: u32, b: u32) -> Option<[f64; 2]> {
+        let r = &g.rows[i];
+        if out_of_reach(g, r, a, b) {
+            return None;
+        }
+        let reach = self.reach(g, i);
+        let (lo, hi) = (a.max(reach.from), b.min(reach.to));
+        if lo > hi || (lo == hi && a != b) {
+            return None;
+        }
+        let x0 = self.place_x(g, r, &reach, lo);
+        let x1 = if lo == hi { x0 } else { self.place_x(g, r, &reach, hi) };
+        Some([r[3] + x0.min(x1), r[3] + x0.max(x1)])
+    }
+
+    // The rect of what is in a range of `node`'s text of the preserved white space `r`, alone on its line: its spaces up to where the row
     // is, and the newline there, of no width.
     fn space_rect(&self, g: &TextView, r: &TextRow, node: NodeId, from: u32, to: u32) -> Option<[f64; 4]> {
         let (run, end) = (r[0] as usize, r[1] as u32);
@@ -1243,40 +1257,86 @@ impl RealmArena {
     // went with the run of that level, which is where the line drew it.
     fn reach(&self, g: &TextView, i: usize) -> Reach {
         let r = &g.rows[i];
-        let (run, start, end) = (r[0] as usize, r[1] as u32, r[2] as u32);
-        let beside = r[10] as u8;
-        let (other_before, other_after) = (r[14] != r[13], r[15] != r[13]);
-        let text = g.texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
-        let mode = g.runs.get(run).map_or(0, |ri| ri.ws_mode);
-        let preserve = crate::walk::preserving(mode);
-        // (…a newline no space but where white space collapses whole: elsewhere the line break it forces)
-        // (…and a `break-spaces` run's, which are in its pieces)
-        // (…nor what holds one that is removed, beside a zero-width space)
-        let removes = !preserve && mode != crate::walk::WS_PRE_LINE;
-        let ws = |i: u32| mode != crate::walk::WS_BREAK_SPACES && text.get(i as usize).is_some_and(|&u| crate::rendered::is_collapsible_ws(u) && !(u == 0x0A && (preserve || mode == crate::walk::WS_PRE_LINE)));
-        let mut reach = Reach { from: start, to: end, before: 0.0, after: 0.0, preserve };
-        if beside & BESIDE_BEFORE != 0 && !other_before {
-            let mut from = start;
-            while from > 0 && ws(from - 1) {
-                from -= 1;
-            }
-            if from < start && !(removes && crate::layout::break_removed(text, from as usize)) && (preserve || if from == 0 { !self.space_went_before(g, run) } else { !ws(from - 1) }) {
-                reach.from = from;
-                reach.before = if preserve { self.advance(g, r, from, start, r[TEXT_ROW_SPREAD]) } else { self.space(g, r, r[TEXT_ROW_SPREAD]) };
-            }
+        let (before, after) = (self.white_before(g, i).filter(|_| r[14] == r[13]), self.white_after(g, i).filter(|_| r[15] == r[13]));
+        Reach {
+            from: before.map_or(r[1] as u32, |(from, _)| from),
+            to: after.map_or(r[2] as u32, |(to, _)| to),
+            before: before.map_or(0.0, |(_, width)| width),
+            after: after.map_or(0.0, |(_, width)| width),
+            preserve: g.runs.get(r[0] as usize).is_some_and(|ri| crate::walk::preserving(ri.ws_mode)),
         }
-        if beside & BESIDE_AFTER != 0 && !other_after {
-            let mut to = end;
-            while ws(to) {
-                to += 1;
-            }
-            if to > end && !(removes && crate::layout::break_removed(text, end as usize)) {
-                reach.to = to;
-                let spread = if beside & BESIDE_PLAIN != 0 { 0.0 } else { r[TEXT_ROW_SPREAD] };
-                reach.after = if preserve { self.advance(g, r, end, to, spread) } else { self.space(g, r, spread) };
-            }
+    }
+    // Whether the character at `at` of the text of the run `run` is white space its pieces leave out: a newline none but where white
+    // space collapses whole — elsewhere the line break it forces — nor any of a `break-spaces` run's, which are in its pieces.
+    fn leaves_out(&self, g: &TextView, run: usize, at: u32) -> bool {
+        let mode = g.runs[run].ws_mode;
+        let forced = crate::walk::preserving(mode) || mode == crate::walk::WS_PRE_LINE;
+        let unit = g.texts[run].as_deref().and_then(|t| t.get(at as usize));
+        mode != crate::walk::WS_BREAK_SPACES && unit.is_some_and(|&u| crate::rendered::is_collapsible_ws(u) && !(u == 0x0A && forced))
+    }
+    // …and whether the white space from `at` on is removed, a newline in it beside a zero-width space.
+    fn removes(&self, g: &TextView, run: usize, at: u32) -> bool {
+        let mode = g.runs[run].ws_mode;
+        let collapses = !crate::walk::preserving(mode) && mode != crate::walk::WS_PRE_LINE;
+        collapses && g.texts[run].as_deref().is_some_and(|t| crate::layout::break_removed(t, at as usize))
+    }
+    // The white space of its run its line renders before the piece `i`: from where, and how wide.
+    fn white_before(&self, g: &TextView, i: usize) -> Option<(u32, f64)> {
+        let r = &g.rows[i];
+        let (run, start) = (r[0] as usize, r[1] as u32);
+        if r[10] as u8 & BESIDE_BEFORE == 0 {
+            return None;
         }
-        reach
+        let from = (0..start).rev().take_while(|&at| self.leaves_out(g, run, at)).last()?;
+        if crate::walk::preserving(g.runs[run].ws_mode) {
+            return Some((from, self.advance(g, r, from, start, r[TEXT_ROW_SPREAD])));
+        }
+        let rendered = !self.removes(g, run, from) && !(from == 0 && self.space_went_before(g, run));
+        rendered.then(|| (from, self.space(g, r, r[TEXT_ROW_SPREAD])))
+    }
+    // …and after it: to where, and how wide.
+    fn white_after(&self, g: &TextView, i: usize) -> Option<(u32, f64)> {
+        let r = &g.rows[i];
+        let (run, end, beside) = (r[0] as usize, r[2] as u32, r[10] as u8);
+        if beside & BESIDE_AFTER == 0 {
+            return None;
+        }
+        let to = (end..).take_while(|&at| self.leaves_out(g, run, at)).last()? + 1;
+        let spread = if beside & BESIDE_PLAIN != 0 { 0.0 } else { r[TEXT_ROW_SPREAD] };
+        if crate::walk::preserving(g.runs[run].ws_mode) {
+            return Some((to, self.advance(g, r, end, to, spread)));
+        }
+        (!self.removes(g, run, end)).then(|| (to, self.space(g, r, spread)))
+    }
+    // What of its run's places `a..b` is in that white space before the piece `i`, or (`after`) after it, where that is of another
+    // bidi level than the piece — a run of its own, wherever the line's order put it (`TEXT_ROW_SPACES`): from where to where
+    // along the line.
+    fn turned_space(&self, g: &TextView, i: usize, after: bool, a: u32, b: u32) -> Option<[f64; 2]> {
+        let r = &g.rows[i];
+        let level = r[if after { 15 } else { 14 }];
+        // (…one between two pieces of a run the second's, but where it went with the first)
+        let last = i.checked_sub(1).map(|k| &g.rows[k]).filter(|q| r[11] > 0.0 && q[0] == r[0]);
+        let others = if after { g.rows.get(i + 1).is_some_and(|q| q[11] > 0.0 && q[0] == r[0]) } else { last.is_some_and(|q| q[15] == q[13]) };
+        if level == r[13] || others {
+            return None;
+        }
+        let (from, to, width) = if after {
+            let (to, width) = self.white_after(g, i)?;
+            (r[2] as u32, to, width)
+        } else {
+            let (from, width) = self.white_before(g, i)?;
+            (from, r[1] as u32, width)
+        };
+        let (a, b) = (a.clamp(from, to), b.clamp(from, to));
+        if a >= b {
+            return None;
+        }
+        // (…a collapsed run of it one space, its first character)
+        let preserve = crate::walk::preserving(g.runs[r[0] as usize].ws_mode);
+        let along = |place: u32| if preserve { self.advance(g, r, from, place, r[TEXT_ROW_SPREAD]) } else if place > from { width } else { 0.0 };
+        let left = r[3] + r[TEXT_ROW_SPACES + usize::from(after)];
+        let [start, end] = [a, b].map(|place| left + if level % 2.0 == 1.0 { width - along(place) } else { along(place) });
+        (start != end).then(|| [start.min(end), start.max(end)])
     }
     // …whether white space the run starts with only continues a run collapsed in the text before it, past the edges of the
     // inline boxes and the out-of-flow boxes and floats between them, which it collapses through (CSS Text 3 §4.1.1).
