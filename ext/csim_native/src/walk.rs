@@ -2748,8 +2748,9 @@ impl<'a> Walk<'a> {
     // moves along the lines and `align-self` across them (CSS Positioned Layout 3 §3.5.3: Chrome; Firefox has none of it),
     // `auto` as `items` has it, its container's `justify-items` between blocks — and nothing in a line, nor by `align-items`,
     // against the text of CSS Box Alignment 3 §6: Chrome and Firefox. A `left` or a `baseline` is the start whichever way
-    // the lines run, in both.
-    fn static_self(&mut self, at: i32, id: NodeId, items: AlignFlags) -> Step {
+    // the lines run, in both; and among text, `in_line`, a `self-start` or a `self-end` goes by the box's own direction as if the
+    // lines ran from the left (Chrome, and Firefox where that is the start).
+    fn static_self(&mut self, at: i32, id: NodeId, items: AlignFlags, in_line: bool) -> Step {
         let style = self.raw_style(id)?;
         let pos = style.get_position();
         let across = if pos.justify_self.0.value() == AlignFlags::AUTO { items } else { pos.justify_self.0 };
@@ -2761,8 +2762,13 @@ impl<'a> Walk<'a> {
         let container = self.raw_style(self.layout_parent(id).ok_or("staticParent")?)?;
         let (flow, own) = (Flow::in_frame(&container, frame), Flow::in_frame(&style, frame));
         let far = |side| matches!(side, Side::Right | Side::Bottom);
+        let own_far = far(own.starts[0]);
         let aligned = [(across, 0), (pos.align_self.0, 1)].map(|(flags, axis)| match align_kw(flags) {
             _ if at_start(flags) => crate::layout::GRID_STRETCH,
+            kw @ (Kw::SelfStart | Kw::SelfEnd) if in_line && axis == 0 => match (kw == Kw::SelfEnd) != own_far {
+                true => safe_code(flags, self_code(Kw::End, false, far(flow.starts[0]), own_far)),
+                false => crate::layout::GRID_STRETCH,
+            },
             Kw::Right if flow.line_left == Side::Bottom => crate::layout::GRID_START,
             kw => safe_code(flags, self_code(kw, false, far(flow.starts[axis]), far(own.starts[axis]))),
         });
@@ -3343,7 +3349,7 @@ impl<'a> Walk<'a> {
                     let items = if of_blocks { style.get_position().justify_items.computed.0.0 } else { AlignFlags::NORMAL };
                     // (…and an inline-level one is not aligned there: Chrome and Firefox)
                     if self.inputs[at as usize].block_level {
-                        self.static_self(at, c, items)?;
+                        self.static_self(at, c, items, false)?;
                     }
                 }
                 Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
@@ -6153,7 +6159,7 @@ impl<'a> Walk<'a> {
                     }
                     if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
                         let rec = self.out_of_flow(c, g.idx)?;
-                        self.static_self(rec, c, AlignFlags::NORMAL)?;
+                        self.static_self(rec, c, AlignFlags::NORMAL, true)?;
                         g.runs.push(Pending::Oof { ws: ws_mode, rec, rel: g.rel.clone() });
                         continue;
                     }

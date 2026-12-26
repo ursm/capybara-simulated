@@ -238,6 +238,17 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     expect(word.('')).to                    eq([64, 0])
   end
 
+  # (…Chrome's, and Firefox's where it is at 112.)
+  it 'aligns an inline-level box among text that runs against its block, by a self-end of its own direction' do
+    word = ->(style, after = '') { at(style, before: 'abc ', after:, tag: 'span', container: 'direction:rtl') }
+
+    expect(word.('justify-self:end')).to                     eq([142, 0])
+    expect(word.('justify-self:end', 'def')).to              eq([112, 0])
+    expect(word.('justify-self:center', 'def')).to           eq([127, 0])
+    expect(word.('justify-self:self-end')).to                eq([112, 0])
+    expect(word.('justify-self:self-start;direction:ltr')).to eq([112, 0])
+  end
+
   it 'aligns no inline-level box before anything has opened a line' do
     ['', '<div style="height:20px"></div>'].each do |before|
       expect(at('place-self:center', before:, tag: 'span')).to eq([10, before.empty? ? 0 : 20]), before
