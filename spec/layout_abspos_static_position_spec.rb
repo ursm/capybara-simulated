@@ -260,6 +260,21 @@ RSpec.describe 'the self-alignment of an abspos box at its static position in a 
     end
   end
 
+  # (…Chrome's, whose columns have all but the last of them between blocks; at 0 in Firefox too, but for that one.)
+  it 'aligns of the boxes before the first line of a multi-column container the last alone' do
+    two = '<i style="position:absolute;width:4px;height:4px;align-self:center"></i>' * 2
+    ys  = lambda {|style, content|
+      session = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0;font:10px/25px monospace"><div style="width:100px;#{style}">#{content}</div>)]] })
+      session.visit '/'
+      session.evaluate_script("[...document.querySelectorAll('i')].map((i) => i.getBoundingClientRect().y)")
+    }
+
+    expect(ys.('columns:2', "#{two}ab")).to            eq([0, 10.5])
+    expect(ys.('columns:2', "<div>#{two}ab</div>")).to eq([10.5, 10.5])
+    expect(ys.('columns:2', "ab#{two}")).to            eq([10.5, 10.5])
+    expect(ys.('', "#{two}ab")).to                     eq([10.5, 10.5])
+  end
+
   # (…and a block-level one's is where a line after that would start, as tall as the one it ends — or as the one that opens
   # there: Firefox has it at [10, 10], and at [10, 0] before the text.)
   it 'aligns a block-level box after text under its line, about the start of that' do

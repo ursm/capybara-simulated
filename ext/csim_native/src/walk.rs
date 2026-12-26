@@ -6162,6 +6162,7 @@ impl<'a> Walk<'a> {
                     if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
                         let rec = self.out_of_flow(c, g.idx)?;
                         self.static_self(rec, c, AlignFlags::NORMAL, true)?;
+                        self.before_first_line(c, g);
                         g.runs.push(Pending::Oof { ws: ws_mode, rec, rel: g.rel.clone() });
                         continue;
                     }
@@ -6178,6 +6179,24 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    // Out-of-flow box `c` a multi-column container holds by itself, about to join the runs of `g`: those that alone come before
+    // it there are in no line, and aligned in none — as if between blocks, all but the last (Chrome, and Firefox, which aligns
+    // no box).
+    fn before_first_line(&mut self, c: NodeId, g: &Gather) {
+        if !multicol(g.block) || !g.runs.iter().all(|r| match r {
+            Pending::Oof { .. } | Pending::Float { .. } => true,
+            Pending::Text { text, .. } => !has_content(text),
+            _ => false,
+        }) || self.layout_parent(c).is_none_or(|p| !self.raw_style(p).is_ok_and(|s| multicol(&s))) {
+            return;
+        }
+        for run in &g.runs {
+            if let Pending::Oof { rec, .. } = run {
+                self.inputs[*rec as usize].grid_self = [crate::layout::GRID_STRETCH; 2];
+            }
+        }
     }
 
     // Where the `::first-letter` `of` is on the line of `kids`, the content `g` is to gather: in the first text on it that has
