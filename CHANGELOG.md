@@ -44,6 +44,8 @@
   them — and on each part right-to-left text splits it into.
 - **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
   Chrome.
+- A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
+  lines.
 - **A block's first line is broken in its `::first-line`'s font and spacing**, the lines after it in the block's own, and is
   painted, measured and pointed at in them.
 

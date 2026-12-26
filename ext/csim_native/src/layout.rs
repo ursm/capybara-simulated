@@ -37,11 +37,12 @@ use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, 
 fn is_auto(v: f64) -> bool {
     v.is_nan()
 }
-// How much a line may exceed its band and still count as fitting. A line's widths are summed word by word, so
-// a box whose content is EXACTLY its band wide lands on the comparison to the last bit and one ULP of
-// accumulated rounding would decide whether a line wraps. "Exactly fits" is the answer it should give.
-const LINE_FIT_EPS: f64 = 1e-9;
-// …and the same slack for whether something on a line stands past where its hanging white space began.
+// How much a line may exceed its band and still count as fitting. A line's widths are summed word by word, in more digits than
+// a style's length keeps (an f32's: 0.0001px off at 2000px), so a box whose content is EXACTLY its band wide — a script's
+// `style.width` set to the width it measured — would land on that rounding. "Exactly fits" is the answer it should give, as it
+// is in Chrome and Firefox, neither of which goes by such a difference: both have units of their own, 1/64 and 1/60 of a px.
+const LINE_FIT_EPS: f64 = 2e-4;
+// …and the slack, a sum's own rounding, for whether something on a line stands past where its hanging white space began.
 const HANG_CUT_EPS: f64 = 1e-9;
 // An `imposed_h` that asks `measure` for a box's content height, its declared height set aside — see
 // `Input::with_imposed_height`. (A negative-infinite height is no height a layout could impose.)
