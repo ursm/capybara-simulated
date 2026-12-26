@@ -365,11 +365,7 @@ fn starts_in_flow(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
         && b.clone_float() == Float::None
         && s.get_inherited_box().direction == Direction::Ltr
         && s.writing_mode.is_horizontal()
-        && b.transform.0.is_empty()
-        && matches!(b.translate, style::values::generics::transform::GenericTranslate::None)
-        && matches!(b.rotate, style::values::generics::transform::GenericRotate::None)
-        && matches!(b.scale, style::values::generics::transform::GenericScale::None)
-        && matches!(b.offset_path, style::values::generics::motion::GenericOffsetPath::None)
+        && !crate::geometry::has_transform(b)
         && s.get_inherited_text().text_indent.length.to_length().is_some_and(|l| l.px() >= 0.0)
         && p.flex_direction != FlexDirection::RowReverse
         && p.flex_direction != FlexDirection::ColumnReverse

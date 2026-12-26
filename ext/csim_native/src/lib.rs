@@ -195,6 +195,7 @@ mod realm_identity;
 mod message_ports;
 mod mime;
 mod module_map;
+mod motion;
 mod multipart;
 mod mutation;
 mod mutation_observers;

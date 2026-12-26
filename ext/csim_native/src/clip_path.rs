@@ -15,7 +15,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, declared_edges, is_boxless, laid, laid_frags, laid_out_box, render_parent, Frame};
 use crate::intersection::intersect;
-use crate::svg_geometry::{Shape, Within};
+use crate::svg_geometry::{Outline, Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
 use style::values::computed::{Appearance, BorderCornerRadius, Length, LengthPercentage, Position};
@@ -25,7 +25,7 @@ use style::values::generics::ClipRectOrAuto;
 use style::Zero;
 
 // A box a `clip-path` is laid out in — `[x, y, w, h]` — and its corners' radii, from the top left clockwise.
-type ReferenceBox = ([f64; 4], [[f64; 2]; 4]);
+pub(crate) type ReferenceBox = ([f64; 4], [[f64; 2]; 4]);
 
 // Whether a point of the viewport is clipped away from a box, each box's answer kept for as long as the question is of
 // the one point.
@@ -272,11 +272,11 @@ pub(crate) fn rounded_clip(arena: &RealmArena, id: NodeId) -> Option<Vec<Ring>> 
 // A CSS box's reference boxes (§5.1), its border box and its edges given — padding, border and margin, each top / right /
 // bottom / left: the SVG ones its content box (`fill-box`) and its border box (`stroke-box`, `view-box`), which is the
 // one used where none is named. Its corners are the border box's, as much less round as the box is inside it.
-fn reference_box(s: &ComputedValues, rect: [f64; 4], e: [f64; 12], of: Reference) -> ReferenceBox {
+pub(crate) fn reference_box(s: &ComputedValues, rect: [f64; 4], e: [f64; 12], of: Reference) -> ReferenceBox {
     inset_box(s, rect, insets(e, of))
 }
 // …how far inside its border box, top / right / bottom / left.
-fn insets(e: [f64; 12], of: Reference) -> [f64; 4] {
+pub(crate) fn insets(e: [f64; 12], of: Reference) -> [f64; 4] {
     let [padding, border, margin] = [0, 4, 8].map(|at| [e[at], e[at + 1], e[at + 2], e[at + 3]]);
     match of {
         Reference::ShapeBox(ShapeBox::MarginBox) => margin.map(|v| -v),
@@ -335,8 +335,8 @@ pub(crate) fn path_leaves(
         ClipPath::Shape(shape, of) => {
             let [x, y, w, h] = reference(*of).0;
             let unit = unit(shape, s);
-            let (shape, nonzero) = laid_out(shape, [w, h]);
-            shape.holds([(p[0] - x) / unit, (p[1] - y) / unit], nonzero)
+            let (outline, nonzero) = outline(shape, [w, h], [w / 2.0, h / 2.0]);
+            outline.shape().holds([(p[0] - x) / unit, (p[1] - y) / unit], nonzero)
         }
     }
 }
@@ -361,8 +361,8 @@ pub(crate) fn path_region(
         ClipPath::Shape(shape, of) => {
             let [x, y, w, h] = reference(*of).0;
             let unit = unit(shape, s);
-            let (shape, nonzero) = laid_out(shape, [w, h]);
-            Some(Region::Fill(shape.rings(), !nonzero).map(&|(px, py)| (px * unit + x, py * unit + y)))
+            let (outline, nonzero) = outline(shape, [w, h], [w / 2.0, h / 2.0]);
+            Some(Region::Fill(outline.shape().rings(), !nonzero).map(&|(px, py)| (px * unit + x, py * unit + y)))
         }
     }
 }
@@ -372,20 +372,20 @@ fn px(lp: &LengthPercentage, basis: f64) -> f64 {
 }
 // How long a px of a basic shape's is, of an element of style `s`: a `path()`'s data as it is written, every other's lengths
 // zoomed as they were computed.
-fn unit(shape: &BasicShape, s: &ComputedValues) -> f64 {
+pub(crate) fn unit(shape: &BasicShape, s: &ComputedValues) -> f64 {
     let written = matches!(shape, generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Path(_)));
     if written { f64::from(s.effective_zoom.value()) } else { 1.0 }
 }
-// A basic shape (CSS Shapes 1 §3.1) in a reference box of `[w, h]`, from its top left corner, and whether its area is by
-// the `nonzero` rule.
-fn laid_out(shape: &BasicShape, [w, h]: [f64; 2]) -> (Shape, bool) {
+// A basic shape (CSS Shapes 1 §3.1) in a reference box of `[w, h]`, from its top left corner — a circle or an ellipse that
+// names no position of its own centred `at` — and whether its area is by the `nonzero` rule.
+pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Outline<'_>, bool) {
     let nonzero = |fill: &FillRule| *fill == FillRule::Nonzero;
     let point = |at: &Position| [px(&at.horizontal, w), px(&at.vertical, h)];
     let centre = |position: &PositionOrAuto<Position>| match position {
         PositionOrAuto::Position(at) => point(at),
-        PositionOrAuto::Auto => [w / 2.0, h / 2.0],
+        PositionOrAuto::Auto => at,
     };
-    let shape = match shape {
+    let outline = match shape {
         generic::GenericBasicShape::Rect(inset) => {
             let sides = &inset.rect;
             // (…insets that overlap leave no area)
@@ -394,7 +394,7 @@ fn laid_out(shape: &BasicShape, [w, h]: [f64; 2]) -> (Shape, bool) {
             let radius = |c: &BorderCornerRadius| [px(&c.0.width.0, w), px(&c.0.height.0, h)];
             let round = &inset.round;
             let corners = [&round.top_left, &round.top_right, &round.bottom_right, &round.bottom_left].map(radius);
-            Shape::rounded(rect, fitted(rect, corners))
+            Outline::Rounded(rect, fitted(rect, corners))
         }
         generic::GenericBasicShape::Circle(circle) => {
             let [cx, cy] = centre(&circle.position);
@@ -407,7 +407,7 @@ fn laid_out(shape: &BasicShape, [w, h]: [f64; 2]) -> (Shape, bool) {
                 ShapeRadius::ClosestCorner => least(&corners),
                 ShapeRadius::FarthestCorner => most(&corners),
             };
-            Shape::Ellipse([cx, cy, r, r])
+            Outline::Ellipse([cx, cy, r, r])
         }
         generic::GenericBasicShape::Ellipse(ellipse) => {
             let [cx, cy] = centre(&ellipse.position);
@@ -425,20 +425,20 @@ fn laid_out(shape: &BasicShape, [w, h]: [f64; 2]) -> (Shape, bool) {
                 ShapeRadius::ClosestCorner => through(least, axis),
                 ShapeRadius::FarthestCorner => through(most, axis),
             };
-            Shape::Ellipse([cx, cy, semiaxis(&ellipse.semiaxis_x, 0), semiaxis(&ellipse.semiaxis_y, 1)])
+            Outline::Ellipse([cx, cy, semiaxis(&ellipse.semiaxis_x, 0), semiaxis(&ellipse.semiaxis_y, 1)])
         }
         generic::GenericBasicShape::Polygon(polygon) => {
             let points = polygon.coordinates.iter().map(|c| [px(&c.0, w), px(&c.1, h)]).collect();
-            return (Shape::polygon(points), nonzero(&polygon.fill));
+            return (Outline::Polygon(points), nonzero(&polygon.fill));
         }
         generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Path(path)) => {
-            return (Shape::path_of(&path.path), nonzero(&path.fill));
+            return (Outline::Data(&path.path), nonzero(&path.fill));
         }
         generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Shape(shape)) => {
-            return (Shape::path(&path_data(shape.commands(), [w, h])), nonzero(&shape.fill));
+            return (Outline::Path(path_data(shape.commands(), [w, h])), nonzero(&shape.fill));
         }
     };
-    (shape, true)
+    (outline, true)
 }
 // A `shape()`'s commands (CSS Shapes 2 §4.4) as path data, every point absolute.
 fn path_data(commands: &[ShapeCommand], [w, h]: [f64; 2]) -> String {
@@ -536,6 +536,6 @@ fn most(values: &[f64]) -> f64 {
     values.iter().copied().fold(0.0, f64::max)
 }
 // How far each corner of a box of `size` is from `at` in it, along each axis.
-fn corner_distances([cx, cy]: [f64; 2], [w, h]: [f64; 2]) -> [[f64; 2]; 4] {
+pub(crate) fn corner_distances([cx, cy]: [f64; 2], [w, h]: [f64; 2]) -> [[f64; 2]; 4] {
     [[cx, cy], [w - cx, cy], [w - cx, h - cy], [cx, h - cy]].map(|[dx, dy]| [dx.abs(), dy.abs()])
 }

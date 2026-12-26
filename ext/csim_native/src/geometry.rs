@@ -139,6 +139,8 @@ pub(crate) struct Memo {
     escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     // …and the box an SVG `<use>`'s instance, or a `<text>`, may take a point in (svg_geometry.rs `kept_box`).
     graphics: rustc_hash::FxHashMap<NodeId, Option<[f64; 4]>>,
+    // …and the offset transform of a box with an `offset-path` (`offset_transform`).
+    offsets: rustc_hash::FxHashMap<NodeId, Option<M4>>,
     // Whether an extent is being measured, and how many times a scroll was asked for meanwhile (`scroll_asked_of_extent`).
     measuring: bool,
     misasked: std::cell::Cell<u32>,
@@ -184,6 +186,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.extents.clear();
         memo.escaping.clear();
         memo.graphics.clear();
+        memo.offsets.clear();
     }
     memo
 }
@@ -1090,7 +1093,6 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if !has_transform(b) {
         return None;
     }
-    let ops = individual_transforms(b);
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
@@ -1099,17 +1101,59 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
     );
-    let mut m = translate([0.0; 3]);
-    for op in ops.iter().chain(b.transform.0.iter()) {
-        use style::values::generics::transform::ToMatrix;
-        m = multiply(&m, &exact(op.to_3d_matrix(Some(&reference)).ok()?.to_array()));
+    let matrix = |m: M4, ops: &[style::values::computed::TransformOperation]| {
+        ops.iter().try_fold(m, |m, op| {
+            use style::values::generics::transform::ToMatrix;
+            Some(multiply(&m, &exact(op.to_3d_matrix(Some(&reference)).ok()?.to_array())))
+        })
+    };
+    let origin = &b.transform_origin;
+    let [ox, oy] = [resolve(&origin.horizontal, w), resolve(&origin.vertical, h)];
+    let mut m = matrix(translate([0.0; 3]), &individual_transforms(b))?;
+    if let Some(moved) = offset_transform(arena, node, &style, [ox, oy]) {
+        m = multiply(&m, &moved);
     }
+    let m = matrix(m, &b.transform.0)?;
     if m == translate([0.0; 3]) {
         return None;
     }
-    let origin = &b.transform_origin;
-    let o = [x + resolve(&origin.horizontal, w), y + resolve(&origin.vertical, h), f64::from(origin.depth.px())];
-    Some(about(o, &m))
+    Some(about([x + ox, y + oy, f64::from(origin.depth.px())], &m))
+}
+// The offset transform of `node`, a box, about its transform's `origin` in its reference box (css-motion-1 §2.7).
+fn offset_transform(arena: &RealmArena, node: NodeId, style: &ComputedValues, [ox, oy]: [f64; 2]) -> Option<M4> {
+    if matches!(style.get_box().offset_path, style::values::generics::motion::GenericOffsetPath::None) {
+        return None;
+    }
+    let kept = memo(arena).offsets.get(&node).copied();
+    kept.unwrap_or_else(|| {
+        let found = placed_on_path(arena, node, style, [ox, oy]);
+        memo(arena).offsets.insert(node, found);
+        found
+    })
+}
+fn placed_on_path(arena: &RealmArena, node: NodeId, style: &ComputedValues, [ox, oy]: [f64; 2]) -> Option<M4> {
+    let reference = reference_box(arena, node, style)?;
+    let [x, y, w, h] = own_box(arena, node)?;
+    // (…the initial containing block and the viewport no element's)
+    let around = match arena.get(node)?.containing_block {
+        _ if Some(node) == arena.layout_root => None,
+        None if crate::rendered::out_of_flow(arena, node) => None,
+        Some(cb) => Some(cb),
+        None => sticky_containing_block(arena, node),
+    };
+    let boxes = around.and_then(|cb| Some((box_style(arena, cb)?, containing_extent(arena, cb)?, edges(arena, cb)?)));
+    let coord_box = |of| match &boxes {
+        // (…its corners as the `inset(0 round …)` a bare box stands for has them, no less round for being inside its border)
+        Some((s, [x, y, w, h], e)) => {
+            let [top, right, bottom, left] = crate::clip_path::insets(*e, of);
+            let rect = [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+            (rect, crate::clip_path::border_radii(s, rect))
+        }
+        None => ([0.0, 0.0, arena.viewport[0], arena.viewport[1]], [[0.0; 2]; 4]),
+    };
+    let setting = crate::motion::Setting { corner: [x, y], reference, half: w.max(h) / 2.0, coord_box: &coord_box };
+    let [a, b, c, d, e, f] = crate::motion::offset_transform(arena, node, style, [reference[0] + ox, reference[1] + oy], &setting)?;
+    Some(exact([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]))
 }
 // A function's matrix with what is only floating-point noise around a whole number taken as that number: an exact
 // quarter turn has EXACT components — `cos(90deg)` is 6.1e-17 through the library, and a browser reports a clean 0 —
@@ -1117,10 +1161,16 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
 fn exact(m: [f64; 16]) -> M4 {
     m.map(|v| if (v - v.round()).abs() < 1e-12 { v.round() } else { v })
 }
-// Whether a style has a transform at all, by any of the four properties, whatever box it is of.
+// Whether a style has a transform at all, by any of the four properties or by an `offset-path`, whatever box it is of and
+// one that moves nothing included (`translate(0)`).
 pub(crate) fn has_transform(b: &style::properties::style_structs::Box) -> bool {
     use style::values::computed::transform::{Rotate, Scale, Translate};
-    !(b.transform.0.is_empty() && matches!(b.translate, Translate::None) && matches!(b.rotate, Rotate::None) && matches!(b.scale, Scale::None))
+    use style::values::generics::motion::GenericOffsetPath;
+    !(b.transform.0.is_empty()
+        && matches!(b.translate, Translate::None)
+        && matches!(b.rotate, Rotate::None)
+        && matches!(b.scale, Scale::None)
+        && matches!(b.offset_path, GenericOffsetPath::None))
 }
 // `translate`, `rotate` and `scale`, as the transform functions they are.
 pub(crate) fn individual_transforms(b: &style::properties::style_structs::Box) -> Vec<style::values::computed::TransformOperation> {
@@ -1140,7 +1190,7 @@ pub(crate) fn individual_transforms(b: &style::properties::style_structs::Box) -
     }
     ops
 }
-fn resolve(lp: &style::values::computed::LengthPercentage, basis: f64) -> f64 {
+pub(crate) fn resolve(lp: &style::values::computed::LengthPercentage, basis: f64) -> f64 {
     f64::from(lp.resolve(Length::new(basis as f32)).px())
 }
 

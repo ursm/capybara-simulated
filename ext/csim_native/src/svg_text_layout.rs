@@ -497,7 +497,7 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                 // (…what follows a path from its end on, whatever the first of it is moved by)
                 if let Place::After(path) = place {
                     let first = flow.point([cells[chunk.from].along, cells[chunk.from].across]);
-                    joined = joined.or_else(|| paths[path].1.as_ref().map(|path| [path.end()[0] - first[0], path.end()[1] - first[1]]));
+                    joined = joined.or_else(|| paths[path].1.as_ref().map(|path| [path.track.end()[0] - first[0], path.track.end()[1] - first[1]]));
                 }
                 let [dx, dy] = joined.filter(|_| place != Place::Line).unwrap_or_default();
                 for (cell, fragment) in cells[range.clone()].iter().zip(&mut fragments[range]) {
@@ -526,8 +526,8 @@ impl Fragment {
             return self.set_at(flow.point([cell.along, cell.lift]), 0.0);
         };
         let middle = cell.along + half + path.start;
-        self.hidden = path.length == 0.0 || !(0.0..=path.length).contains(&middle);
-        let ([x, y], [along_x, along_y]) = path.at(middle);
+        self.hidden = path.track.length == 0.0 || !(0.0..=path.track.length).contains(&middle);
+        let ([x, y], [along_x, along_y]) = path.track.at(middle);
         let at = [x - along_x * half - along_y * cell.lift, y - along_y * half + along_x * cell.lift];
         self.set_at(at, along_y.atan2(along_x).to_degrees());
     }

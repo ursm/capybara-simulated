@@ -464,7 +464,6 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
     if !crate::geometry::has_transform(b) {
         return IDENTITY;
     }
-    let ops = crate::geometry::individual_transforms(b);
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
@@ -485,16 +484,31 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new((reference[2] * zoom) as f32), Length::new((reference[3] * zoom) as f32)),
     );
-    let mut m = IDENTITY;
-    for op in ops.iter().chain(b.transform.0.iter()) {
-        use style::values::generics::transform::ToMatrix;
-        let Ok(m4) = op.to_3d_matrix(Some(&rect)) else { return IDENTITY };
-        let a = m4.to_array();
-        let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
-        m = then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]);
-    }
+    let matrix = |ops: &[style::values::computed::TransformOperation]| {
+        ops.iter().try_fold(IDENTITY, |m, op| {
+            use style::values::generics::transform::ToMatrix;
+            let a = op.to_3d_matrix(Some(&rect)).ok()?.to_array();
+            let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
+            Some(then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]))
+        })
+    };
+    let (Some(mut m), Some(last)) = (matrix(&crate::geometry::individual_transforms(b)), matrix(&b.transform.0)) else { return IDENTITY };
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
+    if !matches!(b.offset_path, style::values::generics::motion::GenericOffsetPath::None) {
+        let zoomed = |[x, y, w, h]: [f64; 4]| [x * zoom, y * zoom, w * zoom, h * zoom];
+        let stroked = bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }).map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0));
+        let setting = crate::motion::Setting {
+            corner: [0.0; 2],
+            reference: zoomed(reference),
+            half: stroked * zoom / 2.0,
+            coord_box: &|_| (zoomed([0.0, 0.0, vp[0], vp[1]]), [[0.0; 2]; 4]),
+        };
+        if let Some([a, b, c, d, e, f]) = crate::motion::offset_transform(arena, id, s, [ox * zoom, oy * zoom], &setting) {
+            m = then(&m, &[a, b, c, d, e / zoom, f / zoom]);
+        }
+    }
+    let m = then(&m, &last);
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
 }
 // …its `transform-box`, in its user space, whose viewport is of the size `vp`.
@@ -705,6 +719,44 @@ pub(crate) fn foreign_step(arena: &RealmArena, id: NodeId, frame: Frame) -> Opti
     (m != IDENTITY).then(|| then(&then(&translation(x, y), &m), &translation(-x, -y)))
 }
 
+// The outline of a shape CSS names: a rect with its corners' radii from the top left clockwise, an ellipse — centre and radii
+// — a polygon, or a path, by its data as text (SVG 2 §9.3) or as a computed value holds it.
+pub(crate) enum Outline<'a> {
+    Rounded([f64; 4], [[f64; 2]; 4]),
+    Ellipse([f64; 4]),
+    Polygon(Vec<[f64; 2]>),
+    Path(String),
+    Data(&'a style::values::specified::svg_path::SVGPathData),
+}
+impl Outline<'_> {
+    // …as an area.
+    pub(crate) fn shape(self) -> Shape {
+        match self {
+            Outline::Rounded(rect, corners) => Shape::rounded(rect, corners),
+            Outline::Ellipse(ellipse) => Shape::Ellipse(ellipse),
+            Outline::Polygon(points) => {
+                let b = union_points(points.iter().copied());
+                Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
+            }
+            Outline::Path(data) => Shape::of(&segments(&data)),
+            Outline::Data(data) => {
+                let (subpaths, bbox) = data_geometry(data);
+                Shape::Path(subpaths, bbox)
+            }
+        }
+    }
+    // …as a path to go along (css-motion-1 §3); None for a path of no points.
+    pub(crate) fn track(self) -> Option<Track> {
+        Track::of(&match self {
+            Outline::Rounded(rect, corners) => rounded_segments(rect, corners),
+            Outline::Ellipse(ellipse) => ellipse_segments(ellipse),
+            Outline::Polygon(points) => line_segments(&points, true),
+            Outline::Path(data) => segments(&data),
+            Outline::Data(data) => segments(&data_text(data)),
+        })
+    }
+}
+
 // A shape's geometry in its user space, as its geometry properties compute.
 pub(crate) enum Shape {
     // A rect, an image, a foreignObject: [x, y, w, h].
@@ -720,18 +772,6 @@ impl Shape {
     // A box with its corners rounded (`rounded_segments`).
     pub(crate) fn rounded(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Shape {
         Shape::of(&rounded_segments(rect, corners))
-    }
-    pub(crate) fn polygon(points: Vec<[f64; 2]>) -> Shape {
-        let b = union_points(points.iter().copied());
-        Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
-    }
-    // A path's, by its data: as text (SVG 2 §9.3), or as a computed value holds it.
-    pub(crate) fn path(data: &str) -> Shape {
-        Shape::of(&segments(data))
-    }
-    pub(crate) fn path_of(data: &style::values::specified::svg_path::SVGPathData) -> Shape {
-        let (subpaths, bbox) = data_geometry(data);
-        Shape::Path(subpaths, bbox)
     }
     fn of(segs: &[Seg]) -> Shape {
         Shape::Path(std::rc::Rc::new(flatten(segs)), bbox_of(segs))
@@ -938,6 +978,11 @@ fn rounded_segments([x, y, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> Vec<Seg> 
         Seg::Close,
     ]
 }
+// …and an ellipse, of a centre and radii: from its rightmost point clockwise.
+fn ellipse_segments([cx, cy, rx, ry]: [f64; 4]) -> Vec<Seg> {
+    let start = [cx + rx, cy];
+    vec![Seg::Move(start), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, start), Seg::Close]
+}
 // A path's data: its `d` property's (a presentation attribute or CSS), else its attribute's.
 fn path_data(n: &NodeData, s: Option<&ComputedValues>) -> String {
     match s.map(|s| &s.get_svg().d) {
@@ -950,26 +995,29 @@ fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
     let _ = data.to_css(&mut style_traits::CssWriter::new(&mut out), false);
     out
 }
-// A shape's geometry as its equivalent path's data (SVG 2 §10: a rect's from its top left corner, an ellipse's from its
-// rightmost point, each clockwise) — a path's as written; None for an element of no geometry.
+// …and lines from point to point.
+fn line_segments(points: &[[f64; 2]], closed: bool) -> Vec<Seg> {
+    let lines = points.iter().enumerate().map(|(i, &p)| if i == 0 { Seg::Move(p) } else { Seg::Line(p) });
+    lines.chain((closed && !points.is_empty()).then_some(Seg::Close)).collect()
+}
+// A shape's geometry as its equivalent path (SVG 2 §10: a rect's from its top left corner, an ellipse's from its rightmost
+// point, each clockwise); None for an element of no geometry.
+fn equivalent_segments(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Vec<Seg>> {
+    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
+    Some(match shape(arena, n, s, vp)? {
+        Shape::Rect(r) => rect(r),
+        Shape::Ellipse(ellipse) => ellipse_segments(ellipse),
+        Shape::Path(..) if &*n.local_name == "path" => segments(&path_data(n, s)),
+        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
+        Shape::Path(subpaths, _) => subpaths.iter().flat_map(|(points, closed)| line_segments(points, *closed)).collect(),
+    })
+}
+// …as its data, a path's as written.
 pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
         return Some(path_data(n, s));
     }
-    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
-    let segs = match shape(arena, n, s, vp)? {
-        Shape::Rect(r) => rect(r),
-        Shape::Ellipse([cx, cy, rx, ry]) => vec![Seg::Move([cx + rx, cy]), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, [cx + rx, cy]), Seg::Close],
-        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
-        Shape::Path(subpaths, _) => {
-            let points = |(points, closed): &(Vec<[f64; 2]>, bool)| -> Vec<Seg> {
-                let lines = points.iter().enumerate().map(|(i, &p)| if i == 0 { Seg::Move(p) } else { Seg::Line(p) });
-                lines.chain(closed.then_some(Seg::Close)).collect()
-            };
-            subpaths.iter().flat_map(points).collect()
-        }
-    };
-    Some(segments_text(&segs, &IDENTITY))
+    Some(segments_text(&equivalent_segments(arena, n, s, vp)?, &IDENTITY))
 }
 // …path data under the map `m`.
 pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
@@ -977,7 +1025,7 @@ pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
 }
 // …and its length, for the dashes a `pathLength` scales.
 pub(crate) fn path_length(data: &str) -> f64 {
-    legs(&flatten_in(&segments(data), LENGTH_STEPS)).map(|leg| leg_length(&leg)).sum()
+    Track::of(&segments(data)).map_or(0.0, |track| track.length)
 }
 // The data of a path's segments under a map: an arc's as cubics, one for each quarter turn or part of one.
 fn segments_text(segs: &[Seg], m: &Affine) -> String {
@@ -1192,10 +1240,13 @@ pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u 
 }
 // …the resource one names: a clip, a mask, a filter, a marker, a paint server.
 pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+    resource(arena, from, url_text(url))
+}
+fn url_text(url: &style::values::computed::url::ComputedUrl) -> &str {
     use style::values::computed::url::ComputedUrl;
     match url {
-        ComputedUrl::Invalid(reference) => resource(arena, from, reference),
-        ComputedUrl::Valid(url) => resource(arena, from, url.as_str()),
+        ComputedUrl::Invalid(reference) => reference,
+        ComputedUrl::Valid(url) => url.as_str(),
     }
 }
 // …by a `reference`: one with a box, whatever SVG 2 says of `display` on it or around it ("available for referencing even when"
@@ -2122,14 +2173,37 @@ fn arc_steps([rx, ry]: [f64; 2], sweep: f64, least: usize) -> usize {
     const STRAY: f64 = 0.01;
     ((sweep.abs() * (rx.max(ry) / (8.0 * STRAY)).sqrt()).ceil().min(1024.0) as usize).max(least)
 }
+// How many steps a curve from `from` is taken in, no fewer than `least`: one, a line and the end of a subpath.
+fn curve_steps(seg: &Seg, least: usize) -> usize {
+    match *seg {
+        Seg::Cubic(..) | Seg::Quad(..) => least,
+        Seg::Arc(_, r, _, _, delta, _) => arc_steps(r, delta, least),
+        Seg::Move(_) | Seg::Line(_) | Seg::Close => 1,
+    }
+}
+// Where a curve from `from` is at `t`, 0 to 1, and which way it goes there.
+fn curve_at(seg: &Seg, from: [f64; 2], t: f64) -> ([f64; 2], [f64; 2]) {
+    let u = 1.0 - t;
+    let both = |f: &dyn Fn(usize) -> f64| [f(0), f(1)];
+    match *seg {
+        Seg::Cubic(c1, c2, p) => (
+            both(&|k| u * u * u * from[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k]),
+            both(&|k| u * u * (c1[k] - from[k]) + 2.0 * u * t * (c2[k] - c1[k]) + t * t * (p[k] - c2[k])),
+        ),
+        Seg::Quad(c, p) => (both(&|k| u * u * from[k] + 2.0 * u * t * c[k] + t * t * p[k]), both(&|k| u * (c[k] - from[k]) + t * (p[k] - c[k]))),
+        Seg::Arc(centre, r, sc, theta1, delta, p) => {
+            let angle = theta1 + delta * t;
+            let ahead = arc_point([0.0; 2], r.map(|r| r * delta.signum()), sc, angle + std::f64::consts::FRAC_PI_2);
+            (if t == 1.0 { p } else { arc_point(centre, r, sc, angle) }, ahead)
+        }
+        Seg::Move(p) | Seg::Line(p) => (p, [p[0] - from[0], p[1] - from[1]]),
+        Seg::Close => (from, [0.0; 2]),
+    }
+}
 // …and its subpaths as polylines, each curve in `STEPS` steps, an arc in as many as keep to it.
 const STEPS: usize = 16;
-fn flatten(segs: &[Seg]) -> Vec<(Vec<[f64; 2]>, bool)> {
-    flatten_in(segs, STEPS)
-}
-// …in `steps` steps each.
-fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
-    let mut out: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
+fn flatten(segs: &[Seg]) -> Subpaths {
+    let mut out: Subpaths = Vec::new();
     let mut cur = [0.0, 0.0];
     for seg in segs {
         if !matches!(seg, Seg::Move(_) | Seg::Close) && out.last().is_none_or(|(_, closed)| *closed) {
@@ -2137,41 +2211,16 @@ fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
         }
         match *seg {
             Seg::Move(p) => out.push((vec![p], false)),
-            Seg::Line(p) => out.last_mut().unwrap().0.push(p),
-            Seg::Cubic(c1, c2, p) => {
-                let p0 = cur;
-                let poly = &mut out.last_mut().unwrap().0;
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let u = 1.0 - t;
-                    let at = |k: usize| u * u * u * p0[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k];
-                    poly.push([at(0), at(1)]);
-                }
-            }
-            Seg::Quad(c, p) => {
-                let p0 = cur;
-                let poly = &mut out.last_mut().unwrap().0;
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let u = 1.0 - t;
-                    let at = |k: usize| u * u * p0[k] + 2.0 * u * t * c[k] + t * t * p[k];
-                    poly.push([at(0), at(1)]);
-                }
-            }
-            Seg::Arc(centre, r, sc, theta1, delta, p) => {
-                let poly = &mut out.last_mut().unwrap().0;
-                let steps = arc_steps(r, delta, steps);
-                for i in 1..steps {
-                    poly.push(arc_point(centre, r, sc, theta1 + delta * i as f64 / steps as f64));
-                }
-                poly.push(p);
-            }
             Seg::Close => {
                 if let Some(last) = out.last_mut() {
                     last.1 = true;
                     cur = last.0[0];
                 }
-                continue;
+            }
+            _ => {
+                let steps = curve_steps(seg, STEPS);
+                let points = (1..=steps).map(|i| curve_at(seg, cur, i as f64 / steps as f64).0);
+                out.last_mut().unwrap().0.extend(points);
             }
         }
         cur = end_of(seg).unwrap_or(cur);
@@ -2262,8 +2311,7 @@ mod tests {
         n.attributes = vec![("rx".into(), "10".into())];
         // (`ry` auto is `rx`: two straights of 80, two of 30, and a whole ellipse of radius 10 at the corners)
         let segs = rounded(&n, [0.0, 0.0, 100.0, 50.0]).unwrap();
-        let outline = flatten_in(&segs, LENGTH_STEPS);
-        let length: f64 = legs(&outline).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        let length = Track::of(&segs).unwrap().length;
         assert!((length - (220.0 + std::f64::consts::TAU * 10.0)).abs() < 1e-3, "{length}");
         let rect = Shape::Path(std::rc::Rc::new(flatten(&segs)), None);
         assert!(!in_fill(&rect, 1.0, 1.0, true));
@@ -2543,41 +2591,119 @@ pub(crate) fn percent_in(arena: &RealmArena, id: NodeId, axis: Axis) -> Option<f
     Some(basis / 100.0)
 }
 
-// SVGGeometryElement's path: `id`'s geometry as its equivalent path — a rect's from its top left corner, an ellipse's from
-// its rightmost point, each clockwise; a line's, a polyline's, a polygon's, a path's as written — its curves in fine
-// steps; none for an element of no geometry.
-const LENGTH_STEPS: usize = 1024;
-fn outline(arena: &RealmArena, id: NodeId) -> Option<Subpaths> {
-    outline_in(arena, id, viewport_of(arena, id).unwrap_or_default())
+// A path to go along (SVGGeometryElement's, a `<textPath>`'s, an `offset-path`): its subpaths' legs one after another, a closed
+// one's back to its start too, and whether it is a loop, its last subpath closed.
+pub(crate) struct Track {
+    legs: Vec<Leg>,
+    pub(crate) length: f64,
+    closed: bool,
 }
-// …in a viewport of the size `vp`.
-fn outline_in(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Subpaths> {
-    let n = arena.get(id).filter(|n| is_svg(n))?;
-    let s = style(arena, id);
-    Some(match shape(arena, n, s.as_deref(), vp)? {
-        Shape::Rect([x, y, w, h]) => vec![(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true)],
-        Shape::Ellipse([cx, cy, rx, ry]) => {
-            let at = |i: usize| {
-                let a = std::f64::consts::TAU * i as f64 / LENGTH_STEPS as f64;
-                [cx + rx * a.cos(), cy + ry * a.sin()]
-            };
-            vec![((0..LENGTH_STEPS).map(at).collect(), true)]
-        }
-        Shape::Path(..) if &*n.local_name == "path" => flatten_in(&segments(&path_data(n, s.as_deref())), LENGTH_STEPS),
-        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => {
-            let r = [x0, y0, x1 - x0, y1 - y0];
-            flatten_in(&rounded_segments(r, [corner_radii(arena, n, s.as_deref(), r, vp)?; 4]), LENGTH_STEPS)
-        }
-        Shape::Path(subpaths, _) => (*subpaths).clone(),
-    })
+// …a line, or a step of a curve: its ends, and the direction of the path at each.
+struct Leg {
+    ends: [[f64; 2]; 2],
+    along: [[f64; 2]; 2],
+    length: f64,
 }
-// …its legs: each subpath's segments, a closed one's back to its start too.
-fn legs(subpaths: &Subpaths) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
-    subpaths.iter().flat_map(|(pts, closed)| {
-        let n = pts.len();
-        let edges = if *closed && n > 1 { n } else { n.saturating_sub(1) };
-        (0..edges).map(move |i| (pts[i], pts[(i + 1) % n]))
-    })
+impl Leg {
+    fn new(ends @ [a, b]: [[f64; 2]; 2], along: [[f64; 2]; 2]) -> Self {
+        let chord = [b[0] - a[0], b[1] - a[1]];
+        // (…the chord's where a curve has none: at an end its control point is on)
+        let along = along.map(|v| unit_vector(v).or_else(|| unit_vector(chord)).unwrap_or([1.0, 0.0]));
+        Leg { ends, along, length: chord[0].hypot(chord[1]) }
+    }
+}
+fn unit_vector([x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    let length = x.hypot(y);
+    (length > 0.0).then(|| [x / length, y / length])
+}
+impl Track {
+    // None for a path of no points.
+    fn of(segs: &[Seg]) -> Option<Self> {
+        const STEPS: usize = 1024;
+        let mut legs = Vec::new();
+        let (mut cur, mut start) = ([0.0; 2], [0.0; 2]);
+        for seg in segs {
+            match *seg {
+                Seg::Move(p) => start = p,
+                Seg::Close => legs.push(Leg::new([cur, start], [[0.0; 2]; 2])),
+                _ => {
+                    let steps = curve_steps(seg, STEPS);
+                    let mut last = curve_at(seg, cur, 0.0).1;
+                    let mut from = cur;
+                    for i in 1..=steps {
+                        let (to, along) = curve_at(seg, cur, i as f64 / steps as f64);
+                        legs.push(Leg::new([from, to], [last, along]));
+                        (from, last) = (to, along);
+                    }
+                }
+            }
+            cur = end_of(seg).unwrap_or(start);
+        }
+        if legs.is_empty() {
+            segs.first()?;
+            legs.push(Leg::new([start, start], [[0.0; 2]; 2]));
+        }
+        Self::along(legs, matches!(segs.last(), Some(Seg::Close)))
+    }
+    fn along(legs: Vec<Leg>, closed: bool) -> Option<Self> {
+        let length: f64 = legs.iter().map(|leg| leg.length).sum();
+        length.is_finite().then_some(Self { legs, length, closed })
+    }
+    // …a shape's, in a viewport of the size `vp`.
+    fn of_shape(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Self> {
+        let n = arena.get(id).filter(|n| is_svg(n))?;
+        Self::of(&equivalent_segments(arena, n, style(arena, id).as_deref(), vp)?)
+    }
+    fn mapped(self, m: &Affine) -> Option<Self> {
+        let linear = [m[0], m[1], m[2], m[3], 0.0, 0.0];
+        let leg = |leg: Leg| Leg::new(leg.ends.map(|p| apply(m, p[0], p[1])), leg.along.map(|v| apply(&linear, v[0], v[1])));
+        Self::along(self.legs.into_iter().map(leg).collect(), self.closed)
+    }
+    fn reversed(mut self) -> Self {
+        self.legs.reverse();
+        for leg in &mut self.legs {
+            leg.ends.reverse();
+            leg.along.reverse();
+            leg.along.iter_mut().flatten().for_each(|v| *v = -*v);
+        }
+        self
+    }
+    // How far along it a `distance` is that may be past its ends: round and round a loop, else no further than the end
+    // (css-motion-1 §2.2.1).
+    pub(crate) fn distance(&self, distance: f64) -> f64 {
+        if self.closed && self.length > 0.0 { distance.rem_euclid(self.length) } else { distance.clamp(0.0, self.length) }
+    }
+    // The point `distance` along it, clamped to it, and the direction it goes in there: where two legs meet, the later one's (SVG
+    // 2 §9.4).
+    pub(crate) fn at(&self, distance: f64) -> ([f64; 2], [f64; 2]) {
+        let mut left = distance.max(0.0);
+        let mut last = (self.legs[0].ends[0], [1.0, 0.0]);
+        for Leg { ends: [a, b], along: [from, to], length } in &self.legs {
+            if left < *length {
+                let t = left / length;
+                let between = |a: &[f64; 2], b: &[f64; 2]| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                return (between(a, b), between(from, to));
+            }
+            if *length > 0.0 {
+                left -= length;
+                last = (*b, *to);
+            }
+        }
+        last
+    }
+    pub(crate) fn end(&self) -> [f64; 2] {
+        self.legs[self.legs.len() - 1].ends[1]
+    }
+}
+// The shape an `offset-path` of `id`'s names by `url`.
+pub(crate) fn url_shape(arena: &RealmArena, id: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+    let is_shape = |n: &NodeData| matches!(&*n.local_name, "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon");
+    url_target(arena, id, url).filter(|&target| arena.get(target).is_some_and(is_shape))
+}
+// …and its path: its own user space's, no transform in it, and the percentages in it of its own viewport, where css-motion-1
+// §2.1 has the `<coord-box>` be that (Chrome and Firefox).
+pub(crate) fn shape_track(arena: &RealmArena, shape: NodeId) -> Option<Track> {
+    Track::of_shape(arena, shape, viewport_of(arena, shape).unwrap_or_default())
 }
 
 // The path the characters of a `<textPath>` are set along (SVG 2 §11.8): its own `path`, where that has one, else the shape its
@@ -2585,88 +2711,39 @@ fn legs(subpaths: &Subpaths) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ 
 // it its text starts, its `startOffset` in the units the shape's `pathLength` makes. None for a reference to no shape, or to a
 // path of no points.
 pub(crate) struct TextPath {
-    legs: Vec<([f64; 2], [f64; 2])>,
-    pub(crate) length: f64,
+    pub(crate) track: Track,
     pub(crate) start: f64,
 }
 impl TextPath {
     pub(crate) fn of(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Self> {
         let n = arena.get(id)?;
-        let own = n.plain_attr("path").map(|d| flatten_in(&segments(d), LENGTH_STEPS)).filter(|subpaths| !subpaths.is_empty());
-        let (outline, units) = match own {
-            Some(outline) => (outline, None),
+        let (track, units) = match n.plain_attr("path").and_then(|d| Track::of(&segments(d))) {
+            Some(own) => (own, None),
             None => {
                 let target = use_target(arena, id, n)?;
                 let tn = arena.get(target)?;
                 let own = style(arena, target).map_or(IDENTITY, |s| declared_transform(arena, target, tn, &s, vp));
-                let mut outline = outline_in(arena, target, vp)?;
-                outline.iter_mut().flat_map(|(points, _)| points).for_each(|p| *p = apply(&own, p[0], p[1]));
-                (outline, tn.plain_attr("pathLength").and_then(crate::svg_lengths::number).filter(|&units| units > 0.0))
+                (Track::of_shape(arena, target, vp)?.mapped(&own)?, tn.plain_attr("pathLength").and_then(crate::svg_lengths::number).filter(|&units| units > 0.0))
             }
         };
-        let mut legs: Vec<_> = legs(&outline).collect();
-        if legs.is_empty() {
-            let point = outline.first()?.0.first().copied()?;
-            legs.push((point, point));
-        }
-        if n.plain_attr("side") == Some("right") {
-            legs.reverse();
-            legs.iter_mut().for_each(|(a, b)| std::mem::swap(a, b));
-        }
-        let length: f64 = legs.iter().map(leg_length).sum();
-        let unit = units.map_or(1.0, |units| length / units);
+        let track = if n.plain_attr("side") == Some("right") { track.reversed() } else { track };
+        let unit = units.map_or(1.0, |units| track.length / units);
         let s = style(arena, id);
-        let start = Lengths::new(arena, s.as_deref()).attr(n, "startOffset", length / unit).map_or(0.0, |start| start * unit);
-        Some(Self { legs, length, start }).filter(|path| path.length.is_finite())
+        let start = Lengths::new(arena, s.as_deref()).attr(n, "startOffset", track.length / unit).map_or(0.0, |start| start * unit);
+        Some(Self { track, start })
     }
-    // The point `distance` along it, clamped to it, and the direction it goes in there.
-    pub(crate) fn at(&self, distance: f64) -> ([f64; 2], [f64; 2]) {
-        let mut left = distance.max(0.0);
-        let mut last = (self.legs[0].0, [1.0, 0.0]);
-        for leg @ (a, b) in &self.legs {
-            let length = leg_length(leg);
-            if length == 0.0 {
-                continue;
-            }
-            let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-            if left <= length {
-                return ([a[0] + along[0] * left, a[1] + along[1] * left], along);
-            }
-            left -= length;
-            last = (*b, along);
-        }
-        last
-    }
-    pub(crate) fn end(&self) -> [f64; 2] {
-        self.legs[self.legs.len() - 1].1
-    }
-}
-fn leg_length((a, b): &([f64; 2], [f64; 2])) -> f64 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
 // SVGGeometryElement `getTotalLength()`: the length of `id`'s path; None for an element of no geometry.
 pub(crate) fn total_length(arena: &RealmArena, id: NodeId) -> Option<f64> {
-    let outline = outline(arena, id)?;
-    Some(legs(&outline).map(|leg| leg_length(&leg)).sum())
+    let n = arena.get(id).filter(|n| is_svg(n))?;
+    let segs = equivalent_segments(arena, n, style(arena, id).as_deref(), viewport_of(arena, id).unwrap_or_default())?;
+    Some(Track::of(&segs).map_or(0.0, |track| track.length))
 }
 // SVGGeometryElement `getPointAtLength(distance)`: the point `distance` along `id`'s path — clamped to it, its start for
 // one of no length; None for an element of no geometry, or a path of no points.
 pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> Option<[f64; 2]> {
-    let outline = outline(arena, id)?;
-    let start = outline.iter().find_map(|(pts, _)| pts.first().copied())?;
-    let mut left = distance.max(0.0);
-    let mut last = start;
-    for (a, b) in legs(&outline) {
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
-        if left <= len && len > 0.0 {
-            let t = left / len;
-            return Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-        left -= len;
-        last = b;
-    }
-    Some(last)
+    Some(shape_track(arena, id)?.at(distance).0)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

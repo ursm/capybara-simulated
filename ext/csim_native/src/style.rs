@@ -608,6 +608,7 @@ pub(crate) fn enable_properties() {
         set_pref!("layout.css.font-palette.enabled", true);
         set_pref!("layout.css.font-tech.enabled", true);
         set_pref!("layout.css.margin-rules.enabled", true);
+        set_pref!("layout.css.motion-path-url.enabled", true);
         set_pref!("layout.css.basic-shape-shape.enabled", true);
         set_pref!("layout.css.light-dark.images.enabled", true);
         set_pref!("layout.css.background-clip.border-area.enabled", true);

@@ -232,6 +232,9 @@
   changed takes a fraction of the first's time.
 - An `inert` attribute on an SVG element does nothing, as in browsers; an SVG element inside an inert HTML one is inert.
   `<use>`s that reference each other in a cycle draw nothing, and a shape of no size takes no point, by its stroke either.
+- **An `offset-path` moves its box**, an SVG element's too: along a `path()`, a `ray()`, a basic shape, a shape of an `<svg>` it
+  names by `url()` or a box of what is around it, by `offset-distance`, `offset-rotate`, `offset-anchor` and
+  `offset-position`, animated or not — its client rects, clicks, scrollable area and screenshots with it.
 - **An SVG text is laid out by all that sets it**: `textLength` and `lengthAdjust`, a `<textPath>` along its path, `writing-mode`,
   `unicode-bidi`, `text-transform`, `xml:space="preserve"`, and the lines a `white-space: pre` keeps — its client rects,
   `getBBox()`, clicks and screenshots with it. What is in an element that is no text's (a `<g>` in a `<text>`) is no part of it.

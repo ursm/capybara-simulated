@@ -132,7 +132,7 @@ impl Painter<'_> {
         use style::values::specified::box_::WillChangeBits;
         std::iter::successors(Some(el), |&at| crate::geometry::render_parent(self.arena, at)).any(|at| {
             let style = crate::geometry::box_style(self.arena, at);
-            style.is_some_and(|s| crate::walk::is_transformed(s.get_box()) || s.get_box().will_change.bits.intersects(WillChangeBits::TRANSFORM))
+            style.is_some_and(|s| crate::geometry::has_transform(s.get_box()) || s.get_box().will_change.bits.intersects(WillChangeBits::TRANSFORM))
         })
     }
 
