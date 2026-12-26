@@ -284,6 +284,69 @@ RSpec.describe 'line breaking' do
     expect(r['t'][3]).to be_within(0.01).of(3 * line_height)                # …where `break-all` fills every line
   end
 
+  # ── punctuation ──
+  # What each breaks into where no two pieces fit on a line, and how wide its widest piece is (Chrome 159 and Firefox 162 alike,
+  # but for the width of `「あ」、`, whose marks Chrome draws closer together: 56).
+  it 'breaks between punctuation, and beside a wide character but where its punctuation holds on to it' do
+    shapes = {
+      'f(a)(b)'             => ['f(a)|(b)', 38],
+      'a,[b]'               => ['a,|[b]', 29],
+      'a!(b)'               => ['a!|(b)', 29],
+      'what?!'              => ['what?!', 58],
+      'a-%b'                => ['a-|%b', 19],
+      'a?<b>b</b>'          => ['a?|b', 19],
+      'f(a)<b>(b)</b>'      => ['f(a)|(b)', 38],
+      '日本（にほん）語'    => ['日|本|（に|ほ|ん）|語', 32],
+      '「あ」、い。う'      => ['「あ」、|い。|う', 64],
+      '日本々・あ'          => ['日|本々・|あ', 48],
+      'あ……い'              => ['あ……|い', 35],
+      '日-0'                => ['日-0', 35],
+      '日<b>（に</b>）語'   => ['日|（に）|語', 48],
+      '「<b>あ</b>」い'     => ['「あ」|い', 48],
+      '「ab<b>cd</b>」'     => ['「abcd」', 70],
+      '日<img>、'           => ['日|、', 16],
+      '100-<b>%x</b>'       => ['100-|%x', 38],
+      '月–3月'              => ['月–|3|月', 19],
+      '日/€5'               => ['日/|€5', 26],
+      'a…b'                 => ['a…|b', 19]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # `word-break: break-all` breaks between any two characters, a soft hyphen's own opportunity among them (Chrome 159 and Firefox
+  # 162: each line filled, the hyphen shown at its break alone).
+  it 'fills the lines of a break-all text that has soft hyphens' do
+    width = fits('aaaaa')
+    r, w = lay("<div id=b style=\"width:#{width}px;word-break:break-all\"><span id=t>aaa-bb&shy;cccc</span></div>")
+    expect(r['t'][3]).to be_within(0.01).of(2 * line_height)
+    expect(r['t'][2]).to be_within(0.01).of(w.call('aaaaa'))
+  end
+
+  # The lines each of `bodies` breaks into where no two pieces fit on one, and how wide its widest piece is.
+  def broken(bodies)
+    session = page(bodies.map {|body| "<div>#{body}</div>" }.join, 'div { width: 1px } img { width: 5px; height: 5px }')
+    got = session.evaluate_script(<<~'JS')
+      [...document.querySelectorAll('div')].map((div) => {
+        const texts = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let [lines, top] = ['', null];
+        while (texts.nextNode()) {
+          let end = 0;
+          [...texts.currentNode.data].forEach((c) => {
+            range.setStart(texts.currentNode, end);
+            range.setEnd(texts.currentNode, end += c.length);
+            const { y } = range.getBoundingClientRect();
+            if (top !== null && y > top + 5) lines += '|';
+            [lines, top] = [lines + c, y];
+          });
+        }
+        div.style.width = 'min-content';
+        return [lines, Math.round(div.getBoundingClientRect().width)];
+      })
+    JS
+    bodies.zip(got).to_h
+  end
+
   # ── display: contents ──
   it 'keeps a display: contents box\'s inline content on the line' do
     r, w = lay('<div style="width:300px"><span id=x>x</span><span style="display:contents"><span id=m>aaaa bbbb</span></span><span id=y>y</span></div>')

@@ -78,6 +78,10 @@ pub(crate) fn is_letter(cp: u32) -> bool {
 pub(crate) fn is_number(cp: u32) -> bool {
     in_ranges(&NUMBERS, cp)
 }
+// …and whether it is a digit of a decimal system (UAX #14's NU).
+pub(crate) fn is_digit(cp: u32) -> bool {
+    icu_properties::CodePointMapData::<icu_properties::props::LineBreak>::new().get32(cp) == icu_properties::props::LineBreak::Numeric
+}
 // The Script of `cp` (UAX #24) — None for Common and Inherited, which every script's text shares: where one script's
 // text meets another's, a caret moving by words finds a word's edge (Chrome: `희진DJ` is two words).
 pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
@@ -152,12 +156,13 @@ pub(crate) fn is_emoji_base(cp: u32) -> bool {
 
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
-// its rules): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/` (LB13), a hyphen or another character one
-// breaks after (LB21), none AFTER an opening one (LB14), none on either side of a quotation mark (LB19) or a word joiner
-// (LB11), none before a combining mark or a joiner (LB9, which binds one across an element boundary too), and none around
-// a no-break space (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after
-// character), and none after a currency sign or before a `%` / `°` (LB23a / LB25, with letters read as ideographs:
-// `ab$cd` is "ab" / "$cd").
+// its rules, as it does beside an ideograph anywhere): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/`
+// (LB13), a hyphen, another character one breaks after or a `々` / `・` / `〜` (LB21), an ellipsis (LB22), none AFTER an
+// opening one (LB14), none on either side of a quotation mark (LB19) or a word joiner (LB11), none before a combining mark
+// or on either side of a joiner (LB8a, LB9, which bind one across an element boundary too), none around a no-break space
+// (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after character), and none after a
+// currency sign or before a `%` / `°` beside what an amount is written with, no other sign (LB23a / LB25, with letters read as
+// ideographs: `ab$cd` is "ab" / "$cd"), nor before a Hebrew letter after a slash (LB21b).
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
 pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
@@ -167,7 +172,27 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     if p == Lb::ZWSpace {
         return false;
     }
-    matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::PrefixNumeric)
+    let sign = |class: Lb| matches!(class, Lb::PrefixNumeric | Lb::PostfixNumeric);
+    let amount = |class: Lb| {
+        !sign(class)
+            && !matches!(
+                class,
+                Lb::Space
+                    | Lb::BreakAfter
+                    | Lb::Hyphen
+                    | Lb::UnambiguousHyphen
+                    | Lb::BreakBoth
+                    | Lb::InfixNumeric
+                    | Lb::BreakSymbols
+                    | Lb::Exclamation
+                    | Lb::Nonstarter
+                    | Lb::Inseparable
+            )
+    };
+    matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::ZWJ)
+        || (p == Lb::PrefixNumeric && !sign(n) && n != Lb::BreakBoth)
+        || (p == Lb::BreakSymbols && n == Lb::HebrewLetter)
+        || (n == Lb::PostfixNumeric && amount(p))
         || matches!(
             n,
             Lb::ClosePunctuation
@@ -178,11 +203,13 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
                 | Lb::Hyphen
                 | Lb::UnambiguousHyphen
                 | Lb::BreakAfter
+                | Lb::Nonstarter
+                | Lb::Inseparable
                 | Lb::Quotation
                 | Lb::WordJoiner
                 | Lb::CombiningMark
                 | Lb::ZWJ
-                | Lb::PostfixNumeric
+                | Lb::ZWSpace
         )
         || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen | Lb::UnambiguousHyphen))
 }

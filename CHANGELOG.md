@@ -56,6 +56,9 @@
   finds the one it is on.
 - A Range over a tab in preserved text is as wide as the tab, and one over white space its line removed, or over a line feed,
   has a rect of no width there.
+- **Lines break at punctuation where both browsers break them** — before an opening bracket after a closing one or a comma
+  (`f(a)(b)`), after a question mark (`/search?q=a`) — and in Japanese and Chinese text not before a closing bracket, a full
+  stop, a `々` or an ellipsis, nor after an opening bracket.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
