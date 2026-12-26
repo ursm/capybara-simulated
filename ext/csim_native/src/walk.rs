@@ -7566,7 +7566,8 @@ fn isolates(style: &ComputedValues) -> bool {
 fn wrap_mode(style: &ComputedValues) -> u8 {
     let t = style.get_inherited_text();
     let break_all = t.word_break == WordBreak::BreakAll;
-    let wrap = t.overflow_wrap;
+    // (…`word-break: break-word` is `anywhere`, whatever `overflow-wrap` says: CSS Text 3 §5.2)
+    let wrap = if t.word_break == WordBreak::BreakWord { OverflowWrap::Anywhere } else { t.overflow_wrap };
     if !(break_all || wrap != OverflowWrap::Normal) {
         return 0;
     }

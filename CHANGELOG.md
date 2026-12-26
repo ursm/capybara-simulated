@@ -62,6 +62,7 @@
 - A line breaks on either side of an emoji (`😀😀😀` wraps), and never inside one.
 - A line breaks after a hyphen before a symbol (`x-★`), and `overflow-wrap` breaks between two elements' characters that
   `word-break: break-all` holds together. A soft hyphen before another element shows its hyphen only where that fits.
+- `word-break: break-word` breaks a word that does not fit, as `overflow-wrap: anywhere` does.
 - The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
 - `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
   width space.

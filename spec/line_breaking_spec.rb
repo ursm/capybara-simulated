@@ -414,6 +414,19 @@ RSpec.describe 'line breaking' do
     expect(lines.keys.zip(got).to_h).to eq(lines)
   end
 
+  # CSS Text 3 §5.2: "the same effect as word-break: normal and overflow-wrap: anywhere, regardless of the actual value of the
+  # overflow-wrap property" (Chrome 159 and Firefox 162: three lines each, and a min-content width of one letter's).
+  it 'breaks a word anywhere under word-break: break-word' do
+    letter = fits('a') - 1
+    ['', 'overflow-wrap:normal'].each do |wrap|
+      width = fits('abc')
+      r, = lay("<div id=b style=\"width:#{width}px;word-break:break-word;#{wrap}\"><span id=t>abcdefgh</span></div>" \
+               "<div style=\"width:min-content;word-break:break-word;#{wrap}\" id=m>abcdefgh</div>")
+      expect(r['t'][3]).to be_within(0.01).of(3 * line_height)
+      expect(r['m'][2]).to be_within(1).of(letter)
+    end
+  end
+
   # `word-break: break-all` breaks between any two characters, a soft hyphen's own opportunity among them (Chrome 159 and Firefox
   # 162: each line filled, the hyphen shown at its break alone).
   it 'fills the lines of a break-all text that has soft hyphens' do
