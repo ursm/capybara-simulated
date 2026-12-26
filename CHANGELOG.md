@@ -37,6 +37,7 @@
 - A percentage in the `transform` or `transform-origin` of an SVG element is of its `transform-box`.
 - `getComputedStyle(el).transform` has an SVG element's `transform` attribute, and a gradient's and a pattern's too, which an
   animation or a transition of it starts from.
+- `transform-box: content-box` and `fill-box` are followed on HTML boxes.
 
 ### Embedded documents
 

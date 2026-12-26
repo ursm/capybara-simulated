@@ -459,9 +459,7 @@ fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 
 // A box's CONTENT box, `[x, y, width, height]`: its border box less the borders and padding the pass laid it out with.
 pub(crate) fn content_box(b: &Box) -> [f64; 4] {
-    let e = b.edges.unwrap_or([0.0; 12]);
-    let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
-    [b.x + left, b.y + top, (b.w - left - right).max(0.0), (b.h - top - bottom).max(0.0)]
+    within([b.x, b.y, b.w, b.h], &b.edges.unwrap_or([0.0; 12]))
 }
 
 // What a pass laid out, kept on the nodes for the geometry: each record's box (`NodeData::layout_box`), each INLINE
@@ -780,10 +778,26 @@ impl Frame {
     }
 }
 
-// …with its own size: what its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
-// is about 96px in).
-fn reference_box(arena: &RealmArena, id: NodeId, frame: Frame) -> Option<[f64; 4]> {
-    Some(frame.of(arena, id, own_box(arena, id)?))
+// …with its own size, the box its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
+// is about 96px in): its border box, or the content box where its `transform-box` is that or `fill-box` (CSS Transforms 1 §5).
+// A table's is its wrapper's border box in either case, as the text and Firefox have it — Chrome goes by the content box of
+// its grid — and a row's, a row group's or a column's, which has no padding or border of its own, its border box.
+pub(crate) fn reference_box(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<[f64; 4]> {
+    use style::values::computed::TransformBox;
+    let whole = own_box(arena, id)?;
+    if !matches!(style.get_box().transform_box, TransformBox::ContentBox | TransformBox::FillBox) {
+        return Some(whole);
+    }
+    let display = style.get_box().clone_display();
+    if is_table_box(arena, id, style) || display.outside() == DisplayOutside::InternalTable && display.inside() != DisplayInside::TableCell {
+        return Some(whole);
+    }
+    Some(within(whole, &declared_edges(arena, id).unwrap_or([0.0; 12])))
+}
+// Rect `[x, y, w, h]` less the padding and the borders of edges `e`.
+fn within([x, y, w, h]: [f64; 4], e: &[f64; 12]) -> [f64; 4] {
+    let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
+    [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)]
 }
 
 // ── transforms ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1035,7 +1049,8 @@ fn will_change_groups(b: &style::properties::style_structs::Box) -> bool {
 }
 
 // The parent's `perspective`, about its `perspective-origin`, in the coordinates of `frame` — None for `none` (a negative depth
-// is no value; zero is one, floored at a pixel as the function is).
+// is no value; zero is one, floored at a pixel as the function is). (Its percentages are of its reference box; its place is
+// from its border box's corner all the same: Chrome and Firefox, where css-transforms-2 §9 has the reference box's.)
 fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> {
     use style::values::generics::box_::Perspective;
     let style = box_style(arena, node)?;
@@ -1044,7 +1059,8 @@ fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4
     if is_boxless(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node, frame)?;
+    let [x, y, ..] = frame.of(arena, node, own_box(arena, node)?);
+    let [_, _, w, h] = reference_box(arena, node, &style)?;
     let origin = &b.perspective_origin;
     let ox = resolve(&origin.horizontal, w);
     let oy = resolve(&origin.vertical, h);
@@ -1077,7 +1093,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node, frame)?;
+    let [x, y, w, h] = frame.of(arena, node, reference_box(arena, node, &style)?);
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),

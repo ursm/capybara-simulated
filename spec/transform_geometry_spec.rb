@@ -72,6 +72,34 @@ RSpec.describe 'transform geometry' do
     expect(rect(s, 'k')).to eq([20, 10, 40, 20])
   end
 
+  # `transform-box` names the box a transform is about (css-transforms-1 §6): the content box, which `fill-box` is on a CSS
+  # box, or the border box. The rects are Chrome 159's and Firefox 162's alike; the computed `transform-origin` and the
+  # percentages of a `transform` Firefox's, "relative to the size of the reference box", where Chrome has the border box's.
+  # (`perspective-origin` is from the border box's corner in both.)
+  it 'transforms about the box transform-box names' do
+    figures = lambda {|css|
+      s = page_with(%(<div id=t style="width:100px;height:60px;padding:10px 20px 30px 40px;border:5px solid;border-left-width:15px;#{css}"></div>))
+      [rect(s, 't'), s.evaluate_script('getComputedStyle(t).transformOrigin'), s.evaluate_script('getComputedStyle(t).transform')]
+    }
+    double = 'matrix(2, 0, 0, 2, 0, 0)'
+    %w[content-box fill-box].each do |box|
+      expect(figures["transform-box:#{box};transform:scale(2)"]).to eq([[-105, -45, 360, 220], '50px 30px', double])
+      expect(figures["transform-box:#{box};transform:translate(50%,50%)"]).to eq([[50, 30, 180, 110], '50px 30px', 'matrix(1, 0, 0, 1, 50, 30)'])
+      expect(figures["transform-box:#{box};translate:50% 50%"]).to eq([[50, 30, 180, 110], '50px 30px', 'none'])
+      expect(figures["transform-box:#{box};transform:rotate(90deg);transform-origin:0 0"].first).to eq([-40, -40, 110, 180])
+    end
+    %w[border-box stroke-box view-box].each do |box|
+      expect(figures["transform-box:#{box};transform:scale(2)"]).to eq([[-90, -55, 360, 220], '90px 55px', double])
+      expect(figures["transform-box:#{box};transform:translate(50%,50%)"].first).to eq([90, 55, 180, 110])
+    end
+  end
+
+  it 'hits a box where its transform-box has it' do
+    s = page_with('<div id=t style="position:absolute;left:0;top:0;width:100px;height:60px;padding:10px 20px 30px 40px;border:5px solid;border-left-width:15px;transform:scale(.1);transform-box:content-box"></div>')
+    hits = s.evaluate_script('[[104, 44], [111, 50], [93, 42], [105, 38], [85, 55]].map(([x, y]) => document.elementFromPoint(x, y) === t)')
+    expect(hits).to eq([true, true, false, false, false])
+  end
+
   # The INDIVIDUAL transform properties compose before `transform`, in the order css-transforms-2
   # gives them: translate, then rotate, then scale.
   it 'composes translate, rotate and scale before transform' do

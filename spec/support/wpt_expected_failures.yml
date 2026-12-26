@@ -2900,8 +2900,6 @@ css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-polygon-014.html:
 - "== css/css-masking/clip-path/reference/clip-path-polygon-014-ref.html"
-css/css-masking/clip-path/clip-path-reference-box-004.html:
-- "== css/css-masking/clip-path/reference/clip-path-reference-box-004-ref.html"
 css/css-masking/clip-path/clip-path-scaled-video.html:
 - "== css/css-masking/clip-path/clip-path-scaled-video-ref.html (never ready to capture)"
 css/css-masking/clip-path/clip-path-strokeBox-1a.html:
@@ -3695,10 +3693,6 @@ css/css-transforms/3d-point-mapping-origins.html:
 css/css-transforms/animation/canvas-webgl-translate-in-animation.html:
 - "== css/css-transforms/animation/canvas-webgl-translate-in-animation-ref.html (both
   renderings blank)"
-css/css-transforms/animation/transform-box-will-change-transform-layer.html:
-- "== css/css-transforms/animation/transform-box-ref.html"
-css/css-transforms/animation/transform-box.html:
-- "== css/css-transforms/animation/transform-box-ref.html"
 css/css-transforms/animation/transform-interpolation-computed-value.html:
 - Interpolation between matrix(2, 0, 0, 2, 10, 30) and matrix(4, 0, 0, 6, 14, 10)
   gives the correct computed value halfway according to computedStyleMap with zoom
@@ -3903,14 +3897,6 @@ css/css-transforms/preserve3d-backface-hit-test-2.html:
 css/css-transforms/scroll-preserve-3d.html:
 - Element is scrollable over preserve-3d descendant
 - "[harness] TIMEOUT"
-css/css-transforms/transform-box/content-box-mutation-001.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-content-box-001.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-content-box-002.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/cssbox-fill-box.html:
-- "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform3d-sorting-006.html:
 - "== css/css-transforms/transform3d-sorting-006-ref.html"
 css/css-transforms/ttwf-css-3d-polygon-cycle.html:
@@ -10722,7 +10708,6 @@ svg/types/scripted/SVGGeometryElement.isPointInStroke-02.svg:
 svg/types/scripted/SVGGraphicsElement-clone.svg:
 - check clone does not copy the animated value
 svg/types/scripted/SVGGraphicsElement-padding.svg:
-- getScreenCTM with padding-left, rotation and content-box
 - getScreenCTM with padding-left, scale
 svg/types/scripted/SVGGraphicsElement.getBBox-03.html:
 - circle
