@@ -308,4 +308,58 @@ RSpec.describe 'innerText line breaks' do
     session.visit '/'
     expect(session.find(:css, '#host').shadow_root.text).to eq('some text scroll.html')
   end
+
+  # An inline element's own text is what its line shows of it. (Chrome 159 and Firefox 162, as the next one's.)
+  it 'keeps the space at the ends of an inline element that its line shows' do
+    texts = lambda {|*lines|
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html>#{lines.map {|line| "<div>#{line}</div>" }.join}"]] })
+      session.visit '/'
+      session.evaluate_script("[...document.querySelectorAll('b')].map((b) => b.innerText)")
+    }
+    expect(texts.('a<b> c </b>d', 'a <b> c </b> d', 'a<b> </b>c', 'a <b> </b>c', 'a<i><b> c </b></i>d')).to eq([' c ', 'c ', ' ', '', ' c '])
+    expect(texts.('<b> c </b>', '<p>a</p><b> c </b><p>d</p>', 'a<br><b> c </b><br>d', 'a<i style="display:inline-block"><b> c </b></i>d')).to eq(%w[c c c c])
+    expect(texts.('a<b style="display:inline-block"> c </b>d', 'a<b style="display:contents"> c </b>d')).to eq(['c', ' c '])
+    expect(texts.('a<i style="display:none">x </i><b> c </b><i style="position:absolute">x</i>', '<img><b> c </b><img>')).to eq([' c', ' c '])
+  end
+
+  it 'has the spaces beside what `visibility` hides as its line has them' do
+    unseen = 'style="visibility:hidden"'
+    expect(inner_text("a <i #{unseen}>b</i> c")).to eq('a  c')
+    expect(inner_text("a <i #{unseen}>b </i> c")).to eq('a c')
+    expect(inner_text("a <i #{unseen}>b</i>")).to eq('a ')
+    expect(inner_text("a <i #{unseen}><br></i> c")).to eq('ac')
+    expect(inner_text("a <p #{unseen}>b</p> c")).to eq('ac')
+    expect(inner_text(%(a <p #{unseen}><i style="visibility:visible">b </i></p> c))).to eq('abc')
+    expect(inner_text("a <div #{unseen}></div> c")).to eq('ac')
+    expect(inner_text("a <hr #{unseen}> c")).to eq('ac')
+    expect(inner_text("a <table #{unseen}><td></table> c")).to eq('ac')
+    expect(inner_text("a <select #{unseen}><option>b</select> c")).to eq('a  c')
+    expect(inner_text(%(a <b style="display:inline-block;visibility:hidden"><div>b</div></b> c))).to eq('a  c')
+    expect(inner_text("a <i #{unseen}>b </i>")).to eq('a ')
+    expect(inner_text("<div>a <i #{unseen}>b<img> </i></div>")).to eq('a ')
+    expect(inner_text("a <i #{unseen}><b style='float: left'>b</b></i>")).to eq('a')
+    expect(inner_text("a <i #{unseen}>b <br>c</i>d")).to eq('a d')
+    expect(inner_text("<b style='white-space: pre'>a </b><div><i #{unseen}>b</i> </div>")).to eq('a ')
+    # (…and a box out of the flow as its own lines have them)
+    expect(inner_text("<i #{unseen}>x</i><b style='float: left'>b </b>c")).to eq("b\nc")
+    expect(inner_text("<div #{unseen}>x</div><b style='position: absolute'> b </b> c")).to eq("b\nc")
+    expect(inner_text("<div style='position: absolute'>a <i #{unseen}>b<img> </i></div>")).to eq('a ')
+  end
+
+  it 'leaves out what a slot holds where something is assigned to it, but for its place on the line' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><section>light</section><section></section>']] })
+    session.visit '/'
+    texts = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('section')].map((host) => {
+        const root = host.attachShadow({mode: 'open'});
+        root.innerHTML = '<div>in <slot>own</slot></div><div>in <slot></slot> on</div>';
+        return [...root.children].map((div) => div.innerText);
+      })
+    JS
+    expect(texts).to eq([['in ', 'in on'], ['in own', 'in on']])
+  end
+
+  it 'breaks no line at a `display: contents` child of a flex container' do
+    expect(inner_text('<div style="display:flex">a<b style="display:contents"> c <i> e </i> f </b>d</div>')).to eq("a c\ne\nf d")
+  end
 end

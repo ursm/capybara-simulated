@@ -73,10 +73,12 @@
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
+  the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
-  painted, measured and pointed at in them.
+  painted, measured, pointed at and read by `innerText` in them.
 - **`::first-letter` is modelled**: which characters it takes, its own font, colour, `text-transform`, margins, borders and
   padding, and drop caps (`float`). The geometry of the text, `getComputedStyle(el, '::first-letter')`, `innerText`, hit
   testing and screenshots all go by it; `find` and `text` see the text as it is written.

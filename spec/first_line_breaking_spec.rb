@@ -148,4 +148,43 @@ RSpec.describe 'a line broken in its ::first-line font' do
     expect(reach.(28...63, 2)).to be_between(176, 180)
     expect(reach.(28...63, 0)).to be_nil
   end
+
+  # (…Firefox's; Chrome leaves out what of a text is on the lines after, `fox` here. WebDriver's text goes by the styles of
+  # elements.)
+  it "is its case in `innerText`, and none of it in a driver's text" do
+    html = 'The quick <i>brown fox</i> <u style="text-transform: none">jumps</u> over the lazy dog'
+    session = session_of(html, "width: 25%; font-family: 'Liberation Mono'", 'text-transform: uppercase')
+    inner = -> { session.evaluate_script("document.getElementById('b').innerText") }
+    session.current_window.resize_to(640, 600)
+    expect(inner.()).to eq('THE QUICK BROWN fox jumps over the lazy dog')
+    expect(session.evaluate_script("document.querySelector('i').innerText")).to eq('BROWN fox')
+    session.current_window.resize_to(1000, 600)
+    expect(inner.()).to eq('THE QUICK BROWN FOX jumps over the lazy dog')
+    expect(session.find('#b').text).to eq('The quick brown fox jumps over the lazy dog')
+    session.execute_script("document.getElementById('b').style.width = '380px'; document.querySelector('style').append('#b { text-transform: capitalize }')")
+    expect(inner.()).to eq('THE QUICK BROWN FOX jumps OVER THE LAZY Dog')
+  end
+
+  # (Chrome 159 and Firefox 162. What the selection stringifies to has a first line as it is written.)
+  it 'is not its case in what the selection is as a string, nor once its rule is gone' do
+    session = session_of('one two', '', 'text-transform: uppercase')
+    read    = ->(js) { session.evaluate_script("(() => { const b = document.getElementById('b'); #{js} })()") }
+    expect(read.('getSelection().selectAllChildren(b); return [b.innerText, getSelection().toString()]')).to eq(['ONE TWO', 'one two'])
+    session.execute_script("document.querySelector('style').textContent = '#b::first-letter { text-transform: uppercase }'")
+    expect(read.('return b.innerText')).to eq('One two')
+    session.execute_script("document.querySelector('style').textContent = ''")
+    expect(read.('return b.innerText')).to eq('one two')
+  end
+
+  # (…Chrome's, but for a list item with its marker outside; Firefox styles no first line of a block in the one with the rule.)
+  it 'is its case in `innerText` where it is on the first line of a block in it' do
+    session = session_of('<ul><li>one<li>two</ul>', '', 'text-transform: uppercase')
+    expect(session.evaluate_script("document.getElementById('b').innerText")).to eq("ONE\ntwo")
+  end
+
+  # (…Chrome 159, which draws it in the line's, and Firefox 162.)
+  it 'is not its case in `innerText` where the text is directly in a `display: contents` element' do
+    session = session_of('one <i style="display:contents">two</i>', '', 'text-transform: uppercase')
+    expect(session.evaluate_script("document.getElementById('b').innerText")).to eq('ONE two')
+  end
 end

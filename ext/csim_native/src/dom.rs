@@ -1566,6 +1566,10 @@ pub(crate) struct RealmState {
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
     // Each `::first-letter`'s, by its box — one the last layout has no more too, until its slot is freed.
     pub(crate) first_letters: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, LetterBox>>,
+    // …and how much of each text the first lines a `::first-line` styles have, by the layout pass it was asked of, and whether
+    // the text read last goes by those and by the letters (rendered.rs `place_firsts`).
+    pub(crate) first_line_ends: (u64, rustc_hash::FxHashMap<NodeId, usize>),
+    pub(crate) firsts_apart: bool,
     // The selects the last flush found of another appearance than the one they are rendered in (pickers.rs).
     pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).

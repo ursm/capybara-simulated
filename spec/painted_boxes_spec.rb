@@ -545,6 +545,22 @@ RSpec.describe 'painted boxes' do
     })
   end
 
+  # …of a block that is the first box in one with a `::first-line`, too (CSS Pseudo-Elements 4 §2.1.1 and Chrome; not Firefox).
+  it 'paints the first line of a block in one' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <ol><li><div>XX XX XXX</div><div>X</div></ol><section><p><i>XX</i> XX XXX</section>
+    HTML
+      ol, section { position: absolute; left: 50px; top: 0; margin: 0; padding: 0; width: 110px; font: 20px/40px Ahem; color: black }
+      section { left: 200px }
+      p { margin: 0 }
+      li::first-line, section::first-line { background: lime; color: blue; text-decoration: underline 4px red; text-underline-offset: 4px }
+    CSS
+    expect_pixels(shot(session), {
+      [55, 20] => blue, [95, 20] => lime, [55, 33] => red, [165, 20] => page, [55, 60] => black, [55, 73] => page,
+      [205, 20] => blue, [245, 20] => lime, [205, 33] => red, [205, 60] => black
+    })
+  end
+
   # …and its opacity, which Chrome leaves it without: CSS Pseudo-Elements 4 §2.1.2 has the property apply, and Firefox 162
   # does. What is on the line fades as one picture.
   it 'fades a first line' do

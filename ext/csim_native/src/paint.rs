@@ -34,7 +34,6 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 mod background;
 mod borders;
@@ -60,7 +59,6 @@ use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
-use crate::walk::WalkDisplay;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
 // drawn in, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
@@ -470,25 +468,7 @@ impl Painter<'_> {
         if !owner.first_line || self.arena.get(owner.node).is_some_and(crate::geometry::is_first_letter) {
             return Some(own);
         }
-        let Some((within, first)) = self.first_line_around(owner.node, own.clone()) else { return Some(own) };
-        let of = |at: NodeId| crate::geometry::originating_element(self.arena, at);
-        Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around, &around)))
-    }
-    // What a `::first-line` has on the lines the box `node`, of style `own`, is in or is the block of — and the inline boxes
-    // it is in there, itself first, each with its style.
-    #[allow(clippy::type_complexity)]
-    fn first_line_around(&mut self, node: NodeId, own: style::servo_arc::Arc<ComputedValues>) -> Option<(Vec<(NodeId, style::servo_arc::Arc<ComputedValues>)>, style::servo_arc::Arc<ComputedValues>)> {
-        let mut within = Vec::new();
-        let mut block = (node, own);
-        while in_line(self.arena, block.0, &block.1) {
-            let around = crate::geometry::flat_parent(self.arena, block.0)?;
-            let style = self.style(around, None)?;
-            within.push(std::mem::replace(&mut block, (around, style)));
-        }
-        let holder = std::iter::successors(Some(block.0), |&at| crate::geometry::flat_parent(self.arena, at));
-        let (at, pseudo) = holder.filter_map(|at| Some((at, self.engine.first_line_style(at)?.clone()))).next()?;
-        let of = crate::geometry::originating_element(self.arena, block.0);
-        Some((within, if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of, &pseudo, &block.1, &block.1) }))
+        Some(self.engine.on_first_line(self.arena, owner.node, &own).unwrap_or(own))
     }
     // A colour's place in the list's colours: None for a transparent one, which draws nothing — the common case for a
     // background.
@@ -1127,7 +1107,7 @@ impl Painter<'_> {
     // (…the pieces of each inline box on it a picture of their own, and nothing else of such a box faded.)
     fn paint_first_line(&mut self, page: &Page<'_>, c: &Content, el: NodeId) {
         let (first, rest): (Vec<_>, Vec<_>) = c.rows.iter().copied().partition(|(_, owner)| owner.first_line);
-        let Some((_, style)) = self.style(el, None).and_then(|own| self.first_line_around(el, own)) else { return self.paint_runs(page.painted, &c.rows, el) };
+        let Some((_, style)) = self.style(el, None).and_then(|own| self.engine.first_line_around(self.arena, el, &own)) else { return self.paint_runs(page.painted, &c.rows, el) };
         let draw = |p: &mut Self| {
             if let Some(rect) = c.first_line {
                 p.paint_line_background(page, el, &style, rect);
@@ -1178,7 +1158,7 @@ impl Painter<'_> {
             for at in std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)) {
                 if *clips.entry(at).or_insert_with(|| {
                     let own = self.style(at, None);
-                    own.is_some_and(|s| background::is_through_text(&s) || self.first_line_around(at, s).is_some_and(|(_, first)| background::is_through_text(&first)))
+                    own.is_some_and(|s| background::is_through_text(&s) || self.engine.first_line_around(self.arena, at, &s).is_some_and(|(_, first)| background::is_through_text(&first)))
                 }) {
                     out.entry(at).or_default().push(id);
                 }
@@ -1241,13 +1221,6 @@ impl Painter<'_> {
 }
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-// Whether the box `id`, of style `s`, is an inline one, or none: its text is on the lines of a box it is in.
-fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> bool {
-    arena.get(id).is_some_and(|n| {
-        let display = s.get_box().walk_display(n.rendering_tag());
-        display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
-    })
-}
 // How far above and below its baseline a text piece may ink, in ems: what a piece out of the frame is culled by.
 const BAND: f64 = 2.0;
 // The rectangle the glyphs of a piece of that band ink, which reach past their advances: a slanted one's top, a swash.
@@ -1429,7 +1402,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
     }
     for &(block, rect) in &painted.first_lines {
-        let style = p.style(block, None).and_then(|own| p.first_line_around(block, own));
+        let style = p.style(block, None).and_then(|own| p.engine.first_line_around(p.arena, block, &own));
         if style.is_some_and(|(_, s)| background::has_background(&s)) {
             content(&mut layers, &mut contents, block).first_line = Some(rect);
         }
