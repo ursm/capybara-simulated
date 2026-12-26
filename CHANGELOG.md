@@ -338,6 +338,7 @@
 - `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
   own property names leave out its controls'.
 - A CSS animation ends when its element is moved to where no rule names it.
+- `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
   `:fullscreen`, in a frame too (`allowfullscreen`).
 - `getSelection().toString()` is the text as it is rendered: no hidden text, a line break between blocks.
@@ -452,6 +453,10 @@ A page that works in every browser is to work here, so what both engines do goes
 - `SVGPoint`, `SVGRect` and `SVGMatrix` are interfaces of their own, which no page constructs or clones, not other names of
   `DOMPoint`, `DOMRect` and `DOMMatrix`: `getBBox()` answers an `SVGRect`, `getCTM()` an `SVGMatrix`. An inner `<svg>`'s and a
   `<symbol>`'s `x`, `y`, `width` and `height` are the attributes', whatever CSS says, and so are a `<use>`'s last two.
+- A gradient, a pattern, a `<clipPath>`, a `<mask>` or a `<filter>` that is `display: none`, or in an `<svg>` or a `<defs>`
+  that is, applies to nothing, as in Chrome and Firefox; and a pattern that draws nothing gives way to the paint's fallback
+  colour.
+- `getCTM()` and `getScreenCTM()` leave out the `transform` of an element that has no box, as both browsers do.
 - **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
   downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
 - An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.

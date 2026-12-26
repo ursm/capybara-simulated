@@ -510,6 +510,11 @@ impl Painter<'_> {
             self.list.cmds.push(Cmd::Restore);
         }
     }
+    // `ask` with the style engine lent to the SVG geometry, for a resource's content and for one in what is not displayed, as the
+    // hit test asks (`with_instance_styles`).
+    fn styling_instances<R>(&self, ask: impl FnOnce(&RealmArena) -> R) -> R {
+        crate::svg_geometry::with_instance_styles(self.engine, || ask(self.arena))
+    }
     // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
     fn clip_chain(&self, el: NodeId, content: bool) -> Vec<Cmd> {
         let arena = self.arena;
@@ -517,8 +522,7 @@ impl Painter<'_> {
             self.within.is_none_or(|group| if at == group { itself } else { std::iter::successors(Some(at), |&at| crate::geometry::render_parent(arena, at)).any(|at| at == group) })
         };
         let boxes = crate::geometry::clip_boxes(arena, el, content);
-        // (…a `<clipPath>`'s content styled as the hit test styles it: `with_instance_styles`)
-        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(arena, el));
+        let regions = self.styling_instances(|arena| crate::clip_path::group_regions(arena, el));
         let mut chain = Vec::new();
         for b in boxes.iter().filter(|b| inside(b.clipper, true)) {
             chain.push(self.under(Some(&b.m)));
@@ -539,7 +543,7 @@ impl Painter<'_> {
     }
     // …those of `el`'s own `clip` and `clip-path`.
     fn own_clips(&self, el: NodeId) -> Vec<Cmd> {
-        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(self.arena, el));
+        let regions = self.styling_instances(|arena| crate::clip_path::group_regions(arena, el));
         regions.into_iter().filter(|&(clipper, _)| clipper == el).flat_map(|(_, region)| self.cutting(el, region)).collect()
     }
     fn cutting(&self, clipper: NodeId, region: Region) -> [Cmd; 2] {
@@ -813,7 +817,7 @@ impl Painter<'_> {
         let bounds = if clips {
             Some(if map[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content).1 } else { transformed_bounds(&map, content) })
         } else {
-            let drawn = crate::svg_geometry::with_instance_styles(self.engine, || crate::svg_geometry::content_rect(arena, el));
+            let drawn = self.styling_instances(|arena| crate::svg_geometry::content_rect(arena, el));
             drawn.map(|r| self.bounds(r, IDENTITY))
         };
         Some(SvgFrame { content, map, clips, bounds })

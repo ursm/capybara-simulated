@@ -103,6 +103,7 @@ fn misplaced(arena: &RealmArena, n: &NodeData) -> bool {
     match &*p.local_name {
         "filter" => !name.starts_with("fe"),
         "linearGradient" | "radialGradient" => true,
+        "title" | "desc" | "metadata" => true,
         around if CONTAINERS.contains(&around) || NOT_RENDERED.contains(&around) => {
             of_text || name.starts_with("fe") || matches!(name, "stop" | "animate" | "animateMotion" | "animateTransform" | "set" | "discard" | "mpath")
         }
@@ -134,6 +135,24 @@ fn is_or_is_in(arena: &RealmArena, id: NodeId, such: fn(&RealmArena, &NodeData) 
         at = n.parent;
     }
     false
+}
+// Whether the SVG element `n`, of the style `s`, has a box where what it is in has one: neither `misplaced` — a gradient in
+// another is not, to a reference to it (Chrome) — nor of `display: none`, but for a `<g>` and a `<marker>`, which make one all
+// the same (Chrome: SVG 2 has what is in a `display: none` "available for referencing", a gradient or a clip, and an
+// element's transform in its CTM; Firefox as if they were not there).
+fn makes_box(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>) -> bool {
+    let gradient = |n: &NodeData| matches!(&*n.local_name, "linearGradient" | "radialGradient");
+    let nested = || gradient(n) && n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && gradient(p));
+    let hidden = || s.is_some_and(|s| s.get_box().clone_display().is_none()) && !matches!(&*n.local_name, "g" | "marker");
+    !hidden() && (!misplaced(arena, n) || nested())
+}
+// …and whether the one `id` has, by all it is in, up to the `<svg>` that has a CSS box.
+fn has_box(arena: &RealmArena, id: NodeId) -> bool {
+    let up = |&at: &NodeId| arena.get(at).filter(|n| is_svg(n) && !has_css_box(arena, n)).and_then(|n| n.parent);
+    std::iter::successors(Some(id), up).all(|at| match arena.get(at) {
+        Some(n) if is_svg(n) && !has_css_box(arena, n) => n.parent.is_some() && makes_box(arena, n, style_in_place(arena, at).as_deref()),
+        _ => crate::style::primary_style(arena, at).is_some_and(|s| !s.get_box().clone_display().is_none() && !boxless(&s)),
+    })
 }
 // …and whether Chrome and Firefox make it a box no geometry read finds, which `checkVisibility()` answers for (CSSOM View
 // has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor one
@@ -235,6 +254,12 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
 }
+// …in place: as the traversal styled it, or resolved on its own.
+fn style_in_place(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    // SAFETY: as `instance_style`'s.
+    let undisplayed = || unsafe { INSTANCE_STYLES.get().as_ref() }?.undisplayed_style(arena, id);
+    crate::style::primary_style(arena, id).or_else(undisplayed)
+}
 fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Option<Arc<ComputedValues>> {
     let engine = INSTANCE_STYLES.get();
     // SAFETY: set only for the extent of `with_instance_styles`, which borrows the engine for it.
@@ -248,7 +273,7 @@ fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Optio
             let parent = if id == instance.root { Some(inherits.clone()) } else { arena.get(id)?.parent.and_then(|p| on_deep_stack(|| instance_style(arena, p, instance))) };
             parent.and_then(|parent| engine.inheriting_style(arena, id, &parent, instance.root))
         }
-        None => crate::style::primary_style(arena, id).or_else(|| engine.undisplayed_style(arena, id)),
+        None => style_in_place(arena, id),
     };
     instance.resolved.borrow_mut().insert(id, style.clone());
     style
@@ -560,7 +585,10 @@ fn user_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option<Space> {
 // maps are of the geometry whether its element is rendered or not (an element of a `<defs>` has its CTM in Chrome and
 // Firefox; its bounding box is none, as Firefox has it — Chrome's its geometry's).
 fn map_through(arena: &RealmArena, id: NodeId, outer: NodeId, zoom: Zoom, through: impl Fn(&NodeData) -> bool) -> Option<Space> {
-    let start = content_map(arena, outer)?;
+    map_under(arena, id, outer, content_map(arena, outer)?, zoom, through)
+}
+// …where the user space of the content of `outer` is `start`.
+fn map_under(arena: &RealmArena, id: NodeId, outer: NodeId, start: Space, zoom: Zoom, through: impl Fn(&NodeData) -> bool) -> Option<Space> {
     if id == outer {
         return Some(start);
     }
@@ -580,11 +608,22 @@ fn map_from(arena: &RealmArena, id: NodeId, top: NodeId, start: Space, zoom: Zoo
         at = n.parent;
     }
     let mut space = start;
+    // (…to the SVG DOM an element's transform is none of its user space where it has no box: Chrome and Firefox)
+    let dom = matches!(zoom, Zoom::Dom);
+    let mut boxed = !dom || has_box(arena, top);
     for &el in chain.iter().rev() {
         let n = arena.get(el)?;
-        let s = style(arena, el);
-        let (own, vp) = zoom.into(arena, el, n, s.as_deref(), space.1);
-        space = content_space(arena, n, s.as_deref(), (then(&space.0, &own), vp));
+        let s = style(arena, el).or_else(|| style_in_place(arena, el).filter(|_| dom));
+        boxed = boxed && (!dom || makes_box(arena, n, s.as_deref()));
+        let (own, vp) = if boxed { zoom.into(arena, el, n, s.as_deref(), space.1) } else { (IDENTITY, space.1) };
+        let own = (then(&space.0, &own), vp);
+        // (…nor its own `viewBox` of an `<svg>`'s: Chrome and Firefox)
+        space = if boxed || el != id || !is_viewport(n) {
+            content_space(arena, n, s.as_deref(), own)
+        } else {
+            let [x, y, ..] = inner_viewport(arena, n, s.as_deref(), vp);
+            (then(&own.0, &translation(x, y)), vp)
+        };
     }
     Some(space)
 }
@@ -1150,12 +1189,19 @@ pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u 
     }
     Some(id)
 }
+// …the resource one names: a clip, a mask, a filter, a marker, a paint server.
 pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
     use style::values::computed::url::ComputedUrl;
     match url {
-        ComputedUrl::Invalid(reference) => referenced(arena, from, reference),
-        ComputedUrl::Valid(url) => referenced(arena, from, url.as_str()),
+        ComputedUrl::Invalid(reference) => resource(arena, from, reference),
+        ComputedUrl::Valid(url) => resource(arena, from, url.as_str()),
     }
+}
+// …by a `reference`: one with a box, whatever SVG 2 says of `display` on it or around it ("available for referencing even when"
+// it is `none`), nor of `display: contents`, but for a `<marker>` (Chrome and Firefox).
+pub(crate) fn resource(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
+    let dissolved = |id| arena.get(id).is_some_and(|n| &*n.local_name != "marker") && style_in_place(arena, id).is_some_and(|s| boxless(&s));
+    referenced(arena, from, reference).filter(|&id| has_box(arena, id) && !dissolved(id))
 }
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let target = use_target(arena, id, n)?;
@@ -2678,14 +2724,28 @@ fn stroke_bbox(sh: &Shape, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]>
 // content box (an outer `<svg>`'s own its `viewBox`'s), that `<svg>`, and the viewport its lengths' percentages are of —
 // through every SVG ancestor, rendered or not (`map_through`). None outside an outer `<svg>` with a box.
 fn placed(arena: &RealmArena, id: NodeId, zoom: Zoom) -> Option<(Affine, NodeId, [f64; 2])> {
+    placed_by(arena, id, zoom, |outer| content_map(arena, outer))
+}
+// …the user space of that `<svg>`'s content as `start` has it.
+fn placed_by(arena: &RealmArena, id: NodeId, zoom: Zoom, start: impl Fn(NodeId) -> Option<Space>) -> Option<(Affine, NodeId, [f64; 2])> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
     let outer = match outer_svg(arena, id) {
         Some(outer) => outer,
         None if &*n.local_name == "svg" => id,
         None => return None,
     };
-    let (m, vp) = map_through(arena, text_of(arena, id).unwrap_or(id), outer, zoom, |_| true)?;
+    let (m, vp) = map_under(arena, text_of(arena, id).unwrap_or(id), outer, start(outer)?, zoom, |_| true)?;
     Some((m, outer, vp))
+}
+// …for a CTM, in an `<svg>` with no box too: that one's content where it is, a percentage of its `viewBox`, else of the size
+// its attributes give it (Firefox).
+fn located(arena: &RealmArena, id: NodeId) -> Option<(Affine, NodeId, [f64; 2])> {
+    let unplaced = |outer| {
+        let n = arena.get(outer)?;
+        let [w, h] = viewport_size(arena, n, None, [0.0; 2]).map(|v| v.unwrap_or(0.0));
+        Some((IDENTITY, viewbox_map(n, w, h).1))
+    };
+    placed_by(arena, id, Zoom::Dom, |outer| content_map(arena, outer).or_else(|| unplaced(outer)))
 }
 
 // SVGGraphicsElement `getBBox(options)`: `id`'s bounding box in its user space, `[x, y, w, h]` — its geometry's with
@@ -2716,11 +2776,11 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
 // Chrome and Firefox: a circle in an inner `<svg x=10 y=10 width=20 viewBox="0 0 10 10">` of an outer one of a 2×
 // `viewBox` is [2, 0, 0, 2, 10, 10]) — with `screen`, to the viewport's, through its outer `<svg>`, its box and every CSS
 // transform of it and its ancestors on the way (the affine part a perspective leaves, taken at its origin and its two
-// unit points) — as `[a, b, c, d, e, f]`; the identity outside a rendered `<svg>` (a detached element's, Chrome and
-// Firefox). An outer `<svg>`'s own maps its `viewBox` (Chrome; Firefox's getCTM the identity). `getCTM()`'s lengths are
+// unit points) — as `[a, b, c, d, e, f]`; of an
+// element with no box its transform none of it (`has_box`). An outer `<svg>`'s own maps its `viewBox` (Chrome; Firefox's getCTM the identity). `getCTM()`'s lengths are
 // unzoomed, `getScreenCTM()`'s the viewport's (CSS Viewport 1 §4.1; Chrome, where Firefox's is no map to it).
 pub(crate) fn ctm(arena: &RealmArena, id: NodeId, screen: bool) -> Affine {
-    let Some((m, outer, _)) = placed(arena, id, Zoom::Dom) else { return IDENTITY };
+    let Some((m, outer, _)) = located(arena, id) else { return IDENTITY };
     if !screen {
         let unzoomed = || then(&scaling(1.0 / zoom_of(style(arena, outer).as_deref())), &m);
         return nearest_viewport_map(arena, id, outer).unwrap_or_else(unzoomed);
@@ -2755,7 +2815,7 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
         at = n.parent;
     };
     let vn = arena.get(viewport)?;
-    let (_, _, vp) = placed(arena, vn.parent?, Zoom::Dom)?;
+    let (_, _, vp) = located(arena, vn.parent?)?;
     let start = content_space(arena, vn, style(arena, viewport).as_deref(), (IDENTITY, vp));
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }

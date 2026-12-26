@@ -460,8 +460,9 @@ impl<'a> Writer<'a> {
         }
         (paint, line)
     }
-    // …one of the two: a colour, or a paint server's reference — its fallback for a reference to none, "none" with no
-    // fallback or a server that paints nothing (SVG 2 §13.2).
+    // …one of the two: a colour, or a paint server's reference — its fallback for a reference to none, or to a
+    // pattern of no tile or nothing in one (Chrome and Firefox: "none" to SVG 2 §14.3), "none" with no fallback or a gradient
+    // that paints nothing (§13.2).
     fn paint(&mut self, name: &str, paint: &style::values::computed::svg::SVGPaint, opacity: f64, s: &ComputedValues, space: Space) -> String {
         use style::values::generics::svg::{GenericSVGPaintFallback as Fallback, GenericSVGPaintKind as Kind};
         let colored = |c: &style::values::computed::Color| {
@@ -473,9 +474,10 @@ impl<'a> Writer<'a> {
             Kind::Color(c) => colored(c),
             Kind::PaintServer(url) => {
                 let server = self.referenced(url).filter(|&(_, n)| matches!(&*n.local_name, "linearGradient" | "radialGradient" | "pattern"));
-                match (server, &paint.fallback) {
-                    (Some((server, _)), _) => self.server(server, space).map_or(none, |id| format!(r#" {name}="url(#{id})" {name}-opacity="{opacity}""#)),
-                    (None, Fallback::Color(c)) => colored(c),
+                let gradient = server.is_some_and(|(_, n)| &*n.local_name != "pattern");
+                match (server.and_then(|(server, _)| self.server(server, space)), &paint.fallback) {
+                    (Some(id), _) => format!(r#" {name}="url(#{id})" {name}-opacity="{opacity}""#),
+                    (None, Fallback::Color(c)) if !gradient => colored(c),
                     (None, _) => none,
                 }
             }
@@ -586,6 +588,9 @@ impl<'a> Writer<'a> {
                     }
                 }
                 let (content, cn) = *chain.iter().find(|(_, n)| n.children.iter().any(|&c| arena.is_element(c)))?;
+                if chain.iter().find(|(_, n)| n.plain_attr("viewBox").is_some()).is_some_and(|(_, n)| geometry::viewbox_empty(n)) {
+                    return None;
+                }
                 let vp = attr("viewBox").map(geometry::numbers).filter(|v| v.len() == 4).map_or(vp, |v| [v[2], v[3]]);
                 // (…a tile shown mirrored drawn mirrored, for the renderer to place its pixels and not to resample them, which
                 // blurs its edges: of the user space's units alone, those of a box or a `viewBox` not turning with it)
@@ -630,7 +635,7 @@ impl<'a> Writer<'a> {
         let pattern = |n: &NodeData| &*n.local_name == "pattern";
         let mut chain: Vec<(NodeId, &NodeData)> = self.arena.get(id).map(|n| (id, n)).into_iter().collect();
         while let Some(&(last, n)) = chain.last() {
-            let next = n.svg_href().and_then(|href| geometry::referenced(self.arena, last, href)).filter(|next| chain.iter().all(|(id, _)| id != next));
+            let next = n.svg_href().and_then(|href| geometry::resource(self.arena, last, href)).filter(|next| chain.iter().all(|(id, _)| id != next));
             let Some((next, nn)) = next.and_then(|next| Some((next, self.arena.get(next)?))) else { break };
             if pattern(nn) != pattern(n) || !matches!(&*nn.local_name, "linearGradient" | "radialGradient" | "pattern") {
                 break;
@@ -839,10 +844,17 @@ impl<'a> Writer<'a> {
     // The primitives of a `<filter>`, or the children of one: the lengths of `of_box` where that is a box, else percentages of
     // `basis`.
     fn primitives(&mut self, n: &NodeData, turned: &Affine, of_box: Option<[f64; 4]>, basis: [f64; 2]) {
+        let of_filter = &*n.local_name == "filter";
         const RESOLVED: [&str; 7] = ["id", "class", "style", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters"];
         let arena = self.arena;
         let primitive = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
         for (id, n) in n.children.iter().filter_map(primitive) {
+            // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
+            // result after it)
+            let s = geometry::style(arena, id);
+            if of_filter && s.as_ref().is_some_and(|s| s.get_box().clone_display().is_none()) {
+                continue;
+            }
             let tag = &*n.local_name;
             let size = of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
             let offset = |or: f64| {
@@ -850,7 +862,6 @@ impl<'a> Writer<'a> {
                 geometry::apply(turned, by("dx", 0), by("dy", 1))
             };
             // An attribute's value as the document has it, where it has one there.
-            let s = geometry::style(arena, id);
             let lengths = Lengths::new(arena, s.as_deref());
             let value = |key: &str| n.plain_attr(key).and_then(|v| primitive_value(tag, key, v, of_box, basis, &lengths));
             let written = |keys: &[&str]| keys.iter().filter_map(|&key| Some(format!(r#" {key}="{}""#, value(key)?))).collect::<String>();

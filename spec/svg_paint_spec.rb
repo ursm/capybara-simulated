@@ -498,4 +498,39 @@ RSpec.describe 'painted SVG' do
       **masked.to_h {|(x, y), color| [[x, y + 140], color == black ? teal : white] }
     })
   end
+
+  # (…a `<marker>` of `display: none`, and a gradient in a `<g>` that is one, apply in Chrome alone, as SVG 2 §13.7.1 and
+  # §14.1.1 say)
+  it 'refers to no gradient, pattern, mask, filter or marker that has no box' do
+    image = painted(<<~HTML)
+      <svg width=240 height=80><defs>
+        <linearGradient id=g1 style="display:none"><stop stop-color=red /></linearGradient>
+        <g style="display:none"><linearGradient id=g2><stop stop-color=lime /></linearGradient></g>
+        <defs style="display:none"><pattern id=p1 width=1 height=1><rect width=40 height=40 fill=red /></pattern></defs>
+        <pattern id=p2 width=1 height=1><rect width=40 height=40 fill=lime /></pattern>
+        <mask id=k1 style="display:none"/><mask id=k2 /><filter id=f1 style="display:none"/><marker id=m1 style="display:none" markerUnits=userSpaceOnUse markerWidth=20 markerHeight=20><rect width=20 height=20 fill=lime /></marker>
+        <filter id=f2><feFlood flood-color=lime /><feFlood flood-color=red style="display:none"/></filter>
+      </defs>
+      <rect width=20 height=20 fill="url(#g1) blue"/><rect x=30 width=20 height=20 fill="url(#g2) blue"/><rect x=60 width=20 height=20 fill="url(#p1) blue"/>
+      <rect x=90 width=20 height=20 fill="url(#p2) blue"/><rect x=120 width=20 height=20 fill=blue mask="url(#k1)"/><rect x=150 width=20 height=20 fill=blue mask="url(#k2)"/>
+      <path d="M180 0H181" marker-start="url(#m1)"/><rect y=30 width=20 height=20 fill=red filter="url(#f2)"/>
+      </svg>
+    HTML
+    blue, lime = [0, 0, 255], [0, 255, 0]
+    expect_pixels(image, {[10, 10] => blue, [40, 10] => lime, [70, 10] => blue, [100, 10] => lime, [130, 10] => blue, [160, 10] => white, [190, 10] => lime, [10, 40] => lime})
+  end
+
+  # SVG 2 §14.3: "A negative value is an error […]. A value of zero disables rendering of the element (i.e., no paint is
+  # applied)" — where both browsers paint the fallback, as they do for one with nothing in it.
+  it 'paints the fallback for a pattern that draws nothing' do
+    image = painted(<<~HTML)
+      <svg width=240 height=80>
+        <pattern id=zero width=0 height=1><rect width=40 height=40 fill=red /></pattern><pattern id=empty width=1 height=1 />
+        <pattern id=box width=1 height=1 viewBox="0 0 0 5"><rect width=40 height=40 fill=red /></pattern><linearGradient id=stopless />
+        <rect width=20 height=20 fill="url(#zero) blue"/><rect x=30 width=20 height=20 fill="url(#empty) blue"/><rect x=60 width=20 height=20 fill="url(#box) blue"/>
+        <rect x=90 width=20 height=20 fill="url(#zero)"/><rect x=120 width=20 height=20 fill="url(#stopless) blue"/>
+      </svg>
+    HTML
+    expect_pixels(image, {[10, 10] => [0, 0, 255], [40, 10] => [0, 0, 255], [70, 10] => [0, 0, 255], [100, 10] => white, [130, 10] => white})
+  end
 end
