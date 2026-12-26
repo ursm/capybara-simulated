@@ -190,7 +190,17 @@ pub(crate) const MARKER: usize = 2;
 pub(crate) const CHECKMARK: usize = 3;
 pub(crate) const PICKER_ICON: usize = 4;
 pub(crate) const PICKER: usize = 5;
-pub(crate) const GENERATED_NAMES: [&str; 6] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)"];
+// …and `::first-letter`, whose box is made of the text of the element it is linked to (`RealmArena::first_letters`).
+pub(crate) const FIRST_LETTER: usize = 6;
+pub(crate) const GENERATED_NAMES: [&str; 7] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter"];
+// A `::first-letter`'s box as the walk made it: the block whose pseudo-element it is, the text node its characters are in and
+// which of its data they are, and its style — what it inherits, from the element that holds the text, included.
+pub(crate) struct LetterBox {
+    pub(crate) block: NodeId,
+    pub(crate) text: NodeId,
+    pub(crate) range: std::ops::Range<u32>,
+    pub(crate) style: style::servo_arc::Arc<style::properties::ComputedValues>,
+}
 
 // One arena node's data: what the native readers see. Attributes are the source of truth
 // (ordered, as the DOM keeps them); for a non-element, `local_name` / `ns` / the attributes are empty.
@@ -1552,6 +1562,8 @@ pub(crate) struct RealmState {
     // item is stamped later (`NodeData::stamp`): the style engine keeps no style of a marker, and computing one is a cascade
     // of its own. What the geometry's readers take a marker box's style from too (`geometry::box_style`).
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
+    // Each `::first-letter`'s, by its box — one the last layout has no more too, until its slot is freed.
+    pub(crate) first_letters: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, LetterBox>>,
     // The selects the last flush found of another appearance than the one they are rendered in (pickers.rs).
     pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
@@ -2244,6 +2256,9 @@ impl RealmArena {
             for which in [CHECKMARK, PICKER_ICON] {
                 self.part_styles.get_mut().remove(&(id, which));
             }
+        }
+        if !self.first_letters.get_mut().is_empty() {
+            self.first_letters.get_mut().remove(&id);
         }
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);

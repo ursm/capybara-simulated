@@ -281,6 +281,10 @@ fn selection_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
                 Some(text) => text,
                 None => match range.filter(|(start, end)| start != end) {
                     Some((start, end)) => {
+                        if let Some(cid) = realm(scope, cid).get(start.0).map(|n| n.realm) {
+                            let held = crate::ranges::common_ancestor(realm(scope, cid), start.0, end.0);
+                            crate::rendered::place_letters(scope, cid, held);
+                        }
                         let rendered = crate::rendered::ask_engine(scope, start.0, |engine, arena, now| {
                             crate::rendered::range_text(engine, arena, start, end, crate::rendered::Reading::Selection, now)
                         });

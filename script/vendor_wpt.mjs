@@ -357,6 +357,9 @@ const TREES = [
   'css/css-anchor-position',           // Anchor positioning: `anchor()`, `anchor-size()`, `position-area`, the fallbacks a box
                                        // tries where it overflows and the anchor's scrolling and hiding it follows — where a
                                        // popover, a menu or a tooltip lands. Mostly reftests, which the painter renders.
+  'css/css-pseudo',                    // SELECTED files only (`SELECTED_FILES`): `::first-line` and `::first-letter` — which
+                                       // characters and which boxes they take, what they inherit and a script changing
+                                       // the text under them. Mostly reftests, which the painter renders.
   'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
                                        // values and used geometry.
   'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,
@@ -508,6 +511,7 @@ const SUPPORT_FILES = [
   'css/reference/ref-filled-greenish-100px-square.html',
   'css/reference/pass_if_square_96px_black.html',
   'css/reference/pass_if_pass_below.html',
+  'css/reference/pass_if_letter_uppercase.html',
   'svg/struct/reftests/reference/green-100x100.html', // svg/coordinate-systems/viewBox-baseVal-change-invalid.html's
   'css/support/60x60-green.png',
   'css/support/cat.png',
@@ -596,6 +600,7 @@ const SELECTED_FILES = {
     || /^svg\/geometry\/svg-(baseval-in-display-none|length-convert-to-percentage-precision)\.html$/.test(path)
     || path === 'svg/painting/scripted/SVGMarkerElement-orientType-synchronization.html'
     || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
+  'css/css-pseudo': (path) => /^css\/css-pseudo\/(((reference|crashtests)\/)?(chrome-)?first-(letter|line)-|input-textarea-ref)[^/]*$/.test(path),
   'css/css-shadow': (path) => path.startsWith('css/css-shadow/part/') || /^css\/css-shadow\/host-has-[^/]*$/.test(path)
 };
 

@@ -360,6 +360,9 @@ pub(crate) struct StyleEngine {
     // each element's, as the traversal last left it (`style_first_line`).
     first_line_ruled: bool,
     first_lines: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
+    // …and `::first-letter`'s.
+    first_letter_ruled: bool,
+    first_letters: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
@@ -795,6 +798,8 @@ impl StyleEngine {
             lazy_ruled: Vec::new(),
             first_line_ruled: false,
             first_lines: Default::default(),
+            first_letter_ruled: false,
+            first_letters: Default::default(),
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
@@ -1294,6 +1299,7 @@ impl StyleEngine {
             self.lazy_ruled = STYLE_ANIMATED.into_iter().filter(ruled).collect();
             // (…while an element has a style of a rule now gone, for the traversal to take it back)
             self.first_line_ruled = ruled(&PseudoElement::FirstLine) || !self.first_lines.is_empty();
+            self.first_letter_ruled = ruled(&PseudoElement::FirstLetter) || !self.first_letters.is_empty();
             sheets_moved
         };
         if registrations_may_move && (had_property_rules || self.has_property_rules()) {
@@ -3384,6 +3390,7 @@ impl StyleEngine {
         // (…one whose element is no longer rendered is gone, and begins again where it is)
         self.lazy_styles.retain(|&node, _| primary_style(arena, node).is_some());
         self.first_lines.retain(|&node, _| primary_style(arena, node).is_some());
+        self.first_letters.retain(|&node, _| primary_style(arena, node).is_some());
         let same = |node: NodeId, was: &Option<Arc<ComputedValues>>| {
             was.as_ref().zip(primary_style(arena, node)).is_some_and(|(was, is)| inherits_same(was, &is))
         };
@@ -3395,6 +3402,9 @@ impl StyleEngine {
             let Some(originating) = primary_style(arena, node) else { continue };
             if self.first_line_ruled {
                 self.style_first_line(arena, node, &originating);
+            }
+            if self.first_letter_ruled {
+                self.style_first_letter(arena, node, &originating);
             }
             let mut styles = self.lazy_styles.remove(&node).unwrap_or_default();
             let animated = self.web_animations.concerns(node);
@@ -3458,12 +3468,7 @@ impl StyleEngine {
     }
     // …and the `::first-line` of one, of the style `originating`, whose line the walk lays out by it (walk.rs `FirstLine`).
     fn style_first_line(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
-        let new = in_arena(arena, self, || {
-            let guard = self.lock.read();
-            // (…a probe: None where no rule names it, as on most elements)
-            let (guards, element) = (StylesheetGuards::same(&guard), StyleNode::new(arena, node));
-            self.stylist.lazily_compute_pseudo_element_style(&guards, element, &PseudoElement::FirstLine, RuleInclusion::All, originating, true, None)
-        });
+        let new = self.first_style(arena, node, &PseudoElement::FirstLine, originating);
         let old = match &new {
             Some(new) => self.first_lines.insert(node, new.clone()),
             None => self.first_lines.remove(&node),
@@ -3475,6 +3480,28 @@ impl StyleEngine {
         } {
             arena.note_restyled(node);
         }
+    }
+    // …and its `::first-letter`, whose box the walk makes in that line (walk.rs `place_letter`) — of the style it had then, so
+    // walked again whatever of it changed.
+    fn style_first_letter(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
+        let styled = match self.first_style(arena, node, &PseudoElement::FirstLetter, originating) {
+            Some(new) => {
+                self.first_letters.insert(node, new);
+                true
+            }
+            None => self.first_letters.remove(&node).is_some(),
+        };
+        if styled {
+            arena.note_restyled(node);
+        }
+    }
+    // The style the page's rules give `node`'s `pseudo`: None where none names it, as on most elements.
+    fn first_style(&self, arena: &RealmArena, node: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let (guards, element) = (StylesheetGuards::same(&guard), StyleNode::new(arena, node));
+            self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, true, None)
+        })
     }
     // The shadow root of the tree a name declared at cascade level `level` for element `id` is of (CSS Shadow 1 §4.2), None for
     // the document's.
@@ -3628,9 +3655,37 @@ impl StyleEngine {
     pub(crate) fn marker_ruled(&self) -> bool {
         self.lazy_ruled.contains(&PseudoElement::Marker)
     }
-    // Whether some element's `::first-line` has a style, and `id`'s, where it has one.
-    pub(crate) fn styles_first_lines(&self) -> bool {
-        !self.first_lines.is_empty()
+    // Whether some element's `::first-line` or `::first-letter` has a style, and `id`'s, where it has one.
+    pub(crate) fn styles_firsts(&self) -> bool {
+        !self.first_lines.is_empty() || !self.first_letters.is_empty()
+    }
+    // Whether a `::first-letter` whose text may be in the subtree of `id` — that of a block in it, or one it is in — has it in another
+    // case than its block's, or out of its lines: what the rendered text goes by.
+    pub(crate) fn sets_first_letter_apart(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
+        if self.only_written(now_ms) && !self.first_letter_ruled {
+            return false;
+        }
+        self.flush(arena, now_ms);
+        if self.first_letters.is_empty() {
+            return false;
+        }
+        let case = |style: &ComputedValues| style.get_inherited_text().text_transform;
+        let apart = |&block: &NodeId| {
+            self.first_letters.get(&block).is_some_and(|letter| {
+                letter.get_box().clone_float().is_floating() || primary_style(arena, block).is_some_and(|own| case(&own) != case(letter))
+            })
+        };
+        let mut within = vec![id];
+        std::iter::successors(Some(id), |&at| crate::geometry::flat_parent(arena, at)).any(|at| apart(&at))
+            || std::iter::from_fn(|| {
+                let at = within.pop()?;
+                within.extend(arena.get(at).map_or(&[][..], |node| crate::geometry::flat_children(arena, node)));
+                Some(at)
+            })
+            .any(|at| apart(&at))
+    }
+    pub(crate) fn first_letter_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
+        self.first_letters.get(&id)
     }
     pub(crate) fn first_line_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
         self.first_lines.get(&id)
@@ -4512,9 +4567,14 @@ pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Comput
 // …and the style the cascade gave box `id`, an element's or a generated one's, before that.
 pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
+        Some((_, which)) if usize::from(which) == crate::dom::FIRST_LETTER => letter_style(arena, id),
         Some((origin, which)) if usize::from(which) != crate::dom::PICKER => cascaded_generated_style(arena, origin, usize::from(which)),
         _ => element_styles(arena, id)?.styles.get_primary().cloned(),
     }
+}
+// The style of the `::first-letter` box `id`, as the walk made it.
+pub(crate) fn letter_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    arena.first_letters.borrow().get(&id).map(|letter| letter.style.clone())
 }
 // Whether an element of `style` generates no box but its contents do: `display: contents`.
 fn boxless(style: &ComputedValues) -> bool {
@@ -4761,7 +4821,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
                 }
             }
-            if !engine.lazy_ruled.is_empty() || engine.first_line_ruled || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
+            if !engine.lazy_ruled.is_empty() || engine.first_line_ruled || engine.first_letter_ruled || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
                 engine.lazy_visited.borrow_mut().push((el.id, before[0].clone()));
             }
             let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
@@ -4804,8 +4864,8 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         }
                     }
                 }
-                // (…one of other rules and the same values may differ on a first line, where it inherits others: `inheriting`)
-                let elsewhere = |o: &ComputedValues, n: &ComputedValues| engine.first_line_ruled && o.rules() != n.rules();
+                // (…one of other rules and the same values may differ on a first line or in a first letter, where it inherits others: `inheriting`)
+                let elsewhere = |o: &ComputedValues, n: &ComputedValues| (engine.first_line_ruled || engine.first_letter_ruled) && o.rules() != n.rules();
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
                     (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n)),
                     (None, None) => false,

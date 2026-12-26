@@ -53597,6 +53597,11 @@ css/css-properties-values-api/var-reference-registered-properties.html:
     to the registered initial value)", and §2.7 has registered properties "substitute
     as their computed value": `0px`, as Chrome 159, Firefox 162 (measured 2026-12-26)
     and the driver have it.'
+css/css-pseudo/first-letter-c0.tentative.html:
+- name: "== css/css-pseudo/first-letter-c0.tentative-ref.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-scroll-anchoring/contenteditable-near-cursor.tentative.html:
 - name: Ensure scroll is adjusted to keep element next to the cursor stable
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

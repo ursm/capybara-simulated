@@ -109,7 +109,7 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
     matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, MARKER, PICKER};
+use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, FIRST_LETTER, MARKER, PICKER};
 use crate::anchors::Toward;
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
@@ -470,11 +470,19 @@ fn first_mark<'a>(marks: &'a [PaintMark], piece: &crate::layout::TextRow) -> Opt
 }
 // Where a part of a run's text, from its `offset` in the run on, came from: a text node's data — less what the walk took
 // out of it (`STRIPPED_CR_FF`, `STRIPPED_SHY`) — or a form control's shown value (`CONTROL_VALUE`), `node` the control.
+// …and which of that data it is, `start..end`: all of it, but of a text a `::first-letter` is taken out of.
 #[derive(Clone, Copy)]
 pub(crate) struct Source {
     pub(crate) offset: u32,
     pub(crate) node: NodeId,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
     pub(crate) flags: u8,
+}
+impl Source {
+    fn whole(node: NodeId, flags: u8) -> Source {
+        Source { offset: 0, node, start: 0, end: u32::MAX, flags }
+    }
 }
 pub(crate) const STRIPPED_CR_FF: u8 = 1;
 pub(crate) const STRIPPED_SHY: u8 = 2;
@@ -549,7 +557,42 @@ pub(crate) struct Ctx {
     basis: [u64; 2],
     principal: Flow,
     root_font_size: u64,
-    first_line: Option<FirstLine>,
+    firsts: Firsts,
+}
+// What the first line walked next takes of a `::first-line` and a `::first-letter`: those of the block it is in, or of a block
+// that one is the first box of (CSS Pseudo-Elements 4 §2.1.1, §2.2).
+#[derive(Clone, Default, PartialEq)]
+struct Firsts {
+    line: Option<FirstLine>,
+    letter: Option<FirstLetter>,
+}
+impl Firsts {
+    fn any(&self) -> bool {
+        self.line.is_some() || self.letter.is_some()
+    }
+}
+// A block's `::first-letter`: the block, and the style the engine gives the pseudo-element.
+#[derive(Clone)]
+struct FirstLetter {
+    block: NodeId,
+    pseudo: Arc<ComputedValues>,
+}
+impl PartialEq for FirstLetter {
+    fn eq(&self, other: &Self) -> bool {
+        self.block == other.block && Arc::ptr_eq(&self.pseudo, &other.pseudo)
+    }
+}
+// …and the text node that holds it on the line, as `Walk::find_letter` found it.
+struct Lettered {
+    of: FirstLetter,
+    text: NodeId,
+    range: std::ops::Range<usize>,
+}
+// …and what it has found so far: the text node with a letter, and the first before it with punctuation alone.
+#[derive(Default)]
+struct LetterSearch {
+    punctuation: Option<(NodeId, std::ops::Range<usize>)>,
+    found: Option<(NodeId, std::ops::Range<usize>)>,
 }
 // What a `::first-line` makes of a block's first line — the block's own, or that of a block it is the first box in: the
 // style the engine gives the pseudo-element, and the one the root inline box of the line has by it, which inherits from
@@ -727,7 +770,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         prior,
         spliced: Vec::new(),
         root_font_size: None,
-        first_line: None,
+        firsts: Firsts::default(),
         holds_block: RefCell::new(FxHashMap::default()),
         counted_moved: None,
         quirky_lines: {
@@ -817,6 +860,8 @@ struct GeneratedState<'a> {
     // (`fallback_text`) or of its content (`option_label`) — its one child, as no tree says — or none where it renders no
     // such text.
     alts: FxHashMap<NodeId, Option<NodeId>>,
+    // …and each part of a text a `::first-letter` is taken out of (`Walk::place_letter`), by the node made for it.
+    parts: FxHashMap<NodeId, Source>,
     // The tree-order texts, once asked for.
     counted: Option<Rc<crate::counters::Counted>>,
 }
@@ -957,6 +1002,27 @@ impl<'a> Generated<'a> {
         st.alts.insert(id, text);
         text
     }
+    // The box of the `::first-letter` in the text `holder` holds, noted where it has no slot yet.
+    fn letter_box(&self, holder: NodeId) -> Option<NodeId> {
+        let at = self.arena.get(holder)?.pseudo_box(FIRST_LETTER).filter(|&b| self.arena.get(b).is_some());
+        if at.is_none() {
+            self.state.borrow_mut().unlinked.push((holder, FIRST_LETTER));
+        }
+        at
+    }
+    // A text node of `parent`'s of the part `range` of the text `of`, and what a part is.
+    fn add_part(&self, parent: NodeId, of: NodeId, range: std::ops::Range<u32>) -> NodeId {
+        let node = if of.generation == GENERATED_TEXT { self.text(of) } else { self.arena.get(of) };
+        let data = node.map_or(Vec::new(), |n| n.data[range.start as usize..range.end as usize].to_vec());
+        let mut st = self.state.borrow_mut();
+        let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
+        st.texts.push(self.texts.alloc(crate::dom::NodeData { parent: Some(parent), ..crate::dom::NodeData::of_kind(NodeKind::Text, data) }));
+        st.parts.insert(tid, Source { start: range.start, end: range.end, ..Source::whole(of, 0) });
+        tid
+    }
+    fn part(&self, id: NodeId) -> Option<Source> {
+        if id.generation == GENERATED_TEXT { self.state.borrow().parts.get(&id).copied() } else { None }
+    }
     // A generated box's element, which of the two it is and its text — None for any other node. (A box is only ever
     // met through its element's children, by when its element is resolved.)
     fn box_info(&self, id: NodeId) -> Option<(NodeId, usize, Option<NodeId>)> {
@@ -1036,6 +1102,12 @@ fn generated_text(style: &ComputedValues, element: &crate::dom::NodeData) -> Opt
     Some(out.encode_utf16().collect())
 }
 
+// …and whether it is an image first.
+fn starts_with_image(style: &ComputedValues) -> bool {
+    use style::values::generics::counters::{GenericContent, GenericContentItem};
+    matches!(&style.get_counters().content, GenericContent::Items(content) if matches!(content.items.first(), Some(GenericContentItem::Image(_))))
+}
+
 struct Walk<'a> {
     arena: &'a RealmArena,
     // (…its style engine, for the styles no traversal computed: a `::placeholder`'s)
@@ -1083,9 +1155,8 @@ struct Walk<'a> {
     prior: Option<&'a Prior>,
     spliced: Vec<Splice>,
     root_font_size: Option<f64>,
-    // What the first line walked next takes of a `::first-line`: the one of the block it is in, or of a block that one
-    // is the first box of (CSS Pseudo-Elements 4 §2.1.1). Taken by it.
-    first_line: Option<FirstLine>,
+    // What the first line walked next takes of the pseudo-elements that style one. Taken by it.
+    firsts: Firsts,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
@@ -1980,8 +2051,9 @@ struct Gather<'s> {
     pieces: Vec<(NodeId, Piece)>,
     // Whether the lines' dominant baseline is `central` (`Walk::central_baseline`).
     central: bool,
-    // What a `::first-line` makes of the first of them.
+    // What a `::first-line` makes of the first of them, and the `::first-letter` on it.
     first: Option<FirstStyles>,
+    letter: Option<Lettered>,
 }
 
 // What `first_line` makes of the lines of a block.
@@ -2494,6 +2566,7 @@ impl<'a> Walk<'a> {
     fn raw_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         match self.generated.box_info(id) {
             Some((origin, MARKER, _)) => self.generated.marker_style(origin).ok_or("unstyled"),
+            Some((_, FIRST_LETTER, _)) => crate::style::letter_style(self.arena, id).ok_or("unstyled"),
             Some((origin, which, _)) => crate::style::generated_style(self.arena, origin, which).ok_or("unstyled"),
             None => crate::style::primary_style(self.arena, id).ok_or("unstyled"),
         }
@@ -2802,33 +2875,48 @@ impl<'a> Walk<'a> {
             // filtered one — Chrome, and WPT css/css-multicol/multicol-span-all-010)
             self.columned = false;
         }
-        let first_line = self.first_line.clone();
-        if self.engine.is_some_and(StyleEngine::styles_first_lines) {
-            self.first_line = self.first_line_in(id, &style);
-        }
+        let firsts = self.engine.is_some_and(StyleEngine::styles_firsts).then(|| {
+            let inner = self.firsts_in(id, &style);
+            std::mem::replace(&mut self.firsts, inner)
+        });
         let at = self.inputs.len();
         let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, floated, bfc, spans }));
         self.columned = outer;
-        self.first_line = first_line.filter(|_| !self.holds_first_line(id, &style));
+        if let Some(firsts) = firsts {
+            self.firsts = if firsts.any() && self.holds_first_line(id, &style) { Firsts::default() } else { firsts };
+        }
         if done.is_ok() && at < self.inputs.len() {
             let [runs, grids, inls] = self.stream_ends();
             self.extents[at].end = Some([self.inputs.len(), runs, grids, inls]);
         }
         done
     }
-    // What the first line in the box `id` takes of a `::first-line`: the box's own, or that of the blocks it is the
-    // first in.
-    fn first_line_in(&self, id: NodeId, style: &ComputedValues) -> Option<FirstLine> {
+    // What the first line in the box `id` takes of the pseudo-elements that style one: the box's own, or those of the blocks
+    // it is the first in.
+    fn firsts_in(&self, id: NodeId, style: &ComputedValues) -> Firsts {
         if !matches!(self.laid_display(id, style.get_box()).inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell) {
-            return None;
+            return Firsts::default();
         }
+        Firsts { line: self.first_line_in(id, style), letter: self.first_letter_in(id, style) }
+    }
+    fn first_line_in(&self, id: NodeId, style: &ComputedValues) -> Option<FirstLine> {
         let engine = self.engine?;
         if let Some(own) = engine.first_line_style(id) {
             return Some(FirstLine { pseudo: own.clone(), root: own.clone() });
         }
-        let pseudo = self.first_line.as_ref().filter(|_| self.holds_first_line(id, style))?.pseudo.clone();
+        let pseudo = self.firsts.line.as_ref().filter(|_| self.holds_first_line(id, style))?.pseudo.clone();
         let root = engine.inheriting(self.arena, id, &pseudo, style);
         Some(FirstLine { pseudo, root })
+    }
+    // (…the innermost block's where several have one, and none of a control or of a block whose lines run across its own: Chrome
+    // and Firefox, and Chrome)
+    fn first_letter_in(&self, id: NodeId, style: &ComputedValues) -> Option<FirstLetter> {
+        if let Some(own) = self.engine?.first_letter_style(id) {
+            return Some(FirstLetter { block: id, pseudo: own.clone() });
+        }
+        let along = || crate::writing_modes::is_vertical(self.wm(id)) == crate::writing_modes::is_vertical(self.outer_wm(id));
+        let control = || self.node(id).rendering_tag() == "button" || replaced_or_control(self.arena, id, self.node(id));
+        self.firsts.letter.as_ref().filter(|_| self.holds_first_line(id, style) && !control() && along()).cloned()
     }
     // Whether the first line of the block the box `id` is in may be in it: one in its flow, not a float's or a positioned
     // box's.
@@ -3242,8 +3330,8 @@ impl<'a> Walk<'a> {
     fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, part: Part) -> Step {
         let ctx = self.child_ctx(c, parent, parent_style, part)?;
         if self.splice(c, parent, &ctx) {
-            if ctx.first_line.is_some() && self.holds_first_line(c, &*self.style(c)?) {
-                self.first_line = None;
+            if ctx.firsts.any() && self.holds_first_line(c, &*self.style(c)?) {
+                self.firsts = Firsts::default();
             }
             return Ok(());
         }
@@ -3270,7 +3358,7 @@ impl<'a> Walk<'a> {
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             principal: self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB),
             root_font_size: root_font_size.to_bits(),
-            first_line: self.first_line.clone(),
+            firsts: self.firsts.clone(),
         })
     }
 
@@ -3285,7 +3373,8 @@ impl<'a> Walk<'a> {
     fn splice(&mut self, c: NodeId, parent: i32, ctx: &Ctx) -> bool {
         let Some(prior) = self.prior else { return false };
         let Some(node) = self.arena.get(c) else { return false };
-        if node.stamp.get() > prior.walked || matches!(node.rendering_tag(), "body" | "frameset") || node.is_html_named("legend") {
+        // (…nor a floated `::first-letter`, whose text is not its own to be stamped for)
+        if node.stamp.get() > prior.walked || self.is_first_letter(c) || matches!(node.rendering_tag(), "body" | "frameset") || node.is_html_named("legend") {
             return false;
         }
         let Some(&j) = prior.by_nid.get(&c.to_f64().to_bits()) else { return false };
@@ -3568,8 +3657,8 @@ impl<'a> Walk<'a> {
     // line has taken the block's first-line indent yet).
     fn anonymous_run(&mut self, kids: &[NodeId], pieces: Vec<(NodeId, Piece)>, idx: i32, style: &ComputedValues, lines: &RunLines, unspent: &mut bool) -> Step {
         let RunLines { ref font, ws_mode, wrap, ref indent, indent_bits: bits, align } = *lines;
-        let first_line = self.first_line.take();
-        let first = first_styles(first_line.as_ref());
+        let firsts = std::mem::take(&mut self.firsts);
+        let first = first_styles(firsts.line.as_ref());
         let first_font = first.as_ref().map(|f| self.line_font(style, style, font.central, Some(&f.root))).transpose()?;
         let font = first_font.as_ref().unwrap_or(font);
         let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
@@ -3580,14 +3669,24 @@ impl<'a> Walk<'a> {
         rec.parent = idx;
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
-        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first };
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first, letter: None };
+        g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
+        // (…the line after it none, but past one an inside marker is alone on, before a block of its item: CSS Pseudo-Elements 4
+        // §2.2.1)
+        let marker = |c: &NodeId| matches!(self.generated.box_info(*c), Some((_, MARKER, _)));
+        let marker_alone = kids.iter().any(marker) && kids.iter().all(|c| marker(c) || self.node(*c).kind == NodeKind::Text && !has_content(&self.node(*c).data));
+        let lettered = g.letter.is_some();
+        if marker_alone {
+            self.firsts.letter = firsts.letter.clone();
+        }
         self.gather(kids, style, font, ws_mode, wrap, [0.0; 2], &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
         let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. }));
         if !g.makes_line && !occupies && !holds_oof {
             let floats: Vec<NodeId> = g.floats.clone();
             self.rollback(mark);
-            self.first_line = first_line;
+            // (…a floated `::first-letter` that was all of it taken all the same)
+            self.firsts = Firsts { letter: firsts.letter.filter(|_| !lettered), ..firsts };
             for f in floats {
                 self.record(f, idx)?;
             }
@@ -4376,9 +4475,9 @@ impl<'a> Walk<'a> {
         // (…and a line for the caret after a line break the value ends in: Chrome and Firefox)
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
-        let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
+        let (owners, sources) = (vec![(0, id.to_f64())], vec![Source::whole(id, CONTROL_VALUE)]);
         let run = Pending::Text { font, text, first: None, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
@@ -5719,10 +5818,12 @@ impl<'a> Walk<'a> {
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let central = self.central_baseline(idx, style);
-        let first = first_styles(self.first_line.take().as_ref());
+        let firsts = std::mem::take(&mut self.firsts);
+        let first = first_styles(firsts.line.as_ref());
         let font = self.line_font(style, style, central, first.as_ref().map(|f| &*f.root))?;
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None };
+        g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
         self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
@@ -5907,6 +6008,10 @@ impl<'a> Walk<'a> {
         for &c in kids {
             let cn = self.node(c);
             match cn.kind {
+                NodeKind::Text if g.letter.as_ref().is_some_and(|l| l.text == c) => {
+                    let parts = self.place_letter(c, g)?;
+                    self.gather(&parts, owner, font, ws_mode, wrap, shift, g)?;
+                }
                 NodeKind::Text => {
                     // (…a run spliced out of a box-less element still draws with THAT element's font, collapses by its
                     // `white-space` and wraps by its rules — the inherited properties it hands its content, and only
@@ -5955,12 +6060,15 @@ impl<'a> Walk<'a> {
                     // an inline box's edge, not capitalized again; a line break or an atomic inline before it,
                     // an object in the line's text, ends one: `foo<span style="display:inline-block">x</span>bar` capitalized
                     // is "FooXBar", Chrome and Firefox)
+                    // (…and what goes on after a `::first-letter`, floated or not, where that leaves it)
+                    let part = self.generated.part(c);
+                    let letter_ends = part.and_then(|p| crate::rendered::text_ends_in_word(&self.node(p.node).data[..p.start as usize]));
                     let starts_word = || {
-                        !g.runs.iter().rev().find_map(|r| match r {
+                        !letter_ends.or_else(|| g.runs.iter().rev().find_map(|r| match r {
                             Pending::Text { text, .. } => crate::rendered::text_ends_in_word(text),
                             Pending::Br { .. } | Pending::Atomic { .. } => Some(false),
                             _ => None,
-                        }).unwrap_or(false)
+                        })).unwrap_or(false)
                     };
                     let transform = owner.get_inherited_text().text_transform;
                     let cased = transform.intersects(style::values::computed::text::TextTransform::CASE_TRANSFORMS);
@@ -5981,6 +6089,7 @@ impl<'a> Walk<'a> {
                     let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
+                    let source = Source { flags, ..part.unwrap_or(Source::whole(c, 0)) };
                     if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
                             && *isolated == g.isolated
@@ -5995,7 +6104,7 @@ impl<'a> Walk<'a> {
                             if owners.last().is_none_or(|&(_, o)| o != written_in) {
                                 owners.push((text.len() as u32, written_in));
                             }
-                            sources.push(Source { offset: text.len() as u32, node: c, flags });
+                            sources.push(Source { offset: text.len() as u32, ..source });
                             if lfirst.is_some() || first.is_some() {
                                 lfirst.get_or_insert_with(|| text.clone()).extend_from_slice(first.as_deref().unwrap_or(&td));
                             }
@@ -6003,7 +6112,7 @@ impl<'a> Walk<'a> {
                             continue;
                         }
                     }
-                    let (owners, sources) = (vec![(0, written_in)], vec![Source { offset: 0, node: c, flags }]);
+                    let (owners, sources) = (vec![(0, written_in)], vec![source]);
                     g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
                 }
                 NodeKind::Element => {
@@ -6031,6 +6140,93 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    // Where the `::first-letter` `of` is on the line of `kids`, the content `g` is to gather: in the first text on it that has
+    // one, before anything else a line holds — an atomic inline, a line break — and past what is no part of it: a float, an
+    // out-of-flow box, a marker, an inline box of nothing.
+    fn find_letter(&self, of: Option<&FirstLetter>, kids: &[NodeId], ws_mode: u8, g: &Gather) -> Result<Option<Lettered>, &'static str> {
+        let Some(of) = of else { return Ok(None) };
+        let mut search = LetterSearch::default();
+        self.letter_among(kids, ws_mode, g, &mut search)?;
+        // (…punctuation in a text of its own the first letter by itself, where one follows it: Chrome)
+        Ok(search.found.map(|letter| search.punctuation.unwrap_or(letter)).map(|(text, range)| Lettered { of: of.clone(), text, range }))
+    }
+    // …whether what is after `kids` may hold it still.
+    fn letter_among(&self, kids: &[NodeId], ws_mode: u8, g: &Gather, search: &mut LetterSearch) -> Result<bool, &'static str> {
+        use crate::first_letter::{first_letter, Letter, Written};
+        for &c in kids {
+            let node = self.node(c);
+            if node.kind == NodeKind::Text {
+                let mode = self.text_ws_mode(c, ws_mode)?;
+                let written = Written { preserved: preserving(mode), breaks: preserving(mode) || mode == WS_PRE_LINE, dutch: self.is_dutch(c) };
+                match first_letter(&node.data, written) {
+                    Letter::Found(range) => {
+                        search.found = Some((c, range));
+                        return Ok(false);
+                    }
+                    Letter::Punctuation(range) => _ = search.punctuation.get_or_insert((c, range)),
+                    Letter::Passed => {}
+                    Letter::Ends => return Ok(false),
+                }
+                continue;
+            }
+            if node.kind != NodeKind::Element || matches!(self.generated.box_info(c), Some((_, MARKER, _))) {
+                continue;
+            }
+            let cs = self.style(c)?;
+            let b = cs.get_box();
+            let d = self.laid_display(c, b);
+            if d.is_none() || matches!(b.clone_position(), Position::Absolute | Position::Fixed) || b.clone_float() != Float::None {
+                continue;
+            }
+            if !matches!(d.outside(), DisplayOutside::Inline)
+                || !matches!(d.inside(), DisplayInside::Flow)
+                || matches!(node.rendering_tag(), "br" | "wbr")
+                || node.ns == web_atoms::ns!(mathml)
+                || replaced_or_control(self.arena, c, node)
+                || self.generated.box_info(c).is_some() && starts_with_image(&cs)
+            {
+                return Ok(false);
+            }
+            let kids: Vec<NodeId> = match g.pieces.iter().find(|&&(el, _)| el == c) {
+                Some((_, piece)) => piece.kids.clone(),
+                None => self.children(c).collect(),
+            };
+            let mode = ws_mode_of(&cs)?;
+            if !on_deep_stack(|| self.letter_among(&kids, mode, g, search))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    // Whether the text `id` is in Dutch.
+    fn is_dutch(&self, id: NodeId) -> bool {
+        self.parent_of(id).is_some_and(|p| self.arena.matches_lang(crate::geometry::originating_element(self.arena, p), "nl"))
+    }
+    fn is_first_letter(&self, id: NodeId) -> bool {
+        crate::geometry::is_first_letter(self.node(id))
+    }
+    // The text `c` that holds the `::first-letter` of the line `g` gathers, as the parts the line has of it: what is before the
+    // letter, the pseudo-element's box — of what it inherits from the element that holds the text, on the first line — and what
+    // is after it.
+    fn place_letter(&self, c: NodeId, g: &mut Gather) -> Result<Vec<NodeId>, &'static str> {
+        let Some(Lettered { of, range, .. }) = g.letter.take() else { return Ok(vec![c]) };
+        let (Some(holder), Some(engine)) = (self.parent_of(c), self.engine) else { return Ok(vec![c]) };
+        // (…on a page of no slot for it yet the text as it is, walked again: `Outcome::NeedsBoxes`)
+        let Some(at) = self.generated.letter_box(holder) else { return Ok(vec![c]) };
+        let around = match self.first_owner(c, g) {
+            Some(first) => first,
+            None => self.raw_style(holder)?,
+        };
+        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around);
+        let (len, range) = (self.node(c).data.len() as u32, range.start as u32..range.end as u32);
+        let letter = crate::dom::LetterBox { block: of.block, text: c, range: range.clone(), style };
+        self.arena.first_letters.borrow_mut().insert(at, letter);
+        let part = |parent: NodeId, range: std::ops::Range<u32>| (!range.is_empty()).then(|| self.generated.add_part(parent, c, range));
+        let (before, text, after) = (part(holder, 0..range.start), part(at, range.clone()), part(holder, range.end..len));
+        self.generated.state.borrow_mut().boxes.insert(at, (holder, FIRST_LETTER, text));
+        Ok([before, Some(at), after].into_iter().flatten().collect())
     }
 
     // One element in the inline content: a `<br>`, a `<wbr>`, or an inline box around content of its own.
@@ -6276,7 +6472,8 @@ impl<'a> Walk<'a> {
     // The style of the box `id` on the first line `g` gathers, `[its own, its parent's]`: none where no `::first-line`
     // styles one. (A `::marker` on it is no part of it, and has its own: Chrome and Firefox.)
     fn first_styles_of(&self, id: NodeId, g: &mut Gather) -> Option<[Arc<ComputedValues>; 2]> {
-        if matches!(self.generated.box_info(id), Some((_, MARKER, ..))) {
+        // (…nor does a `::first-letter` on it have another, which inherits from it already: `place_letter`)
+        if matches!(self.generated.box_info(id), Some((_, MARKER | FIRST_LETTER, ..))) {
             let own = self.raw_style(id).ok()?;
             g.first.as_mut()?.boxes.insert(id, own);
             return None;

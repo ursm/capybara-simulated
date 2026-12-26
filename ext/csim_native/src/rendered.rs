@@ -434,15 +434,22 @@ impl WordBox {
     }
 }
 
-// Who the rendered text is read for: `innerText`, or a driver; the selection's stringifier (Selection API: "the rendered
+// Who the rendered text is read for: a driver, which reads an element's by the styles of elements alone (WebDriver's atoms, a
+// `::first-letter`'s `text-transform` none of them); `innerText`; the selection's stringifier (Selection API: "the rendered
 // text"), which reads nothing unselectable — a `user-select: none`'s, an inert node's — Chrome and Firefox; or a copy,
 // which besides reads the flat tree, an image as its `alt`, and the text without its `text-transform`, a no-break space a
 // plain one (Chrome's and Firefox's; Firefox's stringifier too but for the flat tree, not Chrome's).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Reading {
+    Driver,
     InnerText,
     Selection,
     Copy,
+}
+impl Reading {
+    fn is_selected(self) -> bool {
+        matches!(self, Reading::Selection | Reading::Copy)
+    }
 }
 
 // The rendered text collection's state, which STREAMS across the walk: whether a collapsible space renders depends on
@@ -546,7 +553,7 @@ impl Walk<'_> {
             if hidden {
                 return Vec::new();
             }
-            if self.reading != Reading::InnerText && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
+            if self.reading.is_selected() && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
                 return Vec::new();
             }
             let Some(((start, from), (end, to))) = self.clip else { return self.node_text(id, &node.data, 0..node.data.len(), transform, ws) };
@@ -560,7 +567,7 @@ impl Walk<'_> {
         let (mut transform, mut ws) = (transform, ws);
         if node.kind == NodeKind::Element {
             if let Some(options) = options_as_lines(self.engine, arena, id, self.now) {
-                return if hidden || self.reading != Reading::InnerText { Vec::new() } else { self.lines_of(&options, transform) };
+                return if hidden || self.reading.is_selected() { Vec::new() } else { self.lines_of(&options, transform) };
             }
             if !generates_text_box(self.engine, arena, id, node, self.now) {
                 return Vec::new();
@@ -570,11 +577,11 @@ impl Walk<'_> {
                 return Vec::new();
             }
             // (…a select's options no text of the page's a user selects: Chrome, Firefox)
-            if self.reading != Reading::InnerText && tag(node) == "select" {
+            if self.reading.is_selected() && tag(node) == "select" {
                 return Vec::new();
             }
             // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
-            if self.reading != Reading::InnerText && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+            if self.reading.is_selected() && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
                 return Vec::new();
             }
             // (…an image a copy takes as its `alt`, Chrome and Firefox)
@@ -918,6 +925,27 @@ impl Walk<'_> {
 
     // The contribution of `range` of the text node `id`'s `data`.
     fn node_text(&mut self, id: NodeId, data: &[u16], range: std::ops::Range<usize>, transform: TextTransform, ws: Ws) -> Vec<u16> {
+        let letter = if self.reading == Reading::Driver { None } else { letter_in(self.arena, id) };
+        let apart = |floats: bool| floats && self.reading == Reading::InnerText;
+        let Some((letter, cased, floats)) = letter.filter(|&(_, cased, floats)| cased != transform || apart(floats)) else { return self.part_text(id, data, range, transform, ws) };
+        let floats = apart(floats);
+        let (mut out, mut collapsible) = (Vec::new(), true);
+        for (part, transform) in [(0..letter.start, transform), (letter.clone(), cased), (letter.end..data.len(), transform)] {
+            let part = part.start.max(range.start)..part.end.min(range.end);
+            if !part.is_empty() {
+                let (line, floated) = ((self.at_start, self.ends_collapsible, self.break_pending), floats && part.start >= letter.start && part.end <= letter.end);
+                out.extend(self.part_text(id, data, part, transform, ws));
+                collapsible &= self.last_collapsible_only;
+                // (…the line starting after a floated one: `I am` is `Iam`, Chrome and Firefox)
+                if floated {
+                    (self.at_start, self.ends_collapsible, self.break_pending) = line;
+                }
+            }
+        }
+        self.last_collapsible_only = collapsible;
+        out
+    }
+    fn part_text(&mut self, id: NodeId, data: &[u16], range: std::ops::Range<usize>, transform: TextTransform, ws: Ws) -> Vec<u16> {
         let at_word = transform & TextTransform::CASE_TRANSFORMS == TextTransform::CAPITALIZE && {
             let starts = self.starts_in_word(id);
             self.word_end = Some((id, text_ends_in_word(data).unwrap_or(starts)));
@@ -1095,8 +1123,8 @@ fn inside_of(arena: &RealmArena, id: NodeId) -> Option<DisplayInside> {
 // The VISIBLE text of `id` a driver reads (WebDriver's getText): none for a node not rendered or skipped, a textarea's
 // value, else the rendered text collection from `id` under what its parent hands down — its `text-transform`, its
 // `white-space` mode and its `visibility`.
-pub(crate) fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Vec<u16> {
-    visible_text_in(engine, arena, id, None, Reading::InnerText, now)
+fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, reading: Reading, now: f64) -> Vec<u16> {
+    visible_text_in(engine, arena, id, None, reading, now)
 }
 // Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
 // — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
@@ -1152,6 +1180,21 @@ fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (Nod
 fn in_range(arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, root: Option<NodeId>) -> bool {
     clip.is_none_or(|clip| intersects(arena, id, clip, root))
 }
+// Which characters of the text node `id` the last layout had for a `::first-letter`, that one's `text-transform`, and whether it
+// floats.
+fn letter_in(arena: &RealmArena, id: NodeId) -> Option<(std::ops::Range<usize>, TextTransform, bool)> {
+    let at = arena.get(crate::geometry::flat_parent(arena, id)?)?.pseudo_box(crate::dom::FIRST_LETTER).filter(|&at| crate::geometry::has_box(arena, at))?;
+    let letters = arena.first_letters.borrow();
+    let letter = letters.get(&at).filter(|letter| letter.text == id)?;
+    Some((letter.range.start as usize..letter.range.end as usize, letter.style.get_inherited_text().text_transform, letter.style.get_box().clone_float().is_floating()))
+}
+// …which the layout has to be up to date for, where one in the subtree of `id` is not as the text round it.
+pub(crate) fn place_letters(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    if with_engine_in(scope, cid, |engine, arena, now| engine.sets_first_letter_apart(arena, id, now)) == Some(true) {
+        let _ = crate::walk_ops::lay_out_realm(scope, cid);
+    }
+}
+
 // The rendered text of what a Range holds — `innerText`'s of the element holding it, read within it: what a copy holds as
 // text/plain, or the selection stringifies to (`reading`): `<p>one</p><p>two</p>` is `one\n\ntwo`, `display: none`
 // nothing (Chrome, Firefox) — and a space the range starts or ends with kept where the line shows it, between what is
@@ -1598,6 +1641,9 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
             return Some(text);
         }
     }
+    if inner {
+        place_letters(scope, cid, id);
+    }
     let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
         // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
@@ -1605,7 +1651,8 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         // light child no rendered slot takes is not rendered (Chrome and Firefox: its textContent, "ab", where a
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
-        if not_rendered { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
+        let reading = if inner { Reading::InnerText } else { Reading::Driver };
+        if not_rendered { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) }.into()
     })?;
     if !textarea {
         if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {

@@ -72,6 +72,9 @@
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
   painted, measured and pointed at in them.
+- **`::first-letter` is modelled**: which characters it takes, its own font, colour, `text-transform`, margins, borders and
+  padding, and drop caps (`float`). The geometry of the text, `getComputedStyle(el, '::first-letter')`, `innerText`, hit
+  testing and screenshots all go by it; `find` and `text` see the text as it is written.
 
 ### Embedded documents
 

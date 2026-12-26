@@ -57,7 +57,7 @@ use effects::isolated_by;
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
-use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, PICKER, PICKER_ICON};
+use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 use crate::walk::WalkDisplay;
@@ -397,7 +397,8 @@ fn font_of(arena: &RealmArena, s: &ComputedValues) -> Option<Font> {
 struct Owner {
     // The node whose box it paints with first: the element, or the generated box.
     node: NodeId,
-    // …the element, and the pseudo-element its values are read off (`before`, `after`, `marker`, `placeholder`).
+    // …the element, and the pseudo-element its values are read off (`before`, `after`, `marker`, `placeholder`) — a
+    // `::first-letter`'s box itself, whose style is its own (`dom::LetterBox`).
     element: NodeId,
     pseudo: Option<&'static str>,
     // …and whether they are what a `::first-line` makes of them (`Painter::text_style`).
@@ -452,6 +453,9 @@ impl Painter<'_> {
     // The style an element, or its pseudo-element, paints with — or a generated box, its pseudo-element's.
     fn style(&mut self, el: NodeId, pseudo: Option<&str>) -> Option<style::servo_arc::Arc<ComputedValues>> {
         if let Some((origin, which)) = self.arena.get(el).and_then(|n| n.generated_of) {
+            if usize::from(which) == FIRST_LETTER {
+                return crate::style::letter_style(self.arena, el);
+            }
             return self.engine.computed_style(self.arena, origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)]), self.now);
         }
         self.engine.computed_style(self.arena, el, pseudo, self.now)
@@ -475,7 +479,7 @@ impl Painter<'_> {
         }
         let holder = std::iter::successors(Some(block.0), |&at| crate::geometry::flat_parent(self.arena, at));
         let Some((at, pseudo)) = holder.filter_map(|at| Some((at, self.engine.first_line_style(at)?.clone()))).next() else { return Some(own) };
-        let of = |at: NodeId| self.arena.get(at).and_then(|n| n.generated_of).map_or(at, |(origin, _)| origin);
+        let of = |at: NodeId| crate::geometry::originating_element(self.arena, at);
         let first = if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of(block.0), &pseudo, &block.1) };
         Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around)))
     }
@@ -1151,7 +1155,7 @@ impl Painter<'_> {
         let (x, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
         let m = self.shown_matrix(box_owner)?;
         let m = turn.map_or(m, |[a, b, c, d, e, f]| affine_product(&m, &[a, b, c, d, e - sx, f - sy]));
-        let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now);
+        let style = self.style(owner.element, owner.pseudo);
         let em = style.map_or(16.0, |s| f64::from(s.get_font().font_size.computed_size().px()));
         Some(([x, baseline - BAND * em, if r[3] != 0.0 { r[3] } else { 1.0 }, 2.0 * BAND * em], m))
     }
@@ -1162,14 +1166,15 @@ impl Painter<'_> {
         let node = NodeId::from_i64(r[5] as i64).filter(|_| r[5] >= 0.0)?;
         let n = self.arena.get(node)?;
         let (element, pseudo) = match n.generated_of {
-            Some((origin, which)) => (origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)])),
-            None => (node, None),
+            Some((origin, which)) if usize::from(which) != FIRST_LETTER => (origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)])),
+            _ => (node, None),
         };
         // (…a control's placeholder drawn in its `::placeholder`)
         if r[6] == IN_PLACEHOLDER {
             return Some(Owner { node: element, element, pseudo: Some("placeholder"), first_line: false });
         }
-        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE })
+        // (…a `::first-letter`'s is already what a `::first-line` makes of it: walk.rs `place_letter`)
+        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE && !crate::geometry::is_first_letter(n) })
     }
     // The box a piece paints WITH: the box of the element it was written in, or the nearest ancestor's that has one. Its
     // owner may generate no box of its own — a `<slot>`, any `display: contents` box, a placeholder — whose text the
@@ -1408,7 +1413,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             stack.extend([PICKER, PICKER_ICON, AFTER].into_iter().filter_map(generated));
             stack.extend(children.into_iter().rev());
             stack.extend(shadow.into_iter().rev());
-            stack.extend([BEFORE, CHECKMARK].into_iter().filter_map(generated));
+            stack.extend([FIRST_LETTER, BEFORE, CHECKMARK].into_iter().filter_map(generated));
         }
     }
     let mut isolated = FxHashSet::default();

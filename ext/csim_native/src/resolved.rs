@@ -91,7 +91,10 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
     // dom.rs `link_generated` — where its element renders: the walk enters no other, and makes it none)
     let unmade = !laid_out
         && boxed.is_none()
-        && generated_index(pseudo).is_some_and(|which| crate::walk::generated_text_of(arena, id, which).is_some())
+        && match generated_index(pseudo) {
+            Some(which) => crate::walk::generated_text_of(arena, id, which).is_some(),
+            None => is_first_letter(pseudo) && engine.first_letter_style(id).is_some(),
+        }
         && crate::rendered::rendered(engine, arena, id, true, false, None, now);
     if unmade {
         return Resolved::NeedsLayout;
@@ -141,6 +144,11 @@ pub(crate) fn custom_property_name(engine: &mut StyleEngine, arena: &RealmArena,
 pub(crate) fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId> {
     match pseudo {
         None => Some(id),
+        // (…a `::first-letter`'s of the element that holds the text)
+        Some(_) if is_first_letter(pseudo) => {
+            let letters = arena.first_letters.borrow();
+            letters.iter().filter(|(_, letter)| letter.block == id).map(|(&at, _)| at).find(|&at| crate::geometry::has_box(arena, at))
+        }
         Some(_) => arena.get(id)?.pseudo_box(generated_index(pseudo)?).filter(|&b| arena.get(b).is_some()),
     }
 }
@@ -154,6 +162,10 @@ fn generated_index(pseudo: Option<&str>) -> Option<usize> {
         Some("picker(select)") => Some(crate::dom::PICKER),
         _ => None,
     }
+}
+
+fn is_first_letter(pseudo: Option<&str>) -> bool {
+    pseudo.is_some_and(|name| name.eq_ignore_ascii_case("first-letter"))
 }
 
 struct Reader<'a> {
