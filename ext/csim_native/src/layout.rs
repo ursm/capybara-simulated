@@ -12713,6 +12713,8 @@ fn place_out_of_flow(
     // …which is what this box's percentages resolve against — its sizes and edges (`with_percent_sizes`) and its
     // insets — written back before it is measured.
     let n = declared.with_percent_sizes(cb_w, cb_h);
+    // (…its edges of that block's own inline size, whichever way its parent's lines run)
+    let n = if n.cb_block_axis_is_x { n.with_percent_edges(cb_h) } else { n };
     inputs[c].set(n);
     let [ft, fr, fb, fl] = n.inset_frac;
     let [top_m, right_m, bottom_m, left_m] = n.inset_math;
@@ -12730,6 +12732,10 @@ fn place_out_of_flow(
     let fills = |axis: usize| n.inset_self[axis] & !GRID_REVERSED == GRID_STRETCH;
     let (stretched, stretched_v) = (between && fills(0), between_v && fills(1));
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
+    // (…insets that cross giving way at the end its containing block's flow has)
+    let from_far = |axis: usize| n.inset_self[axis] & GRID_REVERSED != 0;
+    let left = if between && from_far(0) { left.min(cb_w - right) } else { left };
+    let top = if between_v && from_far(1) { top.min(cb_h - bottom) } else { top };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
@@ -12757,6 +12763,8 @@ fn place_out_of_flow(
     } else {
         cb_y + cb_h - if boxed { pn.bt + pn.pt } else { static_ry }
     };
+    // (…and what an orthogonal box's lines have, the size its containing block has along them less those too)
+    let n = if n.orthogonal { Input { orth_room: room_h.max(0.0), ..n } } else { n };
     inputs[c].set(n.stretched_to(past_static.max(0.0), room_h.max(0.0)));
     resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
     let n = inputs[c].get();
@@ -12788,7 +12796,7 @@ fn place_out_of_flow(
     if !is_auto(imposed) {
         held.hold(c, sized);
     }
-    let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
+    let auto_w = if (stretched && o.width_kw == 0) || (n.replaced && n.ratio_only) {
         // (…the room its content has none of where its own edges are wider than it)
         within_height_bounds(&as_box.outer(), fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {

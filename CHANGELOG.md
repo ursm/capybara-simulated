@@ -135,6 +135,9 @@
 
 - **Vertical writing modes** (`writing-mode: vertical-rl` / `vertical-lr`), boxes of another writing mode than their
   parent's included.
+- An absolutely positioned box whose `left` and `right` (or `top` and `bottom`) cross stays at the side its containing block's
+  text starts from, its percentage margins and padding are of that block's inline size, and one of another writing mode is as
+  wide as its `width: max-content` has it between two insets too.
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
   numbers with a space between them (`12 34`) too.
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid

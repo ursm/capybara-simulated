@@ -342,6 +342,22 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
   it 'matches an absolute child whose width comes from left+right insets' do
     expect_layout('<div style="position:relative;width:300px;height:200px"><div style="position:absolute;left:10px;right:40px;top:5px;height:25px">a</div></div>')
   end
+  it 'keeps an absolute child whose insets cross to the side its containing block\'s flow starts from' do
+    crossed = '<div style="position:absolute;left:200px;right:150px;top:150px;bottom:100px;%s">a</div>'
+    ['', 'direction:rtl;', 'writing-mode:vertical-rl;', 'writing-mode:vertical-lr;direction:rtl;'].each do |flow|
+      expect_layout(%(<div style="position:relative;width:300px;height:200px;#{flow}">#{format(crossed, '')}#{format(crossed, 'direction:ltr;writing-mode:horizontal-tb')}</div>))
+    end
+  end
+  it 'sizes an absolute child of a crossing flow by its content where its `width` asks that, whatever its insets' do
+    %w[max-content min-content fit-content].each do |width|
+      expect_layout(%(<div style="position:relative;width:300px;height:200px"><div style="position:absolute;left:20px;right:30px;top:5px;writing-mode:vertical-lr;width:#{width}">ab cd</div></div>))
+    end
+  end
+  it 'has the percentage margins of an absolute child by its containing block\'s inline size, whatever its parent\'s flow' do
+    child = '<div style="position:absolute;left:5px;top:5px;width:20px;height:20px;margin:10%;padding:5%"></div>'
+    expect_layout(%(<div style="position:relative;width:300px;height:200px"><div style="writing-mode:vertical-rl">#{child}</div></div>))
+    expect_layout(%(<div style="position:relative;width:300px;height:200px;writing-mode:vertical-rl"><div style="writing-mode:horizontal-tb">#{child}</div></div>))
+  end
   it 'matches an auto-positioned absolute child at its static position' do
     expect_layout('<div style="position:relative;width:300px"><div style="height:20px">x</div><div style="position:absolute;width:60px;height:20px">a</div></div>')
   end
