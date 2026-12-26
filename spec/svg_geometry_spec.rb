@@ -463,6 +463,66 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script('outer.getBoundingClientRect().width')).to eq(100)
   end
 
+  # …and is a presentation attribute of the `transform` property (SVG 2 §8.5: `gradientTransform` and `patternTransform` too),
+  # which the computed style shows, a rule overrides and an animation starts from. Chrome's and Firefox's figures alike.
+  it "has the transform attribute in the element's computed style" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block}</style>
+      <svg width=300 height=200>
+        <g id=g transform="translate(10 20)"><rect id=turned width=10 height=10 transform="rotate(90 10 10)"/><rect id=inherits width=10 height=10 style="transform:inherit"/></g>
+        <rect id=list width=10 height=10 transform="translate(1e2,-.5e1),scale(.5.5)"/>
+        <rect id=over width=10 height=10 transform="translate(10)" style="transform:none"/>
+        <rect id=css width=10 height=10 transform="translate(10px, 5px)"/>
+        <text id=text transform="translate(1 2)">a</text>
+        <defs id=defs transform="translate(1 1)"><linearGradient id=gradient gradientTransform="rotate(90)" transform="translate(7 7)"/><pattern id=pattern patternTransform="translate(3 3)"/><clipPath id=clip transform="translate(2 2)"/><mask id=mask transform="translate(2 2)"/><marker id=marker transform="translate(2 2)"/></defs>
+        <foo id=foo transform="translate(4 5)"/>
+      </svg>
+      <div id=div transform="translate(2 3)"></div>
+    HTML
+    s.visit '/'
+    expected = {
+      'g'        => 'matrix(1, 0, 0, 1, 10, 20)',
+      'turned'   => 'matrix(0, 1, -1, 0, 20, 0)',
+      'inherits' => 'matrix(1, 0, 0, 1, 10, 20)',
+      'list'     => 'matrix(0.5, 0, 0, 0.5, 100, -5)',
+      'over'     => 'none',
+      'css'      => 'none',
+      'text'     => 'matrix(1, 0, 0, 1, 1, 2)',
+      'defs'     => 'matrix(1, 0, 0, 1, 1, 1)',
+      'gradient' => 'matrix(0, 1, -1, 0, 0, 0)',
+      'pattern'  => 'matrix(1, 0, 0, 1, 3, 3)',
+      'clip'     => 'matrix(1, 0, 0, 1, 2, 2)',
+      'mask'     => 'none',
+      'marker'   => 'none',
+      'foo'      => 'none',
+      'div'      => 'none'
+    }
+    transforms = "Object.fromEntries(#{expected.keys.to_json}.map((i) => [i, getComputedStyle(document.getElementById(i)).transform]))"
+    expect(s.evaluate_script(transforms)).to eq(expected)
+
+    animated = s.evaluate_script(<<~JS)
+      (() => {
+        list.setAttribute('transform', 'translate(10 0)');
+        const a = list.animate({transform: 'translate(100px)'}, 1000);
+        a.pause();
+        a.currentTime = 500;
+        const half = getComputedStyle(list).transform;
+        a.cancel();
+        css.style.transition = 'transform 1s linear';
+        getComputedStyle(css).transform;
+        css.setAttribute('transform', 'translate(50 0)');
+        getComputedStyle(css).transform;
+        // (…a `matrix()` one function of the list, which a list of two others is interpolated with as a whole)
+        turned.setAttribute('transform', 'matrix(1.5 0 0 1.5 10 10)');
+        const b = turned.animate([{}, {transform: 'scale(3) translate(10px)'}], 1000);
+        b.pause();
+        b.currentTime = 500;
+        return [half, css.getAnimations().length, getComputedStyle(turned).transform];
+      })()
+    JS
+    expect(animated).to eq(['matrix(1, 0, 0, 1, 55, 0)', 1, 'matrix(2.25, 0, 0, 2.25, 20, 5)'])
+  end
+
   # The percentages of a `transform` and of the origins resolve against the `transform-box` (css-transforms-1 §7), of
   # nothing where the element has no geometry: Chrome's and Firefox's figures, `perspective-origin`'s Firefox's alone —
   # Chrome has it of a CSS box, which these have none of.

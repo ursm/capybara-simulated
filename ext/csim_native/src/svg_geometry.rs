@@ -322,16 +322,19 @@ pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
     ([s, 0.0, 0.0, s, tx - vb[0] * s, ty - vb[1] * s], [vb[2], vb[3]])
 }
 
-// A `transform` attribute's list, composed left to right; and a `gradientTransform`'s, a `patternTransform`'s. One that is
-// not of the attribute's grammar — a unit, a function of as many arguments as it does not take — transforms nothing (CSS
-// Transforms 1 §8.1; Chrome and Firefox).
-fn transform_attr(n: &NodeData) -> Affine {
-    n.plain_attr("transform").map_or(IDENTITY, transform_list)
+// The attribute the SVG element named `tag` has its `transform` property from (SVG 2 §6.6's presentation attributes; CSS
+// Transforms 1 §8): `transform` on what is drawn or holds it and on a `<clipPath>`, `gradientTransform` or `patternTransform`
+// on a paint server, and none on any other (a `<mask>`, a `<marker>`: Chrome and Firefox).
+pub(crate) fn transform_attribute(tag: &str) -> Option<&'static str> {
+    match tag {
+        "linearGradient" | "radialGradient" => Some("gradientTransform"),
+        "pattern" => Some("patternTransform"),
+        "defs" | "symbol" | "foreignObject" | "clipPath" => Some("transform"),
+        _ => DRAWN.contains(&tag).then_some("transform"),
+    }
 }
-pub(crate) fn transform_list(list: &str) -> Affine {
-    transform_functions(list).map_or(IDENTITY, |functions| functions.iter().fold(IDENTITY, |m, f| then(&m, &f.matrix())))
-}
-// …its functions, each with its numbers; none for a list that is not of the grammar.
+// The functions of such an attribute's list, each with its numbers; none for a list that is not of the attribute's grammar — a
+// unit, a function of as many arguments as it does not take (CSS Transforms 1 §8.1; Chrome and Firefox).
 pub(crate) fn transform_functions(list: &str) -> Option<Vec<TransformFunction>> {
     let mut functions = Vec::new();
     let mut rest = list.trim_ascii();
@@ -407,24 +410,35 @@ impl TransformFunction {
             Self::SkewY(angle) => [1.0, angle.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
         }
     }
+    // …as the `transform` property's functions write it.
+    pub(crate) fn css(&self) -> String {
+        match *self {
+            Self::Matrix([a, b, c, d, e, f]) => format!("matrix({a},{b},{c},{d},{e},{f})"),
+            Self::Translate(x, y) => format!("translate({x}px,{y}px)"),
+            Self::Scale(x, y) => format!("scale({x},{y})"),
+            Self::Rotate(angle, cx, cy) if cx == 0.0 && cy == 0.0 => format!("rotate({angle}deg)"),
+            Self::Rotate(angle, cx, cy) => format!("translate({cx}px,{cy}px) rotate({angle}deg) translate({}px,{}px)", -cx, -cy),
+            Self::SkewX(angle) => format!("skewX({angle}deg)"),
+            Self::SkewY(angle) => format!("skewY({angle}deg)"),
+        }
+    }
 }
 
 // An element's own transform in its parent's user space: `translate`, `rotate` and `scale`, then the `transform` property's
-// functions — the `transform` attribute's list where it has none — about its `transform-origin` in its `transform-box`: its
+// functions — the `transform` attribute's a presentational hint of it (hints.rs) — about its `transform-origin` in its `transform-box`: its
 // geometry's box (`fill-box`), that and its stroke's (`stroke-box`) or its viewport's (`view-box`, the initial: the origin
 // the UA sheet's `0 0`), a CSS box's name the one it stands for on an SVG element (CSS Transforms 1 §7); none for one with
 // no box of its own (`boxless`). (A `matrix()`'s translation is numbers, which no zoom multiplies.)
 pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Affine {
-    let Some(s) = s else { return transform_attr(n) };
-    if boxless(s) {
-        return IDENTITY;
-    }
+    s.filter(|s| !boxless(s)).map_or(IDENTITY, |s| declared_transform(arena, id, n, s, vp))
+}
+// …whatever box it has: a paint server's too.
+pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
     let b = s.get_box();
-    let ops = crate::geometry::individual_transforms(b);
-    let attribute = if b.transform.0.is_empty() { transform_attr(n) } else { IDENTITY };
-    if ops.is_empty() && b.transform.0.is_empty() && attribute == IDENTITY {
+    if !crate::geometry::has_transform(b) {
         return IDENTITY;
     }
+    let ops = crate::geometry::individual_transforms(b);
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
@@ -453,7 +467,6 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
         let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
         m = then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]);
     }
-    m = then(&m, &attribute);
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
@@ -2540,9 +2553,9 @@ mod tests {
 
     #[test]
     fn transforms_and_viewboxes() {
+        let list = transform_functions("translate(10, 5) scale(2)").unwrap().iter().fold(IDENTITY, |m, f| then(&m, &f.matrix()));
+        assert_eq!(apply(&list, 1.0, 1.0), [12.0, 7.0]);
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
-        n.attributes = vec![("transform".into(), "translate(10, 5) scale(2)".into())];
-        assert_eq!(apply(&transform_attr(&n), 1.0, 1.0), [12.0, 7.0]);
         n.attributes = vec![("viewBox".into(), "0 0 50 50".into())];
         assert_eq!(apply(&viewbox_map(&n, 100.0, 100.0).0, 5.0, 5.0), [10.0, 10.0]);
         // (meet, centred: a 100x50 viewport over a square viewBox scales by 1 and centres x)

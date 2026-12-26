@@ -400,13 +400,10 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
         "path" => &["d"],
         _ => &[],
     };
-    // (…an `<svg>`'s `transform`, whose grammar is not the property's, as its matrix: an outer one is a CSS box, transformed
-    // as one. The other elements' is svg_geometry.rs `element_transform`'s.)
-    if let Some(list) = node.plain_attr("transform").filter(|_| tag == "svg") {
-        let m = crate::svg_geometry::transform_list(list);
-        if m != crate::svg_geometry::IDENTITY {
-            // (…its translation a length, which `zoom` multiplies)
-            out.push(("transform", format!("translate({}px,{}px) matrix({},{},{},{},0,0)", m[4], m[5], m[0], m[1], m[2], m[3])));
+    // (…`transform`, by the name the element has it under, its grammar the attribute's own and not the property's)
+    if let Some(functions) = crate::svg_geometry::transform_attribute(tag).and_then(|name| node.plain_attr(name)).and_then(crate::svg_geometry::transform_functions) {
+        if !functions.is_empty() {
+            out.push(("transform", functions.iter().map(|f| f.css()).collect::<Vec<_>>().join(" ")));
         }
     }
     for (key, value) in &node.attributes {

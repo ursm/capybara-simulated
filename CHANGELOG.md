@@ -35,6 +35,8 @@
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
 - A percentage in the `transform` or `transform-origin` of an SVG element is of its `transform-box`.
+- `getComputedStyle(el).transform` has an SVG element's `transform` attribute, and a gradient's and a pattern's too, which an
+  animation or a transition of it starts from.
 
 ### Embedded documents
 
