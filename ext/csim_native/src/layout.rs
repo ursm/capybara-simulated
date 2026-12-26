@@ -1022,6 +1022,8 @@ pub(crate) type RunText = Option<std::rc::Rc<[u16]>>;
 // how much further up an ATOMIC is, the second alone. NaN first where it is as on any line. Then where from their start its text
 // is, past the figures of all the runs, where its `text-transform` makes it another there: a unit each, as many as it has.
 pub(crate) const FIRST_FIGURES: usize = 10;
+// …and before them, what its box is on that line: the height and the ascent of the strut, then of its content box.
+pub(crate) const FIRST_BOX: usize = 4;
 impl Run {
     pub(crate) fn on_first_line(&self, figures: &[f64]) -> Run {
         let [lh, asc, face, size, ls, ws, tab_px, tab_min, shift, _] = *figures else { return *self };
@@ -1036,7 +1038,7 @@ impl Run {
 // …and all of a block's `runs`, with their texts, of the figures `first` it has for them (`Input::first_line_in`): none where
 // no `::first-line` styles them.
 fn on_first_line(runs: &[Run], run_texts: &[RunText], first: &[f64]) -> (Vec<Run>, Vec<RunText>) {
-    let figures = first.get(2..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
+    let figures = first.get(FIRST_BOX..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
     let of = |((run, text), own): ((&Run, &RunText), &[f64])| {
         let cased = text.as_deref().filter(|_| !own[FIRST_FIGURES - 1].is_nan()).map(|text| {
             let at = own[FIRST_FIGURES - 1] as usize;
@@ -1918,9 +1920,11 @@ pub(crate) struct Laid {
     pub(crate) boxes: Vec<Box>,
     pub(crate) frags: Vec<FragRow>,
     // …and the text pieces, where the pass was asked for them (`TextRow`), and the rows of white space with no text of its
-    // run beside it (`WHITE_ALONE`), each with how many pieces come before it.
+    // run beside it (`WHITE_ALONE`), each with how many pieces come before it, and those of the first lines themselves
+    // (`LINE_ITSELF`).
     pub(crate) texts: Vec<TextRow>,
     pub(crate) whites: Vec<(usize, TextRow)>,
+    pub(crate) first_lines: Vec<TextRow>,
     // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
     pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
     // …and what the columns of its multi-column containers leave (columns.rs).
@@ -2072,6 +2076,9 @@ pub(crate) const ON_FIRST_LINE: u8 = 8;
 // …and that it is no piece, but white space with no other text of its run on its line (`line_layout`'s `note_white!`): up to the
 // newline that ends the line, where one does, and a collapsible run of it as wide as its one space.
 pub(crate) const WHITE_ALONE: u8 = 16;
+// …and that it is the box of a first line a `::first-line` styles, from where its content starts to where that ends and as tall
+// as its font's content box: its run any of its block's.
+pub(crate) const LINE_ITSELF: u8 = 32;
 // A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
 pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
     if r[TEXT_ROW_WM] == 0.0 {
@@ -2270,21 +2277,23 @@ impl FragStore {
     // What the pass laid out, in record order, once `place` has put every fragment and text piece in the document's
     // frame.
     #[allow(clippy::type_complexity)]
-    fn take() -> (Vec<FragRow>, Vec<TextRow>, Vec<(usize, TextRow)>) {
+    fn take() -> (Vec<FragRow>, Vec<TextRow>, Vec<(usize, TextRow)>, Vec<TextRow>) {
         FRAG_PASS.with(|m| {
             let mut pass = m.borrow_mut();
             let Some(p) = pass.as_mut() else { return Default::default() };
             let frags = p.rows.iter_mut().flat_map(std::mem::take).collect();
             let pieces = p.texts.iter().flatten().map(Vec::len).sum();
-            let (mut texts, mut whites) = (Vec::with_capacity(pieces), Vec::new());
+            let (mut texts, mut whites, mut first_lines) = (Vec::with_capacity(pieces), Vec::new(), Vec::new());
             for row in p.texts.iter_mut().flatten().flat_map(std::mem::take) {
-                if row[10] as u8 & WHITE_ALONE != 0 {
+                if row[10] as u8 & LINE_ITSELF != 0 {
+                    first_lines.push(row);
+                } else if row[10] as u8 & WHITE_ALONE != 0 {
                     whites.push((texts.len(), row));
                 } else {
                     texts.push(row);
                 }
             }
-            (frags, texts, whites)
+            (frags, texts, whites, first_lines)
         })
     }
 }
@@ -2463,7 +2472,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, Vec<Option<ChunkRoot>>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), first_lines: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -2595,9 +2604,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // The inline boxes' fragments, each laid out by the text block its runs belong to and placed with it. A box no
     // text block answered for is left out: every tabled box belongs to a committed stream, so an absent one is a
     // bug to see, not a box to guess at.
-    let (frags, texts, whites) = FragStore::take();
+    let (frags, texts, whites, first_lines) = FragStore::take();
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len() + whites.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts, whites, tracks: TrackStore::take(), columns })
+    Outcome::LaidOut(Laid { boxes, frags, texts, whites, first_lines, tracks: TrackStore::take(), columns })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -3516,16 +3525,16 @@ fn line_layout(
             // horizontal margin and its `position: relative` offset both carry its x across gap boundaries
             // while leaving the gaps before it exactly as they were. (Chrome puts a `margin-left: -12px`
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
-            let mut hangs = None;
+            let (mut shown, mut hangs) = ([0.0; 2], None);
             if on_line {
                 let left = band_l!(total) + dx;
                 // (…without the preserved spaces the band has no room for at the end of a line none wraps, which hang there: CSS
                 // Text 3 §4.1.2, "conditionally")
                 let over = if $wrap { 0.0 } else { hang_pre.min(-free).max(0.0) };
                 let (before, past) = if line_rtl.get() { (over, 0.0) } else { (0.0, over) };
-                let on = [left + before, left + end + parted + gaps.len() as f64 * extra - past];
-                reach = [reach[0].min(on[0]), reach[1].max(on[1])];
-                hangs = (over > 0.0 || $wrap && hang_pre > 0.0).then_some(LineHang { past: on, most: hang_pre });
+                shown = [left + before, left + end + parted + gaps.len() as f64 * extra - past];
+                reach = [reach[0].min(shown[0]), reach[1].max(shown[1])];
+                hangs = (over > 0.0 || $wrap && hang_pre > 0.0).then_some(LineHang { past: shown, most: hang_pre });
             }
             let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
             // An out-of-flow MARKER is not a box on the line — it records a static position, which may sit
@@ -3637,6 +3646,13 @@ fn line_layout(
                     }
                     None => texts.push(row),
                 }
+            }
+            // …and the box a `::first-line` makes of the line, as an inline one around all that is on it.
+            if let (0, true, true, &[_, _, h, asc, ..]) = (line_no, on_line, recording, first) {
+                let mut row = [0.0; TEXT_ROW_LEN];
+                row[3..7].copy_from_slice(&[shown[0], total + line_base - if over_is_end { h - asc } else { asc }, total + line_asc, shown[1] - shown[0]]);
+                (row[9], row[10]) = (h, f64::from(LINE_ITSELF));
+                texts.push(row);
             }
             // …and the inline boxes' pieces on it, by the same COORDINATE rule the markers use (`shift_at` of a
             // piece's `min_x` and right edges, not how many gaps precede it), then stamped with the line's ascent —

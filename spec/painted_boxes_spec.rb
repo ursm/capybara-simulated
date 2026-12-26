@@ -514,4 +514,51 @@ RSpec.describe 'painted boxes' do
     covered = at.each_index.map {|i| 1 - (image[10, (i * 30) + 10][0] / 255r) }
     expect(covered.map {|part| (part * 4).round(1).to_f }).to eq([4, 4, 3, 3, 2, 2, 1, 1, 0])
   end
+
+  # The box of a `::first-line` is round all that is on the line, as tall as its font's glyphs, under the inline boxes on it.
+  # (Chrome 159 and Firefox 162; but Firefox stretches a gradient over the width of all the block's lines.)
+  it "paints a first line's background and its lines" do
+    session = visit(<<~HTML, css: <<~CSS)
+      <p>XX XX XXX<p style="left:150px;text-align:right">XX XX XXX<p style="left:280px"><b>X</b> XX XXX
+      <p style="top:100px;left:10px;padding-left:10px;text-indent:20px">XX X XXX
+      <p style="top:100px;left:150px" class=l>XX XX XXX<p style="top:100px;left:280px" class=t>XX XX XXX
+      <p style="top:200px;writing-mode:vertical-rl;height:110px;width:80px">XX XX XXX
+      <p style="top:200px;left:150px;columns:2;column-gap:10px;column-fill:auto;height:80px"><br>X X X
+      <p style="top:200px;left:280px" class=g>XX XX XXX
+    HTML
+      p { position: absolute; left: 10px; top: 0; margin: 0; width: 110px; font: 20px/40px Ahem }
+      p::first-line { background: lime }
+      b { background: red; padding: 0 10px; color: transparent; font-weight: 400 }
+      .l { text-decoration: underline 4px red; text-underline-offset: 4px }
+      .l::first-line { background: none; text-decoration: overline 4px blue; color: transparent }
+      .t::first-line { background-clip: text; color: transparent }
+      .g::first-line { background: linear-gradient(90deg, red 50%, blue 50%) }
+    CSS
+    expect_pixels(shot(session), {
+      [55, 20] => lime, [65, 20] => lime, [55, 5] => page, [55, 35] => page, [115, 20] => page, [15, 60] => black, [75, 60] => page,
+      [205, 20] => lime, [155, 20] => page, [285, 20] => red, [325, 20] => lime,
+      [30, 120] => page, [90, 120] => lime, [125, 120] => page,
+      [200, 107] => blue, [200, 120] => page, [200, 132] => red,
+      [285, 125] => lime, [375, 125] => lime, [330, 125] => page,
+      [70, 250] => lime, [55, 250] => page, [155, 220] => page,
+      [325, 220] => red, [335, 220] => blue
+    })
+  end
+
+  # …and its opacity, which Chrome leaves it without: CSS Pseudo-Elements 4 §2.1.2 has the property apply, and Firefox 162
+  # does. What is on the line fades as one picture.
+  it 'fades a first line' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <p>XX XX XXX<p style="left:150px"><b>XX</b> XX XXX<p style="left:280px" class=n>XX XX XXX
+    HTML
+      p { position: absolute; left: 10px; top: 0; margin: 0; width: 110px; font: 20px/40px Ahem }
+      p::first-line { background: lime; opacity: .5 }
+      .n::first-line { opacity: 0 }
+    CSS
+    faded = [128, 128, 111]
+    expect_pixels(shot(session), {
+      [15, 20] => faded, [55, 20] => [128, 255, 111], [15, 60] => black, [195, 20] => [128, 255, 111], [215, 20] => faded,
+      [285, 20] => page, [285, 60] => black
+    })
+  end
 end

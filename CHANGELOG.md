@@ -31,6 +31,7 @@
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
   can still take the hit where nothing is over it, as in Chrome and Firefox.
+- **A `::first-line` is painted with its background, its `text-decoration` and the `opacity` of its text.**
 - `will-change: position` makes a stacking context.
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.

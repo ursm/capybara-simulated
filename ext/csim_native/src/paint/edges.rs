@@ -114,7 +114,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     let edges = area.edges;
     let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
     let (padding, border) = (of(0), of(4));
-    let snap = |r: [f64; 4]| map.filter(|map| map[..4] == IDENTITY[..4]).map_or(r, |map| snapped(r, [map[4], map[5]]));
+    let snap = |r: [f64; 4]| map.map_or(r, |map| on_pixels(r, map));
     let node = arena.get(el);
     let fragments = node.and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
     // (…a box broken over columns down its block axis, an inline one over lines along its inline axis)
@@ -176,6 +176,10 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         .collect()
 }
 
+// The rectangle as a box drawn under `map` has it: its edges on whole pixels where that only moves it.
+pub(super) fn on_pixels(r: [f64; 4], map: &[f64; 6]) -> [f64; 4] {
+    if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r }
+}
 // The rectangle with its edges on whole pixels once moved by `by`.
 pub(super) fn snapped([x, y, w, h]: [f64; 4], by: [f64; 2]) -> [f64; 4] {
     let round = |v: f64, by: f64| crate::walk::js_round(v + by) - by;

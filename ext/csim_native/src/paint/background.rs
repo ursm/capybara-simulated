@@ -78,7 +78,7 @@ impl Painter<'_> {
                 let Some(color) = p.color(color) else { return };
                 pieces.iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
             };
-            if through_text(clip) { self.in_text(page, el, m, pieces, fill) } else { fill(self) }
+            if through_text(clip) { self.in_text(page, el, s, m, pieces, fill) } else { fill(self) }
         }
         if !has_images(s) {
             return;
@@ -93,7 +93,7 @@ impl Painter<'_> {
                     p.paint_layer(s, &layer, piece, &shown, m);
                 }
             };
-            self.under_op(blend(s, i), |p| if through_text(clip) { p.in_text(page, el, m, pieces, draw) } else { draw(p) });
+            self.under_op(blend(s, i), |p| if through_text(clip) { p.in_text(page, el, s, m, pieces, draw) } else { draw(p) });
         }
     }
     // The canvas's background (§2.11.2): that of `el`, of style `s` — the root, or the body in its place — over all of the
@@ -113,12 +113,14 @@ impl Painter<'_> {
             self.under_op(blend(s, i), |p| p.paint_layer(s, &background_layer(s, i, false), piece, &everywhere, None));
         }
     }
-    // What `draw` draws of `el`'s pieces where the text in it — its own and its descendants' — is.
-    fn in_text(&mut self, page: Option<&Page<'_>>, el: NodeId, m: Option<[f64; 6]>, pieces: &[Piece], draw: impl Fn(&mut Self)) {
+    // What `draw` draws of `el`'s pieces, a background of style `s`, where the text in it is: its own and its descendants', or
+    // the first line's alone of a `::first-line`'s.
+    fn in_text(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, m: Option<[f64; 6]>, pieces: &[Piece], draw: impl Fn(&mut Self)) {
         let Some(page) = page else { return };
+        let first_line = s.pseudo().is_some_and(|pseudo| pseudo == style::selector_parser::PseudoElement::FirstLine);
         let Some(around) = pieces.iter().map(|p| p.edge.rect).reduce(super::around) else { return };
         let reach = self.bounds(around, m.unwrap_or(IDENTITY));
-        let Some((text, _)) = self.apart(reach, |p| p.paint_text_of(page, el)) else { return };
+        let Some((text, _)) = self.apart(reach, |p| p.paint_text_of(page, el, first_line)) else { return };
         let Some((list, rect)) = self.apart(reach, |p| {
             let under = p.under(m.as_ref());
             p.list.cmds.push(under);

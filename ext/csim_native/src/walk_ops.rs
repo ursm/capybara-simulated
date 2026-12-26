@@ -368,7 +368,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // only this side has: its row, its text and its pen steps, the baseline's run shift taken back off and a hyphen's owner
     // the character's before it)
     let painted = match &out {
-        crate::layout::Outcome::LaidOut(laid) if paints => Some(paint_rows(&laid.texts, &paint, &runs, &run_texts)),
+        crate::layout::Outcome::LaidOut(laid) if paints => Some(crate::paint::Painted { first_lines: first_lines(&laid.first_lines, &inputs), ..paint_rows(&laid.texts, &paint, &runs, &run_texts) }),
         _ => None,
     };
     let tall = match &out {
@@ -582,6 +582,19 @@ fn tall_glyphs(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], input
     out
 }
 
+// The boxes of the first lines a `::first-line` styles (`layout::Laid::first_lines`, in the records' order), in the document,
+// each with the block it is the first line of: the one whose record has its run, or is around the anonymous one that has.
+fn first_lines(rows: &[crate::layout::TextRow], inputs: &[crate::layout::Input]) -> Vec<(NodeId, [f64; 4])> {
+    let mut rows = rows.iter().peekable();
+    let mut out = Vec::new();
+    for n in inputs.iter().filter(|n| n.first_line) {
+        let Some(r) = rows.next_if(|r| (n.run_start..n.run_start + n.run_count).contains(&(r[0] as i32))) else { continue };
+        let block = std::iter::successors(Some(n), |n| inputs.get(n.parent as usize)).find(|n| n.nid >= 0.0).and_then(|n| NodeId::from_i64(n.nid as i64));
+        out.extend(block.map(|block| (block, crate::layout::text_row_rect(r, [r[3], r[4], r[6], r[9]]))));
+    }
+    out
+}
+
 // Each text row (`layout::TextRow`) as the painter draws it — whether its owner's `::placeholder` is what it is drawn
 // in, or what a `::first-line` makes of its style, and where its characters' pen steps start in the third list and how many there are, for a piece it cannot draw
 // whole (`FontMetrics::pen_steps`): a spaced, justified or tabbed one, one whose characters a split face spreads
@@ -623,5 +636,5 @@ fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: 
         out.extend(row_of(r, at, from..steps.len()));
         strings.push(piece);
     }
-    crate::paint::Painted { rows: out, texts: strings, steps, spaces }
+    crate::paint::Painted { rows: out, texts: strings, steps, spaces, first_lines: Vec::new() }
 }

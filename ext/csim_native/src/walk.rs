@@ -2273,7 +2273,13 @@ impl FontInfo {
     }
     // …and the height and the ascent of its content box.
     fn content_on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
-        self.first_font(raise).map(|f| [f.content_h, raise[1] + if self.central { central_ascent(f.content_h) } else { f.content_asc }])
+        self.first_font(raise).map(|f| {
+            let [h, asc] = self.content_as(&f);
+            [h, raise[1] + asc]
+        })
+    }
+    fn content_as(&self, first: &FirstFont) -> [f64; 2] {
+        [first.content_h, if self.central { central_ascent(first.content_h) } else { first.content_asc }]
     }
     // The same font with a content box of no height, on its baseline.
     fn of_no_height(self) -> FontInfo {
@@ -5894,9 +5900,10 @@ impl<'a> Walk<'a> {
         let rec = &mut self.inputs[idx as usize];
         let first = g.first.is_some();
         if first {
-            let strut = strut.first.unwrap_or_else(|| strut.as_first());
+            let there = strut.first.unwrap_or_else(|| strut.as_first());
             (rec.first_line, rec.grid_start) = (true, self.grids.len() as i32);
-            self.grids.extend([strut.lh, strut.asc]);
+            self.grids.extend([there.lh, there.asc]);
+            self.grids.extend(strut.content_as(&there));
             let mut texts = Vec::new();
             for r in &g.runs {
                 let mut figures = [f64::NAN; crate::layout::FIRST_FIGURES];
@@ -5906,7 +5913,7 @@ impl<'a> Walk<'a> {
                             figures = first.figures(shift[1]);
                         }
                         if let Some(first) = first {
-                            figures[crate::layout::FIRST_FIGURES - 1] = (2 + g.runs.len() * crate::layout::FIRST_FIGURES + texts.len()) as f64;
+                            figures[crate::layout::FIRST_FIGURES - 1] = (crate::layout::FIRST_BOX + g.runs.len() * crate::layout::FIRST_FIGURES + texts.len()) as f64;
                             texts.extend(first.iter().map(|&u| f64::from(u)));
                         }
                     }

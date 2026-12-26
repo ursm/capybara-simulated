@@ -294,6 +294,8 @@ impl Painter<'_> {
         let (mut node, mut style) = (owner.node, self.style(owner.element, owner.pseudo));
         // (…a control's placeholder in the control)
         let mut within = (owner.pseudo.is_some() && owner.node == owner.element).then_some(owner.element);
+        // (…the first line's own box the innermost of its block)
+        let mut first_line = if owner.first_line { style.clone().and_then(|own| self.first_line_around(owner.node, own)) } else { None };
         while let Some(s) = style {
             let own = !s.get_text().text_decoration_line.is_empty();
             let display = arena.get(node).map(|n| s.get_box().walk_display(n.rendering_tag()));
@@ -302,6 +304,9 @@ impl Painter<'_> {
                     || s.get_box().clone_position().is_absolutely_positioned()
                     || s.get_box().clone_float() != Float::None
                     || display.is_some_and(|d| d.outside() == DisplayOutside::Inline && !matches!(d.inside(), DisplayInside::Flow | DisplayInside::Contents)));
+            if let Some((_, first)) = first_line.take_if(|_| !super::in_line(arena, node, &s)).filter(|(_, first)| !first.get_text().text_decoration_line.is_empty()) {
+                out.push(Decoration { style: first, node });
+            }
             if own {
                 out.push(Decoration { style: s, node });
             }
