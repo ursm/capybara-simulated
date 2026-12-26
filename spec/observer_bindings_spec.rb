@@ -118,15 +118,17 @@ RSpec.describe 'Observer bindings' do
         <div id=f style="position: absolute; left: 100px; top: 400px; width: 50px; height: 50px"></div>
         <div style="position: absolute; left: 160px; top: 400px; width: 10px; height: 10px; overflow: hidden">
           <div style="margin-left: -100px; width: 200px; height: 200px"></div>
-        </div>`;
+        </div>
+        <div id=g style="position: absolute; left: 300px; top: 400px; width: 50px; height: 50px"></div>
+        <div style="position: absolute; left: 300px; top: 400px; width: 50px; height: 50px; transform: rotateY(180deg); backface-visibility: hidden"></div>`;
       window.got = {};
       const io = new IntersectionObserver((entries) => {
         for (const e of entries) window.got[e.target.id] = e.isVisible;
       }, {trackVisibility: true, delay: 100});
-      for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) io.observe(document.getElementById(id));
+      for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) io.observe(document.getElementById(id));
     JS
-    expect(poll_until { session.evaluate_script('Object.keys(window.got).length === 6 && window.got') })
-      .to eq('a' => false, 'b' => true, 'c' => false, 'd' => true, 'e' => true, 'f' => true)
+    expect(poll_until { session.evaluate_script('Object.keys(window.got).length === 7 && window.got') })
+      .to eq('a' => false, 'b' => true, 'c' => false, 'd' => true, 'e' => true, 'f' => true, 'g' => true)
   end
 
   # The effective transformation matrix unflattened: any z in it — a `translateZ`, a 3D scale, an ancestor's, a

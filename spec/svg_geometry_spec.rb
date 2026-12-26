@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require 'tmpdir'
+require_relative 'support/engine_global'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
@@ -460,6 +461,44 @@ RSpec.describe 'SVG geometry' do
     expect(expected.keys.zip(s.evaluate_script(rects)).to_h).to match(expected.transform_values {|box| box.map {|v| be_within(0.01).of(v) } })
     s.execute_script("outer.removeAttribute('transform')")
     expect(s.evaluate_script('outer.getBoundingClientRect().width')).to eq(100)
+  end
+
+  # The percentages of a `transform` and of the origins resolve against the `transform-box` (css-transforms-1 §7), of
+  # nothing where the element has no geometry: Chrome's and Firefox's figures, `perspective-origin`'s Firefox's alone —
+  # Chrome has it of a CSS box, which these have none of.
+  it 'resolves the percentages of a transform and its origins against its reference box' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>svg *{transform-origin:50% 50%;perspective-origin:50% 25%;transform:translate(50%,50%)}</style>
+      <svg width=300 height=150>
+        <rect id=view x=10 y=20 width=100 height=60 />
+        <rect id=fill style="transform-box:fill-box" x=10 y=20 width=100 height=60 />
+        <rect id=stroke style="transform-box:stroke-box;stroke:red;stroke-width:10" x=10 y=20 width=100 height=60 />
+        <g id=group style="transform-box:fill-box"><rect width=40 height=20 /></g><g id=empty style="transform-box:fill-box"></g>
+        <svg width=80 height=40 viewBox="0 0 40 40"><rect id=inner width=10 height=10 /></svg>
+        <foreignObject id=foreign width=50 height=30></foreignObject>
+        <rect id=zoomed style="zoom:2;transform-box:fill-box" width=30 height=30 />
+        <defs id=defs><rect id=undrawn style="transform-box:fill-box" width=20 height=10 /></defs>
+        <rect id=none style="display:none" /><defs style="display:none"><rect id=held /></defs><title id=title></title>
+      </svg>
+    HTML
+    s.visit '/'
+    expected = {
+      'view'    => ['150px 75px', '150px 37.5px', 'matrix(1, 0, 0, 1, 150, 75)'],
+      'fill'    => ['50px 30px', '50px 15px', 'matrix(1, 0, 0, 1, 50, 30)'],
+      'stroke'  => ['55px 35px', '55px 17.5px', 'matrix(1, 0, 0, 1, 55, 35)'],
+      'group'   => ['20px 10px', '20px 5px', 'matrix(1, 0, 0, 1, 20, 10)'],
+      'empty'   => ['0px 0px', '0px 0px', 'matrix(1, 0, 0, 1, 0, 0)'],
+      'inner'   => ['20px 20px', '20px 10px', 'matrix(1, 0, 0, 1, 20, 20)'],
+      'foreign' => ['150px 75px', '150px 37.5px', 'matrix(1, 0, 0, 1, 150, 75)'],
+      'zoomed'  => ['15px 15px', '15px 7.5px', 'matrix(1, 0, 0, 1, 15, 15)'],
+      'defs'    => ['150px 75px', '150px 37.5px', 'matrix(1, 0, 0, 1, 150, 75)'],
+      'undrawn' => ['10px 5px', '10px 2.5px', 'matrix(1, 0, 0, 1, 10, 5)']
+    }
+    # (…none for what has no box even there; Chrome's `transform` is `none`, Firefox's an identity matrix)
+    origins = s.evaluate_script("['none', 'held', 'title'].map((id) => getComputedStyle(document.getElementById(id)).transformOrigin)")
+    expect(origins).to eq(['50% 50%'] * 3)
+    got = s.evaluate_script("#{expected.keys.to_json}.map((id) => { const c = getComputedStyle(document.getElementById(id)); return [c.transformOrigin, c.perspectiveOrigin, c.transform]; })")
+    expect(expected.keys.zip(got).to_h).to eq(expected)
   end
 
   # A text's stretches stand in visual order (UAX #9), on its `direction` (Chrome 158's figures, within its kerning).

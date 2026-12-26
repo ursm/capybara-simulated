@@ -108,6 +108,13 @@ RSpec.describe 'transform geometry' do
     expect(rect(s, 'k')).to eq([30, -4, 10, 40])
   end
 
+  # …and what a turn and its undoing leave of a length is that length (in single precision: Chrome and Firefox).
+  it 'measures a box turned there and back as it was laid out' do
+    s = page_with('<div style="width:200px;height:100px;transform-style:preserve-3d;transform:rotateY(45deg)">' \
+                  '<div id=k style="width:200px;height:100px;transform:rotateY(-45deg)"></div></div>')
+    expect(s.evaluate_script('k.getBoundingClientRect().width')).to eq(200)
+  end
+
   # A hit test asks whether the point is inside the transformed QUAD, not inside its bounds: a
   # point in the corner of a rotated square's bounding box is over whatever is behind it.
   it 'hit-tests through the transform' do
@@ -125,6 +132,9 @@ RSpec.describe 'transform geometry' do
     expect(s.evaluate_script("(document.elementFromPoint(99.9, 25) || {}).id")).to eq('a')
     expect(s.evaluate_script("(document.elementFromPoint(100, 25) || {}).id")).not_to eq('a')
     expect(s.evaluate_script("(document.elementFromPoint(50, 50) || {}).id")).not_to eq('a')
+    # (…of a box scaled by .2 too, which no binary number is: to where 10px / .2 ends, and no hair past it)
+    s = page_with('<div id=k style="margin:50px;width:10px;height:10px;scale:.2"></div>')
+    expect(s.evaluate_script('[[54, 54], [55, 55], [55, 56], [56, 55]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['k', 'k', '', ''])
   end
   # …but the OFFSET box is the layout's, which no transform moves: a `rotate(45deg)` 100×50 box is still 100 wide and
   # 50 tall, at its flow position (Chrome: 0, 0, 100, 50 — where its client rect is 106.07 square).

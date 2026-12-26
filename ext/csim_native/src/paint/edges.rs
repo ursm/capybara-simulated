@@ -93,17 +93,28 @@ impl Piece {
 // The pieces of `el`'s box `rect`, which it is laid out at in the viewport, of style `s`: moved onto the whole pixels of
 // the canvas where the `map` it is drawn under only moves it, as Chrome and Firefox snap a box's edges.
 pub(super) fn pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), map)
+    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), Some(map))
+}
+// Whether the point `p`, in the space the box `rect` is laid out in, is on a piece of a box broken in several, outside the
+// curve a `border-radius` rounds a corner of it by. (A run of blocks an inline box is broken around has none.)
+pub(crate) fn rounded_off(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], [x, y]: [f64; 2]) -> bool {
+    let pieces = pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), None);
+    let under = pieces.iter().map(|piece| piece.edge).find(|edge| {
+        let [left, top, w, h] = edge.rect;
+        x >= left && x < left + w && y >= top && y < top + h
+    });
+    under.is_some_and(|edge| !edge.is_square() && !Shape::rounded(edge.rect, edge.corners).holds([x, y], true))
 }
 // …the pieces its outline goes round: a fieldset's border box, its legend with it (Chrome and Firefox).
 pub(super) fn outlined_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, map)
+    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, Some(map))
 }
-fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderArea, map: &[f64; 6]) -> Vec<Piece> {
+// (…on no pixels with no `map`: where they are laid out)
+fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderArea, map: Option<&[f64; 6]>) -> Vec<Piece> {
     let edges = area.edges;
     let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
     let (padding, border) = (of(0), of(4));
-    let snap = |r: [f64; 4]| if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r };
+    let snap = |r: [f64; 4]| map.filter(|map| map[..4] == IDENTITY[..4]).map_or(r, |map| snapped(r, [map[4], map[5]]));
     let node = arena.get(el);
     let fragments = node.and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
     // (…a box broken over columns down its block axis, an inline one over lines along its inline axis)

@@ -9,6 +9,7 @@ use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, inline_by_display, is_boxless, own_box, used_value};
 use crate::rendered::with_engine;
 use crate::style::StyleEngine;
+use crate::svg_geometry;
 use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId, PropertyId, ShorthandId};
 
 // What a read answers: the value, none at all (no style, no such property, a used value that cannot be told), or that
@@ -95,8 +96,10 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
     if unmade {
         return Resolved::NeedsLayout;
     }
-    let reader = Reader { engine, arena, id, style: &style, boxed };
-    let needs_layout = rendered
+    // (…and what an `<svg>` holds undrawn, in a `<defs>` or a `<clipPath>`, has a reference box)
+    let referred = boxed.or_else(|| (pseudo.is_none() && svg_geometry::unseen_box_in(arena, id).is_some()).then_some(id));
+    let reader = Reader { engine, arena, id, style: &style, boxed, referred };
+    let needs_layout = (rendered || referred.is_some())
         && match property.as_shorthand() {
             Ok(shorthand) => shorthand.longhands().any(|l| reader.needs_layout(l)),
             Err(PropertyDeclarationId::Longhand(longhand)) => reader.needs_layout(longhand),
@@ -152,6 +155,8 @@ struct Reader<'a> {
     id: NodeId,
     style: &'a ComputedValues,
     boxed: Option<NodeId>,
+    // …and the one its reference box is asked of.
+    referred: Option<NodeId>,
 }
 
 impl Reader<'_> {
@@ -195,7 +200,7 @@ impl Reader<'_> {
                 !self.style.get_box().transform.0.is_empty()
                     && self.engine.longhand_value(self.arena, self.id, self.style, PropertyDeclarationId::Longhand(longhand)).contains('%')
             }
-            LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => self.boxed.is_some_and(|b| matches!(self.origin_box_free(b), Some(None))),
+            LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => self.referred.is_some_and(|b| !self.boxless_origin(b)),
             LonghandId::GridTemplateColumns | LonghandId::GridTemplateRows => {
                 self.boxed.is_some() && self.style.get_box().clone_display().inside() == style::values::specified::box_::DisplayInside::Grid
             }
@@ -255,8 +260,7 @@ impl Reader<'_> {
     // A `<position>`-valued origin as the px its offsets land on against the element's BORDER box (Chrome:
     // `transform-origin: center` on a 100x20 box is `50px 10px`, with `padding: 10px; border: 5px` `65px 25px`), a zero
     // z not reported. A non-replaced inline box, which `transform` does not apply to, resolves against nothing — `0px
-    // 0px` in Chrome — and an SVG element other than the root, whose reference box (`transform-box`) is not modelled,
-    // reports its computed offsets; so does an element with no box to resolve a percentage against.
+    // 0px` in Chrome — and an element with no box to resolve a percentage against reports its computed offsets.
     fn origin(&self, longhand: LonghandId, computed: String) -> String {
         use style::values::computed::LengthPercentage;
         let (x, y, z): (&LengthPercentage, &LengthPercentage, f64) = match longhand {
@@ -285,27 +289,26 @@ impl Reader<'_> {
         }
         out
     }
-    // The box an origin resolves against, `[width, height]`: the border box, a non-replaced inline's none, an SVG
-    // element's (but the root's) none that is modelled.
+    // The box an origin resolves against, `[width, height]`: the border box, a non-replaced inline's none.
     fn origin_box(&self) -> Option<[f64; 2]> {
-        let b = self.boxed?;
-        match self.origin_box_free(b)? {
-            Some(size) => Some(size),
+        let b = self.referred?;
+        if self.boxless_origin(b) { Some([0.0; 2]) } else { self.reference_box(b) }
+    }
+    // Whether an origin is of a non-replaced inline box, which is told without a layout.
+    fn boxless_origin(&self, b: NodeId) -> bool {
+        svg_geometry::outer_svg(self.arena, b).is_none() && box_style(self.arena, b).is_some_and(|style| inline_by_display(self.arena, b, &style))
+    }
+    // The size of the element's reference box (css-transforms-1 §7): the border box the layout placed, or the
+    // `transform-box` of one inside an `<svg>` — its `perspective-origin`'s too, as in Firefox; Chrome has that of its CSS
+    // box, which it has none of.
+    fn reference_box(&self, b: NodeId) -> Option<[f64; 2]> {
+        match svg_geometry::outer_svg(self.arena, b) {
+            Some(outer) => svg_geometry::reference_size(self.arena, b, outer, self.style).map(|size| size.map(|v| v * self.zoom())),
             None => own_box(self.arena, b).map(|[_, _, w, h]| [w, h]),
         }
     }
-    // …as far as the style alone tells it: None where no box is modelled (an SVG element but the root), a zero box for a
-    // non-replaced inline, and Some(None) where it is the border box the layout placed.
-    fn origin_box_free(&self, b: NodeId) -> Option<Option<[f64; 2]>> {
-        let node = self.arena.get(b)?;
-        if node.ns == web_atoms::ns!(svg) && &*node.local_name != "svg" {
-            return None;
-        }
-        let style = box_style(self.arena, b)?;
-        Some(inline_by_display(self.arena, b, &style).then_some([0.0, 0.0]))
-    }
 
-    // `transform` as the matrix its function list composes to on the element's border box, written the way a browser
+    // `transform` as the matrix its function list composes to on the element's reference box, written the way a browser
     // writes one (`matrix()`, or `matrix3d()` for a 3D one) — `none` for none, and the computed list itself where a
     // percentage in it has no box to resolve against.
     fn transform(&self, computed: String) -> String {
@@ -314,8 +317,8 @@ impl Reader<'_> {
             return "none".to_owned();
         }
         let [w, h] = if computed.contains('%') {
-            match self.boxed.and_then(|b| own_box(self.arena, b)) {
-                Some([_, _, w, h]) => [w, h],
+            match self.referred.and_then(|b| self.reference_box(b)) {
+                Some(size) => size,
                 None => return computed,
             }
         } else {

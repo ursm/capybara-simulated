@@ -1199,6 +1199,23 @@ RSpec.describe 'IDL bindings' do
     expect(got).to eq([0, 0, 7, 8, true])
   end
 
+  # A [LegacyLenientThis] attribute reads as undefined on what is no object of its interface's, and sets nothing (Web IDL
+  # §3.3.9) — every other one throws, and `fetch`, which returns a promise, rejects: Chrome 159 and Firefox 162.
+  it 'holds each member to objects of its interface, a lenient one without a word' do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const handler = (iface, name) => Object.getOwnPropertyDescriptor(iface.prototype, name);
+      const read = (iface, name) => { try { return String(handler(iface, name).get.call({})); } catch (e) { return e.name; } };
+      const call = (self) => fetch.call(self, '/').then(() => 'fetched', (e) => e.name);
+      Promise.all([({ fetch }).fetch('/').catch((e) => e.name), call(document), call(null), call(document.body.appendChild(document.createElement('iframe')).contentWindow)]).then((fetches) => done([
+        read(HTMLElement, 'onmouseenter'), read(SVGElement, 'onmouseleave'), read(Document, 'onreadystatechange'),
+        read(HTMLElement, 'onclick'), handler(HTMLElement, 'onmouseenter').set.call({}, 1) === undefined, ...fetches
+      ]));
+    JS
+    expect(got).to eq(['undefined', 'undefined', 'undefined', 'TypeError', true, 'TypeError', 'TypeError', 'fetched', 'fetched'])
+  end
+
   # A dimension past the longest an `unsigned long` attribute holds is 0, as `width` and `height` set it (Chrome, Firefox).
   it "gives `new Image()`'s dimensions as its attributes hold them" do
     expect(outcome('[new Image(5, -1).outerHTML, new Image(2 ** 31, "7").outerHTML]'))

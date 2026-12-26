@@ -95,6 +95,7 @@ RSpec.describe 'paint order' do
       'isolation:isolate',
       'transform-style:preserve-3d',
       'position:relative;will-change:z-index',
+      'will-change:position',
       'mask:linear-gradient(black,black)',
       'view-transition-name:foo'
     ].each do |effect|

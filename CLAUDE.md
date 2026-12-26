@@ -483,6 +483,13 @@ Firefox 162, but for those that give a date:
 - An initial `about:blank` has a navigation timing entry, which HTML makes none
   of, and its unload gives the next document no unload times; a same-origin
   redirect that leads on to another origin counts as none in that document.
+- A `backface-visibility: hidden` box makes neither a stacking context nor a containing
+  block, where css-transforms-2 has it make both; and turned away, with no `transform`,
+  `z-index` or `opacity` of its own to make it one, it leaves the hit, and so the click,
+  to a positioned box or a stacking context in it that nothing is over, where the text
+  hides all it holds — as the paint does: Chrome's, Firefox showing it (2026-12-26).
+- The name of a transform function is serialized with its capitals (`translateX()`),
+  which CSSOM lowercases.
 - An SVG transform list is written as its functions, SVG 2's as each item's
   matrix, and `removeItem` writes the attribute; the `value` of an `SVGLength` of
   no element in %, em, ex or rem throws, SVG 2's by a basis of 100 and the initial

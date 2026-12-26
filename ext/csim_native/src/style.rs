@@ -592,6 +592,7 @@ pub(crate) fn enable_properties() {
         set_pref!("layout.css.anchor-positioning.enabled", true);
         set_pref!("layout.css.attr.enabled", true);
         set_pref!("layout.css.tree-counting-functions.enabled", true);
+        set_pref!("layout.css.progress-function.enabled", true);
         set_pref!("layout.css.scroll-driven-animations.enabled", true);
         set_pref!("layout.css.content.alt-text.enabled", true);
         set_pref!("layout.css.font-palette.enabled", true);

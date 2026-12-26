@@ -169,6 +169,7 @@ mod keys;
 mod cache_matching;
 mod cache_storage;
 mod sandbox;
+mod scene_order;
 mod service_worker;
 mod sw_registry;
 mod sw_request;

@@ -107,6 +107,17 @@ RSpec.describe 'painted SVG' do
     })
   end
 
+  # (…its tiles from their own corner, and their edges as sharp as unmirrored)
+  it 'fills a mirrored shape from a pattern' do
+    image = painted(<<~HTML)
+      <svg width=240 height=100><pattern id=p patternUnits=userSpaceOnUse x=10 y=20 width=50 height=50><rect width=20 height=20 fill=red /><rect x=20 y=20 width=30 height=30 fill=blue /></pattern>
+        <rect width=100 height=100 fill="url(#p)"/><rect width=100 height=100 fill="url(#p)" transform="matrix(-1 0 0 1 220 0)"/></svg>
+    HTML
+    differing = (0...100).to_a.product((0...100).to_a).count {|x, y| image[x, y] != image[219 - x, y] }
+    expect(differing).to eq(0)
+    expect_pixels(image, {[209, 20] => [255, 0, 0], [190, 39] => [255, 0, 0], [189, 40] => [0, 0, 255], [189, 39] => white}, tolerance: 0)
+  end
+
   it 'fills from gradients and patterns, and their fallback' do
     image = painted(<<~HTML)
       <svg width=240 height=200><defs>

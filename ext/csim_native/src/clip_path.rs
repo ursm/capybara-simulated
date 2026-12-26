@@ -131,7 +131,7 @@ pub(crate) fn clips(s: &ComputedValues) -> bool {
     !matches!(s.get_svg().clip_path, ClipPath::None)
 }
 // …or a `clip` that applies: to an absolutely positioned element alone (§7).
-fn clip_applies(s: &ComputedValues) -> bool {
+pub(crate) fn clip_applies(s: &ComputedValues) -> bool {
     use style::computed_values::position::T as Position;
     !s.get_effects().clip.is_auto() && matches!(s.get_box().position, Position::Absolute | Position::Fixed)
 }
@@ -195,7 +195,14 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
 pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x: f64, y: f64) -> bool {
     let native = s.get_box().clone_appearance() != Appearance::None
         && arena.get(id).is_some_and(|n| n.rendering_tag() == "input" && matches!(n.input_type(), "checkbox" | "radio" | "range"));
-    !native && rounded_edge(arena, id, s, Reference::StrokeBox).is_some_and(|curve| outside(arena, id, &curve, x, y))
+    if native || !rounds_corners(s) {
+        return false;
+    }
+    if broken(arena, id) {
+        let at = crate::hit_test::untransformed(arena, id, x, y).zip(laid_out_box(arena, id));
+        return at.is_some_and(|(p, rect)| crate::paint::edges::rounded_off(arena, id, s, rect, p));
+    }
+    rounded_edge(arena, id, s, Reference::StrokeBox).is_some_and(|curve| outside(arena, id, &curve, x, y))
 }
 // …or outside the curve of the edge it clips what overflows it at (`rounded_clip`).
 pub(crate) fn clips_corner(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
@@ -205,8 +212,8 @@ fn outside(arena: &RealmArena, id: NodeId, curve: &Shape, x: f64, y: f64) -> boo
     crate::hit_test::untransformed(arena, id, x, y).is_some_and(|p| !curve.holds(p, true))
 }
 // The curve of `id`'s `edge` — its border edge, its padding edge — where a `border-radius` rounds a corner of it, in the
-// space its box is laid out in: None where none does. An inline box broken over lines has its corners on its first and
-// last pieces: none taken off.
+// space its box is laid out in: None where none does, and for a box broken in pieces, whose corners are theirs
+// (paint/edges.rs `Piece`).
 fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference) -> Option<Shape> {
     rounded(arena, id, s, |edges| insets(edges, edge))
 }
@@ -216,17 +223,22 @@ fn clip_curve(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> Option<Shap
     rounded(arena, id, s, |edges| crate::geometry::clip_insets(arena, id, edges))
 }
 fn rounded(arena: &RealmArena, id: NodeId, s: &ComputedValues, insets: impl FnOnce([f64; 12]) -> [f64; 4]) -> Option<Shape> {
-    let b = s.get_border();
-    let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
-    if corners.iter().all(|c| c.0.width.0.is_zero() || c.0.height.0.is_zero()) {
-        return None;
-    }
-    if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
+    if !rounds_corners(s) || broken(arena, id) {
         return None;
     }
     let area = crate::geometry::border_area(arena, id, laid_out_box(arena, id)?);
     let (rect, corners) = inset_box(s, area.rect, insets(area.edges));
     Some(Shape::rounded(rect, corners))
+}
+// Whether a style rounds a corner at all.
+fn rounds_corners(s: &ComputedValues) -> bool {
+    let b = s.get_border();
+    let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
+    corners.iter().any(|c| !c.0.width.0.is_zero() && !c.0.height.0.is_zero())
+}
+// Whether `id`'s box is in several pieces: over lines, or over columns.
+fn broken(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1)
 }
 // …the border and padding edges of `id`'s box as rings, where it has rounded corners: what the painter fills its
 // background inside, and its borders between.

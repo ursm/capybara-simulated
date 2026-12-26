@@ -1504,101 +1504,6 @@ css/css-box/margin-trim/computed-margin-values/block-container-block-start-self-
 - container, item 7
 css/css-box/margin-trim/computed-margin-values/block-container-block-start.html:
 - item 1
-css/css-box/margin-trim/computed-margin-values/flexbox-column-block-end.html:
-- flexbox > item 2
-css/css-box/margin-trim/computed-margin-values/flexbox-column-block-start.html:
-- flexbox > item 1
-- flexbox > item 2
-css/css-box/margin-trim/computed-margin-values/flexbox-column-inline-end.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-column-inline-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block-end.html:
-- flexbox > item 2
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-inline-end.html:
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-inline-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-row-block-end.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-row-block-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-row-block.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-row-inline-end.html:
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-row-inline-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block-end.html:
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-inline-end.html:
-- flexbox > item 2
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-inline-start.html:
-- flexbox > item 1
-- flexbox > item 2
-- flexbox > item 3
-- flexbox > item 4
-css/css-box/margin-trim/computed-margin-values/grid-block-end-column-auto-flow.html:
-- grid > item 4
-- grid > item 5
-css/css-box/margin-trim/computed-margin-values/grid-block-end-item-spans-multiple-rows.html:
-- grid > item 1
-- grid > item 2
-css/css-box/margin-trim/computed-margin-values/grid-block-end.html:
-- grid > item 4
-css/css-box/margin-trim/computed-margin-values/grid-block-start.html:
-- grid > item 1
-- grid > item 2
-css/css-box/margin-trim/computed-margin-values/grid-inline-end-items-in-last-column-trimmed.html:
-- grid > item 2
-- grid > item 3
-css/css-box/margin-trim/computed-margin-values/grid-inline-start-item-negative-span.html:
-- grid > item 1
-- grid > item 2
-css/css-box/margin-trim/computed-margin-values/grid-inline-start.html:
-- grid > item 1
-- grid > item 3
-- grid > item 4
-- grid > item 5
 css/css-box/parsing/margin-trim-computed.html:
 - Property margin-trim value 'block'
 - Property margin-trim value 'block-end'
@@ -1911,19 +1816,6 @@ css/css-break/grid/subgrid/subgrid-container-fragmentation-004.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/grid/subgrid/subgrid-container-fragmentation-005.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/hit-test-inline-fragmentation-with-border-radius.html:
-- Horizontal line 1, hit test outside bottom-left rounded corner
-- Horizontal line 1, hit test outside top-left rounded corner
-- Horizontal line 2, hit test outside bottom-right rounded corner
-- Horizontal line 2, hit test outside top-right rounded corner
-- Vertical LR line 1, hit test outside top-left rounded corner
-- Vertical LR line 1, hit test outside top-right rounded corner
-- Vertical LR line 2, hit test outside bottom-left rounded corner
-- Vertical LR line 2, hit test outside bottom-right rounded corner
-- Vertical RL line 1, hit test outside top-left rounded corner
-- Vertical RL line 1, hit test outside top-right rounded corner
-- Vertical RL line 2, hit test outside bottom-left rounded corner
-- Vertical RL line 2, hit test outside bottom-right rounded corner
 css/css-break/inline-skipping-fragmentainer-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/inline-with-float-004.html:
@@ -7651,123 +7543,9 @@ css/css-transforms/3d-point-mapping-deep.html:
 - Point mapping through deeply nested 3D transforms, hittesting box8
 css/css-transforms/3d-point-mapping-origins.html:
 - Point mapping through 3D transforms with origins, hittesting top-right-blue)
-css/css-transforms/3d-point-mapping-preserve-3d.html:
-- Point mapping through 3D transform hierarchies, hittesting bottom-right-light-yellow
-css/css-transforms/3d-rendering-context-behavior.html:
-- Intermediate DOM nodes cause rendering context to end (absolute)
-- Intermediate DOM nodes cause rendering context to end (fixed)
-- Intermediate DOM nodes cause rendering context to end (normal flow)
-css/css-transforms/3d-scene-with-iframe-001.html:
-- "== css/css-transforms/3d-scene-with-iframe-001-ref.html"
 css/css-transforms/animation/canvas-webgl-translate-in-animation.html:
 - "== css/css-transforms/animation/canvas-webgl-translate-in-animation-ref.html (both
   renderings blank)"
-css/css-transforms/animation/rotate-interpolation-math-functions-tentative.html:
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (-1) should be [20deg]'
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0) should be [100deg]'
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0.125) should be [110deg]'
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0.875) should be [170deg]'
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (1) should be [180deg]'
-- 'CSS Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (2) should be [260deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (-1) should
-  be [20deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (0) should
-  be [100deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (0.125) should
-  be [110deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (0.875) should
-  be [170deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (1) should
-  be [180deg]'
-- 'CSS Transitions with transition: all: property <rotate> from [calc(sign(20rem -
-  20px) * 100deg)] to [calc(progress(10rem, 20px, 100px) * 180deg)] at (2) should
-  be [260deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (-1) should be [20deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (0) should be [100deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (0.125) should be [110deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (0.875) should be [170deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (1) should be [180deg]'
-- 'CSS Transitions: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to
-  [calc(progress(10rem, 20px, 100px) * 180deg)] at (2) should be [260deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (-1) should be [20deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0) should be [100deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0.125) should be [110deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (0.875) should be [170deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (1) should be [180deg]'
-- 'Web Animations: property <rotate> from [calc(sign(20rem - 20px) * 100deg)] to [calc(progress(10rem,
-  20px, 100px) * 180deg)] at (2) should be [260deg]'
-css/css-transforms/animation/scale-animation-math-functions-tentative.html:
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (-1) should be [20]'
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0) should be [100]'
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.125) should be [110]'
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.875) should be [170]'
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (1) should be [180]'
-- 'CSS Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (2) should be [260]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (-1) should be [20]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (0) should be [100]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (0.125) should be
-  [110]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (0.875) should be
-  [170]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (1) should be [180]'
-- 'CSS Transitions with transition: all: property <scale> from [calc(sign(20rem -
-  20px) * 100)] to [calc(progress(10rem, 20px, 100px) * 180)] at (2) should be [260]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (-1) should be [20]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0) should be [100]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.125) should be [110]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.875) should be [170]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (1) should be [180]'
-- 'CSS Transitions: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (2) should be [260]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (-1) should be [20]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0) should be [100]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.125) should be [110]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (0.875) should be [170]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (1) should be [180]'
-- 'Web Animations: property <scale> from [calc(sign(20rem - 20px) * 100)] to [calc(progress(10rem,
-  20px, 100px) * 180)] at (2) should be [260]'
 css/css-transforms/animation/transform-box-will-change-transform-layer.html:
 - "== css/css-transforms/animation/transform-box-ref.html"
 css/css-transforms/animation/transform-box.html:
@@ -7948,97 +7726,17 @@ css/css-transforms/animation/transform-interpolation-inline-value.html:
 - Interpolation between translateY(0%) and translateX(50%) gives the correct computed
   value halfway according to commitStyles.
 css/css-transforms/animation/transform-non-invertible-discrete-interpolation.html:
-- "== css/css-transforms/animation/transform-non-invertible-discrete-interpolation-ref.html"
+- "== css/css-transforms/animation/transform-non-invertible-discrete-interpolation-ref.html
+  (both renderings blank)"
 css/css-transforms/animation/translate-animation-on-svg.html:
 - "== css/css-transforms/animation/translate-animation-on-svg-ref.html"
-css/css-transforms/backface-visibility-hidden-002.html:
-- "== css/css-transforms/backface-visibility-hidden-002-ref.html"
-css/css-transforms/backface-visibility-hidden-003.html:
-- "== css/css-transforms/backface-visibility-hidden-003-ref.html"
-css/css-transforms/backface-visibility-hidden-004.html:
-- "== css/css-transforms/backface-visibility-hidden-003-ref.html"
-css/css-transforms/backface-visibility-hidden-005.html:
-- "== css/css-transforms/backface-visibility-hidden-003-ref.html"
 css/css-transforms/backface-visibility-hidden-006.html:
-- "== css/css-transforms/backface-visibility-hidden-006-ref.html"
-css/css-transforms/backface-visibility-hidden-child-translate.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-transforms/backface-visibility-hidden-child-will-change-transform.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
+- "== css/css-transforms/backface-visibility-hidden-006-ref.html (both renderings
+  blank)"
 css/css-transforms/backface-visibility-with-sibling-001.html:
-- "== common/blank.html"
-css/css-transforms/composited-under-rotateY-180deg-clip-perspective.html:
-- "== css/css-transforms/composited-under-rotateY-180deg-clip-perspective-ref.html"
-css/css-transforms/composited-under-rotateY-180deg-clip.html:
-- "== css/css-transforms/composited-under-rotateY-180deg-clip-ref.html"
-css/css-transforms/composited-under-rotateY-180deg-perspective.html:
-- "== css/css-transforms/composited-under-rotateY-180deg-ref.html"
-css/css-transforms/composited-under-rotateY-180deg.html:
-- "== css/css-transforms/composited-under-rotateY-180deg-ref.html"
+- "== common/blank.html (both renderings blank)"
 css/css-transforms/css-transform-3d-transform-style.html:
 - "== css/css-transforms/reference/css-transform-3d-transform-style-ref.html"
-css/css-transforms/hittest-preserve-3d-2.html:
-- Hit test preserve-3d descendant
-- "[harness] ERROR"
-css/css-transforms/hittest-preserve-3d.html:
-- Hit test preserve-3d descendant
-- "[harness] ERROR"
-css/css-transforms/individual-transform/individual-transform-3.html:
-- "== css/reference/ref-filled-green-200px-square.html"
-css/css-transforms/matrix/svg-matrix-005.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-006.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-007.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-008.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-010.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-012.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-015.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-016.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-017.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-018.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-019.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-020.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-021.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-022.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-023.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-024.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-025.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-026.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-027.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-028.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-029.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-030.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-031.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-032.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-033.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-034.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-035.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
 css/css-transforms/matrix/svg-matrix-037.html:
 - "== css/css-transforms/matrix/reference/svg-matrix-clipped-rect-ref.html"
 css/css-transforms/matrix/svg-matrix-038.html:
@@ -8047,67 +7745,15 @@ css/css-transforms/matrix/svg-matrix-040.html:
 - "== css/css-transforms/matrix/reference/svg-matrix-clipped-rect-ref.html"
 css/css-transforms/matrix/svg-matrix-047.html:
 - "== css/css-transforms/matrix/reference/svg-matrix-clipped-rect-ref.html"
-css/css-transforms/matrix/svg-matrix-049.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-050.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-051.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-052.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-053.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-054.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-055.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-056.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/matrix/svg-matrix-057.html:
-- "== css/css-transforms/matrix/reference/svg-matrix-four-color-ref.html"
-css/css-transforms/parsing/transform-valid.html:
-- e.style['transform'] = "scaleX(7)" should set the property value
-- e.style['transform'] = "scaleX(720%)" should set the property value
-- e.style['transform'] = "scaleY(-8)" should set the property value
-- e.style['transform'] = "scaleY(-85%)" should set the property value
-- e.style['transform'] = "scaleZ(25%)" should set the property value
-- e.style['transform'] = "scaleZ(4)" should set the property value
-- e.style['transform'] = "skewX(0)" should set the property value
-- e.style['transform'] = "skewX(90deg)" should set the property value
-- e.style['transform'] = "skewY(-90deg)" should set the property value
-- e.style['transform'] = "skewY(0)" should set the property value
 css/css-transforms/perspective-split-by-zero-w.html:
 - "== css/css-transforms/perspective-split-by-zero-w-ref.html"
 css/css-transforms/perspective-transforms-equivalence.html:
 - "== css/css-transforms/perspective-transforms-equivalence-ref.html"
-css/css-transforms/preserve-3d-flat-grouping-properties-containing-block.html:
-- Preserve-3d element with a grouping property still a containing block
-- Preserve-3d element without a grouping property still a containing block
-css/css-transforms/preserve-3d-flat-grouping-properties.html:
-- Preserve-3d element flattened due to clip CSS
-css/css-transforms/preserve3d-and-flattening-002.html:
-- "== css/css-transforms/preserve3d-and-flattening-002-ref.html"
-css/css-transforms/preserve3d-and-flattening-003.html:
-- "== css/css-transforms/preserve3d-and-flattening-002-ref.html"
-css/css-transforms/preserve3d-and-flattening-z-order-005.html:
-- "== css/css-transforms/reference/green.html"
-css/css-transforms/preserve3d-and-flattening-z-order-006.html:
-- "== css/css-transforms/preserve3d-and-flattening-002-ref.html"
-css/css-transforms/preserve3d-and-flattening-z-order-007.html:
-- "== css/css-transforms/preserve3d-and-flattening-002-ref.html"
-css/css-transforms/preserve3d-and-flattening-z-order-008.html:
-- "== css/css-transforms/reference/green.html"
-css/css-transforms/preserve3d-backface-hit-test-1.html:
+css/css-transforms/preserve3d-backface-hit-test-2.html:
 - Hit test back face hidden preserve3d, hittesting
-css/css-transforms/rotateY-180deg-with-overflow-scroll.html:
-- "== css/css-transforms/rotateY-180deg-with-overflow-scroll-ref.html"
 css/css-transforms/scroll-preserve-3d.html:
 - Element is scrollable over preserve-3d descendant
 - "[harness] TIMEOUT"
-css/css-transforms/scrollable-hidden-3d-transform-z.html:
-- "== css/css-transforms/scrollable-hidden-3d-transform-z-ref.html"
-css/css-transforms/scrollable-scroll-3d-transform-z.html:
-- "== css/css-transforms/scrollable-scroll-3d-transform-z-ref.html"
 css/css-transforms/transform-box/content-box-mutation-001.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform-box/cssbox-content-box-001.html:
@@ -8116,41 +7762,6 @@ css/css-transforms/transform-box/cssbox-content-box-002.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform-box/cssbox-fill-box.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-hit-testing.html:
-- hit testing of square with 'scale'
-css/css-transforms/transform-origin-014.html:
-- Percentage 'transform-origin' with 'fill-box' transform-box
-- Percentage 'transform-origin' with 'view-box' transform-box
-- Percentage 'transform-origin' with 'view-box' transform-box in nested <svg> with
-  'viewBox'
-- Percentage 'transform-origin' with 'view-box' transform-box in nested <svg> without
-  'viewBox'
-css/css-transforms/transform-percent-009.html:
-- Percentage 'translate(...)' with 'fill-box' transform-box
-- Percentage 'translate(...)' with 'view-box' transform-box
-- Percentage 'translate(...)' with 'view-box' transform-box in nested <svg> with 'viewBox'
-- Percentage 'translate(...)' with 'view-box' transform-box in nested <svg> without
-  'viewBox'
-css/css-transforms/transform3d-backface-visibility-001.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-backface-visibility-002.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-backface-visibility-003.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-backface-visibility-004.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-backface-visibility-006.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-backface-visibility-007.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-preserve3d-014.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-scale-004.html:
-- "== css/css-transforms/transform-blank-ref.html"
-css/css-transforms/transform3d-sorting-001.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
-css/css-transforms/transform3d-sorting-005.html:
-- "== css/css-transforms/transform-lime-square-ref.html"
 css/css-transforms/transform3d-sorting-006.html:
 - "== css/css-transforms/transform3d-sorting-006-ref.html"
 css/css-transforms/ttwf-css-3d-polygon-cycle.html:
@@ -11332,7 +10943,6 @@ fetch/api/idlharness.https.any.js:
   @@unscopables property'
 - 'Window interface: calling fetchLater(RequestInfo, optional DeferredRequestInit)
   on window with too few arguments must throw TypeError'
-- 'Window interface: operation fetch(RequestInfo, optional RequestInit)'
 - 'Window interface: operation fetchLater(RequestInfo, optional DeferredRequestInit)'
 - 'Window interface: window must inherit property "fetchLater(RequestInfo, optional
   DeferredRequestInit)" with the proper type'
@@ -12530,7 +12140,6 @@ html/dom/idlharness.https.html:
 - 'AudioTrackList interface: existence and properties of interface prototype object''s
   @@unscopables property'
 - 'AudioTrackList interface: operation getTrackById(DOMString)'
-- 'Document interface: attribute onreadystatechange'
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on documentWithHandlers
   with too few arguments must throw TypeError'
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument
@@ -12560,8 +12169,6 @@ html/dom/idlharness.https.html:
 - 'HTMLCanvasElement interface: operation transferControlToOffscreen()'
 - 'HTMLElement interface: attribute headingOffset'
 - 'HTMLElement interface: attribute headingReset'
-- 'HTMLElement interface: attribute onmouseenter'
-- 'HTMLElement interface: attribute onmouseleave'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingOffset" with the proper type'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
@@ -12784,8 +12391,6 @@ html/dom/idlharness.https.html:
   "constructor" property'
 - 'PageSwapEvent interface: existence and properties of interface prototype object''s
   @@unscopables property'
-- 'SVGElement interface: attribute onmouseenter'
-- 'SVGElement interface: attribute onmouseleave'
 - Sanitizer interface object length
 - Sanitizer interface object name
 - 'Sanitizer interface: existence and properties of interface object'

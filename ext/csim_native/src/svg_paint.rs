@@ -177,23 +177,29 @@ pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Picture {
 }
 
 // What a paint server or another resource is resolved in: the viewport its lengths' percentages are of; the box its
-// bounding-box units are of, where it is not the drawn path's own; and the map from the user space it is of to the drawn
-// path's, where they differ.
+// bounding-box units are of, where it is not the drawn path's own; the map from the user space it is of to the drawn
+// path's, where they differ; and the axes the drawn path's is shown mirrored along.
 #[derive(Clone, Copy)]
 struct Space {
     vp: [f64; 2],
     bbox: Option<[f64; 4]>,
     m: Affine,
+    mirrored: [bool; 2],
 }
 impl Space {
     fn of(vp: [f64; 2]) -> Space {
-        Space { vp, bbox: None, m: IDENTITY }
+        Space { vp, bbox: None, m: IDENTITY, mirrored: [false; 2] }
     }
     fn key(&self) -> SpaceKey {
-        (self.vp.map(f64::to_bits), self.bbox.map(|b| b.map(f64::to_bits)), self.m.map(f64::to_bits))
+        (self.vp.map(f64::to_bits), self.bbox.map(|b| b.map(f64::to_bits)), self.m.map(f64::to_bits), self.mirrored)
     }
 }
-type SpaceKey = ([u64; 2], Option<[u64; 4]>, [u64; 6]);
+type SpaceKey = ([u64; 2], Option<[u64; 4]>, [u64; 6], [bool; 2]);
+// The axes `m` mirrors, where it turns and skews nothing.
+fn mirrored(m: &Affine) -> [bool; 2] {
+    let upright = m[1] == 0.0 && m[2] == 0.0;
+    [upright && m[0] < 0.0, upright && m[3] < 0.0]
+}
 
 // Where an element is written: the map from its parent's user space to the picture, and the viewport its lengths'
 // percentages are of.
@@ -350,12 +356,13 @@ impl<'a> Writer<'a> {
             }
         }
         let hints = hints(s);
-        let fill = self.fill(s, Space::of(at.vp));
+        let own = Space { mirrored: mirrored(&at.m), ..Space::of(at.vp) };
+        let fill = self.fill(s, own);
         // (…a stroke that does not scale is one of the path as the outer `<svg>`'s content box has it, its paint that of the
         // path's own space: SVG 2 §8.12)
         let host = geometry::invert(&self.page).map(|back| geometry::then(&back, &at.m)).filter(|_| geometry::still_stroke(s));
         let host = host.and_then(|host| Some((host, geometry::invert(&host)?)));
-        let space = host.map_or(Space::of(at.vp), |(m, _)| Space { vp: at.vp, bbox: geometry::shape(self.arena, n, Some(s), at.vp).and_then(|shape| geometry::shape_bbox(&shape)), m });
+        let space = host.map_or(own, |(m, _)| Space { bbox: geometry::shape(self.arena, n, Some(s), at.vp).and_then(|shape| geometry::shape_bbox(&shape)), m, ..Space::of(at.vp) });
         let (paint, line) = self.stroke(s, space, dash_unit);
         let Some((host, back)) = host.filter(|_| paint != NO_STROKE) else {
             let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}{markers}/>"#);
@@ -550,9 +557,9 @@ impl<'a> Writer<'a> {
         let tag = &*arena.get(id)?.local_name;
         let units = if tag == "pattern" { "patternUnits" } else { "gradientUnits" };
         let boxed = attr(units) != Some("userSpaceOnUse");
-        let Space { vp, bbox, m } = space;
+        let Space { vp, bbox, m, mirrored: shown } = space;
         let bbox = bbox.filter(|b| boxed && b[2] > b[0] && b[3] > b[1]);
-        self.resource(id, Space { vp, bbox, m }, |w, name| {
+        self.resource(id, Space { bbox, ..space }, |w, name| {
             let s = geometry::style(arena, id);
             let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
             let lengths = Lengths::new(arena, s.as_deref());
@@ -560,7 +567,7 @@ impl<'a> Writer<'a> {
             let to_box = bbox.map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
             let of_box = if boxed && bbox.is_none() { "objectBoundingBox" } else { "userSpaceOnUse" };
             if tag == "pattern" {
-                let own = transform("patternTransform", &geometry::then(&m, &attr("patternTransform").map_or(IDENTITY, geometry::transform_list)));
+                let own = geometry::then(&m, &attr("patternTransform").map_or(IDENTITY, geometry::transform_list));
                 let [x, y, width, height] = [length("x", fx, 0.0), length("y", fy, 0.0), length("width", fx, 0.0), length("height", fy, 0.0)];
                 let ([x, y], [width, height]) = (geometry::apply(&to_box, x, y), [width * to_box[0], height * to_box[3]]);
                 if !(width > 0.0 && height > 0.0) {
@@ -574,8 +581,17 @@ impl<'a> Writer<'a> {
                 }
                 let (content, cn) = *chain.iter().find(|(_, n)| n.children.iter().any(|&c| arena.is_element(c)))?;
                 let vp = attr("viewBox").map(geometry::numbers).filter(|v| v.len() == 4).map_or(vp, |v| [v[2], v[3]]);
+                // (…a tile shown mirrored drawn mirrored, for the renderer to place its pixels and not to resample them, which
+                // blurs its edges: of the user space's units alone, those of a box or a `viewBox` not turning with it)
+                let turned = mirrored(&own);
+                let flip = [0, 1].map(|k| of_box == "userSpaceOnUse" && fit.is_empty() && shown[k] != turned[k]);
+                let sign = flip.map(|flip| if flip { -1.0 } else { 1.0 });
+                let (x, y) = (if flip[0] { -x - width } else { x }, if flip[1] { -y - height } else { y });
+                let own = transform("patternTransform", &geometry::then(&own, &[sign[0], 0.0, 0.0, sign[1], 0.0, 0.0]));
+                // (…its content of the tile's own corner)
+                let mirror = [sign[0], 0.0, 0.0, sign[1], if flip[0] { width } else { 0.0 }, if flip[1] { height } else { 0.0 }];
                 let _ = write!(w.out, r#"<pattern id="{name}" patternUnits="{of_box}" x="{x}" y="{y}" width="{width}" height="{height}"{own}{fit}>"#);
-                geometry::expand(content, || w.children(Some(cn), At { m: w.page, vp }));
+                geometry::expand(content, || w.group(&mirror, "", |w| w.children(Some(cn), At { m: w.page, vp })));
                 w.out.push_str("</pattern>");
                 return Some(());
             }

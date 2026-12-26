@@ -428,13 +428,7 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
-    let bounds = match b.transform_box {
-        TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
-        TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
-        // (…a stroke that does not scale is of no size before the transform is known, and none of the box — its own or a
-        // container's: WPT's svgbox-stroke-box-003 and -005, and Firefox; Chrome counts one inside a container)
-        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }),
-    };
+    let bounds = reference_bounds(arena, id, s, vp);
     // (…a `<use>`'s and an inner `<svg>`'s in the space its `x` and `y` make, which they move after its transform: Chrome and
     // Firefox)
     let [x, y] = match &*n.local_name {
@@ -463,6 +457,25 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
+}
+// …its `transform-box`, in its user space, whose viewport is of the size `vp`.
+fn reference_bounds(arena: &RealmArena, id: NodeId, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]> {
+    use style::values::computed::TransformBox;
+    match s.get_box().transform_box {
+        TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
+        TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
+        // (…a stroke that does not scale is of no size before the transform is known, and none of the box — its own or a
+        // container's: WPT's svgbox-stroke-box-003 and -005, and Firefox; Chrome counts one inside a container)
+        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }),
+    }
+}
+// …and its size, zero for an element of no geometry: what the percentages of its `transform` and its origins resolve
+// against, for an element inside the outer `<svg>` `outer`.
+pub(crate) fn reference_size(arena: &RealmArena, id: NodeId, outer: NodeId, s: &ComputedValues) -> Option<[f64; 2]> {
+    let (_, vp) = map_through(arena, arena.get(id)?.parent?, outer, Zoom::Drawn, |_| true)?;
+    let zoom = f64::from(s.get_box().zoom.value());
+    let [x0, y0, x1, y1] = reference_bounds(arena, id, s, vp.map(|v| v / zoom)).unwrap_or([0.0; 4]);
+    Some([x1 - x0, y1 - y0])
 }
 // The map from an element's user space to its parent's — its own `zoom`, then its own transform — and the viewport `vp`,
 // which its lengths' percentages are of, in that user space.
