@@ -42,6 +42,8 @@
 - A `clip-path` on an inline box broken over lines or around a block clips what is in it by its first piece.
 - `box-decoration-break: clone` gives an inline box its margins, borders and padding on every line, and its lines room for
   them.
+- **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
+  Chrome.
 
 ### Embedded documents
 
