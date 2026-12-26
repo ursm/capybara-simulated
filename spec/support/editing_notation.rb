@@ -50,10 +50,25 @@ module EditingNotation
     "<!DOCTYPE html><meta charset=utf-8><style>*{font:16px/20px \"Liberation Sans\"}#{style}</style><div id=e contenteditable></div><script>#{SCRIPT}</script>"
   end
 
-  # What is left of `markup` once `keys` are sent to the host's selection.
-  def after_keys(session, markup, *keys)
+  # What is left of `markup` once `edits` are made at the host's selection: keys sent, or an `execCommand` and its value
+  # (`{insertHTML: '<b>k</b>'}`).
+  def after_keys(session, markup, *edits)
     session.execute_script("setHost(#{markup.to_json})")
-    session.driver.send_keys(*keys)
+    edits.chunk_while {|a, b| !a.is_a?(Hash) && !b.is_a?(Hash) }.each do |run|
+      if run.first.is_a?(Hash)
+        run.first.each do |command, value|
+          session.execute_script('document.execCommand(arguments[0], false, arguments[1])', command, value)
+        end
+      else
+        session.driver.send_keys(*run)
+      end
+    end
     session.evaluate_script('readHost()')
+  end
+
+  # …of each of `cases`, a markup, its edits and what they leave.
+  def expect_edits(session, cases)
+    got = cases.map {|markup, *edits, _| [markup, *edits, after_keys(session, markup, *edits)] }
+    expect(got).to eq(cases)
   end
 end

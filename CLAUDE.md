@@ -413,13 +413,21 @@ Firefox 162, but for those that give a date:
   that block; what is typed after a line break that ends an inline element is
   out of it; an inline command draws the selection in to the text it styled, and a
   style put on a paragraph keeps the `<br>` that ends it; `insertLineBreak` over an
-  image drops the elements round it; and a command's state asks no `<br>` beside text.
+  image drops the elements round it; a command's state asks no `<br>` beside text;
+  `fontSize` puts a `<font>` on text a style, or the default, makes that size already, and
+  leaves one of that size as it is; the lines after a block in an inserted fragment are in
+  no copy of the block they came into; an image goes outside every inline element it is at
+  the edge of, a link too; and a space beside an inserted image, rule or fragment is a
+  no-break one (`editing_edges_spec.rb`, `editing_spaces_spec.rb`; 2026-12-26).
 - A user's keys in an editing host, over the same draft (`editing_lines_spec.rb`,
   `editing_block_atoms_spec.rb`): Backspace and Delete leave an `<img>` laid out as a
   block, a line of its own, from the line beside it, and Delete between one or an
   `<hr>` and an empty block does nothing; Delete in an empty flex item, float or
-  positioned box removes it; and Enter after a line feed the text keeps holds the
-  first part open with a `<br>`.
+  positioned box removes it; Enter after a line feed the text keeps, a `<br>`, or a
+  block image or a float alone, holds the first part open with a `<br>`, and in a link
+  goes on in it; Backspace over the space hidden at a line's end takes the last character
+  shown; a line feed beside an edit becomes a space; and images side by side are one word
+  to Control and an arrow.
 - `getSelection()` shows a script a range in a shadow tree, and a deletion of nothing
   has the caret as its target range.
 - A `javascript:` URL's navigation ends no other, where HTML's ends the one under

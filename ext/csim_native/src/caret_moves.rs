@@ -180,12 +180,18 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 if let Some([start, end]) = held.filter(|_| !word) {
                     return Some(Move::Point(if forward { end } else { start }, None, false, REVEAL));
                 }
-                let to = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+                return crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
                     let from = arena.between_blocks(engine, now, focus.0, focus.1).unwrap_or(focus);
-                    if word { arena.caret_word_step(engine, now, from.0, from.1, forward, true) } else { arena.caret_step(engine, now, from.0, from.1, forward, true) }
-                })?;
-                // (…a word's too where there is no word to go, to its focus: Chrome, Firefox)
-                return to.or(held.map(|_| focus)).map(|to| Move::Point(to, None, false, REVEAL));
+                    // (…with no word to go to, a range collapsed to its focus, a caret between blocks where it is drawn:
+                    // Chrome, Firefox)
+                    if word {
+                        let stay = if from == focus { held.map(|_| focus) } else { Some(crate::editing_insert::before_line_end(arena, from)) };
+                        arena.caret_word_step(engine, now, from.0, from.1, forward, true).or(stay)
+                    } else {
+                        arena.caret_step(engine, now, from.0, from.1, forward, true)
+                    }
+                })?
+                .map(|to| Move::Point(to, None, false, REVEAL));
             }
             let to = match (word, forward) {
                 (true, true) => EDIT_WORD_RIGHT,

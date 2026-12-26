@@ -138,22 +138,52 @@ pub(crate) enum Edge {
     Br,
     Block,
 }
-// Whether the text `n` is entered, going on (`forward`) or back, by a line feed it keeps: a line's edge as a `<br>` is.
-fn feed_at_edge(arena: &RealmArena, n: &NodeData, forward: bool) -> bool {
-    (if forward { n.data.first() } else { n.data.last() }) == Some(&0x0A) && !crate::rendered::collapses_white_space(arena, n.parent)
-}
 // What the line meets going on (`forward`) — or back — from the place before `child` in `parent` (none: its end), past
 // empty text and white space, which what it leads to makes show or not, and into and out of inline elements: a block's edge
 // where it climbs out of one, or an editing host.
 pub(crate) fn edge(arena: &RealmArena, parent: NodeId, child: Option<NodeId>, forward: bool) -> Edge {
-    let first = |p: NodeId| arena.get(p).and_then(|n| if forward { n.children.first() } else { n.children.last() }.copied());
-    let (mut parent, mut next) = (parent, if forward { child } else { child.map_or_else(|| first(parent), |c| arena.sibling(c, -1)) });
+    let last = || arena.get(parent).and_then(|n| n.children.last().copied());
+    let next = if forward { child } else { child.map_or_else(last, |c| arena.sibling(c, -1)) };
+    space_past(arena, &mut Vec::new(), parent, next, forward)
+}
+// …from `node`'s edge on that side.
+pub(crate) fn line_edge(arena: &RealmArena, node: NodeId, forward: bool) -> Edge {
+    match arena.parent_of(node) {
+        Some(parent) => edge(arena, parent, if forward { arena.sibling(node, 1) } else { Some(node) }, forward),
+        None => Edge::Block,
+    }
+}
+// A part of a text's white space: the text, and its code units from one to another.
+type Space = (NodeId, usize, usize);
+// The white space that collapses between a place and what its line meets on that side, going on (`forward`) or back: each
+// text's part of it, the nearest first, and what it meets.
+pub(crate) fn line_space(arena: &RealmArena, (node, offset): (NodeId, u32), forward: bool) -> (Vec<Space>, Edge) {
+    let mut spaces = Vec::new();
+    let Some(n) = arena.get(node) else { return (spaces, Edge::Block) };
+    let met = if n.kind != NodeKind::Text {
+        let at = if forward { Some(offset as usize) } else { (offset as usize).checked_sub(1) };
+        space_past(arena, &mut spaces, node, at.and_then(|k| n.children.get(k).copied()), forward)
+    } else if let Some(met) = space_in(arena, &mut spaces, node, (offset as usize).min(n.data.len()), forward) {
+        met
+    } else if let Some(parent) = n.parent {
+        space_past(arena, &mut spaces, parent, arena.sibling(node, if forward { 1 } else { -1 }), forward)
+    } else {
+        Edge::Block
+    };
+    (spaces, met)
+}
+// …from the child `next` of `parent` on, …
+fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, mut next: Option<NodeId>, forward: bool) -> Edge {
+    let step = if forward { 1 } else { -1 };
+    // (…past a float or a positioned box, which is on no line, what the line meets alone)
+    let mut past_box = Vec::new();
+    let mut spaces = spaces;
     loop {
         let Some(at) = next else {
             // (…out of an inline element, on; out of anything else, at the line's edge)
             match arena.parent_of(parent) {
                 Some(up) if inline_level(arena, parent) == Some(true) && arena.editing_host(parent) != Some(parent) => {
-                    next = arena.sibling(parent, if forward { 1 } else { -1 });
+                    next = arena.sibling(parent, step);
                     parent = up;
                     continue;
                 }
@@ -162,26 +192,42 @@ pub(crate) fn edge(arena: &RealmArena, parent: NodeId, child: Option<NodeId>, fo
         };
         let Some(n) = arena.get(at) else { return Edge::Block };
         match n.kind {
-            NodeKind::Text if n.data.is_empty() || (blank(arena, at) && crate::rendered::collapses_white_space(arena, n.parent)) => next = arena.sibling(at, if forward { 1 } else { -1 }),
-            NodeKind::Text if feed_at_edge(arena, n, forward) => return Edge::Br,
-            NodeKind::Text => return Edge::Content,
+            NodeKind::Text => match space_in(arena, spaces, at, if forward { 0 } else { n.data.len() }, forward) {
+                Some(met) => return met,
+                None => next = arena.sibling(at, step),
+            },
+            NodeKind::Element if crate::rendered::leaves_flow(arena, at) => {
+                spaces = &mut past_box;
+                next = arena.sibling(at, step);
+            }
             NodeKind::Element if n.is_html_named("br") => return Edge::Br,
             NodeKind::Element if inline_level(arena, at) == Some(false) => return Edge::Block,
             NodeKind::Element if crate::caret::caret_void(arena, n) || crate::rendered::is_atomic_inline(arena, at) => return Edge::Content,
             NodeKind::Element => {
                 parent = at;
-                next = first(at);
+                next = if forward { n.children.first() } else { n.children.last() }.copied();
             }
-            _ => next = arena.sibling(at, if forward { 1 } else { -1 }),
+            _ => next = arena.sibling(at, step),
         }
     }
 }
-// …from `node`'s edge on that side.
-pub(crate) fn line_edge(arena: &RealmArena, node: NodeId, forward: bool) -> Edge {
-    match arena.parent_of(node) {
-        Some(parent) => edge(arena, parent, if forward { arena.sibling(node, 1) } else { Some(node) }, forward),
-        None => Edge::Block,
+// …and in the text `id` from `at` on: what it meets there, a line feed the text keeps ending its line as a `<br>` does — none
+// where nothing but white space is left of it.
+fn space_in(arena: &RealmArena, spaces: &mut Vec<Space>, id: NodeId, at: usize, forward: bool) -> Option<Edge> {
+    let n = arena.get(id)?;
+    let rest = if forward { &n.data[at..] } else { &n.data[..at] };
+    let feeds = !crate::rendered::collapses_white_space(arena, n.parent);
+    let space = |&&u: &&u16| crate::rendered::is_collapsible_ws(u) && !(feeds && u == 0x0A);
+    let run = match forward {
+        _ if rest.is_empty() || !crate::rendered::collapses_spaces(arena, n.parent) => 0,
+        true => rest.iter().take_while(space).count(),
+        false => rest.iter().rev().take_while(space).count(),
+    };
+    if run > 0 {
+        spaces.push(if forward { (id, at, at + run) } else { (id, at - run, at) });
     }
+    let next = if forward { rest.get(run) } else { (rest.len() - run).checked_sub(1).map(|k| &rest[k]) };
+    next.map(|&u| if feeds && u == 0x0A { Edge::Br } else { Edge::Content })
 }
 // Whether a line starts at a place: nothing before it on its line.
 pub(crate) fn line_starts_at(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
@@ -199,7 +245,7 @@ pub(crate) fn has_content(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| match n.kind {
         NodeKind::Text => !n.data.is_empty(),
         NodeKind::Element if n.is_html_named("br") => false,
-        NodeKind::Element if crate::caret::caret_void(arena, n) => true,
+        NodeKind::Element if crate::caret::caret_atom(arena, n) => true,
         _ => n.children.iter().any(|&c| crate::deep_stack::on_deep_stack(|| has_content(arena, c))),
     })
 }
@@ -243,28 +289,7 @@ pub(crate) fn previous_leaf_text(arena: &RealmArena, node: NodeId) -> Option<Nod
         }
     }
 }
-// The first text a place's line goes on with — down what follows the place, inline — where it starts with a space.
-pub(crate) fn next_leaf_text(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<NodeId> {
-    let n = arena.get(node)?;
-    let mut at = if n.kind == NodeKind::Text {
-        if (offset as usize) < n.data.len() {
-            return None;
-        }
-        arena.sibling(node, 1)
-    } else {
-        n.children.get(offset as usize).copied()
-    };
-    while let Some(id) = at {
-        let d = arena.get(id)?;
-        match d.kind {
-            NodeKind::Text if d.data.first().is_some_and(|&u| u != 0xA0 && is_space(arena, d.parent, u)) => return Some(id),
-            NodeKind::Element if inline_level(arena, id) == Some(true) => at = d.children.first().copied(),
-            _ => return None,
-        }
-    }
-    None
-}
-// …its first unit a no-break space, where the white space collapses there.
+// The first unit of the text `node` made a no-break space, where white space collapses there.
 pub(crate) fn space_to_nbsp(scope: &mut v8::PinScope<'_, '_>, caller: i32, node: NodeId) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let n = arena.get(node).filter(|n| n.kind == NodeKind::Text)?;
@@ -281,49 +306,51 @@ pub(crate) fn space_to_nbsp(scope: &mut v8::PinScope<'_, '_>, caller: i32, node:
 }
 // The white space about the place an insertion goes to as it shows there, before the insertion makes more of it show: none
 // of a run that starts or ends its line, one space of one between content (Chrome, Firefox: `ab  |`, a space typed, is
-// `ab&nbsp;`). Where the place is then.
-pub(crate) fn collapse_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let Some((data, at)) = collapsing_text(&crate::dom::dom(scope).arena, place) else { return collapse_line_edge(scope, caller, place) };
+// `ab&nbsp;`). Where the place is then. With `deleted`, what was there just before, the space the line showed before that
+// stays (`<b>foo </b>[bar]`, typed over, is `<b>foo </b>x`), and that which starts another text after the place.
+pub(crate) fn collapse_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32), deleted: bool) -> Option<(NodeId, u32)> {
+    collapse_sides(scope, caller, place, deleted, false)
+}
+// …or, `apart`, one space of each side's where the place is between content — but one alone of those that start their text
+// (`<img> [] y`: Chrome, Firefox).
+pub(crate) fn collapse_sides(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32), deleted: bool, apart: bool) -> Option<(NodeId, u32)> {
+    let arena = &crate::dom::dom(scope).arena;
+    let [(before, start), (after, end)] = [false, true].map(|forward| line_space(arena, place, forward));
+    if start != Edge::Content || end != Edge::Content {
+        let after = after.into_iter().filter(|&(text, ..)| !deleted || end != Edge::Content || text == place.0);
+        let before = before.into_iter().filter(|&(text, ..)| !deleted || start != Edge::Content || text == place.0);
+        return cut_spaces(scope, caller, place, after.chain(before));
+    }
+    let Some((data, at)) = collapsing_text(arena, place) else { return Some(place) };
     let from = at - data[..at].iter().rev().take_while(|&&u| crate::rendered::is_collapsible_ws(u)).count();
     let to = at + data[at..].iter().take_while(|&&u| crate::rendered::is_collapsible_ws(u)).count();
-    let arena = &crate::dom::dom(scope).arena;
-    let edge = (from == 0 && line_edge(arena, place.0, false) != Edge::Content) || (to == data.len() && line_edge(arena, place.0, true) != Edge::Content);
-    let kept = if edge { from } else { (from + 1).min(to) };
+    let kept = (from + 1).min(to);
+    if apart && (deleted || from > 0) && from < at && at < to {
+        cut(scope, caller, place.0, at + 1, to)?;
+        cut(scope, caller, place.0, kept, at)?;
+        return Some((place.0, kept as u32));
+    }
     cut(scope, caller, place.0, kept, to)?;
     Some((place.0, at.min(kept) as u32))
 }
-// …where white space collapses but its line feeds, that at either end of a line alone: `abc |`, `x` typed, is `abcx` in
-// `white-space: pre-line` too (Chrome, Firefox).
-fn collapse_line_edge(scope: &mut v8::PinScope<'_, '_>, caller: i32, (node, offset): (NodeId, u32)) -> Option<(NodeId, u32)> {
-    let arena = &crate::dom::dom(scope).arena;
-    let spaces = |n: &crate::dom::NodeData| {
-        let at = (offset as usize).min(n.data.len());
-        let space = |&&u: &&u16| u != 0x0A && crate::rendered::is_collapsible_ws(u);
-        let (from, to) = (at - n.data[..at].iter().rev().take_while(space).count(), at + n.data[at..].iter().take_while(space).count());
-        let starts = if from == 0 { line_edge(arena, node, false) == Edge::Block } else { n.data[from - 1] == 0x0A };
-        let ends = if to == n.data.len() { line_edge(arena, node, true) == Edge::Block } else { n.data[to] == 0x0A };
-        (from < to && (starts || ends)).then_some((from, to))
-    };
-    let run = arena.get(node).filter(|n| n.kind == NodeKind::Text && crate::rendered::collapses_spaces(arena, n.parent)).and_then(spaces);
-    let Some((from, to)) = run else { return Some((node, offset)) };
-    cut(scope, caller, node, from, to)?;
-    Some((node, from as u32))
-}
 // …and about the place a deletion leaves: none of what starts the line before it, or ends the line after it, which showed
-// nothing before the deletion either.
-pub(crate) fn drop_hidden_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<(NodeId, u32)> {
+// nothing before the deletion either. Where the place is then, and the texts that lost some.
+pub(crate) fn drop_hidden_space(scope: &mut v8::PinScope<'_, '_>, caller: i32, place: (NodeId, u32)) -> Option<((NodeId, u32), Vec<NodeId>)> {
     let arena = &crate::dom::dom(scope).arena;
-    let Some(n) = arena.get(place.0).filter(|n| n.kind == NodeKind::Text && crate::rendered::collapses_spaces(arena, n.parent)) else { return Some(place) };
-    let (data, at) = (&n.data, (place.1 as usize).min(n.data.len()));
-    // (…a line feed the text shows ends its line: `white-space: pre-line`)
-    let feeds = !crate::rendered::collapses_white_space(arena, n.parent);
-    let space = |&&u: &&u16| crate::rendered::is_collapsible_ws(u) && !(feeds && u == 0x0A);
-    let (from, to) = (at - data[..at].iter().rev().take_while(space).count(), at + data[at..].iter().take_while(space).count());
-    let starts = if from == 0 { line_edge(arena, place.0, false) != Edge::Content } else { feeds && data[from - 1] == 0x0A };
-    let ends = if to == data.len() { line_edge(arena, place.0, true) != Edge::Content } else { feeds && data[to] == 0x0A };
-    let (from, to) = (if starts { from } else { at }, if ends { to } else { at });
-    cut(scope, caller, place.0, from, to)?;
-    Some((place.0, from as u32))
+    let hidden = [true, false].map(|forward| line_space(arena, place, forward)).into_iter().filter(|(_, met)| *met != Edge::Content);
+    let hidden: Vec<Space> = hidden.flat_map(|(spaces, _)| spaces).collect();
+    let texts = hidden.iter().map(|&(text, ..)| text).collect();
+    Some((cut_spaces(scope, caller, place, hidden)?, texts))
+}
+// The white space `spaces`, that after the place first, deleted: where the place is then.
+pub(crate) fn cut_spaces(scope: &mut v8::PinScope<'_, '_>, caller: i32, (node, mut offset): (NodeId, u32), spaces: impl IntoIterator<Item = Space>) -> Option<(NodeId, u32)> {
+    for (text, from, to) in spaces {
+        cut(scope, caller, text, from, to)?;
+        if text == node {
+            offset = offset.min(from as u32);
+        }
+    }
+    Some((node, offset))
 }
 // Whether nothing of the text at `place` shows from it to its line's edge, after it (`forward`) or before: white space
 // beside it shows nothing either.
@@ -398,10 +425,17 @@ fn rebalance(scope: &mut v8::PinScope<'_, '_>, caller: i32, node: NodeId, from: 
         // (…at a line feed the text shows too: `white-space: pre-line`)
         let starts = if a == 0 { apart(-1) || line_edge(arena, node, false) != Edge::Content } else { data[a - 1] == 0x0A };
         let ends = if i == data.len() { apart(1) || line_edge(arena, node, true) != Edge::Content } else { data[i] == 0x0A };
-        // (…a line feed alone as the source has it, but at a line's edge where the edit was: `foo\nbar`)
-        if i - a == 1 && !matches!(data[a], 0x20 | 0xA0) && !starts && !ends {
+        // (…what ends a text the line goes on after as it has it where the place is past it, a line feed alone or a no-break
+        // space last: `<b>x\n[]</b>ab`, its `a` deleted, Chrome and Firefox — and a no-break space last kept so where the
+        // place is before it: `<p>ab</p><p>[]&nbsp;<b>c</b></p>` joined)
+        let last = around == Around::Joint && i == data.len() && !ends && !starts;
+        let kept = last && data[i - 1] == 0xA0;
+        if last && if from as usize == i { kept || i - a == 1 } else { !kept && i - a == 1 } {
             continue;
         }
+        // (…and one first, where a text the line goes on in starts with it: `<b>a</b>[] &nbsp;c`, its space deleted)
+        let starts = starts || (around == Around::Joint && a == 0 && data[a] == 0xA0);
+        let ends = ends || kept;
         let units: Vec<u16> = (0..count)
             .map(|k| if count == 1 && !starts && !ends { 0x20 } else if (k == count - 1 && ends) || k % 2 == 0 { 0xA0 } else { 0x20 })
             .collect();

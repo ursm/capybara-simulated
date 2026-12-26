@@ -24,6 +24,24 @@ impl Terms<'_> {
             _ => self.effective_value(node, style),
         }
     }
+    // Whether `node` has the `value` a command is to give it: its effective value that — a font size only what a `<font>` says,
+    // or, with styles asked for (`css`), an inline element's style: not what the style of its block or the page makes of it
+    // (`fontSize` 5 puts a `<font>` in an `<h2>`, as large already: Chrome, Firefox; the draft leaves it).
+    fn has_value(&mut self, node: NodeId, style: Style, value: Option<&str>, css: bool) -> bool {
+        if style == Style::Size && value.is_some() {
+            return self.nearest_specified(node, style).is_some_and(|(says, said)| {
+                (self.font_size(says).is_some() || css && self.is_inline(says)) && self.loosely_equivalent(style, Some(&said), value)
+            });
+        }
+        self.effectively_has(node, style, value)
+    }
+    fn effectively_has(&mut self, node: NodeId, style: Style, value: Option<&str>) -> bool {
+        let effective = self.effective_value(node, style);
+        self.loosely_equivalent(style, effective.as_deref(), value)
+    }
+    fn font_size(&self, id: NodeId) -> Option<&str> {
+        self.arena.get(id).filter(|_| self.is_html(id, &["font"]))?.plain_attr("size")
+    }
     // Whether the caret `at` has text after it on its line that has none of the styles `over` says.
     pub(crate) fn precedes_plain_text(&mut self, at: Point, over: &Overrides) -> bool {
         let mut next = if self.is_text(at.0) && at.1 < self.length(at.0) { Some(at.0) } else { self.child(at).or_else(|| self.next_after(at.0)) };
@@ -142,10 +160,7 @@ impl Draft<'_, '_> {
                 css && style == Style::Color && value.is_some() && t.nearest_specified(n, style).is_some_and(|(says, _)| t.is_html(says, &["font"]) && t.inline_value(says, "color").is_empty())
             };
             let has = |t: &mut Terms<'_>, n: NodeId| {
-                !valued && !by_font(t, n) && {
-                    let effective = t.effective_value(n, style);
-                    t.loosely_equivalent(style, effective.as_deref(), value)
-                }
+                !valued && !by_font(t, n) && t.has_value(n, style, value, css)
             };
             let mut ancestors: Vec<NodeId> = Vec::new();
             if !t.arena.parent_of(node).is_some_and(|p| t.arena.is_element(p)) || has(t, node) {
@@ -162,7 +177,9 @@ impl Draft<'_, '_> {
             }
             let Some(&top) = ancestors.last() else { return (ancestors, None) };
             let propagated = t.specified_value(top, style);
-            let over = value.is_some() && !t.arena.parent_of(top).is_some_and(|p| has(t, p));
+            // (…a size what is round them has by its styles too, where they have another)
+            let around = |t: &mut Terms<'_>, p: NodeId| has(t, p) || (style == Style::Size && t.effectively_has(p, style, value) && !t.effectively_has(top, style, value));
+            let over = value.is_some() && !t.arena.parent_of(top).is_some_and(|p| around(t, p));
             // (…where a font is to be forced on it all the same, the elements that only say another are split round it
             // rather than hold it — as they do a weight or a background —: `<font size=1>foo[bar]baz</font>`, given 4, is
             // three, Chrome, Firefox and the draft's tests)
@@ -266,10 +283,8 @@ impl Draft<'_, '_> {
     // amid coloured text keeps its colour (Chrome, Firefox, where the draft colours what is in it).
     fn put_in_value(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>, whole: bool) -> Option<()> {
         let (Some(value), Some(_)) = (value, self.parent(scope, node)) else { return Some(()) };
-        let holds = |t: &mut Terms<'_>, n: NodeId| {
-            let effective = t.effective_value(n, style);
-            t.loosely_equivalent(style, effective.as_deref(), Some(value))
-        };
+        let css = self.css;
+        let holds = |t: &mut Terms<'_>, n: NodeId| t.has_value(n, style, Some(value), css);
         let spans = self.ask(scope, |t| t.allowed_in(node, "span"));
         if spans {
             // (…joined to what is beside it only where that is the element it would be put in: `<strong>foo</strong>[bar]`
@@ -321,10 +336,9 @@ impl Draft<'_, '_> {
     // on, or that is `node`, rather than on one of its own nested with it (Chrome, Firefox): a font's on a `font`; what a
     // style says on a `span` with attributes, or on the inline element that is all its block holds.
     fn say_on_holder(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: &str, covered: &HashSet<NodeId>) -> bool {
-        let said = self.value_tag(scope, style, value);
+        let (said, css) = (self.value_tag(scope, style, value), self.css);
         let holder = self.ask(scope, |t| {
-            let effective = t.effective_value(node, style);
-            if !t.is_visible(node) || t.loosely_equivalent(style, effective.as_deref(), Some(value)) {
+            if !t.is_visible(node) || t.has_value(node, style, Some(value), css) {
                 return None;
             }
             let whole = |t: &mut Terms<'_>, n: NodeId, from: NodeId| {
@@ -424,6 +438,17 @@ impl Draft<'_, '_> {
         self.split_ends(scope)?;
         let range = self.range();
         let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n)));
+        // (…all of it in `<font>`s that say the size left as it is, Chrome and Firefox — by its number: 4 over a `+1` is
+        // written, the draft, Firefox)
+        let sized = |t: &mut Terms<'_>, n: NodeId| {
+            let said = t.nearest_specified(n, style);
+            let numbered = said.and_then(|(says, _)| t.font_size(says)).is_some_and(|size| size.starts_with(|c: char| c.is_ascii_digit()));
+            numbered && t.effectively_has(n, style, value)
+        };
+        if style == Style::Size && self.ask(scope, |t| t.formattable_in(range).into_iter().all(|n| sized(t, n))) {
+            self.tighten(scope, true);
+            return Some(());
+        }
         for element in elements {
             self.clear_value(scope, element, style)?;
         }

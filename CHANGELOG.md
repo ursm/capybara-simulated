@@ -102,6 +102,12 @@
   of its own splits the element.
 - `insertHTML` at the end of a paragraph or a heading leaves what its markup ends with in no copy of that; a link amid text
   that is given a colour keeps its own; and what is typed after a line break that ends a styled part is in that style no more.
+- **White space beside an edit** is left as the browsers leave it: a line feed of the source becomes the space it shows as, a
+  space hidden at a line's end goes with what is typed or deleted there, and one beside an inserted image, rule or fragment is
+  kept as `&nbsp;`. An image is inserted outside a link it is at the edge of, and Enter in a link goes on in it.
+- **The arrows** step over an emoji sequence or a letter with its accent as one character, and with Control over images side
+  by side as one word; Up or Down out of a row of flex or grid items and back returns to the item left. `fontSize` puts its
+  `<font>` on text that has the size already, an `<h2>`'s say.
 - **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
   `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
@@ -111,9 +117,11 @@
   and Down and typed on its own (`send_keys('03152026')`), Left, Right and Tab going from one to the next — Tab leaves the
   control after its last and its picker's button; Backspace empties one, and a control half filled in is invalid. Up and Down
   keep to `min`, `max` and `step`, as in Chrome. A value sent whole (`send_keys('2026-03-15')`) is still the field's, in place
-  of the one it had.
+  of the one it had, and `set('')` leaves the keys to come at the first field.
 - A click on a half of a number field's spinner steps it, and a range moves by Left, Right, Page Up, Page Down, Home and End.
 - A number typed as far as its decimal point (`4.`) says `change` as the field is left.
+- `set('')` on a field with nothing to clear does nothing, as WebDriver's: no event, and the focus stays where it was. The text
+  a field was cleared of, typed again, is a `change`.
 
 ### Layout
 

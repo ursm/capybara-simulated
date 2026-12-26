@@ -66273,6 +66273,18 @@ editing/run/fontname.html:
     "serif", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over
     no text of the draft''s: the page is cut short.'
 editing/run/fontsize.html:
+- name: '[["fontsize","+0"]] "foo[bar]baz" compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: both give "foo<font size="3">bar</font>baz",
+    as the driver has it. CLAUDE.md rule 1, case 4.'
+- name: '[["fontsize","-0"]] "foo[bar]baz" compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: both give "foo<font size="3">bar</font>baz",
+    as the driver has it. CLAUDE.md rule 1, case 4.'
 - name: '[["fontsize","1."]] "foo[bar]baz" compare innerHTML'
   reason: 'The execCommand draft: "If value is not a valid floating point number,
     and would not be a valid floating point number if a single leading "+" character
@@ -66330,6 +66342,78 @@ editing/run/fontsize.html:
     were stripped, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both take
     the number the value starts with, as the driver does: true. CLAUDE.md rule 1,
     case 4.'
+- name: '[["fontsize","3"]] "<p style=\"font-size: medium\">foo[bar]baz</p>" compare
+    innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    medium;">foo</span><font size="3">barbaz</font></p>" and "<p style="font-size:
+    medium">foo<font size="3">bar</font>baz</p>", as the driver has it round it. CLAUDE.md
+    rule 1, case 4.'
+- name: '[["fontsize","4"]] "<font size=4>fo[o</font><span style=font-size:large>b]ar</span>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: both give "<font size="4">foob</font><span
+    style="font-size:large">ar</span>", as the driver has it. CLAUDE.md rule 1, case
+    4.'
+- name: '[["fontsize","4"]] "<p style=\"font-size: large\">foo[bar]baz</p>" compare
+    innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    large;">foo</span><font size="4">barbaz</font></p>" and "<p style="font-size:
+    large">foo<font size="4">bar</font>baz</p>", as the driver has it round it. CLAUDE.md
+    rule 1, case 4.'
+- name: '[["fontsize","4"]] "<span style=\"font-size: large\">foo[bar]baz</span>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: both give "<span style="font-size:
+    large">foo</span><font size="4">bar</font><span style="font-size: large">baz</span>",
+    as the driver has it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","3"]] "<font size=6>foo <span style=\"font-size:
+    2em\">b[a]r</span> baz</font>" compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<font size="6">foo </font><span
+    style="font-size: 2em;">b</span><font size="3">a</font><span style="font-size:
+    2em;">r</span><font size="6"> baz</font>" and "<font size="6">foo <span style="font-size:
+    2em">b</span></font><font size="3">a</font><font size="6"><span style="font-size:
+    2em">r</span> baz</font>", as the driver has it round it. CLAUDE.md rule 1, case
+    4.'
+- name: '[["stylewithcss","false"],["fontsize","3"]] "<p style=\"font-size: 2em\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    2em;">foo</span><font size="3">bar</font><span style="font-size: 2em;">baz</span></p>"
+    and "<p style="font-size: 2em">foo<font size="3">bar</font>baz</p>", as the driver
+    has it round it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","3"]] "<p style=\"font-size: large\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    large;">foo</span><font size="3">bar</font><font size="4">baz</font></p>" and
+    "<p style="font-size: large">foo<font size="3">bar</font>baz</p>", as the driver
+    has it round it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","3"]] "<p style=\"font-size: xx-small\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    xx-small;">foo</span><font size="3">bar</font><span style="font-size: xx-small;">baz</span></p>"
+    and "<p style="font-size: xx-small">foo<font size="3">bar</font>baz</p>", as the
+    driver has it round it. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["fontsize","4"]] "<p>[foo<p><br><p>bar]" compare
     innerHTML'
   reason: 'The execCommand draft: "A formattable node is an editable visible node
@@ -66343,6 +66427,17 @@ editing/run/fontsize.html:
     that is either a Text node, an img, or a br". Chrome 159.0.8154.112 and Firefox
     162.0.2 both give the size to the <br> of the empty paragraph too, as the driver
     does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","false"],["fontsize","4"]] "<span style=\"font-size: large\">foo<span
+    style=\"font-size: xx-small\">b[a]r</span>baz</span>" compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<font size="4">foo</font><span
+    style="font-size: xx-small;">b</span><font size="4">a</font><span style="font-size:
+    xx-small;">r</span><font size="4">baz</font>" and "<span style="font-size: large">foo<span
+    style="font-size: xx-small">b</span></span><font size="4">a</font><span style="font-size:
+    large"><span style="font-size: xx-small">r</span>baz</span>", as the driver has
+    it round it. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","false"],["fontsize","4"]] "foo<font size=2>ba[r</font>b]az"
     queryCommandValue("fontsize") after'
   reason: 'The variants split this test between two pages. A command runs in the subtest
@@ -66351,6 +66446,33 @@ editing/run/fontsize.html:
     on this page find it not run. Chrome 159.0.8154.112 and Firefox 162.0.2 both answer
     "2", as the driver does. Alike in both (CLAUDE.md rule 1, case 4), and over no
     text of the draft''s: the page is cut short.'
+- name: '[["stylewithcss","true"],["fontsize","3"]] "<p style=\"font-size: 2em\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    2em;">foo</span><span style="font-size: medium;">bar</span><span style="font-size:
+    2em;">baz</span></p>" and "<p style="font-size: 2em">foo<font size="3">bar</font>baz</p>",
+    as the driver has it round it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["fontsize","3"]] "<p style=\"font-size: large\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    large;">foo</span><span style="font-size: medium;">bar</span><span style="font-size:
+    large;">baz</span></p>" and "<p style="font-size: large">foo<font size="3">bar</font>baz</p>",
+    as the driver has it round it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["fontsize","3"]] "<p style=\"font-size: xx-small\">foo[bar]baz</p>"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "force the value": "If the effective command value
+    of command is loosely equivalent to new value on node, abort this algorithm",
+    which text sized by a style or by default is. Chrome 159 and Firefox 162 both
+    put an element of that size round it all the same: give "<p style=""><span style="font-size:
+    xx-small;">foo</span><span style="font-size: medium;">bar</span><span style="font-size:
+    xx-small;">baz</span></p>" and "<p style="font-size: xx-small">foo<font size="3">bar</font>baz</p>",
+    as the driver has it round it. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["fontsize","4"]] "<font size=4>foo<font size=1>b[a]r</font>baz</font>"
     compare innerHTML'
   reason: 'The execCommand draft: "If the specified command value of current ancestor
@@ -66364,6 +66486,13 @@ editing/run/fontsize.html:
     that is either a Text node, an img, or a br". Chrome 159.0.8154.112 and Firefox
     162.0.2 both give the size to the <br> of the empty paragraph too, as the driver
     does: false. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["fontsize","4"]] "foo<font size=4>[bar]</font>baz"
+    compare innerHTML'
+  reason: 'The execCommand draft''s "clear the value": "If command is "fontSize",
+    unset element''s size attribute, if set", for "force the value" to say it by a
+    span with styles asked for. Chrome 159 and Firefox 162 leave a `<font>` of that
+    size as it is: both give "foo<font size="4">bar</font>baz", as the driver has
+    it. CLAUDE.md rule 1, case 4.'
 editing/run/forecolor.html:
 - name: '[["forecolor","currentColor"]] "foo[bar]baz": execCommand("forecolor", false,
     "currentColor") return value'
@@ -70897,19 +71026,7 @@ editing/run/unlink.html:
     more, as the driver does: "foobar<a href="http://www.google.com/">baz</a>". CLAUDE.md
     rule 1, case 4.'
 editing/whitespaces/chrome-compat/delete-img.tentative.html:
-- name: document.execCommand("delete") when "<img src="${src}">[]&nbsp;&nbsp;&nbsp;"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.execCommand("delete") when "<img src="${src}">[]&nbsp;&nbsp;&nbsp;b"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: document.execCommand("delete") when "a&nbsp;&nbsp;&nbsp;<img src="${src}">[]&nbsp;&nbsp;&nbsp;b"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.execCommand("delete") when "a&nbsp;&nbsp;&nbsp;<img src="${src}">[]b"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70951,32 +71068,8 @@ editing/whitespaces/chrome-compat/delete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span><span>abc&nbsp; </span>[]&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span><span>abc&nbsp; []</span>&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("delete", false, ""): "<span>abc &nbsp;[]</span><span> &nbsp;
     def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp; </span><span>[]&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp; <span>[]&nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp; []</span><span>&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp; []<span>&nbsp;def</span></span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -70985,38 +71078,7 @@ editing/whitespaces/chrome-compat/delete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp;&nbsp;[]</span><span>&nbsp;
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp;</span><span>&nbsp; []def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp;</span><span>[] &nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "<span>abc&nbsp;[]</span><span> &nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a &nbsp; []|&nbsp; &nbsp;b"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a &nbsp; | []&nbsp; b"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("delete", false, ""): "a &nbsp; |&nbsp;[] &nbsp;b"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a &nbsp; |[]&nbsp; &nbsp;b"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71033,18 +71095,6 @@ editing/whitespaces/chrome-compat/delete.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("delete", false, ""): "a&nbsp; &nbsp;|[] &nbsp; b"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;&nbsp;<span style=white-space:pre;>[]   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;&nbsp;[]<span style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;&nbsp;[]| |&nbsp;&nbsp;&nbsp;c"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71069,26 +71119,6 @@ editing/whitespaces/chrome-compat/delete.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;&nbsp;||[]&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;<span style=white-space:pre;>[]   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;&nbsp;| |&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;&nbsp;|&nbsp;|&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;[]<span style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;&nbsp;[]|b&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;c"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71124,40 +71154,12 @@ editing/whitespaces/chrome-compat/delete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;[]&nbsp;<span style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;[]&nbsp;<span style=white-space:pre;>b  </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;&nbsp;b[]&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("delete", false, ""): "a&nbsp;[]&nbsp;&nbsp;<span style=white-space:pre;>b  </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 editing/whitespaces/chrome-compat/forwarddelete-img.tentative.html:
 - name: document.execCommand("forwarddelete") when "a&nbsp;&nbsp;&nbsp;[]<img src="${src}">&nbsp;&nbsp;&nbsp;b"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: document.execCommand("forwarddelete") when "a&nbsp;&nbsp;&nbsp;[]<img src="${src}">b"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: document.execCommand("forwarddelete") when "a[]<img src="${src}">&nbsp;&nbsp;&nbsp;b"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.execCommand("forwarddelete") when "{}<img src="${src}">&nbsp;&nbsp;&nbsp;"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.execCommand("forwarddelete") when "{}<img src="${src}">&nbsp;&nbsp;&nbsp;b"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71200,69 +71202,6 @@ editing/whitespaces/chrome-compat/forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc &nbsp;</span>&nbsp;[]
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc &nbsp;</span>[]&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc &nbsp;[]</span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp; </span>&nbsp;[]
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp; </span>[]&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp; []</span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp;&nbsp;</span>[]
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp;&nbsp;[]</span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp;[]</span>
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc&nbsp;[]</span>&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[] &nbsp;</span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[] &nbsp;</span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[] &nbsp;</span>&nbsp;&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[]&nbsp; </span>&nbsp;
     def</span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -71272,142 +71211,11 @@ editing/whitespaces/chrome-compat/forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[]&nbsp;&nbsp;</span>&nbsp;&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[]&nbsp;</span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span><span>abc[]&nbsp;</span>
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;</span><span> []&nbsp;def</span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;</span><span>&nbsp;[]
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;</span><span>[]&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;<span> []&nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;<span>&nbsp;[]
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;<span>[]&nbsp;
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;[]</span><span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc &nbsp;[]<span>&nbsp;
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp; </span><span>&nbsp;[]
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp; </span><span>[]&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp; <span>&nbsp;[]
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp; <span>[]&nbsp;
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp; []</span><span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;&nbsp;</span><span>[]
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;&nbsp;<span>[] &nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;&nbsp;[]</span><span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;&nbsp;[]<span> &nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;[]</span><span>
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;[]</span><span>&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;[]<span> def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc&nbsp;[]<span>&nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;</span><span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;</span><span>&nbsp;
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;</span><span>&nbsp;&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;<span> &nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;<span>&nbsp;
-    def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[] &nbsp;<span>&nbsp;&nbsp;def</span></span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71429,37 +71237,11 @@ editing/whitespaces/chrome-compat/forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[]&nbsp;&nbsp;</span><span>&nbsp;&nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[]&nbsp;&nbsp;<span>&nbsp;&nbsp;def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[]&nbsp;</span><span>
-    &nbsp;def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[]&nbsp;</span><span>
-    def</span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "<span>abc[]&nbsp;<span> def</span></span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "a &nbsp; []|&nbsp; &nbsp;b"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "a &nbsp; |[]&nbsp; &nbsp;b"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a &nbsp;[] |&nbsp; &nbsp;b"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71499,33 +71281,11 @@ editing/whitespaces/chrome-compat/forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;&nbsp;|
-    |&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;&nbsp;|&nbsp;|&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;<span
-    style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;| |&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;|&nbsp;&nbsp;&nbsp;&nbsp;b"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]&nbsp;||&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;[]<span style=white-space:pre;>   </span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71554,26 +71314,6 @@ editing/whitespaces/chrome-compat/forwarddelete.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;&nbsp;|[]b&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;[]&nbsp;<span style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;[]&nbsp;|b&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;&nbsp;[]b&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;&nbsp;c"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;[]&nbsp;&nbsp;<span style=white-space:pre;>   </span>"'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'execCommand("forwarddelete", false, ""): "a&nbsp;[]&nbsp;&nbsp;<span style=white-space:pre;>b  </span>"'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -83761,10 +83501,6 @@ input-events/input-events-get-target-ranges-backspace.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<p>abc</p><p><span>{}</span><br></p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<p>abc</p><p><span>{}</span><br></p>" - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

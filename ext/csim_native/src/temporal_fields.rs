@@ -490,7 +490,13 @@ impl RealmArena {
     pub(crate) fn pass_temporal_fields(&mut self, id: NodeId) {
         self.edit_temporal(id, |_, _, _, _, edit| edit.at = Some(Stop::Picker));
     }
-    // The focus came to it from what is after it: to its last stop.
+    // The focus came to it: the keys go to its first field…
+    pub(crate) fn enter_temporal(&mut self, id: NodeId) {
+        if let Some(edit) = self.temporal_edits.get_mut(&id) {
+            edit.leave();
+        }
+    }
+    // …or, from what is after it, to its last stop.
     pub(crate) fn enter_temporal_from_end(&mut self, id: NodeId) {
         let Some((_, _, row)) = self.temporal(id) else { return };
         let last = self.temporal_stops(id, &fields_of(&row)).pop();

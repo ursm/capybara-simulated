@@ -155,12 +155,7 @@ RSpec.describe "execCommand's draft algorithms" do
     [%(<p>foo\n[bar] baz</p>), [['insertText', 'x']], '<p>foo x baz</p>', 'F'],
     [%(<p>foo b[]\nar</p>), [['delete'], ['insertText', 'x']], '<p>foo x ar</p>', 'CF'],
     [%(<p>f\n[x</p><p>yz]</p>), [['insertText', 'x']], '<p>f x</p>', 'CF'],
-    [
-      %(<p>foo\n[]bar</p>),
-      [['insertText', 'x']],
-      %(<p>foo\nxbar</p>),
-      ''
-    ]
+    [%(<p>foo\n[]bar</p>), [['insertText', 'x']], '<p>foo xbar</p>', 'CF']
   )
   shapes(
     'keeps a line with inline elements in it one line, and a table whole',
