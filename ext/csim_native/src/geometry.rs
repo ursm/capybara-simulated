@@ -894,7 +894,7 @@ pub(crate) fn boxed_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 // transformation matrix of an object to be non-invertible, the object and its content do not get displayed";
 // css-transforms-2 §5: a `backface-visibility: hidden` one whose back is to the viewer): the 3D rendering context it is
 // in — all of what it holds — or its plane, but not the planes in that context its children are where it shares it with
-// them (`has_own_plane`).
+// them (`own_plane`).
 #[derive(Clone, Copy, Default)]
 struct Unshown {
     context: bool,
@@ -915,8 +915,7 @@ pub(crate) fn unshown(arena: &RealmArena, id: NodeId) -> bool {
         at = boxed_parent(arena, of);
     };
     for of in pending.into_iter().rev() {
-        let shared = boxed_parent(arena, of).is_some_and(|up| shares_context(arena, up));
-        let context = if shared && has_own_plane(arena, of) { above.context } else { above.plane };
+        let context = if own_plane(arena, of) { above.context } else { above.plane };
         let context = context || collapsed(arena, of);
         above = Unshown { context, plane: context || turned_away(arena, of) };
         memo(arena).unshown.insert(of, above);
@@ -929,10 +928,10 @@ pub(crate) fn collapsed(arena: &RealmArena, id: NodeId) -> bool {
 }
 // Whether `id`, in the 3D rendering context of the box it is in, is a plane apart from that one's: a box with a transform, or a
 // `will-change` that names one, or `preserve-3d`, a grouped one too — Firefox; Chrome hides every one with the box it is in.
-pub(crate) fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn own_plane(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::transform_style::T as TransformStyle;
     use style::values::specified::box_::WillChangeBits;
-    box_style(arena, id).is_some_and(|style| {
+    boxed_parent(arena, id).is_some_and(|up| shares_context(arena, up)) && box_style(arena, id).is_some_and(|style| {
         let b = style.get_box();
         (has_transform(b) || b.transform_style == TransformStyle::Preserve3d || b.will_change.bits.intersects(WillChangeBits::TRANSFORM))
             && !non_replaced_inline(arena, id, &style)
@@ -942,7 +941,8 @@ pub(crate) fn has_own_plane(arena: &RealmArena, id: NodeId) -> bool {
 // once the 3D rendering context it is in has turned it, by the transforms and the perspectives of what shares it.
 pub(crate) fn turned_away(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::backface_visibility::T as Backface;
-    if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden) {
+    // (…a transformable element's alone: no non-replaced inline's)
+    if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden || non_replaced_inline(arena, id, &s)) {
         return false;
     }
     scene_map(arena, id).is_some_and(|m| {

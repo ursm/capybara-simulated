@@ -85,6 +85,13 @@ RSpec.describe '3D rendering contexts' do
       end
     end
 
+    it 'is no property of an inline box' do
+      inline = 'position: static; display: inline; backface-visibility: hidden; background: lime; font-size: 80px; line-height: 100px'
+      expect(shown(%(<div class="scene turned"><span id="lime" style="#{inline}"><i style="visibility: hidden">XXXX</i></span></div>))).to eq('lime')
+      s = visit(%(<div class="scene turned"><span style="#{inline}"><i id="blue" style="display: inline-block; width: 100px; height: 100px"></i></span></div>))
+      expect([hit(s, 50), painted(s)]).to eq(%w[blue blue])
+    end
+
     # (…Chrome's: what it holds is flattened into its plane. Firefox shows the content: WPT's preserve3d-backface-hit-test-2.)
     it 'hides the content of a box that is turned away' do
       s = visit('<div class="scene" style="transform: rotateY(-180deg)"><div class="front" id="lime"><div id="red" style="position: static; height: 100px"></div></div></div>')
@@ -94,7 +101,7 @@ RSpec.describe '3D rendering contexts' do
     # Chrome and Firefox both hit it (2026-12-26), where css-transforms-2 §5 hides all of the box. Chrome paints none of it,
     # as here; Firefox does.
     describe 'the hit on a layer in a box that is turned away' do
-      let(:layers) { ['position: relative', 'opacity: .99', 'transform: translateX(0)', 'will-change: transform'] }
+      let(:layers) { ['position: relative', 'will-change: position', 'opacity: .99', 'transform: translateX(0)', 'will-change: transform'] }
 
       def card(front, content, back = '')
         %(<div class="scene turned"><div class="front" id="red" style="#{front}"><div id="lime" style="position: static; height: 100px; #{content}"></div></div>#{back}</div>)
@@ -116,6 +123,9 @@ RSpec.describe '3D rendering contexts' do
         end
         expect(hit(visit(card('', 'transform: rotateY(180deg); backface-visibility: hidden')), 50)).to eq('')
         expect(hit(visit(card('', 'transform: scaleX(0)')), 50)).to eq('')
+        # (…nor a `<foreignObject>`: Chrome and the text, where Firefox hits what it holds)
+        foreign = '<svg width="100" height="100"><foreignObject width="100" height="100"><p id="lime" style="margin: 0; height: 100px; position: relative"></p></foreignObject></svg>'
+        expect(hit(visit(%(<div class="scene turned"><div class="front">#{foreign}</div></div>)), 50)).to eq('')
       end
 
       # (…the back being a stacking context, over what comes before it but for a z-index above 0)

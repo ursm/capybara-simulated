@@ -270,17 +270,19 @@ impl<'a> Painting<'a> {
         }
     }
 
-    // Does the box establish a STACKING CONTEXT: `fixed` and `sticky` whatever their `z-index`, one in the top layer, a
+    // Does the box establish a STACKING CONTEXT: `fixed` and `sticky` whatever their `z-index` (or a `will-change: position`), one in the top layer, a
     // positioned box or an item with an integer one (or a `will-change: z-index`), a box that contains fixed
     // descendants (a transform, a filter, containment), one that composites its subtree as one image — or one with a
     // current animation of a property that would, even one still waiting out its delay.
     pub(crate) fn establishes(&self, id: NodeId, s: &ComputedValues) -> bool {
         use style::computed_values::position::T as Position;
+        use style::values::specified::box_::WillChangeBits;
         let Some(node) = self.arena.get(id) else { return false };
         let b = s.get_box();
         matches!(b.clone_position(), Position::Fixed | Position::Sticky)
+            || b.will_change.bits.contains(WillChangeBits::POSITION)
             || self.arena.in_top_layer(id)
-            || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(style::values::specified::box_::WillChangeBits::Z_INDEX)))
+            || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(WillChangeBits::Z_INDEX)))
             || crate::walk::contains_out_of_flow(s, self.arena, id, node)
             || self.composites_as_group(id, s)
             || self.animates(id, &self.stacking_animated)
@@ -862,7 +864,7 @@ impl<'a> Painting<'a> {
     // its own — positioned, or a stacking context — in a `backface-visibility: hidden` box that makes no stacking context:
     // Chrome and Firefox hit that by its own side alone, though Chrome paints none of it.
     fn unseen(&self, id: NodeId) -> bool {
-        use crate::geometry::{boxed_parent, collapsed, has_own_plane, shares_context, turned_away, unshown};
+        use crate::geometry::{boxed_parent, collapsed, own_plane, turned_away, unshown};
         if !unshown(self.arena, id) {
             return false;
         }
@@ -878,10 +880,11 @@ impl<'a> Painting<'a> {
             if collapsed(self.arena, at) || !apart && (!layer || establishes) && turned_away(self.arena, at) {
                 break true;
             }
-            layer |= establishes || positioned;
+            // (…but no `<foreignObject>`, nor what is in one: Chrome, and the text)
+            layer = (layer || establishes || positioned) && !self.arena.get(at).is_some_and(crate::svg_geometry::is_foreign_object);
             let Some(up) = boxed_parent(self.arena, at) else { break false };
             // (…its own side is not that of the box around it, in whose context it is)
-            apart = shares_context(self.arena, up) && has_own_plane(self.arena, at);
+            apart = own_plane(self.arena, at);
             at = up;
         };
         self.unseen.borrow_mut().extend(passed.into_iter().map(|state| (state, unseen)));
