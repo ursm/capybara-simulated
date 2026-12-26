@@ -100,6 +100,30 @@ pub(crate) fn is_cursive(cp: u32) -> bool {
     };
     cp >= 0x600 && (matches!(cp, 0x640 | 0x660..=0x669) || script(cp).is_some_and(cursive))
 }
+// `c` in title case (Unicode's Titlecase_Mapping, which the standard library has only for its nightly compilers): its
+// uppercase, the first letter of it where that is several — but the digraphs that have a third form (`ǆ` to `ǅ`), a Greek
+// letter with an iota subscript, which keeps it, and a Georgian one, which is as it is.
+pub(crate) fn titlecase(c: char) -> impl Iterator<Item = char> {
+    let one = match c {
+        '\u{1C4}'..='\u{1C6}' => Some('\u{1C5}'),
+        '\u{1C7}'..='\u{1C9}' => Some('\u{1C8}'),
+        '\u{1CA}'..='\u{1CC}' => Some('\u{1CB}'),
+        '\u{1F1}'..='\u{1F3}' => Some('\u{1F2}'),
+        '\u{10D0}'..='\u{10FF}' => Some(c),
+        '\u{1F80}'..='\u{1FAF}' => char::from_u32(c as u32 | 8),
+        '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => char::from_u32(c as u32 + 9),
+        '\u{1FBC}' | '\u{1FCC}' | '\u{1FFC}' => Some(c),
+        _ => None,
+    };
+    // (…`ŉ` an apostrophe and its letter)
+    let capitals = if c == '\u{149}' { 2 } else { 1 };
+    let rest = move |(i, u): (usize, char)| match u {
+        '\u{399}' if i > 0 => '\u{345}',
+        _ if i >= capitals => u.to_lowercase().next().unwrap_or(u),
+        _ => u,
+    };
+    one.into_iter().chain(c.to_uppercase().enumerate().map(rest).filter(move |_| one.is_none()))
+}
 // Whether `c` stands upright in a vertical line of `text-orientation: mixed` (UAX #50, its Vertical_Orientation U or Tu:
 // CSS Writing Modes 4 §5.1).
 pub(crate) fn upright_in_vertical(c: char) -> bool {

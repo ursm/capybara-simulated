@@ -328,8 +328,8 @@ fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> V
         let mut out = String::with_capacity(s.len());
         let mut at_word = at_word;
         for c in s.chars() {
-            if at_word && c.is_alphanumeric() {
-                out.extend(c.to_uppercase());
+            if at_word && is_letter_unit(c) {
+                out.extend(crate::unicode::titlecase(c));
             } else {
                 out.push(c);
             }
@@ -367,8 +367,8 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
             one(Box::new(c.to_uppercase()), c)
         } else if case == TextTransform::LOWERCASE {
             one(Box::new(c.to_lowercase()), c)
-        } else if at_word && c.is_alphanumeric() {
-            one(Box::new(c.to_uppercase()), c)
+        } else if at_word && is_letter_unit(c) {
+            one(Box::new(crate::unicode::titlecase(c)), c)
         } else {
             c
         };
@@ -380,14 +380,21 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
     changed.then_some(out)
 }
 
+// Whether `c` is a letter or a digit, what `capitalize` puts in title case as the first of a word (CSS Text 3's typographic
+// letter unit: the general categories L and N) — which a circled letter is not (Firefox; Chrome has `ⓐ` as `Ⓐ`).
+fn is_letter_unit(c: char) -> bool {
+    if c.is_ascii() { c.is_ascii_alphanumeric() } else { crate::unicode::is_letter(c as u32) || crate::unicode::is_number(c as u32) }
+}
 // Whether what comes after `c` goes on with a word — None where that is as it was before `c`: after a mark, a soft hyphen or
-// another format control, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and Firefox have them.
+// another format control, a circled letter, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and
+// Firefox have them.
 fn ends_in_word(c: char) -> Option<bool> {
     use icu_properties::props::WordBreak;
-    let continues = c.is_alphanumeric();
+    let continues = is_letter_unit(c);
     let transparent = || {
         let word_break = icu_properties::CodePointMapData::<WordBreak>::new().get(c);
-        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}') || matches!(word_break, WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
+        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}')
+            || matches!(word_break, WordBreak::ALetter | WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
     };
     (continues || !transparent()).then_some(continues)
 }

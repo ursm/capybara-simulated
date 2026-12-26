@@ -74,6 +74,24 @@ RSpec.describe 'text-transform in layout' do
     expect(session.evaluate_script("[...document.querySelectorAll('#words span')].map((e) => e.innerText)")).to eq(shown.map {|w| w.gsub(/<.*?>/, '') })
   end
 
+  # `capitalize` puts the first letter or digit of a word in title case, which is not always its uppercase: a digraph has a form of its
+  # own, a ligature and `ß` one capital, a Georgian letter none (Chrome 159 and Firefox 162 alike). A circled letter is no letter
+  # to it (CSS Text 3's typographic letter unit; Firefox, where Chrome has `Ⓐbc`), but is one to `uppercase` (both).
+  it 'writes the first letter of a word in title case' do
+    words = {
+      'ǆa' => 'ǅa', 'ßa' => 'Ssa', 'ﬁx' => 'Fix', 'ŉa' => 'ʼNa', 'ᾳa' => 'ᾼa', 'ᾲa' => "\u1FBA\u0345a", 'ჩა' => 'ჩა', "\u0940a" => "\u0940A",
+      'ⓐbc' => 'ⓐBc', 'xⓐy' => 'Xⓐy', '²a' => '²a'
+    }
+    body = words.keys.map {|word| "<p style='text-transform:capitalize'>#{word}</p>" }.join
+    page = "<!doctype html><meta charset=utf-8><body style='font:16px serif'>#{body}<p style='text-transform:uppercase'>ⓐß</p><span style='text-transform:capitalize'>ǆ</span><span>ǅ</span>"
+    got, widths = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script("[[...document.querySelectorAll('p')].map((p) => p.innerText), [...document.querySelectorAll('span')].map((e) => e.getBoundingClientRect().width)]")
+    end
+    expect(got).to eq([*words.values, 'ⒶSS'])
+    expect(widths[0]).to eq(widths[1])
+  end
+
   # `innerText` takes words as the layout does: what is hidden, generated or outside the element read is a part of them (Chrome and Firefox,
   # but that Chrome has a word start after a counter's number, and go on after a block `::before`).
   it 'reads a word on from text it does not read' do
