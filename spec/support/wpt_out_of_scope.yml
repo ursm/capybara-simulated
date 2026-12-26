@@ -30717,6 +30717,278 @@ css/CSS2/normal-flow/margin-collapse-through-for-various-height-values.tentative
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-anchor-position/anchor-position-005-print.html:
+- name: "== css/css-anchor-position/anchor-position-005-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-anchor-position/parsing/position-visibility-computed.html:
+- name: Property position-visibility has initial value anchors-visible
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-valid anchors-visible no-overflow'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-valid anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-valid no-overflow anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-valid no-overflow'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-visible anchors-valid no-overflow'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-visible anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-visible no-overflow anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-visible no-overflow'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'initial'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'no-overflow anchors-valid anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'no-overflow anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'no-overflow anchors-visible anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: Property position-visibility value 'no-overflow anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+css/css-anchor-position/parsing/position-visibility-parsing.html:
+- name: e.style['position-visibility'] = "anchors-valid anchors-visible no-overflow"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-valid anchors-visible" should set
+    the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-valid no-overflow anchors-visible"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-valid no-overflow" should set the
+    property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-valid" should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-visible anchors-valid no-overflow"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-visible anchors-valid" should set
+    the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-visible no-overflow anchors-valid"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-visible no-overflow" should set
+    the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "anchors-visible" should set the property
+    value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "no-overflow anchors-valid anchors-visible"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "no-overflow anchors-valid" should set the
+    property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "no-overflow anchors-visible anchors-valid"
+    should set the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: e.style['position-visibility'] = "no-overflow anchors-visible" should set
+    the property value
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+css/css-anchor-position/position-area-scrolling-002.tentative.html:
+- name: Reattach at 40,60
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-anchor-position/position-visibility-anchors-visible-stacked-child.tentative.html:
+- name: "== css/css-anchor-position/position-visibility-anchors-visible-ref.html (both
+    renderings blank)"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-animations/AnimationEffect-updateTiming.tentative.html:
 - name: AnimationEffect.updateTiming() does override to changes from animation-* properties
     if there is an error
@@ -56897,6 +57169,23 @@ css/css-typed-om/the-stylepropertymap/properties/paint-order.html:
   reason: CSS Typed OM 1 (ED) §5.2 leaves the rule for paint-order blank. Chrome 159
     and Firefox 162 both answer the base CSSStyleValue for any value but normal (measured
     2026-12-26), and so does the driver.
+css/css-typed-om/the-stylepropertymap/properties/position-visibility.html:
+- name: 'Can set ''position-visibility'' to the ''anchors-valid'' keyword: anchors-valid'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: 'Can set ''position-visibility'' to the ''anchors-visible'' keyword: anchors-visible'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
 css/cssom/adoptedstylesheets-adopt-link.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -84277,11 +84566,6 @@ html/semantics/popovers/light-dismiss-event-ordering.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/semantics/popovers/popover-anchor-nested-display.tentative.html:
-- name: "== html/semantics/popovers/popover-anchor-nested-display-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/semantics/popovers/popover-top-layer-nesting-hints.html:
 - name: Nested auto/hint ancestors, target is auto with dialog
   reason: 'Holds the hint ordering whatwg/html#12764 withdrew: the pinned test keeps
@@ -90811,6 +91095,52 @@ wasm/webapi/esm-integration/worklet-import-source-phase.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+web-animations/animation-model/animation-types/accumulation-per-property-002.html:
+- name: 'position-visibility: "anchors-valid" onto "always"'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+web-animations/animation-model/animation-types/addition-per-property-002.html:
+- name: 'position-visibility: "anchors-valid" onto "always"'
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+web-animations/animation-model/animation-types/interpolation-per-property-002.html:
+- name: position-visibility uses discrete animation when animating between "always"
+    and "anchors-valid" with effect easing
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: position-visibility uses discrete animation when animating between "always"
+    and "anchors-valid" with keyframe easing
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
+- name: position-visibility uses discrete animation when animating between "always"
+    and "anchors-valid" with linear easing
+  reason: 'The spec has withdrawn the names this asserts, and the current draft says
+    the opposite: css-anchor-position-1 "Renamed anchors-valid and anchors-visible
+    to anchor-valid and anchor-visible", its grammar now `always | [ anchor-valid
+    || anchor-visible || no-overflow ]`; the old names are at most "legacy value aliases"
+    of the new, which are what is serialized, where the test has the old ones, or
+    the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
+    the new names (measured 2026-12-26). Re-check when the test is updated.'
 web-animations/animation-trigger/event-trigger-before-handlers.tentative.html:
 - name: Animation triggers are handled before registered event listeners
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
