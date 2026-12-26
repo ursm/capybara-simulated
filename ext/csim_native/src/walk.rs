@@ -110,6 +110,7 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
 }
 
 use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, MARKER, PICKER};
+use crate::anchors::Toward;
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
 use crate::rendered::Skips;
@@ -668,7 +669,7 @@ pub(crate) fn starts_of(style: &ComputedValues) -> [bool; 2] {
     let [block_start, _, inline_start, _] = flow_sides(style);
     [block_start != Side::Right && inline_start != Side::Right, block_start != Side::Bottom && inline_start != Side::Bottom]
 }
-fn principal_style(arena: &RealmArena, root: NodeId) -> Option<Arc<ComputedValues>> {
+pub(crate) fn principal_style(arena: &RealmArena, root: NodeId) -> Option<Arc<ComputedValues>> {
     let body = arena.get(root).filter(|r| r.is_html_named("html")).and_then(|r| {
         r.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| matches!(n.rendering_tag(), "body" | "frameset")))
     });
@@ -1214,7 +1215,8 @@ fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
         F::END => Kw::End,
         F::FLEX_START => Kw::FlexStart,
         F::FLEX_END => Kw::FlexEnd,
-        F::CENTER => Kw::Center,
+        // (…`anchor-center` with no anchor behaves as it: CSS Anchor Positioning 1 §4.2)
+        F::CENTER | F::ANCHOR_CENTER => Kw::Center,
         F::LEFT => Kw::Left,
         F::RIGHT => Kw::Right,
         F::BASELINE => Kw::Baseline,
@@ -3336,6 +3338,9 @@ impl<'a> Walk<'a> {
             }
             if x.area_start >= 0 {
                 x.area_start += d_grid;
+            }
+            if x.place_start >= 0 {
+                x.place_start += d_grid;
             }
             // (…but the root's, which is first in every pass)
             if x.cb_index > 0 {
@@ -5533,6 +5538,7 @@ impl<'a> Walk<'a> {
     // What places the absolutely positioned box `id`, of record `at` — the root's too — in its containing block, `cb`'s or the
     // viewport: which that is, its insets, and its own alignment between them.
     fn positioned(&mut self, id: NodeId, at: i32, cb: Option<NodeId>, style: &ComputedValues) -> Step {
+        use style::values::specified::align::AlignFlags;
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
         let pos = style.get_position();
         for (k, inset) in [&pos.top, &pos.right, &pos.bottom, &pos.left].into_iter().enumerate() {
@@ -5564,21 +5570,12 @@ impl<'a> Walk<'a> {
                 r.cb_rect = [0.0, 0.0, self.basis.w, self.basis.h];
             }
         }
-        // (…a customizable select's picker beside it, at the side of its area the picker's own insets are from: an `auto`
-        // one 0 there, and `auto` across from it)
-        if let Some(place) = self.arena.picker_place(id) {
-            r.cb_rect = place.area;
-            if matches!(pos.min_width, style::values::computed::Size::Auto) && !r.orthogonal {
-                r.min_w = place.min_inline;
-            }
-            for side in place.at.map(|side| frame_side(frame, side)) {
-                let index = |side| [Side::Top, Side::Right, Side::Bottom, Side::Left].iter().position(|&s| s == side).expect("a side");
-                let near = index(side);
-                if insets[near].0.is_nan() {
-                    insets[near].0 = 0.0;
-                }
-                insets[(near + 2) % 4] = (f64::NAN, 0.0, crate::layout::NO_MATH);
-            }
+        // (…a box anchors place: where they do, told as anchors.rs has it, which is told of it)
+        self.arena.anchors.note(id, style);
+        let place = self.arena.anchors.place(id);
+        if let Some(place) = &place {
+            r.place_start = self.grids.len() as i32;
+            self.grids.extend(place.figures());
         }
         [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets.map(|i| i.0);
         r.inset_frac = insets.map(|i| i.1);
@@ -5603,9 +5600,25 @@ impl<'a> Walk<'a> {
             };
             let far = |side| matches!(side, Side::Right | Side::Bottom);
             let reversed = far(flow.starts[axis]);
-            let own_size = if table && matches!(kw, Kw::Normal | Kw::Auto) { crate::layout::GRID_OWN_SIZE } else { 0 };
             let run_back = if reversed { crate::layout::GRID_REVERSED } else { 0 };
-            safe_code(flags, self_code(kw, false, reversed, far(own_starts[axis]))) | own_size | run_back
+            // (…or `normal` as the `position-area` it is in has it)
+            let toward = place.as_ref().and_then(|place| place.toward[if crate::writing_modes::is_vertical(frame) { 1 - axis } else { axis }]);
+            if let Some(toward) = toward {
+                return run_back | match toward {
+                    Toward::Center | Toward::Anchor => crate::layout::GRID_CENTER,
+                    Toward::Edge { side, alone } => {
+                        let edge = if far(frame_side(frame, side)) { crate::layout::GRID_END } else { crate::layout::GRID_START };
+                        if alone { edge | crate::layout::GRID_UNSAFE } else { edge }
+                    }
+                };
+            }
+            let own_size = if table && matches!(kw, Kw::Normal | Kw::Auto) { crate::layout::GRID_OWN_SIZE } else { 0 };
+            let overflow = match () {
+                _ if flags.contains(AlignFlags::SAFE) => crate::layout::GRID_SAFE,
+                _ if flags.contains(AlignFlags::UNSAFE) || matches!(kw, Kw::Normal | Kw::Auto) => crate::layout::GRID_UNSAFE,
+                _ => 0,
+            };
+            self_code(kw, false, reversed, far(own_starts[axis])) | overflow | own_size | run_back
         };
         self.inputs[at as usize].cb_block_axis_is_x = flow.vertical;
         self.inputs[at as usize].inset_self = [code(0), code(1)];
@@ -6806,6 +6819,7 @@ pub(crate) fn fresh_record() -> Input {
         intrinsic_h: 0.0,
         cb_index: -1,
         area_start: -1,
+        place_start: -1,
         cb_block_axis_is_x: false,
         inset_top: nan,
         inset_right: nan,
@@ -6847,15 +6861,8 @@ pub(crate) fn edge_lps(style: &ComputedValues) -> Result<([Option<&LengthPercent
         match margin {
             Margin::Auto => auto |= [4, 2, 8, 1][k],
             Margin::LengthPercentage(lp) => edges[k] = Some(lp),
-            // (…an `anchor-size()` margin with no anchor to size it — none is modelled — is its FALLBACK, and with none
-            // invalid at computed-value time: the initial 0. Chrome: `anchor-size(--a width, 25px)` is 25.)
-            Margin::AnchorSizeFunction(f) => match &f.fallback {
-                // (…a `<length-percentage>` fallback only: an `auto` one is no fallback the grammar takes, and Chrome drops the
-                // declaration)
-                style::values::generics::Optional::Some(Margin::LengthPercentage(lp)) => edges[k] = Some(lp),
-                _ => {}
-            },
-            Margin::AnchorContainingCalcFunction(_) => {}
+            // (…of a box no layout has placed yet: anchors.rs)
+            Margin::AnchorSizeFunction(_) | Margin::AnchorContainingCalcFunction(_) => {}
         }
     }
     for (k, padding) in [&p.padding_top, &p.padding_right, &p.padding_bottom, &p.padding_left].into_iter().enumerate() {
@@ -6975,25 +6982,12 @@ fn inline_rel_spec(style: &ComputedValues, rtl: bool) -> Result<Option<Rel>, &'s
     Ok(Some(Rel { x: x.0, xf: x.1, y: y.0, yf: y.1, yi, xm: x.2, ym: y.2 }))
 }
 
-// An inset's length-percentage, None for `auto`.
+// An inset's length-percentage, None for `auto` — and for an anchor function, of a box no layout has placed yet (anchors.rs).
 pub(crate) fn inset_lp(v: &style::values::computed::position::Inset) -> Result<Option<&LengthPercentage>, &'static str> {
     use style::values::generics::position::GenericInset as Inset;
-    use style::values::generics::Optional;
     match v {
         Inset::LengthPercentage(lp) => Ok(Some(lp)),
-        Inset::Auto => Ok(None),
-        // (…an `anchor()` / `anchor-size()` inset with no anchor to place it — none is modelled — is its FALLBACK, and
-        // with none invalid at computed-value time: the initial `auto`. Chrome: `top: anchor(--a bottom, 30px)` with no
-        // `--a` is 30.)
-        Inset::AnchorFunction(f) => match &f.fallback {
-            Optional::Some(fallback) => inset_lp(fallback),
-            Optional::None => Ok(None),
-        },
-        Inset::AnchorSizeFunction(f) => match &f.fallback {
-            Optional::Some(fallback) => inset_lp(fallback),
-            Optional::None => Ok(None),
-        },
-        Inset::AnchorContainingCalcFunction(_) => Ok(None),
+        Inset::Auto | Inset::AnchorFunction(_) | Inset::AnchorSizeFunction(_) | Inset::AnchorContainingCalcFunction(_) => Ok(None),
     }
 }
 // Does the box contain its out-of-flow descendants, fixed ones included (`containsOutOfFlow`): a filter, a transform
@@ -7077,9 +7071,7 @@ pub(crate) fn preferred_ratio(style: &ComputedValues) -> Option<(f64, bool)> {
     (w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()).then(|| (w / h, ar.auto))
 }
 
-// A size's length-percentage, None for `auto` / `none` / a keyword — and for an `anchor-size()`, which takes the size of
-// an anchor the layout does not model (CSS Anchor Positioning): such a declaration is read as no size at all (a gap —
-// the fallback a function carries, and a real anchor's size, are backlog).
+// A size's length-percentage, None for `auto` / `none` / a keyword — and for an anchor function, as an inset's.
 pub(crate) fn size_lp(v: &style::values::computed::Size) -> Option<&LengthPercentage> {
     use style::values::generics::length::GenericSize as Size;
     match v {

@@ -46,17 +46,16 @@ impl Align {
 // the axes `[x, y]` (`physical`), clamped to the box's range. Empty for an element with no box (§12.4 stops there: running the alignment
 // against a zero rect scrolled the page toward its top) or a fixed one, which no scroller moves; and none past a fixed
 // ancestor, which carries `id` with it — scrolling what lies outside it would move the page under it, and the target
-// not at all.
+// not at all — but the viewport in the axes either follows an anchor in that the page carries (Chrome and Firefox).
 fn cssom_plan(arena: &mut RealmArena, id: NodeId, aligns: [Align; 2]) -> Vec<(NodeId, [f64; 2])> {
     let root = arena.layout_root;
-    if rendered_box(arena, id).is_none() || Some(id) != root && arena.get(id).and_then(|n| laid(arena, n)).is_some_and(is_fixed) {
+    if rendered_box(arena, id).is_none() {
         return Vec::new();
     }
     // (…the box scrolled to is the border box grown by the gap a page asks to be left around it — how a site with a
     // fixed header keeps an anchor from landing under it)
     let margin = scroll_margin(arena, id);
-    let start = if let Some(root) = root.filter(|&r| r == id) { Some((root, true)) } else { scrolled_by(arena, id) };
-    align_through(arena, start, |arena| rendered_box(arena, id), margin, aligns).0
+    align_through(arena, Some((id, root == Some(id))), |arena| rendered_box(arena, id), margin, aligns).0
 }
 // The gaps a page asks to be left around `id` as it is scrolled to, `[top, right, bottom, left]` (CSS Scroll Snap 1 §5.1).
 pub(crate) fn scroll_margin(arena: &RealmArena, id: NodeId) -> [f64; 4] {
@@ -94,8 +93,9 @@ fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], aligns:
     align_through(arena, Some((container, true)), in_viewport, [0.0; 4], aligns)
 }
 // The moves of every scrolling box from `start` out — the viewport the last — that align the target box (`target`: where
-// it is in the viewport as the boxes stand), grown by `margin`, as `aligns` asks; none past a fixed box, which
-// carries it; and where the target is once they moved. Up the boxes whose scrolling carries it (`scrolled_by`): an
+// it is in the viewport as the boxes stand), grown by `margin`, as `aligns` asks; past a fixed box, which
+// carries it, the viewport's alone, in the axes that box follows an anchor in; and where the target is once they moved.
+// Up the boxes whose scrolling carries it (`scrolled_by`): an
 // out-of-flow box's containing block chain, so no scroller between an absolute box and its containing block — nor any
 // ancestor of an element in the top layer — is moved for it, as no such scroll would move it.
 fn align_through(
@@ -103,20 +103,22 @@ fn align_through(
     start: Option<(NodeId, bool)>,
     target: impl Fn(&RealmArena) -> Option<[f64; 4]>,
     margin: [f64; 4],
-    [ax, ay]: [Align; 2],
+    aligns: [Align; 2],
 ) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
     let root = arena.layout_root;
     let mut plan = Plan::default();
     let mut at = start;
+    let mut held = [false; 2];
     while let Some((p, scrolls_it)) = at {
         let is_root = Some(p) == root;
         let pb = arena.get(p).and_then(|n| laid(arena, n)).copied();
         if is_root || scrolls_it && arena.get(p).zip(pb).is_some_and(|(n, b)| scrolls_content(n, &b)) {
             if let (Some(port), Some(rect)) = (viewing_region(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
                 let [x, y, w, h] = grown(rect, margin);
-                let dy = align_delta(y - port[1], h, port[3], ay);
+                let [ax, ay] = aligns;
+                let dy = if held[1] { 0.0 } else { align_delta(y - port[1], h, port[3], ay) };
                 let part_shown = x < port[0] + port[2] && x + w > port[0];
-                let dx = if ax == Align::CenterUnlessShown && part_shown { 0.0 } else { align_delta(x - port[0], w, port[2], ax) };
+                let dx = if held[0] || ax == Align::CenterUnlessShown && part_shown { 0.0 } else { align_delta(x - port[0], w, port[2], ax) };
                 if dx != 0.0 || dy != 0.0 {
                     plan.step(arena, p, [dx, dy]);
                 }
@@ -126,7 +128,10 @@ fn align_through(
             }
         }
         if pb.is_some_and(|b| is_fixed(&b)) {
-            break;
+            held = crate::anchors::carried_by_page(arena, p).map(|carried| !carried);
+            if held == [true; 2] {
+                break;
+            }
         }
         at = scrolled_by(arena, p);
     }
@@ -353,6 +358,7 @@ fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: Dr
     });
     if let Some((p, to)) = planned.flatten() {
         scroll_move(scope, cid, p, to);
+        crate::anchors::show(scope, cid);
     }
 }
 
@@ -511,7 +517,12 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
         return false;
     }
     let plan = planned(scope, cid, |arena| if_needed_plan(arena, id, nearest));
-    make(scope, cid, plan)
+    let moved = make(scope, cid, plan);
+    // (…and what goes with it, as the user is then to find it)
+    if moved {
+        crate::anchors::show(scope, cid);
+    }
+    moved
 }
 
 // The move that shows the option at `rect` (in the viewport) in its list box `root`: the least along the block axis that holds

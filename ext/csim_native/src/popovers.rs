@@ -91,6 +91,10 @@ impl Popovers {
         self.triggers.retain(|&p, &mut t| p != id && t != id);
         self.hiding.remove(&id);
     }
+    // The trigger that showed popover `id`, where it is showing and one did.
+    pub(crate) fn trigger_of(&self, id: NodeId) -> Option<NodeId> {
+        self.triggers.get(&id).copied()
+    }
     // The showing popovers that have a popover trigger, by their trigger (HTML: each such trigger a focus navigation scope
     // owner, the popovers in its scope — focus.rs).
     pub(crate) fn triggered(&self) -> FxHashMap<NodeId, Vec<NodeId>> {
@@ -205,10 +209,6 @@ impl RealmArena {
         let Some((realm, bits)) = self.get(el).map(|n| (n.realm, n.state)) else { return };
         let bits = if open { bits | STATE_POPOVER_OPEN } else { bits & !STATE_POPOVER_OPEN };
         self.enter(realm).set_state(el, bits);
-        // (…a picker goes to its place, or leaves it, whether or not its style says another thing now)
-        if self.get(el).is_some_and(NodeData::is_picker) {
-            self.note_restyled(el);
-        }
     }
 
     // HTML "hide popover" given `el`, false, false and false — no event fired, no focus moved — as its removing steps

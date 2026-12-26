@@ -135,6 +135,11 @@
 
 - **Vertical writing modes** (`writing-mode: vertical-rl` / `vertical-lr`), boxes of another writing mode than their
   parent's included.
+- **CSS anchor positioning**: a popover, a menu or a tooltip is where its anchor has it. `anchor-name`, `anchor-scope` and
+  `position-anchor` (a popover's own anchor being the button that opened it), `position-area`, `anchor()`, `anchor-size()` and
+  `anchor-center`, and the scrolling of the anchor; `position-try-fallbacks`, `position-try-order` and `@position-try` for a
+  box that would overflow; and `position-visibility`: a box whose anchor is scrolled out of sight can't be clicked. A
+  transition between two anchored places jumps to its end, as in Firefox.
 - An absolutely positioned box whose `left` and `right` (or `top` and `bottom`) cross stays at the side its containing block's
   text starts from, its percentage margins and padding are of that block's inline size, and one of another writing mode is as
   wide as its `width: max-content` has it between two insets too.

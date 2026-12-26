@@ -29,24 +29,27 @@ use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
 use style_traits::{CssWriter, ParsingMode, ToCss};
 
 // What a block belongs to, which decides what it may declare: the properties of a style rule (an element's `style`
-// attribute is one), of a keyframe, of a page — or an `@font-face` rule's descriptors.
+// attribute is one), of a keyframe, of a page, of a position option (`@position-try`) — or an `@font-face` rule's descriptors.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     Style,
     Keyframe,
     Page,
     FontFace,
+    PositionTry,
 }
 // …by the number the bindings give it (cssom.js): a style rule's, any other.
 const KEYFRAME_BLOCK: u32 = 1;
 const PAGE_BLOCK: u32 = 2;
 const FONT_FACE_BLOCK: u32 = 3;
+const POSITION_TRY_BLOCK: u32 = 4;
 impl Kind {
     pub(crate) fn from_u32(n: u32) -> Kind {
         match n {
             KEYFRAME_BLOCK => Kind::Keyframe,
             PAGE_BLOCK => Kind::Page,
             FONT_FACE_BLOCK => Kind::FontFace,
+            POSITION_TRY_BLOCK => Kind::PositionTry,
             _ => Kind::Style,
         }
     }
@@ -56,6 +59,7 @@ impl Kind {
             Kind::Keyframe => CssRuleType::Keyframe,
             Kind::Page => CssRuleType::Page,
             Kind::FontFace => CssRuleType::FontFace,
+            Kind::PositionTry => CssRuleType::PositionTry,
         }
     }
 }

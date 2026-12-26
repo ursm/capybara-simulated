@@ -14,7 +14,6 @@ use style::values::computed::Appearance;
 
 use crate::dom::{dom, NodeId, NodeKind, RealmArena, PICKER, STATE_POPOVER_OPEN};
 use crate::style::{primary_style, StyleEngine};
-use crate::walk::Side;
 
 // Is `style` a select's or a picker's of base appearance?
 pub(crate) fn is_base(style: &ComputedValues) -> bool {
@@ -247,7 +246,7 @@ impl RealmArena {
     // last that shows whole, else a page away, the farthest that would show whole with it (Chrome).
     pub(crate) fn picker_page(&self, select: NodeId, option: NodeId, options: &[NodeId], forward: bool) -> Option<NodeId> {
         let picker = self.open_picker_of(select)?;
-        let across = is_across(crate::walk::flow_sides(&*primary_style(self, picker)?)[1]);
+        let across = primary_style(self, picker)?.writing_mode.is_vertical();
         let extent = |[x, y, w, h]: [f64; 4]| if across { (x, w) } else { (y, h) };
         let (edge, page) = extent(crate::geometry::client_box(self, picker)?);
         let top = extent(crate::geometry::rendered_box(self, picker)?).0 + edge;
@@ -260,181 +259,5 @@ impl RealmArena {
         let ahead: Vec<NodeId> = if forward { options[from + 1..].to_vec() } else { options[..from].iter().rev().copied().collect() };
         let shown = ahead.iter().copied().take_while(shows).last();
         shown.or_else(|| ahead.iter().copied().take_while(near).last()).or_else(|| ahead.first().copied())
-    }
-}
-
-// ── Its place ────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-// Where an open picker is placed: beside its select, as HTML's sheet has it — `position-area: self-block-end
-// span-self-inline-end`, `position-try-order: most-block-size`, `position-try-fallbacks` the three other corners. No page's
-// anchor positioning is modelled, so the layout is told the area and where in it the picker sits: found of the select's
-// box, which a pass has to lay out first, and of the picker's own size, which the next one does (`place_pickers`).
-#[derive(Clone)]
-pub(crate) struct Place {
-    // The rect of the viewport it is laid out in, the sides of that it is at (each axis's), and what an `auto` minimum
-    // inline size is, its select's.
-    pub(crate) area: [f64; 4],
-    pub(crate) at: [Side; 2],
-    pub(crate) min_inline: f64,
-    found_of: FoundOf,
-    // The corners in the order they are tried, the one being tried — past them, none it fits — and the size the picker had
-    // as it was settled.
-    corners: Vec<Corner>,
-    tried: usize,
-    settled: Option<[f64; 2]>,
-}
-// The block side and the inline side of its select a picker is at, which reaches from there to the viewport's edge.
-type Corner = [Side; 2];
-// What a place is found of: the select's box on the viewport, the viewport and whether the page's blocks are laid out
-// across it, and the sides the picker flows between.
-#[derive(Clone, PartialEq)]
-struct FoundOf {
-    anchor: [f64; 4],
-    viewport: [f64; 2],
-    vertical: bool,
-    flow: [Side; 4],
-}
-impl Place {
-    // (`kept`: the corner it was at till its select moved, or it changed its own size, which it keeps for as long as it fits
-    // there: CSS Anchor Positioning 1's "last successful position option")
-    fn new(found_of: FoundOf, kept: Option<Corner>) -> Place {
-        let min_inline = found_of.anchor[if is_across(found_of.flow[0]) { 3 } else { 2 }];
-        let mut place = Place { area: [0.0; 4], at: [Side::Left, Side::Top], min_inline, found_of, corners: Vec::new(), tried: 0, settled: None };
-        place.corners = kept.into_iter().chain(place.by_room()).collect();
-        place.try_corner(0);
-        place
-    }
-    // The corners, the roomiest in the page's block axis first (Chrome: a vertical select's is at its block-end however
-    // little room there is).
-    fn by_room(&self) -> [Corner; 4] {
-        let [block_start, block_end, inline_start, inline_end] = self.found_of.flow;
-        let mut corners = [self.declared(), [block_start, inline_start], [block_end, inline_end], [block_start, inline_end]];
-        let room = |corner: &Corner| self.area_at(*corner).0[if self.found_of.vertical { 2 } else { 3 }];
-        corners.sort_by(|a, b| room(b).total_cmp(&room(a)));
-        corners
-    }
-    // …and the one its sheet declares: at the select's block-end, and reaching to the inline end from its inline start.
-    fn declared(&self) -> Corner {
-        [self.found_of.flow[1], self.found_of.flow[2]]
-    }
-    // The corner it is settled at, where it fits that.
-    fn fits(&self) -> Option<Corner> {
-        self.corners.get(self.tried).copied().filter(|_| self.settled.is_some())
-    }
-    // The select's start and size along an axis, and the viewport's size.
-    fn along(&self, across: bool) -> (f64, f64, f64) {
-        let FoundOf { anchor: [x, y, w, h], viewport: [vw, vh], .. } = self.found_of;
-        if across { (x, w, vw) } else { (y, h, vh) }
-    }
-    // The area at a corner, and the sides of it the picker is at.
-    fn area_at(&self, [block, inline]: Corner) -> ([f64; 4], [Side; 2]) {
-        // (…a select off the viewport reaching from there: CSS Anchor Positioning 1 §3.1)
-        let beside = {
-            let (start, size, limit) = self.along(is_across(block));
-            if is_far(block) { (start + size, limit.max(start + size), opposite(block)) } else { (start.min(0.0), start, opposite(block)) }
-        };
-        let over = {
-            let (start, size, limit) = self.along(is_across(inline));
-            if is_far(inline) { (start.min(0.0), start + size, inline) } else { (start, limit.max(start + size), inline) }
-        };
-        let ((left, right, x), (top, bottom, y)) = if is_across(block) { (beside, over) } else { (over, beside) };
-        ([left, top, right - left, bottom - top], [x, y])
-    }
-    fn try_corner(&mut self, corner: usize) {
-        (self.area, self.at) = self.area_at(self.corners.get(corner).copied().unwrap_or(self.declared()));
-        self.tried = corner;
-    }
-    // The picker laid out in the area, its margin box as large as `size`: whether it is to be laid out again, at another
-    // corner — the first it overflows in neither axis — or, where there is none, at the declared one, moved along each axis
-    // it overflows to stay in the viewport (CSS Anchor Positioning 1 §4.2).
-    fn fitted(&mut self, size: [f64; 2]) -> bool {
-        const EPSILON: f64 = 0.01;
-        if self.settled.is_some_and(|settled| settled == size) {
-            return false;
-        }
-        let kept = self.fits();
-        if self.settled.take().is_some() {
-            *self = Place::new(self.found_of.clone(), kept);
-            // (…a corner it keeps the one it was laid out at just now)
-            if kept.is_none() {
-                return true;
-            }
-        }
-        let over = |axis: usize| size[axis] > self.area[axis + 2] + EPSILON;
-        let overflows = [over(0), over(1)];
-        let none = self.corners.len();
-        if self.tried > none || overflows == [false, false] {
-            self.settled = Some(size);
-            return false;
-        }
-        if self.tried < none {
-            self.try_corner(self.tried + 1);
-            return true;
-        }
-        for axis in (0..2).filter(|&axis| overflows[axis]) {
-            let (start, room, full) = (self.area[axis], self.area[axis + 2], self.found_of.viewport[axis]);
-            let near = if is_far(self.at[axis]) { start + room - size[axis] } else { start };
-            (self.area[axis], self.area[axis + 2]) = (near.min(full - size[axis]).max(0.0), size[axis]);
-        }
-        self.tried = none + 1;
-        true
-    }
-}
-
-fn is_across(side: Side) -> bool {
-    matches!(side, Side::Left | Side::Right)
-}
-fn is_far(side: Side) -> bool {
-    matches!(side, Side::Right | Side::Bottom)
-}
-fn opposite(side: Side) -> Side {
-    match side {
-        Side::Left => Side::Right,
-        Side::Right => Side::Left,
-        Side::Top => Side::Bottom,
-        Side::Bottom => Side::Top,
-    }
-}
-
-impl RealmArena {
-    pub(crate) fn picker_place(&self, picker: NodeId) -> Option<&Place> {
-        self.picker_places.get(&picker).filter(|_| self.in_top_layer(picker))
-    }
-    // The open pickers put beside their selects as the last pass laid both out: whether any is to be laid out again there.
-    pub(crate) fn place_pickers(&mut self) -> bool {
-        if self.picker_places.is_empty() && !self.open_pickers().any(|_| true) {
-            return false;
-        }
-        let open: Vec<NodeId> = self.open_pickers().collect();
-        self.picker_places.retain(|p, _| open.contains(p));
-        let mut moved = false;
-        for picker in open {
-            let Some((select, _)) = self.get(picker).and_then(|n| n.generated_of) else { continue };
-            let (Some(anchor), Some(css)) = (crate::geometry::rendered_box(self, select), primary_style(self, picker)) else { continue };
-            let Some([.., w, h]) = crate::geometry::own_box(self, picker) else { continue };
-            let margins = crate::geometry::declared_edges(self, picker).unwrap_or_default();
-            let vertical = self.layout_root.is_some_and(|root| crate::writing_modes::is_vertical(crate::walk::principal_wm(self, root)));
-            let found_of = FoundOf { anchor, viewport: self.viewport, vertical, flow: crate::walk::flow_sides(&css) };
-            let again = match self.picker_places.get_mut(&picker) {
-                Some(place) if place.found_of == found_of => place.fitted([w + margins[1] + margins[3], h + margins[0] + margins[2]]),
-                place => {
-                    let kept = place.filter(|place| place.found_of.flow == found_of.flow).and_then(|place| place.fits());
-                    self.picker_places.insert(picker, Place::new(found_of, kept));
-                    true
-                }
-            };
-            if again {
-                self.note_restyled(picker);
-                moved = true;
-            }
-        }
-        moved
-    }
-    fn open_pickers(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.top_layer.iter().copied().filter(|&p| self.get(p).is_some_and(|n| n.is_picker()))
-    }
-    // Something of the document scrolled: an open picker goes with its select.
-    pub(crate) fn pickers_scrolled(&self) {
-        self.open_pickers().for_each(|p| self.note_restyled(p));
     }
 }

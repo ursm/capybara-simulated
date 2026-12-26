@@ -232,7 +232,8 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
         let Some(sc) = Scroller::of(arena, s) else { return false };
         let Some(at) = sc.at(arena, anchor.node) else { return false };
         let delta = at - anchor.at;
-        if delta == 0.0 {
+        // (…nor by one in a box that goes with other scrolling than the scroller's, that of what it is placed by: anchors.rs)
+        if delta == 0.0 || !within(arena, &sc, Some(anchor.node), |n| crate::anchors::is_carried(arena, n)) {
             return true;
         }
         if suppressed(arena, s, anchor.node, &triggers) {
