@@ -1890,10 +1890,10 @@ impl Outcome {
 pub(crate) struct Laid {
     pub(crate) boxes: Vec<Box>,
     pub(crate) frags: Vec<FragRow>,
-    // …and the text pieces, where the pass was asked for them (`TextRow`), and the rows of preserved
-    // white space alone on its line (`is_blank`), each with how many pieces come before it.
+    // …and the text pieces, where the pass was asked for them (`TextRow`), and the rows of white space with no text of its
+    // run beside it (`WHITE_ALONE`), each with how many pieces come before it.
     pub(crate) texts: Vec<TextRow>,
-    pub(crate) blanks: Vec<(usize, TextRow)>,
+    pub(crate) whites: Vec<(usize, TextRow)>,
     // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
     pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
     // …and what the columns of its multi-column containers leave (columns.rs).
@@ -2040,11 +2040,9 @@ pub(crate) const BESIDE_PLAIN: u8 = 4;
 // …and with them, that the piece is on a first line a `::first-line` styles the font of, and its run as that has it
 // (`Run::on_first_line`).
 pub(crate) const ON_FIRST_LINE: u8 = 8;
-// Is the row of preserved white space with no other text of its run on its line (`line_layout`'s `note_blank!`): no piece, but
-// where that white space ends — up to the newline that ends the line, where one does. (A hyphen's empty range has a width.)
-fn is_blank(r: &TextRow) -> bool {
-    r[1] == r[2] && r[6] == 0.0
-}
+// …and that it is no piece, but white space with no other text of its run on its line (`line_layout`'s `note_white!`): up to the
+// newline that ends the line, where one does, and a collapsible run of it as wide as its one space.
+pub(crate) const WHITE_ALONE: u8 = 16;
 // A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
 pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
     if r[TEXT_ROW_WM] == 0.0 {
@@ -2232,15 +2230,16 @@ impl FragStore {
             let mut pass = m.borrow_mut();
             let Some(p) = pass.as_mut() else { return Default::default() };
             let frags = p.rows.iter_mut().flat_map(std::mem::take).collect();
-            let (mut texts, mut blanks) = (Vec::new(), Vec::new());
+            let pieces = p.texts.iter().flatten().map(Vec::len).sum();
+            let (mut texts, mut whites) = (Vec::with_capacity(pieces), Vec::new());
             for row in p.texts.iter_mut().flatten().flat_map(std::mem::take) {
-                if is_blank(&row) {
-                    blanks.push((texts.len(), row));
+                if row[10] as u8 & WHITE_ALONE != 0 {
+                    whites.push((texts.len(), row));
                 } else {
                     texts.push(row);
                 }
             }
-            (frags, texts, blanks)
+            (frags, texts, whites)
         })
     }
 }
@@ -2416,7 +2415,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, Vec<Option<ChunkRoot>>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), blanks: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -2548,9 +2547,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // The inline boxes' fragments, each laid out by the text block its runs belong to and placed with it. A box no
     // text block answered for is left out: every tabled box belongs to a committed stream, so an absent one is a
     // bug to see, not a box to guess at.
-    let (frags, texts, blanks) = FragStore::take();
-    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts, blanks, tracks: TrackStore::take(), columns })
+    let (frags, texts, whites) = FragStore::take();
+    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len() + whites.len()));
+    Outcome::LaidOut(Laid { boxes, frags, texts, whites, tracks: TrackStore::take(), columns })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -2997,7 +2996,7 @@ fn line_layout(
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
     let mut line_pieces: Vec<LinePiece> = Vec::new();
-    // …and the run of the last of them, and whether that is white space alone (`note_blank!`): recorded or not, as what goes
+    // …and the run of the last of them, and whether that is white space alone (`note_white!`): recorded or not, as what goes
     // down on a line that reorders is up to it.
     let mut last_piece: Option<(usize, bool)> = None;
     // …and how many of the line's justification gaps come before the piece about to go down.
@@ -3025,7 +3024,7 @@ fn line_layout(
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push(LinePiece { run: ri, start, end, x: at, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps_before: gaps });
+                        line_pieces.push(LinePiece { run: ri, start, end, x: at, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps_before: gaps, white: false });
                     }
                 }
                 Some(levels) => {
@@ -3035,7 +3034,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&now[ri], &now_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps });
+                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps, white: false });
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -3044,26 +3043,27 @@ fn line_layout(
             }
         }};
     }
-    // Preserved white space of run `$ri` up to `$at` is on the line, `$from` to the pen — a newline of no width among it: a row of
-    // its own (`is_blank`) while nothing else of the run is on the line, and an item of a line that reorders.
-    macro_rules! note_blank {
-        ($ri:expr, $at:expr, $from:expr) => {{
-            let (ri, at): (usize, usize) = ($ri, $at);
+    // White space `$start..$end` of run `$ri` is on the line, from `$at` to `$to` — a newline of no width among it: a row of its
+    // own (`WHITE_ALONE`) while nothing else of the run is on the line, and an item of a line that reorders.
+    macro_rules! note_white {
+        ($ri:expr, $start:expr, $end:expr, $at:expr, $to:expr) => {{
+            let (ri, start, end, at, to): (usize, usize, usize, f64, f64) = ($ri, $start, $end, $at, $to);
             if last_piece != Some((ri, false)) {
-                let pen = band_l!(total) + line_x;
                 let goes_on = last_piece.replace((ri, true)) == Some((ri, true));
-                if goes_on {
-                    line_pieces.pop();
-                }
                 if bidi.is_some() {
                     match line_segs.last_mut().filter(|_| goes_on) {
-                        Some(last) => last.to = pen,
-                        None => line_segs.push(crate::bidi::Placed { at: $from, to: pen, level: 0, kind: crate::bidi::Kind::Space, before: 0, after: 0 }),
+                        Some(last) => last.to = to,
+                        None => line_segs.push(crate::bidi::Placed { at, to, level: 0, kind: crate::bidi::Kind::Space, before: 0, after: 0 }),
                     }
                 }
-                let (rx, ry) = open.last().map_or((0.0, 0.0), |o| (frags[o.frag].ib.rel_x, frags[o.frag].ib.rel_y));
                 if recording {
-                    line_pieces.push(LinePiece { run: ri, start: at, end: at, x: pen, w: 0.0, rel: [rx, ry], levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps_before: 0 });
+                    match line_pieces.last_mut().filter(|_| goes_on) {
+                        Some(last) => (last.end, last.w) = (end, to - last.x),
+                        None => {
+                            let rel = open.last().map_or([0.0; 2], |o| [frags[o.frag].ib.rel_x, frags[o.frag].ib.rel_y]);
+                            line_pieces.push(LinePiece { run: ri, start, end, x: at, w: to - at, rel, levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps_before: 0, white: true });
+                        }
+                    }
                 }
             }
         }};
@@ -3073,7 +3073,7 @@ fn line_layout(
         ($ri:expr, $at:expr) => {{
             let pen = band_l!(total) + line_x;
             note_open!(pen, pen, false);
-            note_blank!($ri, $at, pen);
+            note_white!($ri, $at, $at, pen, pen);
         }};
     }
     // Move the pen past a placement `$w` wide, and say where it began and ended — the end read as the pen's new
@@ -3112,6 +3112,8 @@ fn line_layout(
         }};
     }
     let mut pending_space: Option<PendingSpace> = None;
+    // …and how many of a reordering line's items were down before it.
+    let mut space_segs = 0usize;
     // Where the line ends before a collapsed space pending on it, and that space's advance, `$none` with none: it hangs, and
     // takes room only once content follows it (`Glue::gap`).
     macro_rules! before_space {
@@ -3241,7 +3243,7 @@ fn line_layout(
             if hang == 0.0 {
                 hang_at = band_l!(total) + line_x;
                 hang_no += 1;
-                hang_segs = line_segs.len();
+                hang_segs = space_segs;
             }
             line_x += $w;
             hang += $w;
@@ -3358,7 +3360,7 @@ fn line_layout(
                         }
                     }
                 }
-                for p in &mut line_segs[hang_segs..] {
+                for p in line_segs.iter_mut().skip(hang_segs) {
                     let after = !matches!(p.kind, crate::bidi::Kind::Text | crate::bidi::Kind::Space);
                     (p.at, p.to) = if after { (p.at - hang, p.to - hang) } else { (closed_up(p.at), closed_up(p.to)) };
                 }
@@ -3534,28 +3536,31 @@ fn line_layout(
             {
                 last_piece = None;
             }
-            for LinePiece { run: ri, start, end, x, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before } in line_pieces.drain(..) {
+            // (…none of white space that hangs at the line's end, removed)
+            if hang > 0.0 && line_pieces.last().is_some_and(|p| p.white) {
+                line_pieces.pop();
+            }
+            for LinePiece { run: ri, start, end, x, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before, white } in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().skip(gaps_before).filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
                 let (on_line, wrapped) = ((texts.len() - line_rows) as f64, if $wrap { 1.0 } else { 0.0 });
                 let width = w + inside as f64 * extra;
                 // (…white space alone may stand after what hangs, where a word never does, wherever a negative margin took it)
-                let blank = start == end && w == 0.0;
                 let left = match &order {
-                    Some(o) if blank => {
-                        let (end, at) = o.end_of(item);
+                    Some(o) if white => {
+                        let (left, at) = o.white(item);
                         (level, before, after) = (at, at, at);
-                        end + base
+                        left + base
                     }
                     Some(o) => o.place(item) + base,
-                    None if blank => closed_up(x) + shift_at(closed_up(x)),
+                    None if white => closed_up(x) + shift_at(closed_up(x)),
                     None => x + shift_box(gaps_before),
                 };
                 let space_after = x + w < hang_end - 0.01;
                 let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|&g| g >= x + w - 0.01));
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if space_after { BESIDE_AFTER } else { 0 } | if space_after && !spreads { BESIDE_PLAIN } else { 0 };
-                let beside = beside | if line_no == 0 && !styled.is_empty() { ON_FIRST_LINE } else { 0 };
+                let beside = beside | if line_no == 0 && !styled.is_empty() { ON_FIRST_LINE } else { 0 } | if white { WHITE_ALONE } else { 0 };
                 let mut row = [0.0; TEXT_ROW_LEN];
                 row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 row[TEXT_ROW_SPREAD] = extra;
@@ -3566,7 +3571,7 @@ fn line_layout(
                 let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
                 let spaced = |at: f64| unspaced == 0.0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
-                match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
+                match texts.last_mut().filter(|l| !white && this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
                     Some(last) => {
                         last[2] = end as f64;
                         last[6] = row[3] + row[6] - last[3];
@@ -4059,10 +4064,10 @@ fn line_layout(
                         other
                     }};
                 }
-                // A run of collapsible white space that is not a `pre-line` newline's: ONE space where it collapses
+                // A run of collapsible white space, `$start..$end`, that is not a `pre-line` newline's: ONE space where it collapses
                 // into content, nothing (but its break opportunity) where it does not.
                 macro_rules! collapse_space {
-                    () => {{
+                    ($start:expr, $end:expr) => {{
                         if !line_has_content {
                             // At a line start — no CONTENT on it yet; an inline box's edges alone do not
                             // end it (`line_has_content`) — the space itself collapses away, but the break
@@ -4122,7 +4127,10 @@ fn line_layout(
                                     // space itself only waits (below), but where it will
                                     // sit is where the flow stands now.
                                     // (…its end read as the pen will read it once the space is placed.)
-                                    note_open!(band_l!(total) + line_x, band_l!(total) + (line_x + space_w), true);
+                                    let (at, to) = (band_l!(total) + line_x, band_l!(total) + (line_x + space_w));
+                                    note_open!(at, to, true);
+                                    space_segs = line_segs.len();
+                                    note_white!(ri, $start, $end, at, to);
                                     // …and it REPLACES the opportunity the text before it left (a hyphen,
                                     // a wide character): trailing white space supersedes any earlier
                                     // opportunity. Whether it breaks is ITS OWN mode's to say (`!no_wrap`).
@@ -4419,7 +4427,7 @@ fn line_layout(
                                         if spaces_break {
                                             note_text!(ri, i, i + 1, at, adv, open.last().map(|o| o.frag));
                                         } else {
-                                            note_blank!(ri, i + 1, at);
+                                            note_white!(ri, i, i + 1, at, to);
                                         }
                                         drop_hangs!(false);
                                         note_open!(at, to, false);
@@ -4473,7 +4481,7 @@ fn line_layout(
                                 i += 1;
                             }
                             if spaces_first {
-                                collapse_space!();
+                                collapse_space!(run_start, i);
                             }
                             if break_nl && nl > 0 {
                                 // …and a `pre-line` newline ends its line the same way a preserved one does,
@@ -5375,8 +5383,8 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
     }
     Some(furthest.max(width))
 }
-// A piece of text on the line being laid out (`line_layout`): `start..end` of run `run` from `x`, `w` wide — none of it, and no
-// width, for white space alone (`note_blank!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
+// A piece of text on the line being laid out (`line_layout`): `start..end` of run `run` from `x`, `w` wide — `white` for white
+// space alone (`note_white!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
 // and those either side, `item` which of the line's reordered stretches it is, `follows` whether anything on the line is
 // before it, `hung` the vertical alignment it has and `gaps_before` how many of the line's justification gaps come before it.
 struct LinePiece {
@@ -5391,6 +5399,7 @@ struct LinePiece {
     follows: bool,
     hung: usize,
     gaps_before: usize,
+    white: bool,
 }
 // An out-of-flow marker waiting on an inline's unplaced opening edge (`line_layout`): its record, the relative offset of
 // the inlines around it, how many inlines are open around it, the pen and line it was written at, and whether its box is

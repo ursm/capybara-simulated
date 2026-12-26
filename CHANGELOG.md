@@ -46,6 +46,9 @@
   Chrome.
 - `text-transform: capitalize` goes on with a word past a soft hyphen, a mark or a middle dot (`ab&shy;cd` is `Abcd`), and starts
   one after an inline-block, a block and an apostrophe that begins it (`'tis` is `'Tis`), in `innerText` too.
+- **White space alone in its element** (`a<b> </b>b`), or between two images, has its rect, its carets and its place under a
+  point, and stays between its element's margins in right-to-left text. A point where one text node ends and the next starts
+  finds the one it is on.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
