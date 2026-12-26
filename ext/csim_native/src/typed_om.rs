@@ -1,12 +1,13 @@
 // The style engine's side of the CSS Typed OM (typed-om.js): what a property's value comes to as typed values — a
-// declaration of a block's, the text `CSSStyleValue.parse()` is given — as stylo reifies it (`style::typed_om`), and, where stylo has none for a value, by what the value serializes to: a keyword alone, a number
+// declaration of a block's, a computed value, the text `CSSStyleValue.parse()` is given — as stylo reifies it
+// (`style::typed_om`), and, where stylo has none for a value, by what the value serializes to: a keyword alone, a number
 // and its unit, a math function, an image. A property that takes a comma-separated list has a value for each item of it;
 // a shorthand's, and any other the Typed OM has no object for, is its text alone.
 
 use std::rc::Rc;
 
 use cssparser::{Parser, ParserInput, Token, TokenSerializationType};
-use style::properties::{CustomDeclarationValue, PropertyDeclaration};
+use style::properties::{CustomDeclarationValue, PropertyDeclaration, PropertyDeclarationId, PropertyId};
 use style::stylesheets::CssRuleType;
 use style::typed_om::{
     KeywordValue, MathValue, NumericType, NumericValue, PerspectiveValue, ToTyped, TransformComponent, TypedValue,
@@ -14,9 +15,11 @@ use style::typed_om::{
 };
 use style::values::generics::calc::CalcUnits;
 use style::values::specified::calc::{CalcNode, CalcParseFlags};
-use style_traits::StyleParseErrorKind;
+use style_traits::{StyleParseErrorKind, ToCss};
 
 use crate::cssom_decl::{self, Block, Key, Kind};
+use crate::dom::{NodeId, RealmArena};
+use crate::style::StyleEngine;
 
 pub(crate) enum Value {
     // (…with no object of the Typed OM's of its own: its text)
@@ -60,6 +63,39 @@ fn block_of(name: &str, text: &str) -> Option<(Key, Block)> {
     Some((key, block))
 }
 
+// The computed values of the property `name` of `id`: None for an element of no style, and a custom property it has none
+// of.
+fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str, now: f64) -> Option<Vec<Value>> {
+    let property = PropertyId::parse_enabled_for_all_content(name).ok()?;
+    let longhand = match property.as_shorthand() {
+        Ok(_) => return engine.property_value(arena, id, &property, None, now).map(|text| vec![of_shorthand(name, text)]),
+        Err(PropertyDeclarationId::Custom(wanted)) => {
+            let style = engine.computed_style(arena, id, None, now)?;
+            let custom = style.custom_properties();
+            let value = custom.inherited.get(wanted).or_else(|| custom.non_inherited.get(wanted))?;
+            return Some(vec![Value::Unparsed(segments(&value.to_css_string()))]);
+        }
+        Err(PropertyDeclarationId::Longhand(longhand)) => longhand,
+    };
+    let style = engine.computed_style(arena, id, None, now)?;
+    let mut text = String::new();
+    style.computed_or_resolved_value(longhand, None, &mut text).ok()?;
+    if COMPUTED_TEXT_ALONE.contains(&name) {
+        return Some(vec![Value::Opaque(text)]);
+    }
+    Some(of_value(name, style.property_value_to_typed_value_list(longhand), &text))
+}
+
+// The name of the `index`th of the custom properties `id` has computed values of, by the code units of a JavaScript
+// string: None past the last.
+fn custom_name(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, index: usize, now: f64) -> Option<String> {
+    let style = engine.computed_style(arena, id, None, now)?;
+    let custom = style.custom_properties();
+    let mut names: Vec<&str> = custom.inherited.iter().chain(custom.non_inherited.iter()).map(|(name, _)| &**name).collect();
+    let by_units = |a: &&str, b: &&str| a.encode_utf16().cmp(b.encode_utf16());
+    (index < names.len()).then(|| format!("--{}", names.select_nth_unstable_by(index, by_units).1))
+}
+
 // (…its text, a `var()` or a CSS-wide keyword too, which the draft has its own objects for: both browsers' — but `all`,
 // which takes nothing but keywords)
 fn of_shorthand(name: &str, text: String) -> Value {
@@ -100,6 +136,13 @@ const TEXT_ALONE: &[&str] = &[
     "list-style-type", "overflow-clip-margin", "scroll-timeline-name", "stroke", "timeline-scope", "view-timeline-inset",
     "view-timeline-name", "zoom",
 ];
+// …those whose computed value is, being a value for each side, corner or axis, or for each gap…
+const COMPUTED_TEXT_ALONE: &[&str] = &[
+    "border-bottom-left-radius", "border-bottom-right-radius", "border-end-end-radius", "border-end-start-radius",
+    "border-image-outset", "border-image-slice", "border-image-width", "border-start-end-radius",
+    "border-start-start-radius", "border-top-left-radius", "border-top-right-radius", "column-rule-style",
+    "column-rule-width", "scroll-snap-align",
+];
 // …those with no object but for the keywords that stand alone in them — `none`, `normal`, `auto` — what else they take a
 // name of the author's or a compound…
 const KEYWORD_ALONE: &[&str] = &[
@@ -117,6 +160,11 @@ const LISTS: &[&str] = &[
 ];
 fn is_list(name: &str) -> bool {
     LISTS.contains(&name)
+}
+// Whether a numeric value of the property is an object, and so one out of the property's range is kept, in a `calc()`.
+fn takes_numbers(name: &str) -> bool {
+    let shorthand = PropertyId::parse_enabled_for_all_content(name).is_ok_and(|id| id.as_shorthand().is_ok());
+    !shorthand && !TEXT_ALONE.contains(&name) && !KEYWORD_ALONE.contains(&name)
 }
 fn reifies(name: &str, value: &Value) -> bool {
     match value {
@@ -461,6 +509,11 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Val
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "typedParse", parse_op);
     crate::dom::register(scope, ns, "typedNumeric", numeric_op);
+    crate::dom::register(scope, ns, "typedDeclared", declared_op);
+    crate::dom::register(scope, ns, "typedComputed", computed_op);
+    crate::dom::register(scope, ns, "typedCustomName", custom_name_op);
+    crate::dom::register(scope, ns, "typedIsList", is_list_op);
+    crate::dom::register(scope, ns, "typedTakesNumbers", takes_numbers_op);
     crate::dom::register(scope, ns, "cssNumberText", number_text_op);
     crate::dom::register(scope, ns, "cssRunsTogether", runs_together_op);
 }
@@ -476,6 +529,38 @@ fn numeric_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         Some(value) => rv.set(numeric_of(scope, &value)),
         None => rv.set_null(),
     }
+}
+// __dom.typedDeclared(text, kind, docNid, base, name, nid, rule) -> the values the block has of the property
+// (`declared`); null where it does not set it.
+fn declared_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let key = crate::dom::decl_key(scope, &args);
+    let made = crate::dom::written_style(scope, &args, &key, 5);
+    let name = args.get(4).to_rust_string_lossy(scope);
+    answer(scope, &mut rv, declared(&key, made, &name));
+}
+// __dom.typedComputed(nid, name) -> the element's computed values of the property (`computed`); null where it has none.
+fn computed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let name = args.get(1).to_rust_string_lossy(scope);
+    let values = crate::resolved::settled_read(scope, |engine, arena, now| computed(engine, arena, id, &name, now)).flatten();
+    answer(scope, &mut rv, values);
+}
+// __dom.typedCustomName(nid, index) -> the `index`th of its custom properties' names (`custom_name`); undefined past them.
+fn custom_name_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let index = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
+    let name = crate::resolved::settled_read(scope, |engine, arena, now| custom_name(engine, arena, id, index, now)).flatten();
+    if let Some(name) = name.and_then(|name| v8::String::new(scope, &name)) {
+        rv.set(name.into());
+    }
+}
+// __dom.typedIsList(name) -> whether the property is a list-valued one (`LISTS`).
+fn is_list_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(is_list(&args.get(0).to_rust_string_lossy(scope)));
+}
+// __dom.typedTakesNumbers(name) -> whether a numeric value of the property is an object (`takes_numbers`).
+fn takes_numbers_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(takes_numbers(&args.get(0).to_rust_string_lossy(scope)));
 }
 // "Serialize a CSS <number>" (CSSOM §6.7.2): no more than six decimals, and no exponent but from 1e16 on: both
 // browsers'.

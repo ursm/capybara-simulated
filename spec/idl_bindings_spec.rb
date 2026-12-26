@@ -1221,4 +1221,21 @@ RSpec.describe 'IDL bindings' do
     expect(outcome('[new Image(5, -1).outerHTML, new Image(2 ** 31, "7").outerHTML]'))
       .to eq(['<img width="5" height="0">', '<img width="0" height="7">'])
   end
+
+  # (…its pairs an engine's own list, whatever a page puts on the prototypes: Chrome 159 and Firefox 162)
+  it 'ends a pair iterator at the last of the pairs' do
+    expect(session.evaluate_script(<<~JS)).to eq(['a1b2', 'ab', 'a1b2', 'width'])
+      (() => {
+        Array.prototype[1] = Array.prototype[2] = ['z', 'z'];
+        Object.prototype[3] = ['y', 'y'];
+        const all = (it) => { let s = ''; it.forEach((v, k) => { s += k + v; }); return s; };
+        const params = new URLSearchParams('a=1&b=2'), el = document.createElement('i');
+        el.style.width = '1px';
+        let keys = '', names = '';
+        for (const k of params.keys()) keys += k;
+        for (const k of el.attributeStyleMap.keys()) names += k;
+        return [all(params), keys, all(new Headers({ a: '1', b: '2' })), names];
+      })()
+    JS
+  end
 end

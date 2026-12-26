@@ -39,7 +39,6 @@ Document:
 Element:
   - activeViewTransition
   - ariaNotify
-  - computedStyleMap
   - convertPointFromNode
   - convertQuadFromNode
   - convertRectFromNode
@@ -59,7 +58,6 @@ EventTarget:
 HTMLAnchorElement:
   - attributionSourceId
 HTMLElement:
-  - attributeStyleMap
   - containerTiming
   - containerTimingIgnore
   - editContext

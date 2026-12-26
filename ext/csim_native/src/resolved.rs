@@ -544,6 +544,21 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "customPropertyName", custom_property_name_op);
 }
 
+// What `read` answers of the calling realm's style — None where it has no engine — read again once the faces a font metric
+// was computed without are told (font_resolve.rs `teach_style_faces`), and once the document is laid out for a container
+// it asked.
+pub(crate) fn settled_read<R>(scope: &mut v8::PinScope<'_, '_>, read: impl Fn(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+    let mut answer = with_engine(scope, &read);
+    let cid = crate::dom::realm_id(scope);
+    if crate::container_queries::settle_read(scope, cid) {
+        answer = with_engine(scope, &read);
+    }
+    if crate::font_resolve::teach_style_faces(scope, cid) {
+        answer = with_engine(scope, &read);
+    }
+    answer
+}
+
 // __dom.resolvedValue(nid, pseudo, name, laidOut) -> the resolved value (`resolved_value`): a string; null where
 // the layout has to be brought up to date first; undefined where there is none, or the realm has no engine.
 fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -551,18 +566,7 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let name = args.get(2).to_rust_string_lossy(scope);
     let laid_out = args.get(3).is_true();
-    let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
-    let mut answer = read(scope);
-    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces` — and
-    // once the document is laid out for a container it asked)
-    let cid = crate::dom::realm_id(scope);
-    if crate::container_queries::settle_read(scope, cid) {
-        answer = read(scope);
-    }
-    if crate::font_resolve::teach_style_faces(scope, cid) {
-        answer = read(scope);
-    }
-    match answer {
+    match settled_read(scope, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now)) {
         Some(Resolved::Value(v)) => {
             if let Some(s) = v8::String::new(scope, &v) {
                 rv.set(s.into());

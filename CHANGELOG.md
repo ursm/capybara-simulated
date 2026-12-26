@@ -304,6 +304,9 @@
 - A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose
   body fails to decode resolves, and reading its body rejects. A request's own `Cache-Control: no-cache` or `max-age=0` has
   the cached response validated.
+- **The CSS Typed OM**: `element.computedStyleMap()`, `element.attributeStyleMap` and a style rule's `styleMap`, the
+  `CSS.px(1)` factories, `CSSStyleValue.parse()`, `CSSNumericValue` with its arithmetic and conversions, the `CSSMath…`
+  values and `CSSTransformValue` with its components. An animation's `currentTime` and `startTime` take a `CSS.ms(5)`.
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.
@@ -446,6 +449,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - The `load` of a document written into a frame comes after its `DOMContentLoaded`, not amid it, where a handler of that
   removes the last frame it waits for.
 - `selectionDirection` is `forward` where it said `none`.
+- In the CSS Typed OM, a gradient, a shorthand and a list one of whose items has no object of its own are plain
+  `CSSStyleValue`s, and a two-dimensional `CSSScale` is written with both of its factors.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
 - MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
 - A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and

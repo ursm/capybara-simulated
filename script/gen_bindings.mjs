@@ -123,7 +123,6 @@ const INTERFACES = [
     omit: {
       'css-nav': 'spatial navigation is not implemented',
       'css-pseudo': 'pseudo(): CSSPseudoElement is not implemented',
-      'css-typed-om': 'computedStyleMap(): the Typed OM is not implemented',
       'css-view-transitions': 'startViewTransition / activeViewTransition: View Transitions are not implemented',
       'element-timing': 'elementTiming: Element Timing is not implemented',
       pointerlock: 'requestPointerLock: Pointer Lock is not implemented',
@@ -280,7 +279,6 @@ const INTERFACES = [
     omit: {
       ...NO_TOUCH,
       'container-timing': 'containerTiming / containerTimingIgnore: Container Timing is not implemented (a WICG proposal)',
-      'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented',
       'edit-context': 'editContext: EditContext is not implemented'
     },
     omitMembers: {
@@ -289,7 +287,7 @@ const INTERFACES = [
       scrollParent: 'the scroll container is not exposed'
     }
   }],
-  ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
+  ['SVG', 'SVGElement', { install: true, omit: NO_TOUCH }],
   ['SVG', 'SVGGraphicsElement', { install: true }],
   ['SVG', 'SVGGeometryElement', { install: true }],
   ['SVG', 'SVGSVGElement', {
@@ -395,7 +393,7 @@ const INTERFACES = [
       'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
   }],
-  ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
+  ['mathml-core', 'MathMLElement', { install: true, omit: NO_TOUCH }],
   ['html', 'Window', {
     classOnly: true,
     incumbent: ['location'],
@@ -814,6 +812,8 @@ const INTERFACES = [
   ['css-typed-om', 'CSSPerspective', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['length'] }],
   ['css-typed-om', 'CSSMatrixComponent', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['matrix'] }],
   ['css-typed-om', 'CSSImageValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'StylePropertyMapReadOnly', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'StylePropertyMap', { shell: true, platform: 1, asAsked: 'typedOM' }],
   ['cssom', 'MediaList'],
   ['cssom', 'StyleSheetList'],
   ['cssom', 'CSSRuleList'],
@@ -966,7 +966,7 @@ const RUNTIME = [
   'PLATFORM', 'createObject', 'rootInterface', 'inheritInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
-  'NO_ARGUMENTS', 'pageList', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
+  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
   'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace', 'makeNamespace'
 ];
@@ -2047,7 +2047,8 @@ function generateInterface(def, options = {}) {
       continue;
     }
     if (m.type === 'iterable') {
-      // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)`, read live)
+      // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)` or each by its index,
+      // `impl.pairAt(self, i)`, read live)
       if (m.idlType.length === 2) {
         if (!options.install) throw new Error(`${label}: a pair iterator of an interface the binding makes is not generated yet`);
         pairIterator = true;
@@ -2372,7 +2373,7 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   if (body.length) lines.push(`  class Members {`, ...body, `  }`, `  installMembers(${holder}, Members.prototype);`);
   if (statics.length) lines.push(`  class Statics {`, ...statics, `  }`, `  installMembers(${iface}, Statics.prototype);`);
   if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, IS_SELF${lenientHandlers.length ? `, ${JSON.stringify(lenientHandlers)}` : ''});`);
-  if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', (self) => impl.pairs(self), IS_SELF);`);
+  if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', impl.pairAt ?? ((self, i) => listAt(impl.pairs(self), i)), IS_SELF);`);
   if (valueIterator) lines.push(`  defineValueIterator(${iface}.prototype);`);
   else if (indexed) lines.push(`  defineIndexedIterator(${iface}.prototype);`);
   if (setlike) {
