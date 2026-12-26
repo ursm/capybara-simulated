@@ -47,6 +47,9 @@ RSpec.describe 'SVG text layout' do
     # (…Firefox, SVG 2 §11.6; Chrome has a space for the line feed. A line of Firefox's is 24 tall, one here 23, Chrome's)
     'breaks its lines where its `white-space` keeps them, each anchored' =>
       [%(<text id="t" x="50" text-anchor="middle" style="white-space: pre">ab\ncd e</text>), [[38.88, 0], [50, 0], [61.12, 0], [31.1, 23], [41.1, 23], [52.22, 23], [57.78, 23]], 60.05],
+    # (…SVG 2's: Firefox has no `textLength` of a `<tspan>`, Chrome no lines)
+    'starts a line where it does whatever `textLength` the one before has' =>
+      [%(<text id="t" style="white-space: pre"><tspan textLength="60">ab</tspan>c\nd</text>), [[0, 0], [48.88, 0], [60, 0], [70, 0], [0, 23]], 43.37],
     'transforms its letters' =>
       [%(<text id="t" style="text-transform: uppercase">ab</text>), [[0, 0], [13.34, 0]], 26.68],
     'overrides its direction' =>

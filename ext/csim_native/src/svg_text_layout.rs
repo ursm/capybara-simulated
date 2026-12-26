@@ -380,7 +380,8 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                 chunks.push(Chunk { from: fragments.len(), owner: st.owner, start, base: f64::NAN, place: Place::Line });
                 orders.push(Vec::new());
             }
-            let path = paths.iter().position(|(units, _)| units.contains(&(at + from)));
+            // (…which are in order, none in another)
+            let path = Some(paths.partition_point(|(units, _)| units.end <= at + from)).filter(|&path| paths.get(path).is_some_and(|(units, _)| units.start <= at + from));
             let last = chunks.last().map(|chunk| chunk.place);
             let place = match (path, last) {
                 (Some(path), _) => Place::On(path),
@@ -556,10 +557,16 @@ fn anchored(arena: &RealmArena, owner: NodeId, cells: &[Cell], fragments: &[Frag
 fn adjust(adjusted: &[Adjusted], visual: &[usize], cells: &mut [Cell], fragments: &mut [Fragment]) {
     // (…the element each fragment was given a length by)
     let mut given: Vec<Option<usize>> = vec![None; fragments.len()];
+    // (…and where in the visual order each is)
+    let mut place = vec![0; visual.len()];
+    for (p, &i) in visual.iter().enumerate() {
+        place[i] = p;
+    }
     for (number, Adjusted { units, length, glyphs }) in adjusted.iter().enumerate() {
-        let of = |i: usize, cells: &[Cell]| units.contains(&cells[i].at);
-        let Some(last) = visual.iter().rposition(|&i| of(i, cells)) else { continue };
-        let places: Vec<usize> = (0..=last).filter(|&p| of(visual[p], cells)).collect();
+        let [first, end] = [units.start, units.end].map(|unit| cells.partition_point(|cell| cell.at < unit));
+        let mut places = place[first..end.max(first)].to_vec();
+        places.sort_unstable();
+        let Some(&last) = places.last() else { continue };
         let starts = |p: usize| cells[visual[p]].along;
         let ends = |p: usize| cells[visual[p]].along + fragments[visual[p]].advance;
         let from = places.iter().map(|&p| starts(p)).fold(f64::INFINITY, f64::min);
@@ -600,8 +607,12 @@ fn adjust(adjusted: &[Adjusted], visual: &[usize], cells: &mut [Cell], fragments
             }
         }
         let grown = gap * (groups.len() - 1) as f64 + (to - from - fixed) * (stretch - 1.0);
+        // (…up to the line feed that ends the line)
         for &i in &visual[last + 1..] {
             cells[i].along += grown;
+            if fragments[i].chars == [LINE_FEED] {
+                break;
+            }
         }
     }
 }
