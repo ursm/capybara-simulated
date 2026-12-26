@@ -24,7 +24,8 @@ const OUT = join(ROOT, 'lib', 'capybara', 'simulated', 'js', 'src', 'generated',
 const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
-// is made (`exposeInterface`) — but, `asAsked`, as its module is first asked for it (`LAZY_INTERFACES`: svg-values.js).
+// is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
+// svg-values.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
@@ -528,30 +529,30 @@ const INTERFACES = [
   ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
-  ['engines', 'SVGPoint', { asAsked: true }],
-  ['engines', 'SVGRect', { asAsked: true }],
-  ['engines', 'SVGMatrix', { asAsked: true }],
-  ['SVG', 'SVGNumber', { asAsked: true }],
-  ['SVG', 'SVGLength', { asAsked: true }],
-  ['SVG', 'SVGAngle', { asAsked: true }],
-  ['SVG', 'SVGPreserveAspectRatio', { asAsked: true }],
-  ['SVG', 'SVGTransform', { asAsked: true }],
-  ['SVG', 'SVGNumberList', { asAsked: true }],
-  ['SVG', 'SVGLengthList', { asAsked: true }],
-  ['SVG', 'SVGPointList', { asAsked: true }],
-  ['SVG', 'SVGTransformList', { asAsked: true }],
-  ['SVG', 'SVGStringList', { asAsked: true }],
-  ['SVG', 'SVGAnimatedBoolean', { asAsked: true }],
-  ['SVG', 'SVGAnimatedEnumeration', { asAsked: true }],
-  ['SVG', 'SVGAnimatedInteger', { asAsked: true }],
-  ['SVG', 'SVGAnimatedNumber', { asAsked: true }],
-  ['SVG', 'SVGAnimatedLength', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedAngle', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedRect', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedPreserveAspectRatio', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedNumberList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedLengthList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
-  ['SVG', 'SVGAnimatedTransformList', { asAsked: true, slots: ['baseVal', 'animVal'] }],
+  ['engines', 'SVGPoint', { asAsked: 'svgValues' }],
+  ['engines', 'SVGRect', { asAsked: 'svgValues' }],
+  ['engines', 'SVGMatrix', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGNumber', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGLength', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAngle', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGPreserveAspectRatio', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGTransform', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGNumberList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGLengthList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGPointList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGTransformList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGStringList', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedBoolean', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedEnumeration', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedInteger', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedNumber', { asAsked: 'svgValues' }],
+  ['SVG', 'SVGAnimatedLength', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedAngle', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedRect', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedPreserveAspectRatio', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedNumberList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedLengthList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
+  ['SVG', 'SVGAnimatedTransformList', { asAsked: 'svgValues', slots: ['baseVal', 'animVal'] }],
   ['SVG', 'SVGUnitTypes', { shell: true }],
   ['clipboard-apis', 'ClipboardItem', { shell: true, platform: 1, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
@@ -2359,8 +2360,8 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   lines.push(`  defineClassString(${iface}.prototype, '${name}');`);
   if (unscopables.length) lines.push(`  defineUnscopables(${iface}.prototype, ${JSON.stringify(unscopables)});`);
   // (…the global's property of its name: an element interface's the realm's to define, as it makes it or as a page first
-  // reads it — `defineElementInterfaces`, `installLazyElementInterfaces` — and a [Global] interface's its global's)
-  if (!global && !isElementInterface(def)) lines.push(`  exposeInterface('${name}', ${iface});`);
+  // reads it — `defineElementInterfaces`, `installLazyInterfaces` — and a [Global] interface's its global's)
+  if (!global && !isElementInterface(def) && !interfaceOptions(name).asAsked) lines.push(`  exposeInterface('${name}', ${iface});`);
   if (unforgeables.length) lines.push(`  class Unforgeables {`, ...unforgeables, `  }`);
   if (incumbentSetters.length) lines.push(`  class IncumbentSetters {`, ...incumbentSetters, `  }`);
   const defineUnforgeables = !unforgeables.length ? '() => {}'
@@ -2935,6 +2936,9 @@ const parts = [];
 // (…an element interface made as a realm first needs it, its code within the function that makes it —
 // `defineLazyElementInterface` — so a realm that makes none is made with none of its functions either)
 const lazyParts = new Map();
+// …and, for the same, the interfaces a module makes as it is first asked for them (`asAsked`) within one function of the
+// module's, which answers their definers (`svgValuesDefinitions()`).
+const partsAsAsked = new Map();
 for (const [spec, name, options] of INTERFACES) {
   const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace') && d.name === name && !d.partial);
   if (!def) throw new Error(`${spec}: no interface ${name}`);
@@ -2942,6 +2946,7 @@ for (const [spec, name, options] of INTERFACES) {
   def.spec = spec;
   const code = def.type === 'namespace' ? generateNamespace(def, options) : def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def);
   if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
+  else if (options?.asAsked && def.type === 'interface') partsAsAsked.set(options.asAsked, [...(partsAsAsked.get(options.asAsked) ?? []), code]);
   else parts.push(code);
 }
 // The interfaces of every spec that a global the bindings make — a Window, a worker's scope of each kind — is not
@@ -3005,6 +3010,16 @@ while (pending.length) {
 for (const [name, iface] of svgElementInterfaces) {
   if (!ordered.has(iface)) throw new Error(`<${name}>: its interface ${iface} is one the bindings do not make`);
 }
+const madeAsAsked = Map.groupBy(INTERFACES.filter(([, , o]) => o?.asAsked), ([, , o]) => o.asAsked);
+for (const [module, list] of madeAsAsked) madeAsAsked.set(module, list.map(([, name]) => name));
+for (const [module, codes] of partsAsAsked) {
+  parts.push(`export function ${module}Definitions() {
+${codes.join('\n\n').replace(/^export /gm, '').replace(/^(?=.)/gm, '  ')}
+  return {
+${wrap(madeAsAsked.get(module).map((name) => `define${name}`)).replace(/^/gm, '  ')}
+  };
+}`);
+}
 const eagerElementInterfaces = elementInterfaceOrder.filter((d) => !inheritsSVGElement(d));
 const lazyElementInterfaces = elementInterfaceOrder.filter(inheritsSVGElement);
 const windowOptions = INTERFACES.find(([, n]) => n === 'Window')[2];
@@ -3057,8 +3072,9 @@ ${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inh
 // …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
 // \`Parent\`, as \`defineElementInterfaces\` makes the others, \`members\` its own.
 export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
-// (…with them the interfaces that are no element's a realm makes so — \`asAsked\` — whose maker is their own module's)
-export const LAZY_INTERFACES = ${JSON.stringify(INTERFACES.filter(([, , options]) => options?.asAsked).map(([, name]) => name))};
+// (…with them the interfaces that are no element's a realm makes so, by the module that makes them —
+// \`asAsked\`)
+export const LAZY_INTERFACES = ${JSON.stringify(Object.fromEntries(madeAsAsked))};
 export function defineLazyElementInterface(name, Parent, construct, members = NO_MEMBERS) {
   switch (name) {
 ${lazyElementInterfaces.map((d) => `    case '${d.name}': {
