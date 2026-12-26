@@ -379,6 +379,39 @@ RSpec.describe 'line breaking' do
     expect(widths.keys.zip(got).to_h).to eq(widths)
   end
 
+  # `word-break: keep-all` (CSS Text 3 §5.2): none between two letters or numbers, across elements too, and the rest as they are.
+  # (Chrome 159 and Firefox 162 alike.)
+  it 'keeps the letters of a word together under word-break: keep-all' do
+    kept = ->(text) { %(<p style="word-break:keep-all">#{text}</p>) }
+    shapes = {
+      kept['日本 語']             => ['日本 |語', 32],
+      kept['日本、語文']          => ['日本、|語文', 48],
+      kept['（日本）語']          => ['（日本）|語', 64],
+      kept['日本x語1']            => ['日本x語1', 67],
+      kept['日ー本ッカ']          => ['日ー本ッカ', 80],
+      kept['日<b>本</b>語']       => ['日本語', 48],
+      kept['日本<wbr>語']         => ['日本|語', 32],
+      kept['日本…語']             => ['日本…|語', 42],
+      kept['日本ไทย日本']         => ['日本|ไทย|日本', 32],
+      '日本<b>語文</b>章'         => ['日|本|語|文|章', 16]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # (…CSS Text 3 has an emoji and a `／` among the letters, as Firefox, and a `々`, as Chrome — both break between the two)
+  it 'keeps what is of an ideograph\'s class with the letters under word-break: keep-all' do
+    bodies = %w[日😀本 日／本 日々本 々☆].map {|text| %(<p style="word-break:keep-all">#{text}</p>) }
+    expect(broken(bodies).values.map(&:first)).to eq(%w[日😀本 日／本 日々本 々|☆])
+  end
+
+  # …but where `overflow-wrap` breaks one no line has room for. (Chrome 159 and Firefox 162 alike.)
+  it 'breaks a word of keep-all that no line has room for under overflow-wrap' do
+    texts   = {'日本語の文章です' => 3, '日本語<b>の文</b>章です' => 3, 'あ 日本語、' => 3, '日本。語' => 2}
+    session = page(texts.keys.map {|text| "<div>#{text}</div>" }.join, 'div { line-height: 24px; width: 50px; word-break: keep-all; overflow-wrap: break-word }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => div.getBoundingClientRect().height / 24)")
+    expect(texts.keys.zip(got).to_h).to eq(texts)
+  end
+
   # An emoji is a character a line breaks on either side of, as a wide one is (UAX #14's ID and EB) — a whole cluster of them, a
   # flag's two letters, and none after a joiner whatever follows (Chrome 159 and Firefox 162 alike).
   it 'breaks on either side of an emoji, and never inside one' do

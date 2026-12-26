@@ -240,6 +240,17 @@ pub(crate) fn sign_joins(prev: u32, next: u32) -> bool {
     classes.get32(prev) == Lb::PostfixNumeric && matches!(classes.get32(next), Lb::Alphabetic | Lb::HebrewLetter | Lb::Numeric)
 }
 
+// Whether `word-break: keep-all` allows no line break between `prev` and `next`: two letters or numbers, or two characters of the
+// classes of theirs and of the ideographs', an emoji among them, but for those of a script a dictionary breaks (CSS Text 3 §5.2;
+// Chrome breaks beside an emoji and a `／`, Firefox after a `々` — and so both between the two).
+pub(crate) fn keeps_together(prev: u32, next: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    let class = |cp| icu_properties::CodePointMapData::<Lb>::new().get32(cp);
+    let pair = [prev, next];
+    pair.iter().all(|&cp| (is_letter(cp) || is_number(cp)) && class(cp) != Lb::ComplexContext)
+        || pair.iter().all(|&cp| matches!(class(cp), Lb::Numeric | Lb::Alphabetic | Lb::Ambiguous | Lb::Ideographic))
+}
+
 // The first STRONG directional character of a text (HTML §3.2.6.4, `dir=auto`): Some(true) for one of Bidi_Class R or AL,
 // Some(false) for L, None where there is none. The Unicode Bidi_Class itself — the style engine's `:dir()` asks it here,
 // so the answer is the spec's and there is one: an Arabic-Indic

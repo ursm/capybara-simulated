@@ -7759,16 +7759,17 @@ fn isolates(style: &ComputedValues) -> bool {
     matches!(style.get_text().unicode_bidi, UnicodeBidi::Isolate | UnicodeBidi::IsolateOverride | UnicodeBidi::Plaintext)
 }
 // The in-word break mode: 0 none, 1 break-all, 2 break-word, 3 anywhere, 4 break-all + break-word,
-// 5 break-all + anywhere.
+// 5 break-all + anywhere — with `KEEP_ALL` under `keep-all`, whose words the last two of the others may cut.
 fn wrap_mode(style: &ComputedValues) -> u8 {
     let t = style.get_inherited_text();
     let break_all = t.word_break == WordBreak::BreakAll;
     // (…`word-break: break-word` is `anywhere`, whatever `overflow-wrap` says: CSS Text 3 §5.2)
     let wrap = if t.word_break == WordBreak::BreakWord { OverflowWrap::Anywhere } else { t.overflow_wrap };
+    let keep_all = if t.word_break == WordBreak::KeepAll { crate::layout::KEEP_ALL } else { 0 };
     if !(break_all || wrap != OverflowWrap::Normal) {
-        return 0;
+        return keep_all;
     }
-    match (break_all, wrap) {
+    keep_all | match (break_all, wrap) {
         (true, OverflowWrap::Normal) => 1,
         (true, OverflowWrap::Anywhere) => 5,
         (true, _) => 4,

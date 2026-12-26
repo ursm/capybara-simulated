@@ -4323,7 +4323,7 @@ fn line_layout(
                                         // settles here, on this line, rather than wherever the next word lands.
                                         // (…one that breaks goes on a line it fits: after another or an ideographic one, after an atomic or a `<wbr>`
                                         // that gives the opportunity, or by an `overflow-wrap`'s emergency break)
-                                        if spaces_break && line_has_content && (pending_space.is_some_and(|p| p.breaks) || opens || i > 0 && text[i - 1] == IDEOGRAPHIC_SPACE || pending_space.is_none() && run.metric as u8 >= 2) {
+                                        if spaces_break && line_has_content && (pending_space.is_some_and(|p| p.breaks) || opens || i > 0 && text[i - 1] == IDEOGRAPHIC_SPACE || pending_space.is_none() && word_mode(run) >= 2) {
                                             let ow = unplaced(&open);
                                             let (end, _) = before_space!(0.0);
                                             let waits = pending_space.map_or(0.0, |p| p.w);
@@ -4550,14 +4550,16 @@ fn line_layout(
                         // A WIDE character takes the same loop by a different door (below), so this is
                         // `break_unit_len` either way — one unit per code point under a per-character mode, wide
                         // characters as units of their own otherwise.
-                        let wrap_mode = run.metric as u8;
-                        let break_all = breaks_all(run);
+                        let wrap_mode = word_mode(run);
+                        let (break_all, keep_all) = (breaks_all(run), keeps_all(run));
                         // A word holding a WIDE character always breaks into units — it is not a question of
                         // room, the character IS the opportunity — where an in-word Latin break is offered only
                         // to a word too wide for the band. A piece holding a wide character is cut into its wide
                         // units, and per character under `break-all` alone; what is between two of them, where
                         // that is wider than the band itself (`cut_to`).
-                        let has_wide = run_has_wide && text[start..i].iter().any(|&u| is_wide_unit(u));
+                        // (…but one `keep-all` leaves whole, a word like any other)
+                        let whole = || keep_all && break_unit_len(text, start, i, false, false, true) == i - start;
+                        let has_wide = run_has_wide && text[start..i].iter().any(|&u| is_wide_unit(u)) && !whole();
                         // …and a HYPHEN or dash inside the word, or a zero-width or fixed-width space, is an opportunity of its
                         // own, whatever the room (§UAX #14): `well-known` is two PIECES wherever it sits, so the word takes the unit
                         // loop below and each piece is fit-tested against the room that is left — which is how a
@@ -4649,11 +4651,11 @@ fn line_layout(
                                 let tail = if word_shy { trailing_shys(&text[u..pend]) } else { 0 };
                                 let cut_end = if tail > 0 && pend - u > tail { pend - tail } else { pend };
                                 // (…where an emergency break cut a glued unit, up to the end of what it cut.)
-                                let glued_unit = if first && glued_break && break_all { break_unit_len(text, u, pend, true, false) } else { 0 };
+                                let glued_unit = if first && glued_break && break_all { break_unit_len(text, u, pend, true, false, keep_all) } else { 0 };
                                 let (mut emergency_end, mut cut_to) = (u + glued_unit, u);
                                 while u < pend {
                                     let per_char = per_char || u < cut_to;
-                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, per_char && (!break_all || u < emergency_end));
+                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, per_char && (!break_all || u < emergency_end), keep_all);
                                     if u + ulen == cut_end && cut_end < pend {
                                         ulen = pend - u;
                                     }
@@ -4671,7 +4673,7 @@ fn line_layout(
                                             go_on_restyled!('text, u);
                                             space_pending = false;
                                         }
-                                        ulen = break_unit_len(text, u, cut_end.max(u + 1), true, true);
+                                        ulen = break_unit_len(text, u, cut_end.max(u + 1), true, true, keep_all);
                                         cw = measure_word(run, &text[u..u + ulen])?;
                                     }
                                     let past_end = if !spaces_break && text[u + ulen - 1] == IDEOGRAPHIC_SPACE { ideographic_spaces(run, &text[u..u + ulen])? } else { 0.0 };
@@ -4720,10 +4722,10 @@ fn line_layout(
                                             let n_wide = has_wide && text[pend..npend].iter().any(|&c| is_wide_unit(c));
                                             let npw = measure_word(run, &text[pend..npend])?;
                                             let n_per = if break_all { over } else { wrap_mode != 0 && !n_wide && npw > avail + LINE_FIT_EPS };
-                                            let mut nlen = break_unit_len(text, pend, npend, n_per, !break_all);
+                                            let mut nlen = break_unit_len(text, pend, npend, n_per, !break_all, keep_all);
                                             let mut nw = measure_word(run, &text[pend..pend + nlen])?;
                                             if n_per && wrap_mode >= 4 && nw > avail + LINE_FIT_EPS {
-                                                nlen = break_unit_len(text, pend, npend, true, true);
+                                                nlen = break_unit_len(text, pend, npend, true, true, keep_all);
                                                 nw = measure_word(run, &text[pend..pend + nlen])?;
                                             }
                                             nw
@@ -5213,18 +5215,24 @@ fn awaits_content(open: &[OpenBox], runs: &[Run], run_texts: &[RunText]) -> bool
     }
     false
 }
-// Where the words of a text break beside the opportunities every text has: nowhere, between any two characters but where one
+// Where the words of a text break beside the opportunities every text has: nowhere — nor at those between two letters, one of
+// them wide (`word-break: keep-all`, `unicode::keeps_together`) — between any two characters but where one
 // glues to the other (`word-break: break-all`), or between any two — `overflow-wrap: anywhere`, to the min-content measure;
 // the line layout takes its emergency breaks as it fills a line.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum Within {
+    Kept,
     Nowhere,
     Unglued,
     Anywhere,
 }
 impl Within {
     fn of(run: &Run) -> Within {
-        if breaks_all(run) { Within::Unglued } else { Within::Nowhere }
+        match word_mode(run) {
+            _ if breaks_all(run) => Within::Unglued,
+            _ if keeps_all(run) => Within::Kept,
+            _ => Within::Nowhere,
+        }
     }
 }
 // What a line, or a word being measured, ends in where a run ends: THE rule of whether it may break before the next. The line
@@ -5300,7 +5308,7 @@ impl After {
                             if marked && mark_holds(before, last, first) {
                                 return false;
                             }
-                            let glues = || crate::unicode::line_break_glues(last, first);
+                            let glues = || crate::unicode::line_break_glues(last, first) || within == Within::Kept && crate::unicode::keeps_together(last, first);
                             punctuation_breaks(last, first) || (within == Within::Unglued || opens()) && !joins_spaces(last, unit) && !glues()
                         }
                     }
@@ -5404,7 +5412,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                 }
                 boundary = depth;
                 let (no_wrap, preserve, break_nl) = ws_modes(run.ws_mode)?;
-                if glue.emergency && !no_wrap && run.metric != 0.0 {
+                if glue.emergency && !no_wrap && word_mode(run) != 0 {
                     return Some(furthest.max(width - hang - lead));
                 }
                 if no_wrap {
@@ -5446,15 +5454,15 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     break;
                 }
                 let end = match within == Within::Unglued {
-                    true => break_unit_len(text, 0, end, true, false),
-                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false), false),
+                    true => break_unit_len(text, 0, end, true, false, keeps_all(run)),
+                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false, keeps_all(run)), false),
                     false => piece_end(text, 0, end, false),
                 };
                 // (…and past a soft hyphen the hyphen it shows, or what it does not break before)
                 let past = match text[end - 1] == SOFT_HYPHEN && text.get(end).is_some_and(|&u| !is_ws_u16(u)) {
                     true => {
                         let word_end = text[end..].iter().position(|&u| is_ws_u16(u)).map_or(text.len(), |at| end + at);
-                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false), within == Within::Unglued, false);
+                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false), within == Within::Unglued, false, keeps_all(run));
                         soft_hyphen_width(run)?.min(measure_word(run, &text[end..end + next])?)
                     }
                     false => 0.0,
@@ -5734,9 +5742,17 @@ fn glues_after(text: &[u16], u: usize) -> bool {
 fn breaks_spaces(ws_mode: u8) -> bool {
     ws_mode == crate::walk::WS_BREAK_SPACES
 }
-// Whether a run's words break between any two of their characters (`word-break: break-all`, its `metric`).
+// How a text run's words break (walk.rs `wrap_mode`), in its `metric`: between any two of their characters
+// (`word-break: break-all`), and not between two letters (`keep-all`).
+pub(crate) const KEEP_ALL: u8 = 8;
+fn word_mode(run: &Run) -> u8 {
+    run.metric as u8 & !KEEP_ALL
+}
 fn breaks_all(run: &Run) -> bool {
-    matches!(run.metric as u8, 1 | 4..)
+    matches!(word_mode(run), 1 | 4 | 5)
+}
+fn keeps_all(run: &Run) -> bool {
+    run.metric as u8 & KEEP_ALL != 0
 }
 // The last code point of a word that is no mark attached to the one before, and where it is — what UAX #14 asks of a
 // boundary after it (LB9: a combining mark takes the class of the character it attaches to). None in marks alone.
@@ -5843,14 +5859,14 @@ fn soft_hyphen_width(run: &Run) -> Option<f64> {
 // glues to it (`unicode::line_break_glues`: `（あ）、` is one unit), under `per_char`
 // (`word-break: break-all`, `overflow-wrap: anywhere`) every character is one (but for the punctuation break-all's
 // own rules glue to it, below), and otherwise a maximal run of
-// non-wide characters is one unit. A surrogate pair is never split, and a unit is never cut before what ATTACHES
+// non-wide characters is one unit — with the wide letters beside it under `keep` (`word-break: keep-all`). A surrogate pair is never split, and a unit is never cut before what ATTACHES
 // to the character before it — a combining mark, a variation selector, an emoji modifier, a tag character, a ZERO
 // WIDTH JOINER — nor after a joiner, by the rules of the breaking at hand (`grapheme`):
 // - LINE breaking (UAX #14) never breaks after a ZWJ, whatever follows (LB8a): `漢‍字‍か` is one unit (Chrome);
 // - an emergency break INSIDE a word (`overflow-wrap: anywhere` / `break-word`) falls between GRAPHEME CLUSTERS
 //   (UAX #29), and a ZWJ joins a cluster only from a pictograph — through any Extend after it — to a pictograph
 //   (GB11): `🏳️‍🌈` and `👩🏽‍💻` stay whole there, `c‍d` breaks.
-fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool) -> usize {
+fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool, keep: bool) -> usize {
     let cluster = |at: usize| cluster_end(text, at, end, grapheme);
     let first = cluster(u);
     // (…what the next is beside: the character a joiner took in, of a cluster it did)
@@ -5874,7 +5890,8 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         if beside {
             let next = code_point(text, e, end);
             let joined = crate::unicode::line_break_glues(before, next)
-                || !is_wide_unit(text[e]) && crate::unicode::sign_joins(before, next);
+                || !is_wide_unit(text[e]) && crate::unicode::sign_joins(before, next)
+                || keep && crate::unicode::keeps_together(before, next);
             if !joined {
                 break;
             }
@@ -12153,7 +12170,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                     continue;
                 }
                 // (…one between two boxes' content closes what is before the edges that open the second)
-                let within = match run.metric as u8 {
+                let within = match word_mode(run) {
                     3 | 5 if wraps => Within::Anywhere,
                     _ => Within::of(run),
                 };
@@ -12168,10 +12185,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 // WORD holds a wide character is asked per word below. (A ZWJ binds what follows it into its unit:
                 // `break_unit_len`.)
                 // (…and none of a run that does not wrap)
-                let per_char = wraps && matches!(run.metric as u8, 1 | 3 | 4 | 5);
+                let per_char = wraps && matches!(word_mode(run), 1 | 3 | 4 | 5);
                 // …whose units are glued by break-all's rules, except under `anywhere`, whose emergency breaks
                 // min-content counts between grapheme clusters (Chrome: `ab.` is 9.6 under break-all + anywhere).
-                let grapheme = matches!(run.metric as u8, 3 | 5);
+                let grapheme = matches!(word_mode(run), 3 | 5);
                 let space_w = space_width(run)?;
                 // (`measure_word` only, so the tab pair it carries is never read — a word holds no tab.)
                 let run_has_wide = wraps && text.iter().any(|&u| is_wide_unit(u)); // once per run, as in the flow arm
@@ -12291,7 +12308,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 // letter-spacing follows every character, so the units sum to the spaced word, where unspaced
                                 // ones made break-all text wider than the max-content it was measured at: Chrome's 88.2 for
                                 // `r abc s` under 3px came out 73.2, and wrapped)
-                                let ulen = if per_char || word_wide { break_unit_len(text, u, pend, per_char, grapheme) } else { pend - u };
+                                let ulen = if per_char || word_wide { break_unit_len(text, u, pend, per_char, grapheme, keeps_all(run)) } else { pend - u };
                                 let adv = measure_word(run, &text[u..u + ulen])?;
                                 line += adv;
                                 word += adv;

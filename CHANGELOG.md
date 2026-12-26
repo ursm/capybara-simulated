@@ -64,6 +64,7 @@
   `word-break: break-all` holds together. A soft hyphen before another element shows its hyphen only where that fits.
 - A full-width percent sign goes with the digit or the letter after it (`5％a`), a combining mark with the character before it,
   and a line does not break at a soft hyphen before an exclamation mark or a closing bracket.
+- **`word-break: keep-all` keeps the letters of a word together**, Chinese, Japanese and Korean ones too.
 - `word-break: break-word` breaks a word that does not fit, as `overflow-wrap: anywhere` does.
 - The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
 - `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
