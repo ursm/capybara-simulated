@@ -4025,6 +4025,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::intersection::install(scope, ns);
     crate::node_handle::install_listeners(scope, ns);
     crate::resolved::install(scope, ns);
+    crate::typed_om::install(scope, ns);
     crate::mime::install(scope, ns);
     crate::font_faces::install(scope, ns);
     crate::canvas::install(scope, ns);

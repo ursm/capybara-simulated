@@ -290,8 +290,9 @@ mod font_feature_rule;
 mod font_files;
 mod token_list;
 mod traversal;
-// The Unicode classes layout asks of a character, parsed out of the regex that spells them by regex-syntax.
+mod typed_om;
 mod unload_walks;
+// The Unicode classes layout asks of a character, parsed out of the regex that spells them by regex-syntax.
 mod unicode;
 mod url_ops;
 mod user_activation;

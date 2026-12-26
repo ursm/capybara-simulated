@@ -25,7 +25,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
 // is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
-// svg-values.js).
+// svg-values.js, typed-om.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
@@ -90,6 +90,8 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
 // `unconverted`, in a namespace: the arguments (`operation.argument`) handed to `impl` as they were passed, typed `any`
 // whatever their IDL type — where every engine converts none of them, so a value the type would refuse throws nothing.
+// `steps`, in a namespace: by the spec whose partial has them, operations that are all one step of `impl`, handed each's name
+// first (`CSS.px(1)`, `impl.unit('px', 1)`).
 // GlobalEventHandlers' touch handlers, which a desktop with no touch screen — headless Chrome's and Firefox's, measured —
 // exposes on no object: feature detection reads them (flatpickr binds `touchstart` instead of `mousedown` where
 // `window.ontouchstart` is defined).
@@ -381,13 +383,14 @@ const INTERFACES = [
   }],
   ['cssom', 'CSS', {
     namespace: true,
+    asAsked: 'cssNamespace',
+    steps: { 'css-typed-om': 'unit' },
     omit: {
       'css-animation-worklet': 'animationWorklet: Animation Worklet is not implemented',
       'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
       'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
       'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
       'css-properties-values-api': 'registerProperty: custom property registration is not implemented',
-      'css-typed-om': 'the numeric factory functions: the Typed OM is not implemented',
       'css-images-4': 'elementSources: element() images are not implemented',
       'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
@@ -785,6 +788,32 @@ const INTERFACES = [
   ['cssom', 'CSSPageDescriptors', { classOnly: true, descriptors: true }],
   ['css-fonts-5', 'CSSFontFaceDescriptors', { classOnly: true, descriptors: true }],
   ['css-anchor-position', 'CSSPositionTryDescriptors', { classOnly: true, descriptors: true }],
+  ['css-typed-om', 'CSSStyleValue', { shell: true, platform: 2, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSUnparsedValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSVariableReferenceValue', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['fallback'] }],
+  ['css-typed-om', 'CSSKeywordValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSNumericValue', { shell: true, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSUnitValue', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['unit'] }],
+  ['css-typed-om', 'CSSMathValue', { shell: true, asAsked: 'typedOM', slots: ['operator'] }],
+  ['css-typed-om', 'CSSMathSum', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathProduct', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathNegate', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathInvert', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathMin', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathMax', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSMathClamp', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSNumericArray', { asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTransformValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTransformComponent', { shell: true, asAsked: 'typedOM' }],
+  ['css-typed-om', 'CSSTranslate', { shell: true, platform: 4, asAsked: 'typedOM', slots: ['x', 'y', 'z'] }],
+  ['css-typed-om', 'CSSRotate', { shell: true, platform: 5, asAsked: 'typedOM', slots: ['x', 'y', 'z', 'angle'] }],
+  ['css-typed-om', 'CSSScale', { shell: true, platform: 4, asAsked: 'typedOM', slots: ['x', 'y', 'z'] }],
+  ['css-typed-om', 'CSSSkew', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['ax', 'ay'] }],
+  ['css-typed-om', 'CSSSkewX', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['ax'] }],
+  ['css-typed-om', 'CSSSkewY', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['ay'] }],
+  ['css-typed-om', 'CSSPerspective', { shell: true, platform: 1, asAsked: 'typedOM', slots: ['length'] }],
+  ['css-typed-om', 'CSSMatrixComponent', { shell: true, platform: 2, asAsked: 'typedOM', slots: ['matrix'] }],
+  ['css-typed-om', 'CSSImageValue', { shell: true, platform: 1, asAsked: 'typedOM' }],
   ['cssom', 'MediaList'],
   ['cssom', 'StyleSheetList'],
   ['cssom', 'CSSRuleList'],
@@ -939,7 +968,7 @@ const RUNTIME = [
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
   'NO_ARGUMENTS', 'pageList', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
-  'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace'
+  'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace', 'makeNamespace'
 ];
 
 const all = await parseAll();
@@ -1457,11 +1486,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
-// no member, and anything else converted to one no such object: the Typed OM's values, Animation Triggers', WebCodecs'
+// no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
 // VideoFrame, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
 // Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
 const ABSENT_INTERFACES = new Set([
-  'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'CSSNumericValue', 'CSSKeywordValue', 'AnimationTrigger', 'VideoFrame',
+  'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
   'InputDeviceCapabilities', 'Sanitizer', 'MediaSource', 'ViewTransition'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: the Sanitizer's,
@@ -2291,6 +2320,9 @@ function generateNamespace(def, options) {
       arguments: m.arguments.map((a) => (unconverted.delete(`${m.name}.${a.name}`) ? asAny(a) : a))
     });
   });
+  // (…the operations of a partial's that are one step of the implementation, by their names)
+  const shared = new Map(Object.entries(options.steps || {}).flatMap(([partial, step]) =>
+    (additions.get(name) || []).filter((a) => a.partial === partial).flatMap((a) => a.def.members.map((m) => [m.name, step]))));
   if (unconverted.size) throw new Error(`${name}: no argument ${[...unconverted].join(', ')} to leave unconverted`);
   for (const m of memberList) {
     const label = `${name}.${m.name || m.type}`;
@@ -2298,7 +2330,7 @@ function generateNamespace(def, options) {
     if (done.has(m.name)) continue;
     done.add(m.name);
     const group = memberList.filter((o) => o.type === 'operation' && o.name === m.name);
-    const steps = (converted) => `return impl.${m.name}(${converted.join(', ')});`;
+    const steps = (converted) => (shared.has(m.name) ? `return impl.${shared.get(m.name)}('${m.name}', ${converted.join(', ')});` : `return impl.${m.name}(${converted.join(', ')});`);
     body.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, null) : operation(name, m, checks, null, m.name, steps)}`);
   }
   const proto = { undefined: 'objectPrototype', 'empty object': 'objectCreate(objectPrototype)' }[options.prototype];
@@ -2311,7 +2343,7 @@ function generateNamespace(def, options) {
     `  class Members {`,
     ...body,
     `  }`,
-    `  return exposeNamespace('${name}', Members.prototype, ${proto});`,
+    `  return ${options.asAsked ? 'makeNamespace' : 'exposeNamespace'}('${name}', Members.prototype, ${proto});`,
     `}`
   ].join('\n');
 }
@@ -2937,7 +2969,7 @@ const parts = [];
 // `defineLazyElementInterface` — so a realm that makes none is made with none of its functions either)
 const lazyParts = new Map();
 // …and, for the same, the interfaces a module makes as it is first asked for them (`asAsked`) within one function of the
-// module's, which answers their definers (`svgValuesDefinitions()`).
+// module's, which answers their definers (`typedOMDefinitions()`).
 const partsAsAsked = new Map();
 for (const [spec, name, options] of INTERFACES) {
   const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace') && d.name === name && !d.partial);
@@ -3072,7 +3104,7 @@ ${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inh
 // …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
 // \`Parent\`, as \`defineElementInterfaces\` makes the others, \`members\` its own.
 export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
-// (…with them the interfaces that are no element's a realm makes so, by the module that makes them —
+// (…with them the interfaces that are no element's, and the namespace, a realm makes so, by the module that makes them —
 // \`asAsked\`)
 export const LAZY_INTERFACES = ${JSON.stringify(Object.fromEntries(madeAsAsked))};
 export function defineLazyElementInterface(name, Parent, construct, members = NO_MEMBERS) {
