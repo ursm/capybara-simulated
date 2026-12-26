@@ -427,12 +427,23 @@ pub(crate) fn replace(key: &Key) -> Written {
 // `CSS.supports(name, value)`: the property is one the engine implements and a page can see, and the value parses as
 // it.
 pub(crate) fn supports(name: &str, value: &str) -> bool {
-    let key = Key::new("", Kind::Style, false, "about:blank");
-    let Some(id) = property(name, &key) else { return false };
+    declaration(name, value).is_some()
+}
+// …and a value that does, as a declaration of the property serializes it.
+pub(crate) fn serialized(name: &str, value: &str) -> Option<String> {
+    let (id, mut source) = declaration(name, value)?;
+    let mut block = PropertyDeclarationBlock::new();
+    block.extend(source.drain(), Importance::Normal);
+    let mut out = String::new();
+    block.property_value_to_css(&id, &mut out).ok()?;
+    Some(out)
+}
+fn declaration(name: &str, value: &str) -> Option<(PropertyId, SourcePropertyDeclaration)> {
+    let id = property(name, &Key::new("", Kind::Style, false, "about:blank"))?;
     let mut source = SourcePropertyDeclaration::default();
-    parse_one_declaration_into(
+    let parsed = parse_one_declaration_into(
         &mut source,
-        id,
+        id.clone(),
         value,
         Origin::Author,
         &url_data("about:blank"),
@@ -440,8 +451,8 @@ pub(crate) fn supports(name: &str, value: &str) -> bool {
         ParsingMode::DEFAULT,
         QuirksMode::NoQuirks,
         CssRuleType::Style,
-    )
-    .is_ok()
+    );
+    parsed.ok().map(|()| (id, source))
 }
 
 // A `<number>` as CSS reads it — a math function of numbers reduced (`calc(0.5)`, `min(1, 2 / 4)`) — or None where it

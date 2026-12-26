@@ -2311,10 +2311,12 @@ impl StyleEngine {
             .keyframes
             .iter()
             .map(|k| {
-                // (…a script's keyframe as it wrote it)
+                // (…a script's keyframe as it wrote it, each value serialized as a declaration's is)
                 if let Some(w) = &k.written {
                     let easing = w.easing.clone().unwrap_or_else(|| "linear".to_owned());
-                    return (w.offset, k.offset, easing, w.composite.clone(), w.declared.clone());
+                    let value = |name: &str, value: &str| crate::cssom_decl::serialized(name, value).unwrap_or_else(|| value.to_owned());
+                    let declared = w.declared.iter().map(|(name, written)| (name.clone(), value(name, written))).collect();
+                    return (w.offset, k.offset, easing, w.composite.clone(), declared);
                 }
                 let easing = k.easing.as_ref().map_or_else(|| "linear".to_owned(), style_traits::ToCss::to_css_string);
                 let composite = k.composite.map(|c| {

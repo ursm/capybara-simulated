@@ -4,8 +4,8 @@
 // composite an operation or `auto` — a TypeError the first that is not; a declaration kept where it parses (a keyframe
 // is a declaration, so `{ lineHeight: '-1' }` makes none); the offsets loosely sorted; the missing ones spaced evenly
 // ("computing missing keyframe offsets"). A list of keyframes keeps each one it is written; a property-indexed keyframe
-// spreads each property's list over the whole effect on its own and merges them by offset — none at all where no value
-// animates. The keyframes keep what the page wrote (`Written`), which `getKeyframes()` reports.
+// spreads each property's list over the whole effect on its own and merges them by offset. The keyframes keep what the
+// page wrote (`Written`), which `getKeyframes()` reports serialized.
 
 use crate::animation_ops::Item;
 use crate::numbers::to_js_string;
@@ -161,10 +161,6 @@ fn property_indexed(at: &mut Cursor<'_>) -> Result<Vec<Processed>, Refusal> {
     }
     frames.sort_by(|a, b| a.computed.total_cmp(&b.computed));
     require_sorted(&frames)?;
-    // (…and with no value that animates left anywhere, no keyframes — where a list keeps each one it is written)
-    if frames.iter().all(|f| f.written.declared.is_empty()) {
-        return Ok(Vec::new());
-    }
     // (…an explicit offset list overriding the computed positions, in keyframe order — a null in it spaced, not 0)
     if !checked_offsets.is_empty() {
         for (frame, &o) in frames.iter_mut().zip(&checked_offsets) {
