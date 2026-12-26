@@ -32,6 +32,7 @@
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
   can still take the hit where nothing is over it, as in Chrome and Firefox.
 - `will-change: position` makes a stacking context.
+- `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
 - A percentage in the `transform` or `transform-origin` of an SVG element is of its `transform-box`.
 

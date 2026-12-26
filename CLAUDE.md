@@ -70,7 +70,8 @@ driver bug) only when one of these holds:
    does what they do ("When the spec and the engines disagree", below). The
    reason quotes the spec's text and gives both engines' answers and the
    versions they were measured in. A test both fail in different ways, or
-   for want of the feature, is in scope as any other.
+   for want of the feature, is in scope as any other, unless the user has ruled
+   that feature out: `mask-border-*`, which neither ships (2026-12-26).
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
