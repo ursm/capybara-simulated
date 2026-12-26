@@ -740,9 +740,10 @@ fn rides(cp: u32, prev: i64) -> bool {
     matches!(cp, 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF) && prev >= 0 && crate::unicode::is_emoji_base(prev as u32)
 }
 
-// Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character.
+// Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character, nor on a
+// letter of a cursive script, whose joins it would break (CSS Text 3 §8.2.1; Chrome and Firefox).
 fn takes_spacing(cp: u32, prev: i64) -> bool {
-    !joined(cp, prev) && !zero_width(cp)
+    !joined(cp, prev) && !zero_width(cp) && !crate::unicode::is_cursive(cp)
 }
 // Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
 // a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a

@@ -87,6 +87,19 @@ pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
         script => Some(script),
     }
 }
+// Whether `cp` is of a cursive script: one of those Chrome and Firefox take for one, which leave out some that Unicode gives a
+// Joining_Type (Adlam, Sogdian, Manichaean) — or, of no one script, an Arabic-Indic digit or the stroke that prolongs a join
+// (U+0640).
+pub(crate) fn is_cursive(cp: u32) -> bool {
+    use icu_properties::props::Script;
+    let cursive = |script| {
+        matches!(
+            script,
+            Script::Arabic | Script::Syriac | Script::Nko | Script::Mandaic | Script::Mongolian | Script::PhagsPa | Script::HanifiRohingya
+        )
+    };
+    cp >= 0x600 && (matches!(cp, 0x640 | 0x660..=0x669) || script(cp).is_some_and(cursive))
+}
 // Whether `c` stands upright in a vertical line of `text-orientation: mixed` (UAX #50, its Vertical_Orientation U or Tu:
 // CSS Writing Modes 4 §5.1).
 pub(crate) fn upright_in_vertical(c: char) -> bool {
