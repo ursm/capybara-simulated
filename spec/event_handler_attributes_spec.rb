@@ -120,6 +120,38 @@ RSpec.describe 'Event handler content attributes' do
     expect(got).to eq([[nil, 1]] * 3)
   end
 
+  # (Chrome 159 and Firefox 162; HTML names it `event` for every element.)
+  it "calls the event of an SVG element's handler evt" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('onclick', 'seen = [evt === event, arguments.length]');
+        g.dispatchEvent(new Event('click'));
+        return [seen, g.onclick.toString()];
+      })()
+    JS
+    expect(got).to eq([[true, 1], "function onclick(evt) {\nseen = [evt === event, arguments.length]\n}"])
+  end
+
+  it "lends a page whose policy refuses eval none of the driver's own compiling" do
+    csp = "script-src 'unsafe-inline'"
+    s   = simulated_session(->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => csp}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><body><script>
+        const got = [];
+        const tried = () => { try { return eval('1 + 1'); } catch (e) { return e.name; } };
+        window.onerror = () => { got.push(tried()); return true; };
+        const div = document.createElement('div');
+        for (const source of ['}', '}, onclick() {', '(']) {
+          div.setAttribute('onclick', source);
+          got.push(div.onclick);
+        }
+        document.title = JSON.stringify(got);
+      </script>
+    HTML
+    s.visit '/'
+    expect(s.title).to eq('["EvalError",null,"EvalError",null,"EvalError",null]')
+  end
+
   # A body adopted from or into a frame's document forwards to its new document's Window, the handler that Window's own
   # (Chrome 155 alike).
   it "forwards an adopted body's handlers to its document's Window" do

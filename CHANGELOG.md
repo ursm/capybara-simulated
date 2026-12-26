@@ -360,7 +360,8 @@
   their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
   frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
   `notRestoredReasons` is there.
-- **What an inline event handler calls by its own name is the page's**: `<body onload="onload()">` ran itself for ever.
+- **What an inline event handler calls by its own name is the page's**: `<body onload="onload()">` ran itself for ever. An
+  SVG element's handler has its event as `evt`.
 - A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose
   body fails to decode resolves, and reading its body rejects. A request's own `Cache-Control: no-cache` or `max-age=0` has
   the cached response validated.
