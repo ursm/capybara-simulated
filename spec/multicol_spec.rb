@@ -883,9 +883,10 @@ RSpec.describe 'multi-column layout' do
 
   # (…whose own offset moves no spanner: Chrome and Firefox, but that Chrome's `offsetParent` is the relative box.)
   it 'reports the offsets of a spanner past a relative box between it and the container' do
-    offsets = lambda {|shift, own = ''|
+    offsets = lambda {|shift, own = '', inline: false|
+      around, ends = inline ? ['<a>', '</a>'] : []
       page = laid_out(<<~HTML)
-        <div style="width:400px;columns:2;gap:20px;margin-left:30px"><div style="position:relative;#{shift}"><div style="height:40px"></div><div id="s" style="column-span:all;height:10px;#{own}"><div id="i" style="height:5px"></div></div></div></div>
+        <div style="width:400px;columns:2;gap:20px;margin-left:30px"><div style="position:relative;#{shift}"><div style="height:40px"></div>#{around}<div id="s" style="column-span:all;height:10px;#{own}"><div id="i" style="height:5px"></div></div>#{ends}</div></div>
       HTML
       page.evaluate_script('[s.offsetTop, s.offsetLeft, s.offsetParent.tagName]')
     }
@@ -893,13 +894,21 @@ RSpec.describe 'multi-column layout' do
     expect(offsets.('top:7px;left:5px')).to                                       eq([20, 30, 'BODY'])
     expect(offsets.('top:7px;left:5px', 'position:relative;top:4px;left:3px')).to eq([24, 33, 'BODY'])
     expect(offsets.('direction:rtl;margin-left:9px')).to                          eq([20, 30, 'BODY'])
+    expect(offsets.('top:7px;left:5px', inline: true)).to                         eq([20, 30, 'BODY'])
+  end
+
+  it 'reports the offsets of an out-of-flow box in an inline box in the columns from that' do
+    session = laid_out('<div style="width:400px;columns:2;gap:20px">ab<span style="position:relative">cd<i id="s" style="position:absolute;width:9px;height:9px"></i>ef</span></div>')
+
+    expect(session.evaluate_script('[s.offsetTop, s.offsetLeft, s.offsetParent.tagName]')).to eq([1, 19, 'SPAN'])
   end
 
   # (…the box around it being no containing block of its: Chrome and Firefox.)
   it 'sticks a spanner for as long as its container goes on, whatever the box around it does' do
-    ys = lambda {|style, inside, after = ''|
+    ys = lambda {|style, inside, after = '', inline: false|
+      around, ends = inline ? ['<a>', '</a>'] : []
       session = laid_out(<<~HTML)
-        <div style="width:400px;columns:2;gap:20px"><div style="#{style}"><div style="height:50px"></div><div id="s" style="column-span:all;position:sticky;top:5px;height:10px"></div>#{inside}</div>#{after}</div>
+        <div style="width:400px;columns:2;gap:20px"><div style="#{style}"><div style="height:50px"></div>#{around}<div id="s" style="column-span:all;position:sticky;top:5px;height:10px"></div>#{ends}#{inside}</div>#{after}</div>
         <div style="height:2000px"></div>
       HTML
       session.evaluate_script('[0, 20, 40, 60, 100, 200].map((y) => (scrollTo(0, y), s.getBoundingClientRect().y))')
@@ -910,6 +919,14 @@ RSpec.describe 'multi-column layout' do
       expect(ys.(style, rest)).to eq([25, 5, 5, 5, -35, -135]), style
     end
     expect(ys.('', '', rest)).to eq([25, 5, 5, 5, -35, -135])
+    expect(ys.('', rest, inline: true)).to eq([25, 5, 5, 5, -35, -135])
+  end
+
+  it 'has a box at its static position in a spanner once, whatever is around that' do
+    expect_fragments(
+      columns(two, within('position:relative', box(40), within('column-span:all;height:10px', 'ab', box(9, 'position:absolute;width:9px')), box(40))) =>
+        [[[0, 0, 400, 50]], [[0, 0, 190, 20], [210, 0, 190, 20], [0, 30, 190, 20], [210, 30, 190, 20]], [[0, 0, 190, 20], [210, 0, 190, 20]], [[0, 20, 400, 10]], [[0, 40, 9, 9]], [[0, 30, 190, 20], [210, 30, 190, 20]]]
+    )
   end
 
   # (…the second box at 160 is Chrome's: Firefox holds it by the rectangle around the pieces of its `<div>`, at -50.)

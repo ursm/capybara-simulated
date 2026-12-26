@@ -10,7 +10,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
-use crate::hit_test::box_parent_or_inline;
+use crate::hit_test::{box_parent, box_parent_or_inline};
 use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
@@ -825,14 +825,19 @@ pub(crate) fn box_in_flow(arena: &RealmArena, id: NodeId, around: Option<NodeId>
     let Some([x, y, w, h]) = unbroken(arena, id) else { return placed_box(arena, id) };
     Some([x - flow[0] + corner[0], y - flow[1] + corner[1], w, h])
 }
-// The multi-column container whose columns `id` spans from in a box of one of them, None for any other box: what is in the
+// The multi-column container whose columns `id` spans, out of a box in one of them or right in it, None for any other box: what is in the
 // columns by itself is kept as it is there (`RealmState::stitched`), all but the spanners.
 pub(crate) fn spanned_columns(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    if arena.stitched.is_empty() || arena.stitched.contains_key(&id) || laid(arena, arena.get(id)?).is_none() {
+    if arena.column_gaps.is_empty() || arena.stitched.contains_key(&id) || laid(arena, arena.get(id)?).is_none() {
         return None;
     }
-    let around = box_parent_or_inline(arena, id).filter(|p| arena.stitched.get(p).is_some_and(|flow| flow.open))?;
-    std::iter::successors(Some(around), |&at| box_parent_or_inline(arena, at)).find(|at| arena.column_gaps.contains_key(at))
+    // (…nor one out of the flow, which hangs from the columns)
+    if box_style(arena, id)?.get_box().clone_position().is_absolutely_positioned() {
+        return None;
+    }
+    let holds = |p: &NodeId| arena.column_gaps.contains_key(p) || arena.stitched.get(p).is_some_and(|flow| flow.open);
+    let around = box_parent(arena, id).filter(holds)?;
+    std::iter::successors(Some(around), |&at| box_parent(arena, at)).find(|at| arena.column_gaps.contains_key(at))
 }
 // …where it is with those columns one after the other in one, None for one in none of them: a spanner, and all it holds.
 fn unbroken(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
@@ -2420,7 +2425,7 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
 fn declared_by_style(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let style = box_style(arena, id)?;
     let basis = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.cb_w).or_else(|| {
-        let p = crate::hit_test::box_parent(arena, id)?;
+        let p = box_parent(arena, id)?;
         Some(content_box(laid(arena, arena.get(p)?)?)[2])
     }).unwrap_or(0.0);
     let (lps, _) = crate::walk::edge_lps(&style).ok()?;
