@@ -1554,8 +1554,8 @@ pub(crate) struct RealmState {
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
     // The selects the last flush found of another appearance than the one they are rendered in (pickers.rs).
     pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
-    // Where its open pickers are placed (pickers.rs `place_pickers`).
-    pub(crate) picker_places: rustc_hash::FxHashMap<NodeId, crate::pickers::Place>,
+    // Its anchors, and the boxes placed by them (anchors.rs).
+    pub(crate) anchors: crate::anchors::Anchors,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
@@ -1564,6 +1564,8 @@ pub(crate) struct RealmState {
     pub(crate) scroll_anchors: crate::scroll_anchoring::ScrollAnchors,
     // …and the boxes of the last layout that snap, and those they snap to (scroll_snap.rs).
     pub(crate) scroll_snaps: crate::scroll_snap::ScrollSnaps,
+    // …and, while a layout is settling, where each of those rested before its first pass (walk_ops.rs `settle_scrolls`).
+    pub(crate) scroll_rests: Option<Vec<crate::scroll_snap::Rest>>,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
     // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,
@@ -1912,7 +1914,7 @@ impl RealmArena {
     // …and one the style engine RESTYLED: stamped, as a write is, and marked to be laid out again with its subtree — the
     // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
-        if crate::svg_geometry::only_drawn(self, id, None) { self.boxes_moved() } else { self.stamp_change(id) }
+        if crate::svg_geometry::only_drawn(self, id, None) { self.drawing_moved() } else { self.stamp_change(id) }
         self.mark_shown(1);
     }
     // The style text `css` is the realm's: what it may ask of a page that asks nothing of it otherwise.
@@ -1931,6 +1933,11 @@ impl RealmArena {
     pub(crate) fn boxes_moved(&self) {
         self.boxes_epoch.set(self.boxes_epoch.get() + 1);
         self.scrolled();
+    }
+    // …or what an `<svg>` draws in the box it has, which places what is anchored to it.
+    fn drawing_moved(&self) {
+        self.boxes_moved();
+        self.anchors.moved();
     }
     pub(crate) fn scrolled(&self) {
         self.geometry_epoch.set(self.geometry_epoch.get() + 1);
@@ -1990,7 +1997,7 @@ impl RealmArena {
             self.get_mut_styled(id)
         } else if crate::svg_geometry::only_drawn(self, id, Some(name)) {
             self.mutations += 1;
-            self.boxes_moved();
+            self.drawing_moved();
             self.get_mut_quietly(id)
         } else {
             self.get_mut(id)
@@ -2185,6 +2192,7 @@ impl RealmArena {
             self.images.remove(&id);
         }
         self.popovers.forget(id);
+        self.anchors.forget(id);
         if !self.open_dialogs.is_empty() {
             self.open_dialogs.remove(&id);
             for list in self.open_dialogs.values_mut() {
@@ -2566,6 +2574,8 @@ impl RealmArena {
             if bits & STATE_TOP_LAYER != 0 {
                 state.top_layer.push(id);
             }
+            // (…which says what may place a box anchors place)
+            self.anchors.moved();
         }
         let moved = had ^ bits;
         // (…a move of the focus, the hover or the press alone: where it was written, for the style engine to look at what
@@ -3905,6 +3915,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::frame_response::install(scope, ns);
     crate::pickers::install(scope, ns);
     crate::plugins::install(scope, ns);
+    crate::anchors::install(scope, ns);
     crate::color_scheme::install(scope, ns);
     crate::worker_import::install(scope, ns);
     crate::load_gates::install(scope, ns);

@@ -30,7 +30,7 @@ pub(crate) mod columns;
 use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, column_bound, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
 pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
-use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
+use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
 // NaN for auto width/height/margin and for absent min/max), distinguished from a real 0.
@@ -91,6 +91,8 @@ pub(crate) const GRID_SAFE: u8 = 16;
 // its own size in the room where `normal` fills that (a table).
 pub(crate) const GRID_REVERSED: u8 = 32;
 pub(crate) const GRID_OWN_SIZE: u8 = 64;
+// …and one there: `unsafe`, where its side has it whatever it overflows, as `normal` has it at the start.
+pub(crate) const GRID_UNSAFE: u8 = 4;
 // A table CAPTION keeps its own block / text display (measure lays out its subtree); it is identified
 // structurally as the table's only non-row/non-group child, not by a display code.
 
@@ -579,6 +581,10 @@ pub(crate) struct Input {
     // …where that record is a grid whose lines the box names, the offset of those in the `grids` buffer (−1 for none):
     // its containing block is the area between them (CSS Grid 2 §10.1), which the grid's layout leaves in `cb_rect`.
     pub(crate) area_start: i32,
+    // …and the offset there of where it is placed by an anchor (anchors.rs `Place`; −1 for none), `PLACE_LEN` figures in the
+    // page's axes from the corner of its containing block's padding box: the area it is laid out in instead, the one it is
+    // kept in, each `[x, y, width, height]`, and the point it is centred on, NaN in an axis it is not.
+    pub(crate) place_start: i32,
     // …and whether that block's block axis is the horizontal one, its own writing mode's or the principal one.
     pub(crate) cb_block_axis_is_x: bool,
     pub(crate) inset_top: f64,
@@ -722,7 +728,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -882,6 +888,7 @@ impl Input {
             && rows_math.bit_eq(&o.rows_math)
             && cb_index.bit_eq(&o.cb_index)
             && area_start.bit_eq(&o.area_start)
+            && place_start.bit_eq(&o.place_start)
             && cb_block_axis_is_x.bit_eq(&o.cb_block_axis_is_x)
             && inset_top.bit_eq(&o.inset_top)
             && inset_right.bit_eq(&o.inset_right)
@@ -920,6 +927,8 @@ pub(crate) const CB_NONE: i32 = -1;
 pub(crate) const CB_RECT: i32 = -2;
 // …and for one whose containing block is an inline box of the pass, named by its inline-table index in cb_rect[0].
 pub(crate) const CB_INLINE: i32 = -3;
+// The figures of `Input::place_start`.
+pub(crate) const PLACE_LEN: usize = 10;
 // …an out-of-flow box that is `position: fixed` (`Input::out_of_flow`), and the axes one takes its static position in
 // (`Box::static_axes`).
 pub(crate) const OOF_FIXED: u8 = 2;
@@ -1787,6 +1796,8 @@ pub(crate) struct Box {
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
+    // …and where its static position has its margin box, `[left, top, right, bottom]` from its border box's corner.
+    pub(crate) static_at: [f64; 4],
     // Which of its block's lines an atomic inline is on, the first 1: 0 for any other box, which is on none.
     pub(crate) line: u32,
     // Whether it is a fieldset's RENDERED LEGEND (HTML §15.3.12, `OOF_LEGEND`) — a box of the fieldset's border, which the
@@ -1816,7 +1827,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, line: 0, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, static_at: [0.0; 4], line: 0, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -6279,6 +6290,7 @@ impl Input {
         }
         self.cb_index = CB_NONE;
         self.area_start = -1;
+        self.place_start = -1;
         self.cb_rect = [0.0; 4];
         self
     }
@@ -7134,6 +7146,7 @@ fn measure_chunk(
                 // (…an index into the pass's inline entries, as those of its fragment rows below)
                 block_part: now.block_part,
                 area_start: now.area_start,
+                place_start: now.place_start,
                 // (…of a grid the chunk holds, that one's as its measure left it)
                 cb_rect: if now.area_start >= 0 && now.cb_index >= i as i32 { kept_in.cb_rect } else { now.cb_rect },
                 ..*kept_in
@@ -12615,35 +12628,41 @@ fn static_justify_lead(code: u8, free: f64) -> f64 {
     }
 }
 
-// Where an out-of-flow box, `size` long, starts in its containing block, `cb` long, between its insets, `start` and what is
-// `room` from it, and its used margins: an `auto` one takes the room it leaves, else its alignment places it — one too
-// long for the room moved to stay inside the containing block too, as far as it fits (CSS Box Alignment 3 §4.4, the default
-// overflow alignment of an absolutely positioned box), but not where that is `normal`, the start.
-fn between_insets(size: f64, [start, room, cb]: [f64; 3], margins: [f64; 2], autos: [bool; 2], align: u8, inline: bool) -> (f64, [f64; 2]) {
+// Where an out-of-flow box, `size` long, starts in its containing block between its insets, `start` and what is `room` from
+// it, and its used margins: an `auto` one takes the room it leaves, else its alignment places it, or centres it on its
+// anchor's `middle` as far as the room goes — one too long for the room moved to stay inside `bounds` too, its overflow limit
+// rect, as far as it fits, and past the end where it does not (CSS Box Alignment 3 §4.4.1.2) — but not where that is
+// `unsafe`, or `normal`, the start.
+fn between_insets(size: f64, [start, room]: [f64; 2], bounds: [f64; 2], middle: f64, margins: [f64; 2], autos: [bool; 2], align: u8, inline: bool) -> (f64, [f64; 2]) {
     let side = align & !(GRID_REVERSED | GRID_OWN_SIZE);
+    let from_far = align & GRID_REVERSED != 0;
     if autos != [false; 2] {
         // (…less than none as well, where one takes it, or both do down the block axis: CSS 2.1 §10.3.7, §10.6.4)
         let free = room - size - margins.iter().zip(autos).map(|(m, auto)| if auto { 0.0 } else { *m }).sum::<f64>();
         let margins = match autos {
             [true, true] if free >= 0.0 || !inline => [free / 2.0; 2],
-            [true, true] if align & GRID_REVERSED != 0 => [free, 0.0],
+            [true, true] if from_far => [free, 0.0],
             [true, true] => [0.0, free],
             [true, false] => [free, margins[1]],
             _ => [margins[0], free],
         };
         return (start + margins[0], margins);
     }
-    if side == GRID_STRETCH {
-        let (at, margins) = item_place(size, room, margins, autos, GRID_STRETCH, align & GRID_REVERSED != 0);
-        return (start + at, margins);
-    }
     let outer = size + margins[0] + margins[1];
-    let at = start + (room - outer) * align_frac(side, room - outer, false);
-    let at = if outer <= room || side & GRID_SAFE != 0 {
-        at
-    } else {
-        let (near, far) = (start.min(0.0), (start + room).max(cb));
-        at.min(far - outer).max(near)
+    let free = room - outer;
+    let at = match side & GRID_END {
+        GRID_CENTER if !middle.is_nan() => middle - outer / 2.0,
+        GRID_CENTER => start + free / 2.0,
+        GRID_END => start + free,
+        GRID_STRETCH if from_far => start + free,
+        _ => start,
+    };
+    // (…in a room from `near` to `far`, at the end it starts from where it is longer)
+    let kept = |near: f64, far: f64| if outer <= far - near { at.clamp(near, far - outer) } else if from_far { far - outer } else { near };
+    let at = match () {
+        _ if side & GRID_UNSAFE != 0 => at,
+        _ if free >= 0.0 || side & GRID_SAFE != 0 => kept(start, start + room),
+        _ => kept(start.min(bounds[0]), (start + room).max(bounds[1])),
     };
     (at + margins[0], margins)
 }
@@ -12709,10 +12728,17 @@ fn place_out_of_flow(
             (x + rect[0], y + rect[1], rect[2], rect[3])
         }
     };
-    let [cb_x, cb_y, cb_w, cb_h] = frame.from_page([page_cb.0, page_cb.1, page_cb.2, page_cb.3]);
+    // (…or, placed by an anchor, the area of it that says: `Input::place_start`)
+    let place: Option<&[f64]> = (declared.place_start >= 0).then(|| &grids[declared.place_start as usize..][..PLACE_LEN]);
+    let on_page = |k: usize| place.map_or([page_cb.0, page_cb.1, page_cb.2, page_cb.3], |p| [page_cb.0 + p[k], page_cb.1 + p[k + 1], p[k + 2], p[k + 3]]);
+    let [cb_x, cb_y, cb_w, cb_h] = frame.from_page(on_page(0));
+    let [bounds_x, bounds_y, bounds_w, bounds_h] = frame.from_page(on_page(4));
+    let [middle_x, middle_y, ..] = place.map_or([f64::NAN; 4], |p| frame.from_page([page_cb.0 + p[8], page_cb.1 + p[9], 0.0, 0.0]));
     // …which is what this box's percentages resolve against — its sizes and edges (`with_percent_sizes`) and its
     // insets — written back before it is measured.
     let n = declared.with_percent_sizes(cb_w, cb_h);
+    // (…its edges of that block's own inline size, whichever way its parent's lines run)
+    let n = if n.cb_block_axis_is_x { n.with_percent_edges(cb_h) } else { n };
     inputs[c].set(n);
     let [ft, fr, fb, fl] = n.inset_frac;
     let [top_m, right_m, bottom_m, left_m] = n.inset_math;
@@ -12727,9 +12753,13 @@ fn place_out_of_flow(
     // placed in it, whatever its margins: CSS Positioned Layout 3 §4.1)
     let am = n.auto_margins;
     let (between, between_v) = (!is_auto(left) && !is_auto(right), !is_auto(top) && !is_auto(bottom));
-    let fills = |axis: usize| n.inset_self[axis] & !GRID_REVERSED == GRID_STRETCH;
+    let fills = |axis: usize| n.inset_self[axis] & !(GRID_REVERSED | GRID_UNSAFE) == GRID_STRETCH;
     let (stretched, stretched_v) = (between && fills(0), between_v && fills(1));
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
+    // (…insets that cross giving way at the end its containing block's flow has)
+    let from_far = |axis: usize| n.inset_self[axis] & GRID_REVERSED != 0;
+    let left = if between && from_far(0) { left.min(cb_w - right) } else { left };
+    let top = if between_v && from_far(1) { top.min(cb_h - bottom) } else { top };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
@@ -12757,6 +12787,8 @@ fn place_out_of_flow(
     } else {
         cb_y + cb_h - if boxed { pn.bt + pn.pt } else { static_ry }
     };
+    // (…and what an orthogonal box's lines have, the size its containing block has along them less those too)
+    let n = if n.orthogonal { Input { orth_room: room_h.max(0.0), ..n } } else { n };
     inputs[c].set(n.stretched_to(past_static.max(0.0), room_h.max(0.0)));
     resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
     let n = inputs[c].get();
@@ -12788,7 +12820,7 @@ fn place_out_of_flow(
     if !is_auto(imposed) {
         held.hold(c, sized);
     }
-    let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
+    let auto_w = if (stretched && o.width_kw == 0) || (n.replaced && n.ratio_only) {
         // (…the room its content has none of where its own edges are wider than it)
         within_height_bounds(&as_box.outer(), fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {
@@ -12827,8 +12859,15 @@ fn place_out_of_flow(
     // (…the size it was laid out at, which a table's columns can have grown past the width asked)
     let size = [boxes[c].w, boxes[c].h];
     let [w, h] = boxes[c].placed_size();
-    let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], !n.cb_block_axis_is_x));
-    let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], n.cb_block_axis_is_x));
+    // (…that limit its containing block's edges, but none where a scroll container's scrolling gets to what is past them)
+    let scrollable = declared.out_of_flow != OOF_FIXED && (declared.cb_index == CB_RECT || declared.cb_index >= 0 && inputs[declared.cb_index as usize].get().scroll_container());
+    let limits = |axis: usize, start: f64, size: f64| match from_far(axis) {
+        _ if !scrollable => [start, start + size],
+        true => [f64::NEG_INFINITY, start + size],
+        false => [start, f64::INFINITY],
+    };
+    let across = between.then(|| between_insets(w, [left, avail_w], limits(0, bounds_x - cb_x, bounds_w), middle_x - cb_x, [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], !n.cb_block_axis_is_x));
+    let down = between_v.then(|| between_insets(h, [top, avail_h], limits(1, bounds_y - cb_y, bounds_h), middle_y - cb_y, [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], n.cb_block_axis_is_x));
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
     let [my_lead, my_trail] = down.map_or([mt, mb], |(_, margins)| margins);
     // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
@@ -12931,6 +12970,9 @@ fn place_out_of_flow(
     boxes[c].area = area;
     let n = inputs[c].get();
     let own = frame.place(&mut boxes[c], [x, y, size[0], size[1]], &n);
+    let [left, top, across, down] = frame.to_page([static_x - mx_lead, static_y - my_lead, size[0] + mx_lead + mx_trail, size[1] + my_lead + my_trail]);
+    let (x, y) = (boxes[c].x, boxes[c].y);
+    boxes[c].static_at = [left - x, top - y, left + across - x, top + down - y];
     place_contents(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
@@ -13354,6 +13396,7 @@ mod tests {
             intrinsic_h: 0.0,
             cb_index: CB_NONE,
             area_start: -1,
+            place_start: -1,
             cb_block_axis_is_x: false,
             cb_rect: [0.0, 0.0, 0.0, 0.0],
             inset_top: f64::NAN,

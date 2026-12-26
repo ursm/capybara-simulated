@@ -75,12 +75,12 @@ fn sized(longhand: LonghandId) -> bool {
 // the layout is up to date; where it is not and the property is one layout answers, the answer is to lay it out first.
 pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, name: &str, laid_out: bool, now: f64) -> Resolved {
     let Ok(property) = PropertyId::parse_enabled_for_all_content(name) else { return Resolved::None };
-    let layout_bound = match property.as_shorthand() {
-        Ok(shorthand) => shorthand.longhands().any(layouts),
-        Err(PropertyDeclarationId::Longhand(longhand)) => layouts(longhand),
+    let any = |of: &dyn Fn(LonghandId) -> bool| match property.as_shorthand() {
+        Ok(shorthand) => shorthand.longhands().any(of),
+        Err(PropertyDeclarationId::Longhand(longhand)) => of(longhand),
         Err(_) => false,
     };
-    if !layout_bound {
+    if !any(&layouts) && !(any(&crate::anchors::is_position_try_property) && is_anchored(engine, arena, id, pseudo, now)) {
         return engine.property_value(arena, id, &property, pseudo, now).map_or(Resolved::None, Resolved::Value);
     }
     let Some(style) = engine.computed_style(arena, id, pseudo, now) else { return Resolved::None };
@@ -100,11 +100,7 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
     let referred = boxed.or_else(|| (pseudo.is_none() && svg_geometry::unseen_box_in(arena, id).is_some()).then_some(id));
     let reader = Reader { engine, arena, id, style: &style, boxed, referred };
     let needs_layout = (rendered || referred.is_some())
-        && match property.as_shorthand() {
-            Ok(shorthand) => shorthand.longhands().any(|l| reader.needs_layout(l)),
-            Err(PropertyDeclarationId::Longhand(longhand)) => reader.needs_layout(longhand),
-            Err(_) => false,
-        };
+        && any(&|longhand| reader.needs_layout(longhand));
     if needs_layout && !laid_out {
         return Resolved::NeedsLayout;
     }
@@ -114,6 +110,14 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
         Err(_) => None,
     };
     value.map_or(Resolved::None, Resolved::Value)
+}
+
+// Whether `id` — or its `pseudo`-element — is a box an anchor places, whose computed values themselves the layout has a say
+// in (anchors.rs).
+pub(crate) fn is_anchored(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now: f64) -> bool {
+    use style::computed_values::position::T as Position;
+    let positioned = engine.computed_style(arena, id, pseudo, now).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed));
+    positioned && box_of(arena, id, pseudo).and_then(|b| crate::style::cascaded_style(arena, b)).is_some_and(|s| crate::anchors::is_anchored(&s))
 }
 
 // The custom properties a resolved-value declaration lists after its longhands: every one `id` — or its `pseudo`-element
@@ -134,7 +138,7 @@ pub(crate) fn custom_property_name(engine: &mut StyleEngine, arena: &RealmArena,
 
 // The node whose box a read measures: the element's, or the one its pseudo-element generates (`generated_index`; none
 // for another, which no box holds).
-fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId> {
+pub(crate) fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId> {
     match pseudo {
         None => Some(id),
         Some(_) => arena.get(id)?.pseudo_box(generated_index(pseudo)?).filter(|&b| arena.get(b).is_some()),
@@ -196,7 +200,7 @@ impl Reader<'_> {
     // dirties its layout and reads one of those every frame would otherwise lay itself out every frame).
     fn needs_layout(&self, longhand: LonghandId) -> bool {
         if !layouts(longhand) {
-            return false;
+            return crate::anchors::is_position_try_property(longhand);
         }
         match longhand {
             LonghandId::Transform => {

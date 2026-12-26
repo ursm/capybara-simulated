@@ -35,6 +35,8 @@ RSpec.describe 'a customizable select', :engine_global do
 
   def js(script) = session.evaluate_script(script)
   def events = js('L.splice(0)').join(' ')
+  # The page as shown, as it is between the commands of a WebDriver client.
+  def shown = session.evaluate_async_script('requestAnimationFrame(() => setTimeout(arguments[0]))')
   def open?(id = 's') = js("#{id}.matches(':open')")
   def active = js('document.activeElement.id')
   def click(id) = session.find("##{id}").click
@@ -203,8 +205,10 @@ RSpec.describe 'a customizable select', :engine_global do
 
     it 'keeps the side it is on as the select moves, for as long as it fits there' do
       place 20, 20
+      shown
       js("s.style.setProperty('--y', '320px')")
       expect(rect('a')[1]).to eq(349)
+      shown
       js("s.style.setProperty('--y', '560px')")
       expect(rect('a')[1]).to eq(487)
     end

@@ -536,6 +536,14 @@ Firefox 162, but for those that give a date:
   the box's edge has a length, the text's 0; and a `shape()` that nothing closes is a loop.
 - A block's intrinsic widths measure every line of it in its `::first-line`'s font
   (`first_line_breaking_spec.rb`; 2026-12-26).
+- In css-anchor-position-1 (`anchor_positioning_spec.rb`, `native_layout_anchor_spec.rb`; 2026-12-26):
+  the anchor of a name is the last acceptable box of that name in tree order, a near ancestor's no
+  sooner (csswg-drafts#13364), and one that is not the default anchor, nor scrolled with it, is where it
+  is with nothing scrolled; the position option last shown is tried first when the options are tried
+  again, and kept where none fits; a box in a `position-area` is laid out in the area of where its
+  anchor has scrolled to whenever the page is laid out anew, where the text has the offset remembered;
+  `getComputedStyle` has the scroll shift, as of the last rendering update, in an inset of an axis with
+  one; and it, `checkVisibility()` and `innerText` tell nothing of a box `position-visibility` hides.
 - In the CSS Typed OM (`typed_om_values_spec.rb`, `typed_om_style_maps_spec.rb`; 2026-12-26): a
   gradient, a shorthand (a `var()` or a CSS-wide keyword in it too), a list one of whose items has no
   object of its own, and the properties `typed_om.rs` lists (`TEXT_ALONE`, `KEYWORD_ALONE`) are plain
@@ -557,7 +565,9 @@ Firefox 162, but for those that give a date:
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 (whatwg/html#10194: Chromium is trying the text's way; 2026-12-24); and a
 `commandfor` button in a form, untyped or a reset one, has no target popover
-(whatwg/html#12184, crbug.com/530875852, bugzil.la/2051243).
+(whatwg/html#12184, crbug.com/530875852, bugzil.la/2051243); and
+`position-try-fallbacks` tactics go by the containing block's writing mode, not the box's own
+(csswg-drafts#12869, #13076, bugzil.la/1995256; 2026-12-26).
 By the second, determinism: no page the HTTP cache has from before a session's
 `reset!` answers a navigation after it, where both show it again
 (`navigation_http_cache_spec.rb`; 2026-12-26).

@@ -42,7 +42,7 @@ use style::properties::{
 };
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
-use style::values::specified::position::PositionTryFallbacksTryTactic;
+use style::values::specified::position::{PositionTryFallbacksItem, PositionTryFallbacksTryTactic};
 use style::values::specified::Display;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
@@ -52,6 +52,7 @@ use style::stylesheets::container_rule::ContainerSizeQuery;
 use style::values::computed::Context;
 use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree};
 use style::stylesheets::layer_rule::LayerOrder;
+use style::selector_map::PrecomputedHashSet;
 use style::selector_parser::SnapshotMap;
 use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
 use style::stylesheets::keyframes_rule::KeyframesStepValue;
@@ -1256,6 +1257,8 @@ impl StyleEngine {
         }
         let registrations_may_move = self.stylist.stylesheets_have_changed();
         let had_property_rules = registrations_may_move && self.has_property_rules();
+        // (…the names whose `@position-try` rules moved, in any of them)
+        let mut position_tries = PrecomputedHashSet::default();
         let sheets_moved = {
             let guard = self.lock.read();
             // (…the rules built for these very sheets before taken again — their parses are shared across the realm's
@@ -1263,9 +1266,10 @@ impl StyleEngine {
             // would not tell)
             self.stylist.set_author_cascade_data_cache(self.author.iter().all(|a| a.fixed));
             let sheets_moved = self.stylist.flush(&StylesheetGuards::same(&guard));
+            position_tries.extend(sheets_moved.cascade_data_difference.changed_position_try_names.iter().cloned());
             self.shadow_styles.retain(|&root, _| arena.get(root).is_some());
             for shadow in self.shadow_styles.values_mut().filter(|s| s.dirty) {
-                shadow.styles.flush(&mut self.stylist, &guard);
+                position_tries.extend(shadow.styles.flush(&mut self.stylist, &guard).cascade_data_difference.changed_position_try_names);
                 shadow.dirty = false;
             }
             // (…a `:has()` whose argument is a type or `*` alone is noted in the ADDITIONAL map only, and `used` says so)
@@ -1301,6 +1305,9 @@ impl StyleEngine {
                 self.invalidate_relative_for_changes(arena, id);
             }
         }
+        if !position_tries.is_empty() && !arena.anchors.is_empty() {
+            crate::anchors::rules_moved(arena, &position_tries);
+        }
         if !self.restyle_all {
             self.invalidate_for_sheets(arena, doc, &sheets_moved);
         }
@@ -1313,6 +1320,7 @@ impl StyleEngine {
         self.style_lazy_pseudos(arena, false);
         self.stamp_walked_lazily(arena);
         self.style_select_parts(arena);
+        crate::anchors::restyled(self, arena);
         self.forget_snapshots(arena);
         self.verify_restyled_to(arena);
         if self.verify && !restyle_all {
@@ -2886,6 +2894,7 @@ impl StyleEngine {
         self.style_lazy_pseudos(arena, true);
         self.stamp_walked_lazily(arena);
         self.style_select_parts(arena);
+        crate::anchors::restyled(self, arena);
     }
 
     // `task` left to do once the styles it comes of are settled (container_queries.rs).
@@ -3216,6 +3225,7 @@ impl StyleEngine {
             let guards = StylesheetGuards::same(&guard);
             let element = StyleNode::new(arena, id);
             let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
+            let style = crate::anchors::unplaced(self, &style).unwrap_or(style);
             // (…which it computes as laid out in the originating element's own box)
             if !boxless(originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
                 return Some(style);
@@ -3383,6 +3393,19 @@ impl StyleEngine {
         } {
             arena.note_restyled(node);
         }
+    }
+    // The shadow root of the tree a name declared at cascade level `level` for element `id` is of (CSS Shadow 1 §4.2), None for
+    // the document's.
+    pub(crate) fn scope_root(&self, arena: &RealmArena, id: NodeId, level: CascadeLevel) -> Option<NodeId> {
+        in_arena(arena, self, || level.get_shadow_root_for_scoped(StyleNode::new(arena, id)).map(|root| root.id))
+    }
+    // `style`, element `id`'s or a pseudo-element's of it, with `item` of its `position-try-fallbacks`, declared at `level`,
+    // applied to it, its containing block being of writing mode `block` (CSS Anchor Positioning 1 §6.5.2); None for one that
+    // names no `@position-try` rule.
+    pub(crate) fn position_option(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, level: CascadeLevel, block: style::logical_geometry::WritingMode, item: &PositionTryFallbacksItem) -> Option<Arc<ComputedValues>> {
+        let guard = self.lock.read();
+        let _state = LayoutThreadState::enter();
+        in_arena(arena, self, || self.stylist.resolve_position_try(style, &StylesheetGuards::same(&guard), level, StyleNode::new(arena, id), block, item))
     }
     // The elements the traversal restyled that a layout walk read a lazy pseudo-element's style of: stamped where that is
     // another now, for the layout — which its rules, its container or what it inherits can make it with the element's own
@@ -3632,10 +3655,17 @@ impl StyleEngine {
             self.flush(arena, now_ms);
         }
         let primary = primary_style(arena, id).or_else(|| self.undisplayed_style(arena, id))?;
-        match pseudo {
-            None => Some(primary),
-            Some(pseudo) => self.pseudo_style(arena, id, pseudo_named(pseudo), &primary),
-        }
+        let style = match pseudo {
+            None => primary,
+            Some(pseudo) => {
+                let style = self.pseudo_style(arena, id, pseudo_named(pseudo), &primary)?;
+                match crate::resolved::box_of(arena, id, Some(pseudo)) {
+                    Some(of) => arena.anchors.resolved_style(of, style),
+                    None => style,
+                }
+            }
+        };
+        Some(crate::anchors::computed_values(self, style))
     }
     // Whether nothing but writes to the tree is to be styled since the last flush: the sheets and the clock have not moved.
     fn only_written(&self, now_ms: f64) -> bool {
@@ -4392,8 +4422,17 @@ pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDa
     // SAFETY: no traversal runs while a style is read.
     Some(unsafe { &*slot.data.get() }.as_ref()?.borrow())
 }
+// …the computed one, a box's that is placed by an anchor as the last layout resolved it (anchors.rs).
 pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-    element_styles(arena, id)?.styles.get_primary().cloned()
+    let style = element_styles(arena, id)?.styles.get_primary().cloned()?;
+    Some(if arena.anchors.is_empty() { style } else { arena.anchors.resolved_style(id, style) })
+}
+// …and the style the cascade gave box `id`, an element's or a generated one's, before that.
+pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    match arena.get(id)?.generated_of {
+        Some((origin, which)) if usize::from(which) != crate::dom::PICKER => cascaded_generated_style(arena, origin, usize::from(which)),
+        _ => element_styles(arena, id)?.styles.get_primary().cloned(),
+    }
 }
 // Whether an element of `style` generates no box but its contents do: `display: contents`.
 fn boxless(style: &ComputedValues) -> bool {
@@ -4426,6 +4465,14 @@ pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElemen
 // The style of `id`'s generated box `which` that no node has one of its own for (`dom::BEFORE`, `dom::AFTER`,
 // `dom::CHECKMARK`, `dom::PICKER_ICON`), where there is one: a marker's is the layout walk's (`counters::marker_style`).
 pub(crate) fn generated_style(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
+    let style = cascaded_generated_style(arena, id, which)?;
+    let placed = (!arena.anchors.is_empty()).then(|| arena.get(id)?.pseudo_box(which)).flatten();
+    Some(match placed {
+        Some(of) => arena.anchors.resolved_style(of, style),
+        None => style,
+    })
+}
+fn cascaded_generated_style(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
     match PSEUDOS.get(which) {
         Some(pseudo) => eager_pseudo(arena, id, pseudo),
         None => arena.part_styles.borrow().get(&(id, which)).cloned(),
@@ -4607,8 +4654,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 let own = primary.map(|s| crate::walk::face_key(s.get_font()));
                 el.arena().faces.with(|faces| faces.styled_root(own, read));
             }
-            let after = styles_of(&data);
             let engine = el.engine();
+            crate::anchors::resolve_unplaced(engine, &mut data.styles);
+            let after = styles_of(&data);
             if !queried.is_empty() {
                 data.hint.insert(queried);
                 mark_ancestors_dirty(el);
@@ -4620,6 +4668,12 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 }
             }
             engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
+            let had_styled = el.arena().anchors.has_styled();
+            el.arena().anchors.note_styled(el.id, after.iter().flatten());
+            if el.arena().anchors.has_styled() != had_styled {
+                el.arena().note_observers();
+                el.arena().owe_observations(crate::observations::ANCHORED);
+            }
             for (pseudo, (o, n)) in PSEUDOS.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {
                     engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });

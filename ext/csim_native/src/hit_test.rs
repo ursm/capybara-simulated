@@ -172,6 +172,7 @@ impl<'a> Painting<'a> {
         self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
     }
     fn visit(&mut self, id: NodeId, skipped: bool) {
+        let skipped = skipped || self.arena.anchors.hides(id);
         let at = self.preorder.len();
         self.order.insert(id, at as f64);
         self.preorder.push(id);
@@ -1236,7 +1237,8 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
 }
 // __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
-// refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), its own
+// refused ("element not interactable"), or undefined where it is not: it is in a box hidden for where its anchor is
+// (`position-visibility`), it is SKIPPED (`rendered::Skipped`), its own
 // `visibility` hides it, the part of its box in view (`sized`) has no area, the boxes around it clip all of it
 // (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
 // `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own — but an option
@@ -1249,6 +1251,7 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag))) && p.arena.picker_option(target).is_none();
         match () {
             () if boxless => None,
+            () if std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(p.arena, n)).any(|n| p.arena.anchors.hides(n)) => Some("is hidden by its `position-visibility`"),
             () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),
             () if crate::style::primary_style(p.arena, target).is_some_and(|s| s.get_inherited_box().visibility != Visibility::Visible) => Some("is not visible"),
             () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),

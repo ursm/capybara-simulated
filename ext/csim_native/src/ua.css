@@ -446,8 +446,7 @@ textarea { resize: both; }
    `@appearance-base` are an element's whose own appearance is, or the select's or the picker's it is in; what
    `-moz-default-appearance` gives one to have: no list box yet. */
 select:not(:-servo-list-box), ::picker(select) { -moz-default-appearance: menulist; }
-/* (…a picker as a popover is, but for what it declares of its own; an `auto` minimum width of its select's and its place beside it
-   are the layout's: `Walk::picker_place`) */
+/* (…a picker as a popover is, but for what it declares of its own, beside its select, its implicit anchor) */
 ::picker(select) {
   display: block;
   position: fixed;
@@ -456,6 +455,10 @@ select:not(:-servo-list-box), ::picker(select) { -moz-default-appearance: menuli
   block-size: fit-content;
   min-block-size: 1lh;
   max-block-size: stretch;
+  min-inline-size: anchor-size(self-inline);
+  position-area: self-block-end span-self-inline-end;
+  position-try-order: most-block-size;
+  position-try-fallbacks: self-block-start span-self-inline-end, self-block-end span-self-inline-start, self-block-start span-self-inline-start;
   border: 1px solid;
   color: CanvasText;
   background-color: Canvas;

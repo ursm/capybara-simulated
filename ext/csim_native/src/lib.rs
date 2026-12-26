@@ -14,6 +14,7 @@ mod agent_clock;
 mod agents;
 mod animation_ops;
 mod animations;
+mod anchors;
 mod audio;
 mod autofocus;
 mod av1;

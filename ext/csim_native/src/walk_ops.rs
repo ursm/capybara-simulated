@@ -52,7 +52,6 @@ fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = realm(scope, cid);
     arena.generations.bump(GEN_SCROLL);
-    arena.pickers_scrolled();
     if arena.lazy_pending(None) {
         crate::timers::wake(scope);
     }
@@ -98,45 +97,78 @@ pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), 
 // …or laid out whether anything moved or not, recording what a painter draws as well (`paints`), which no other pass
 // does. (Styled first all the same: its container queries' settling lays it out too, for no painter.)
 fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
-    settle_layout(scope, cid, paints)?;
+    let laid = settle_layout(scope, cid, paints);
+    // (…once, whatever passes it took: what one of them made of a box on its way elsewhere is no layout a scroller saw)
+    let rested = realm(scope, cid).scroll_rests.take();
+    laid?;
+    if let Some(rested) = rested {
+        settle_scrolls(scope, cid, &rested);
+    }
     crate::scroll_into_view::reveal_selected(scope, cid);
     crate::scroll_into_view::reveal_carets(scope, cid);
     Ok(())
 }
+// The scrollers of realm `cid` in the layout it settled on: each offset clamped to its range, moved by as much as the
+// layout moved the scroller's anchor (scroll_anchoring.rs), and each snap container where it rests now, `rested` being where
+// it did before.
+fn settle_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, rested: &[crate::scroll_snap::Rest]) {
+    let arena = realm(scope, cid);
+    crate::geometry::reclamp_scrolls(arena);
+    for (scroller, to) in crate::scroll_anchoring::adjust(arena) {
+        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
+    }
+    if realm(scope, cid).scroll_snaps.any() {
+        for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), rested) {
+            crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
+        }
+    }
+}
 fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
+    while !settles(scope, cid, paints)? {}
+    Ok(())
+}
+// …one pass of it, where it takes one: whether what it left stands.
+fn settles(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<bool, Terminated> {
     let root = |scope: &mut v8::PinScope<'_, '_>| {
         let arena = realm(scope, cid);
         arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
     };
     if root(scope).is_none() {
-        return Ok(());
+        return Ok(true);
     }
     crate::sheet_feed::styled(scope, cid)?;
     // (…and what the streaming parser inserted since the last pass marked; a `dir=auto` scope a mutation turned around is
     // the style engine's restyle, its `direction` changed)
     crate::mutation_observers::mark_parsed(scope, cid);
-    let Some(root) = root(scope) else { return Ok(()) };
+    let Some(root) = root(scope) else { return Ok(true) };
     let arena = realm(scope, cid);
+    // (…a box placed by an anchor going elsewhere with nothing else to lay out: what is in the top layer, a rendering update)
     if !paints && laid_out(arena) {
-        return Ok(());
+        if !crate::anchors::settle_laid(scope, cid) {
+            return Ok(true);
+        }
+        crate::sheet_feed::styled(scope, cid)?;
     }
+    let arena = realm(scope, cid);
     // (…nor where what moved is nothing a walk reads: a class no rule names, an attribute of the page's own)
     let held = arena.laid_out_at.is_some() && arena.layout_root == Some(root);
     let stamp = stamp_of(arena, root);
+    let moved = !laid_out(arena);
     arena.laid_out_at = Some(layout_state(arena));
     if !paints && held && !arena.verify_layout_reuse {
         let generation = crate::font_resolve::generation(scope, cid);
         if dom(scope).walk_reuse.get(&cid).is_some_and(|reuse| reuse.stands(generation, stamp)) {
-            return Ok(());
+            return Ok(!crate::anchors::settle_laid(scope, cid));
         }
     }
     let arena = realm(scope, cid);
     arena.layout_counts.passes += 1;
+    arena.anchors.laid_out(moved);
     // (…a root of `display: none` has no box, and nothing below it one, nor has anything in a frame that is not rendered: no
     // page the walk declines, but an empty one)
     if arena.window_viewport.unrendered() || crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
         crate::geometry::lay_out_nothing(scope, cid, root);
-        return Ok(());
+        return Ok(true);
     }
     if arena.get(root).is_some_and(|n| n.is_html() || crate::svg_geometry::is_viewport(n)) {
         let declined = walk_pass(scope, cid, root, paints)?;
@@ -146,15 +178,15 @@ fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Re
                 counts.walked += 1;
                 // (…laid out again where a style the walk itself computed, a control's placeholder's, asked a container
                 // nothing had laid out to answer it)
-                // (…or a customizable select's picker, now that both have a box, goes elsewhere beside it: pickers.rs)
-                let again = crate::container_queries::settle_read(scope, cid) || realm(scope, cid).place_pickers();
-                return if again { settle_layout(scope, cid, paints) } else { Ok(()) };
+                // (…or a box placed by an anchor goes elsewhere, now that both have a box: anchors.rs)
+                let again = crate::container_queries::settle_read(scope, cid) || crate::anchors::settle_laid(scope, cid);
+                return Ok(!again);
             }
             Some(why) => *counts.declined.entry(why).or_default() += 1,
         }
     }
     crate::geometry::lay_out_root_alone(scope, cid, root);
-    Ok(())
+    Ok(true)
 }
 // When anything in `root`'s flat subtree last changed in a way a walk reads (`NodeData::stamp`).
 fn stamp_of(arena: &RealmArena, root: NodeId) -> u64 {
@@ -369,11 +401,12 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     for (b, traits) in laid.boxes.iter_mut().zip(traits) {
         (b.position, b.traits) = (traits.position, traits.flags);
     }
-    // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
-    // scroll_anchoring.rs)
-    let (mut anchored, mut rested) = (Vec::new(), Vec::new());
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
-        rested = crate::scroll_snap::rests(arena);
+        // (…each scroller's anchor and what it is snapped to held on the boxes of the last settled layout: `settle_scrolls`)
+        if arena.scroll_rests.is_none() {
+            arena.scroll_rests = Some(crate::scroll_snap::rests(arena));
+            crate::scroll_anchoring::hold(arena);
+        }
         let mut snaps = arena.scroll_snaps.renewed();
         for b in laid.boxes.iter().filter(|b| b.traits & crate::layout::TRAIT_SNAPS != 0) {
             let Some(id) = NodeId::from_i64(b.nid as i64) else { continue };
@@ -390,25 +423,14 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
             }
         }
         arena.scroll_snaps = snaps;
-        crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
-        anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
         *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.blanks)));
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if let (Some(painted), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
         arena.painted.replace(Some(painted));
-    }
-    for (scroller, to) in anchored {
-        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
-    }
-    // (…and each snap container where it rests now)
-    if realm(scope, cid).scroll_snaps.any() {
-        for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), &rested) {
-            crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
-        }
     }
     Ok(Pass::Built)
 }

@@ -407,6 +407,9 @@ fn input_rel(x: &Input, b: &Base) -> Input {
     if x.area_start >= 0 {
         x.area_start -= b.streams[1] as i32;
     }
+    if x.place_start >= 0 {
+        x.place_start -= b.streams[1] as i32;
+    }
     if x.cb_index >= 0 {
         let cb = x.cb_index as usize;
         x.cb_index = if (b.rec..b.end).contains(&cb) { (cb - b.rec) as i32 } else { i32::MIN };

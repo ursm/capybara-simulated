@@ -58,7 +58,7 @@ TENTATIVE_REASON = 'Unratified `.tentative` spec — auto-classified out-of-scop
 # the driver has the screen alone, and nothing a page's script or a session can ask is answered from a printed page. What
 # they share with the columns of a multi-column container (break rules, boxes of one piece) the rest of that tree holds.
 def print_path?(rel)
-  rel.match?(%r{\Acss/css-break/.*-print\.\w+\z})
+  rel.match?(%r{\Acss/css-(?:anchor-position|break)/.*-print\.\w+\z})
 end
 PRINT_REASON = 'Needs a PAGED medium: the test is printed and its pages compared (the `-print` name flag of WPT). The driver ' \
   'renders to the screen alone, with no page boxes, and nothing a script or a session can ask reads a printed page. ' \

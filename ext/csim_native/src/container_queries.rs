@@ -252,7 +252,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && crate::walk_ops::lay_out_realm(scope, cid).is_ok()
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
-fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+pub(crate) fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     with_engine(scope, cid, |engine, arena| {
         let moved = engine.containers.moved(arena);
         engine.containers_moved(arena, &moved);

@@ -354,6 +354,9 @@ const TREES = [
   'css/css-break',                     // Fragmentation, of which multi-column layout's columns are the only fragmentainers here:
                                        // where a box, a table, a flex or a grid container breaks over them, what it leaves
                                        // there, and `box-decoration-break`.
+  'css/css-anchor-position',           // Anchor positioning: `anchor()`, `anchor-size()`, `position-area`, the fallbacks a box
+                                       // tries where it overflows and the anchor's scrolling and hiding it follows — where a
+                                       // popover, a menu or a tooltip lands. Mostly reftests, which the painter renders.
   'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
                                        // values and used geometry.
   'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,
@@ -598,7 +601,12 @@ const SELECTED_FILES = {
 
 // Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is
 // backlog: HTML's "Queue a violation report" is normative, and the Reporting API it reports through is not built.
-const EXCLUDED_PREFIXES = ['html/cross-origin-opener-policy/reporting/'];
+// css/css-anchor-position/container-queries/ holds the tests of css-anchor-position-2, a draft of `container-type: anchored`
+// that Chrome alone ships (measured 2026-12-26): once a second engine has it.
+const EXCLUDED_PREFIXES = [
+  'html/cross-origin-opener-policy/reporting/',
+  'css/css-anchor-position/container-queries/'
+];
 
 async function listBlobs(sha, tree) {
   const res = await gh(`git/trees/${sha}:${tree}?recursive=1`);

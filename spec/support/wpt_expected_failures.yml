@@ -1385,6 +1385,120 @@ css/compositing/mix-blend-mode/mix-blend-mode-rotated-clip.html:
 - "== css/compositing/mix-blend-mode/reference/mix-blend-mode-rotated-clip-ref.html"
 css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-001.html:
 - "== css/compositing/mix-blend-mode/reference/mix-blend-mode-stacking-context-001-ref.html"
+css/css-anchor-position/anchor-animation-dynamic-default.html:
+- Animation with anchor() responds to position-anchor change
+css/css-anchor-position/anchor-animation-dynamic-name.html:
+- Animation with anchor() responds to anchor-name change
+css/css-anchor-position/anchor-animation.html:
+- Animation with anchor()
+css/css-anchor-position/anchor-ident-function.html:
+- Property anchor-name value '--tl, ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property anchor-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property anchor-name value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
+  calc(42 * sign(1em - 1px)))'
+- Property anchor-scope value '--tl, ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property anchor-scope value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property anchor-scope value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
+  calc(42 * sign(1em - 1px)))'
+- Property position-anchor value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+css/css-anchor-position/anchor-inherited.html:
+- ".child 1"
+css/css-anchor-position/anchor-position-inline-001.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+css/css-anchor-position/anchor-position-inline-002.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+css/css-anchor-position/anchor-position-inline-003.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+css/css-anchor-position/anchor-position-inline-004.html:
+- "== css/css-anchor-position/anchor-position-inline-004-ref.html"
+css/css-anchor-position/anchor-position-multicol-015.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-anchor-position/anchor-position-multicol-016.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-anchor-position/anchor-position-multicol-017.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-anchor-position/anchor-position-multicol-colspan-001.html:
+- ".target 2"
+- ".target 3"
+css/css-anchor-position/anchor-position-multicol-nested-001.html:
+- "== css/css-anchor-position/anchor-position-multicol-nested-001-ref.html"
+css/css-anchor-position/anchor-size-animation.html:
+- Animation with anchor-size()
+css/css-anchor-position/anchor-transition-001.html:
+- Transition of anchor() when changing target anchor element name
+- Transition of anchor-size() when changing target anchor element name
+css/css-anchor-position/anchor-transition-002.html:
+- Transition with anchor names defined in different tree scopes
+css/css-anchor-position/anchor-transition-003.html:
+- Transition with anchor names defined in three different tree scopes
+css/css-anchor-position/anchor-transition-default.html:
+- Transition when position-anchor changes
+css/css-anchor-position/anchor-transition-eval.html:
+- Transition when the result of anchor() changes
+- Transition when the result of anchor-size() changes
+css/css-anchor-position/anchor-transition-name.html:
+- Transition when the dereferenced anchor name changes
+css/css-anchor-position/anchored-transition-display-none-001.html:
+- "== css/css-anchor-position/anchored-transition-display-none-001-ref.html (never
+  ready to capture)"
+css/css-anchor-position/anchored-transition-display-none-002.html:
+- "== css/css-anchor-position/anchored-transition-display-none-002-ref.html"
+css/css-anchor-position/inherit-height-from-fallback.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-anchor-position/position-try-backdrop.html:
+- "::backdrop can use position-try-fallbacks"
+css/css-anchor-position/position-try-ident-function.html:
+- Property position-try value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property position-try value 'most-width ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property position-try-fallbacks value 'flip-block, ident("--myident" calc(42 * sign(1em
+  - 1px)))'
+- Property position-try-fallbacks value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+css/css-anchor-position/position-try-transition-basic.html:
+- Transition when @position-try is applied
+- Transition when @position-try is unapplied
+css/css-anchor-position/position-try-transition-flip.html:
+- Transition to a flipped state
+- Transition to an unflipped state
+css/css-anchor-position/position-visibility-anchor-visible.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-ref.html (both renderings
+  blank)"
+css/css-anchor-position/position-visibility-anchors-visible-after-scroll-out.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-after-scroll-out-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-chained-001.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-after-scroll-out-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-chained-002.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-after-scroll-out-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-chained-003.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-after-scroll-out-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-css-visibility.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-css-visibility-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-dynamic-anchor-toggle.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-dynamic-anchor-toggle-ref.html
+  (both renderings blank)"
+css/css-anchor-position/position-visibility-anchors-visible-position-fixed.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-ref.html (both renderings
+  blank)"
+css/css-anchor-position/position-visibility-anchors-visible-stacked-child.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-ref.html (both renderings
+  blank)"
+css/css-anchor-position/position-visibility-anchors-visible.html:
+- "== css/css-anchor-position/position-visibility-anchors-visible-ref.html (both renderings
+  blank)"
+css/css-anchor-position/position-visibility-initial.html:
+- "== css/css-anchor-position/position-visibility-initial-ref.html (both renderings
+  blank)"
+css/css-anchor-position/scroll-to-anchored-fixed-000.html:
+- "== css/css-anchor-position/scroll-to-anchored-fixed-000-ref.html"
+css/css-anchor-position/transform-006.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-animations/animate-with-background-color-oklch-002.html:
 - Animate from legacy rgb to color-mix oklch
 - Animate from legacy rgb to oklch
@@ -9671,10 +9785,6 @@ html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-
 # or the text changes.
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
-html/semantics/popovers/popover-alignment-002.html:
-- "== html/semantics/popovers/popover-alignment-002-ref.html"
-html/semantics/popovers/popover-anchor-multicol-display.html:
-- ".target 1"
 html/semantics/popovers/popover-backdrop-appearance.html:
 - "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
 # IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" expects

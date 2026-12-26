@@ -610,6 +610,13 @@ fn declared_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn computed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
+    // (…the layout first where a computed value is its to say: a box an anchor places)
+    if crate::resolved::settled_read(scope, |engine, arena, now| crate::resolved::is_anchored(engine, arena, id, None, now)) == Some(true) {
+        let cid = crate::dom::realm_id(scope);
+        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+            return;
+        }
+    }
     let values = crate::resolved::settled_read(scope, |engine, arena, now| computed(engine, arena, id, &name, now)).flatten();
     answer(scope, &mut rv, values);
 }
