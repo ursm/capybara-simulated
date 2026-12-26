@@ -1976,8 +1976,6 @@ css/css-conditional/container-queries/idlharness.html:
   object''s @@unscopables property'
 css/css-conditional/container-queries/inline-size-bfc-floats.html:
 - "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
-css/css-conditional/container-queries/inner-first-line-non-matching.html:
-- "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 399x after padding is applied. #second is removed from the rendering"
 - "#container width 400px after padding is applied. #second is removed from the rendering"
@@ -4551,7 +4549,7 @@ css/filter-effects/fixed-pos-filter-clip-001.html:
 css/filter-effects/morphology-mirrored.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/svg-empty-element-with-filter-001.html:
-- "== common/blank.html"
+- "== common/blank.html (both renderings blank)"
 css/filter-effects/svg-empty-hidden-foreignobject-with-filter-001.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/svg-external-filter-resource.html:
@@ -4584,8 +4582,6 @@ css/filter-effects/svg-visibility-hidden-element-with-filter-003.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/tainting-css-dropshadow-001.html:
 - "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-css-dropshadow-currentcolor.html:
-- "== css/filter-effects/reference/tainting-css-dropshadow-currentcolor-ref.html"
 css/filter-effects/tainting-feblend-002.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/tainting-fecomponenttransfer-002.html:
@@ -4640,6 +4636,34 @@ css/filter-effects/tainting-fespecularlighting-004.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/tainting-fetile-002.html:
 - "== css/filter-effects/reference/green-100x100.html"
+css/motion/offset-path-ray-022.html:
+- "== css/motion/offset-path-ray-022-ref.html (both renderings blank)"
+css/motion/offset-rotate-004.html:
+- "== css/motion/offset-rotate-ref.html"
+css/motion/offset-rotate-005.html:
+- "== css/motion/offset-rotate-ref.html"
+css/motion/parsing/offset-path-computed.html:
+- Property offset-path value 'polygon(evenodd round 6pt, 1px 2px, 3em 4em, 6pt 6%)'
+- Property offset-path value 'polygon(round 0px, 1px 2px, 3px 4px)'
+- Property offset-path value 'polygon(round 1em, 1px 2px, 3em 4em)'
+- Property offset-path value 'polygon(round calc(1em + 2px), 1px 2px, 3px 4px)'
+css/motion/parsing/offset-path-parsing-valid.html:
+- e.style['offset-path'] = "polygon(evenodd round 1px, 1px 2px, 3em 4em, 5pt 6%)"
+  should set the property value
+- e.style['offset-path'] = "polygon(nonzero round 1px, 1px 2px, 3em 4em)" should set
+  the property value
+- e.style['offset-path'] = "polygon(round 0px, 1px 2px, 3px 4px)" should set the property
+  value
+- e.style['offset-path'] = "polygon(round 1px, 1% 2%)" should set the property value
+- e.style['offset-path'] = "polygon(round calc(1em + 2px), 1px 2px, 3px 4px)" should
+  set the property value
+css/motion/parsing/offset-path-shape-parsing.html:
+- e.style['offset-path'] = "shape(evenodd from 0px 0px, close)" should set the property
+  value
+- e.style['offset-path'] = "shape(evenodd from 0px 0px, line to 10px 10px)" should
+  set the property value
+- e.style['offset-path'] = "shape(nonzero from 0px 0px, line to 10px 10px)" should
+  set the property value
 css/selectors/focus-visible-006.html:
 - Focus should always match :focus-visible on content editable divs
 css/selectors/focus-visible-024.html:
@@ -11135,9 +11159,6 @@ web-animations/interfaces/Animatable/getAnimations.html:
 web-animations/interfaces/Animation/style-change-events.html:
 - All property keys are recognized
 - Animation.commitStyles produces expected style change events
-web-animations/interfaces/KeyframeEffect/getKeyframes.html:
-- getKeyframes() should serialize its css values with a on keyframe sequence which
-  requires value serilaization of its values
 web-animations/interfaces/KeyframeEffect/target.html:
 - Change target from a non-existing to a different non-existing pseudo-element by
   setting pseudoElement.

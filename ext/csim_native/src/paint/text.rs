@@ -22,7 +22,7 @@ use crate::walk::WalkDisplay;
 
 // How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
 // under it.
-const EM_MIDDLE: f64 = 0.38;
+pub(crate) const EM_MIDDLE: f64 = 0.38;
 // How far past the ink it skips a line stops: its own thickness, and no further than this (Chrome's).
 const MOST_SKIPPED: f64 = 13.0;
 
@@ -120,7 +120,7 @@ impl Painter<'_> {
     }
     // …the pieces whose `run_frame`s are in `band` under `m`.
     fn paint_words(&mut self, painted: &Painted, rows: &[usize], owner: Owner, box_owner: NodeId, band: [f64; 4], m: [f64; 6]) {
-        let Some(style) = self.style(owner.element, owner.pseudo) else { return };
+        let Some(style) = self.text_style(owner) else { return };
         let Some(font) = self.font(owner) else { return };
         // (…moved from where the flow placed them as their band is)
         let shift = band[0] - rows.iter().map(|&row| painted.row(row)[0]).fold(f64::INFINITY, f64::min);
@@ -169,7 +169,7 @@ impl Painter<'_> {
 
     // How far past a text its shadows reach.
     pub(super) fn text_shadow_reach(&mut self, owner: Owner) -> f64 {
-        let Some(s) = self.style(owner.element, owner.pseudo) else { return 0.0 };
+        let Some(s) = self.text_style(owner) else { return 0.0 };
         let reach = |s: &style::values::computed::effects::SimpleShadow| s.horizontal.px().abs().max(s.vertical.px().abs()) + 1.5 * s.blur.0.px();
         s.get_inherited_text().text_shadow.0.iter().map(|s| f64::from(reach(s))).fold(0.0, f64::max)
     }
@@ -209,7 +209,7 @@ impl Painter<'_> {
 
     // What of the `band` of a piece (`run_frame`) its line is: its font's ascent and descent about its baseline.
     pub(super) fn line_of(&mut self, owner: Owner, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
-        let (over, under) = self.style(owner.element, owner.pseudo).and_then(|s| ascent(self.arena, &s)).unwrap_or((h / 2.0, h / 2.0));
+        let (over, under) = self.text_style(owner).and_then(|s| ascent(self.arena, &s)).unwrap_or((h / 2.0, h / 2.0));
         [x, y + h / 2.0 - over, w, over + under]
     }
 

@@ -15,6 +15,8 @@
 // multiplied, are divided by it (`px`), an attribute's are as written, and the zoom is a scale of the map out of it — the
 // outer `<svg>`'s of its content box (`root_map`), an element's own of its parent's user space (`into`).
 
+use std::rc::Rc;
+
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::Length;
@@ -27,6 +29,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::geometry::Frame;
 use crate::svg_lengths::Lengths;
+use crate::svg_text_layout::{scaling_text, text_layout};
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
 pub(crate) type Affine = [f64; 6];
@@ -90,19 +93,20 @@ const DRAWN: [&str; 16] = [
     "svg", "g", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath", "image",
 ];
 // Whether the SVG element `n` is where Chrome and Firefox make it no box, whatever its style: one but an `<svg>` outside an SVG
-// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), any but a `<tspan>`, a `<textPath>` or an `<a>` in a
-// `<text>`'s, either of the first two outside it, a filter primitive anywhere but in a `<filter>`, which holds nothing
+// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), any but a `<tspan>`, an `<a>` or a `<textPath>` in a
+// `<text>`'s — the last in the `<text>` itself or an `<a>` in it alone — either of the first and the last outside it, a filter primitive anywhere but in a `<filter>`, which holds nothing
 // else, what animates and a gradient's stops (Chrome; a box to Firefox), and all that is in a shape.
-fn misplaced(arena: &RealmArena, n: &NodeData) -> bool {
+pub(crate) fn misplaced(arena: &RealmArena, n: &NodeData) -> bool {
     let Some(p) = n.parent.and_then(|p| arena.get(p)).filter(|p| is_svg(p) && !is_foreign_object(p)) else { return !is_viewport(n) };
     let name = &*n.local_name;
     let of_text = matches!(name, "tspan" | "textPath");
     if in_text_content(arena, p) {
-        return !of_text && name != "a";
+        return !(matches!(name, "tspan" | "a") || name == "textPath" && matches!(&*p.local_name, "text" | "a"));
     }
     match &*p.local_name {
         "filter" => !name.starts_with("fe"),
         "linearGradient" | "radialGradient" => true,
+        "title" | "desc" | "metadata" => true,
         around if CONTAINERS.contains(&around) || NOT_RENDERED.contains(&around) => {
             of_text || name.starts_with("fe") || matches!(name, "stop" | "animate" | "animateMotion" | "animateTransform" | "set" | "discard" | "mpath")
         }
@@ -134,6 +138,24 @@ fn is_or_is_in(arena: &RealmArena, id: NodeId, such: fn(&RealmArena, &NodeData) 
         at = n.parent;
     }
     false
+}
+// Whether the SVG element `n`, of the style `s`, has a box where what it is in has one: neither `misplaced` — a gradient in
+// another is not, to a reference to it (Chrome) — nor of `display: none`, but for a `<g>` and a `<marker>`, which make one all
+// the same (Chrome: SVG 2 has what is in a `display: none` "available for referencing", a gradient or a clip, and an
+// element's transform in its CTM; Firefox as if they were not there).
+fn makes_box(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>) -> bool {
+    let gradient = |n: &NodeData| matches!(&*n.local_name, "linearGradient" | "radialGradient");
+    let nested = || gradient(n) && n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && gradient(p));
+    let hidden = || s.is_some_and(|s| s.get_box().clone_display().is_none()) && !matches!(&*n.local_name, "g" | "marker");
+    !hidden() && (!misplaced(arena, n) || nested())
+}
+// …and whether the one `id` has, by all it is in, up to the `<svg>` that has a CSS box.
+fn has_box(arena: &RealmArena, id: NodeId) -> bool {
+    let up = |&at: &NodeId| arena.get(at).filter(|n| is_svg(n) && !has_css_box(arena, n)).and_then(|n| n.parent);
+    std::iter::successors(Some(id), up).all(|at| match arena.get(at) {
+        Some(n) if is_svg(n) && !has_css_box(arena, n) => n.parent.is_some() && makes_box(arena, n, style_in_place(arena, at).as_deref()),
+        _ => crate::style::primary_style(arena, at).is_some_and(|s| !s.get_box().clone_display().is_none() && !boxless(&s)),
+    })
 }
 // …and whether Chrome and Firefox make it a box no geometry read finds, which `checkVisibility()` answers for (CSSOM View
 // has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor one
@@ -235,6 +257,12 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
 }
+// …in place: as the traversal styled it, or resolved on its own.
+fn style_in_place(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    // SAFETY: as `instance_style`'s.
+    let undisplayed = || unsafe { INSTANCE_STYLES.get().as_ref() }?.undisplayed_style(arena, id);
+    crate::style::primary_style(arena, id).or_else(undisplayed)
+}
 fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Option<Arc<ComputedValues>> {
     let engine = INSTANCE_STYLES.get();
     // SAFETY: set only for the extent of `with_instance_styles`, which borrows the engine for it.
@@ -248,7 +276,7 @@ fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Optio
             let parent = if id == instance.root { Some(inherits.clone()) } else { arena.get(id)?.parent.and_then(|p| on_deep_stack(|| instance_style(arena, p, instance))) };
             parent.and_then(|parent| engine.inheriting_style(arena, id, &parent, instance.root))
         }
-        None => crate::style::primary_style(arena, id).or_else(|| engine.undisplayed_style(arena, id)),
+        None => style_in_place(arena, id),
     };
     instance.resolved.borrow_mut().insert(id, style.clone());
     style
@@ -264,7 +292,7 @@ pub(crate) fn with_instance_styles<R>(engine: &crate::style::StyleEngine, ask: i
     ask()
 }
 // The effective zoom of an element's lengths (none — 1 — where it has no style).
-fn zoom_of(s: Option<&ComputedValues>) -> f64 {
+pub(crate) fn zoom_of(s: Option<&ComputedValues>) -> f64 {
     s.map_or(1.0, |s| f64::from(s.effective_zoom.value()))
 }
 // A computed length of an element of effective zoom `zoom` in its user space, a percentage of `basis` there. (In the
@@ -438,7 +466,6 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
     if !crate::geometry::has_transform(b) {
         return IDENTITY;
     }
-    let ops = crate::geometry::individual_transforms(b);
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
@@ -459,28 +486,68 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new((reference[2] * zoom) as f32), Length::new((reference[3] * zoom) as f32)),
     );
-    let mut m = IDENTITY;
-    for op in ops.iter().chain(b.transform.0.iter()) {
-        use style::values::generics::transform::ToMatrix;
-        let Ok(m4) = op.to_3d_matrix(Some(&rect)) else { return IDENTITY };
-        let a = m4.to_array();
-        let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
-        m = then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]);
-    }
+    let matrix = |ops: &[style::values::computed::TransformOperation]| {
+        ops.iter().try_fold(IDENTITY, |m, op| {
+            use style::values::generics::transform::ToMatrix;
+            let a = op.to_3d_matrix(Some(&rect)).ok()?.to_array();
+            let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
+            Some(then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]))
+        })
+    };
+    let (Some(mut m), Some(last)) = (matrix(&crate::geometry::individual_transforms(b)), matrix(&b.transform.0)) else { return IDENTITY };
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
+    if !matches!(b.offset_path, style::values::generics::motion::GenericOffsetPath::None) {
+        let zoomed = |[x, y, w, h]: [f64; 4]| [x * zoom, y * zoom, w * zoom, h * zoom];
+        let setting = crate::motion::Setting {
+            corner: [0.0; 2],
+            reference: zoomed(reference),
+            half: &|| {
+                let stroked = transform_box(arena, id, vp, Extent { still: false, ..Extent::STROKED });
+                stroked.map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0)) * zoom / 2.0
+            },
+            coord_box: &|_| (zoomed([0.0, 0.0, vp[0], vp[1]]), [[0.0; 2]; 4]),
+        };
+        if let Some([a, b, c, d, e, f]) = crate::motion::offset_transform(arena, id, s, [ox * zoom, oy * zoom], &setting) {
+            m = then(&m, &[a, b, c, d, e / zoom, f / zoom]);
+        }
+    }
+    let m = then(&m, &last);
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
 }
 // …its `transform-box`, in its user space, whose viewport is of the size `vp`.
 fn reference_bounds(arena: &RealmArena, id: NodeId, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]> {
     use style::values::computed::TransformBox;
-    match s.get_box().transform_box {
-        TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
-        TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
+    let of = match s.get_box().transform_box {
+        TransformBox::ViewBox => return Some([0.0, 0.0, vp[0], vp[1]]),
+        TransformBox::FillBox | TransformBox::ContentBox => Extent::DRAWN,
         // (…a stroke that does not scale is of no size before the transform is known, and none of the box — its own or a
         // container's: WPT's svgbox-stroke-box-003 and -005, and Firefox; Chrome counts one inside a container)
-        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }),
+        TransformBox::StrokeBox | TransformBox::BorderBox => Extent { still: false, ..Extent::STROKED },
+    };
+    transform_box(arena, id, vp, of)
+}
+// A box an element's own transform goes by. The outermost keeps those of the containers in it (`BOXES`): each is of its children
+// under their transforms, which go by their own, so one inside another would be taken twice as often a level down.
+fn transform_box(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
+    let measure = || bbox_in(arena, id, vp, of);
+    if BOXES.with_borrow(Option::is_none) { with_boxes(Some(Default::default()), measure) } else { measure() }
+}
+type Boxes = rustc_hash::FxHashMap<(NodeId, [u64; 2], [bool; 5]), Option<[f64; 4]>>;
+thread_local! {
+    static BOXES: std::cell::RefCell<Option<Boxes>> = const { std::cell::RefCell::new(None) };
+}
+// `take` with `boxes` for those: none where an element's box is another than outside — in a `<use>`'s instance, whose styles are
+// its own.
+fn with_boxes<R>(boxes: Option<Boxes>, take: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Boxes>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BOXES.set(self.0.take());
+        }
     }
+    let _restore = Restore(BOXES.replace(boxes));
+    take()
 }
 // …and its size, zero for an element of no geometry: what the percentages of its `transform` and its origins resolve
 // against, for an element inside the outer `<svg>` `outer`.
@@ -502,15 +569,18 @@ pub(crate) type Space = (Affine, [f64; 2]);
 // `<g>`'s bounding box around it the rect's own) — nor in what its percentages are of, where the two differ and this is
 // Chrome's: a `width="50%"` in a `<g style="zoom:2">` of a 200px `<svg>` is 100 long, as its path is.
 #[derive(Clone, Copy)]
-enum Zoom {
+pub(crate) enum Zoom {
     Drawn,
     Dom,
+    // (…or nothing: a map no element's transform is in, asked for the viewport alone)
+    Sizes,
 }
 impl Zoom {
     fn into(self, arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Space {
         let zoom = match self {
             Zoom::Drawn => s.map_or(1.0, |s| f64::from(s.get_box().zoom.value())),
             Zoom::Dom => 1.0,
+            Zoom::Sizes => return (IDENTITY, vp),
         };
         if zoom == 1.0 {
             return (element_transform(arena, id, n, s, vp), vp);
@@ -560,7 +630,10 @@ fn user_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option<Space> {
 // maps are of the geometry whether its element is rendered or not (an element of a `<defs>` has its CTM in Chrome and
 // Firefox; its bounding box is none, as Firefox has it — Chrome's its geometry's).
 fn map_through(arena: &RealmArena, id: NodeId, outer: NodeId, zoom: Zoom, through: impl Fn(&NodeData) -> bool) -> Option<Space> {
-    let start = content_map(arena, outer)?;
+    map_under(arena, id, outer, content_map(arena, outer)?, zoom, through)
+}
+// …where the user space of the content of `outer` is `start`.
+fn map_under(arena: &RealmArena, id: NodeId, outer: NodeId, start: Space, zoom: Zoom, through: impl Fn(&NodeData) -> bool) -> Option<Space> {
     if id == outer {
         return Some(start);
     }
@@ -580,11 +653,22 @@ fn map_from(arena: &RealmArena, id: NodeId, top: NodeId, start: Space, zoom: Zoo
         at = n.parent;
     }
     let mut space = start;
+    // (…to the SVG DOM an element's transform is none of its user space where it has no box: Chrome and Firefox)
+    let dom = !matches!(zoom, Zoom::Drawn);
+    let mut boxed = !dom || has_box(arena, top);
     for &el in chain.iter().rev() {
         let n = arena.get(el)?;
-        let s = style(arena, el);
-        let (own, vp) = zoom.into(arena, el, n, s.as_deref(), space.1);
-        space = content_space(arena, n, s.as_deref(), (then(&space.0, &own), vp));
+        let s = style(arena, el).or_else(|| style_in_place(arena, el).filter(|_| dom));
+        boxed = boxed && (!dom || makes_box(arena, n, s.as_deref()));
+        let (own, vp) = if boxed { zoom.into(arena, el, n, s.as_deref(), space.1) } else { (IDENTITY, space.1) };
+        let own = (then(&space.0, &own), vp);
+        // (…nor its own `viewBox` of an `<svg>`'s: Chrome and Firefox)
+        space = if boxed || el != id || !is_viewport(n) {
+            content_space(arena, n, s.as_deref(), own)
+        } else {
+            let [x, y, ..] = inner_viewport(arena, n, s.as_deref(), vp);
+            (then(&own.0, &translation(x, y)), vp)
+        };
     }
     Some(space)
 }
@@ -665,6 +749,44 @@ pub(crate) fn foreign_step(arena: &RealmArena, id: NodeId, frame: Frame) -> Opti
     (m != IDENTITY).then(|| then(&then(&translation(x, y), &m), &translation(-x, -y)))
 }
 
+// The outline of a shape CSS names: a rect with its corners' radii from the top left clockwise, an ellipse — centre and radii
+// — a polygon, or a path, by its data as text (SVG 2 §9.3) or as a computed value holds it.
+pub(crate) enum Outline<'a> {
+    Rounded([f64; 4], [[f64; 2]; 4]),
+    Ellipse([f64; 4]),
+    Polygon(Vec<[f64; 2]>),
+    Path(String),
+    Data(&'a style::values::specified::svg_path::SVGPathData),
+}
+impl Outline<'_> {
+    // …as an area.
+    pub(crate) fn shape(self) -> Shape {
+        match self {
+            Outline::Rounded(rect, corners) => Shape::rounded(rect, corners),
+            Outline::Ellipse(ellipse) => Shape::Ellipse(ellipse),
+            Outline::Polygon(points) => {
+                let b = union_points(points.iter().copied());
+                Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
+            }
+            Outline::Path(data) => Shape::of(&segments(&data)),
+            Outline::Data(data) => {
+                let (subpaths, bbox) = data_geometry(data);
+                Shape::Path(subpaths, bbox)
+            }
+        }
+    }
+    // …as a path to go along (css-motion-1 §3); None for a path of no points.
+    pub(crate) fn track(self) -> Option<Rc<Track>> {
+        Track::of(&match self {
+            Outline::Rounded(rect, corners) => rounded_segments(rect, corners),
+            Outline::Ellipse(ellipse) => ellipse_segments(ellipse),
+            Outline::Polygon(points) => line_segments(&points, true),
+            Outline::Path(data) => segments(&data),
+            Outline::Data(data) => segments(&data_text(data)),
+        })
+    }
+}
+
 // A shape's geometry in its user space, as its geometry properties compute.
 pub(crate) enum Shape {
     // A rect, an image, a foreignObject: [x, y, w, h].
@@ -680,18 +802,6 @@ impl Shape {
     // A box with its corners rounded (`rounded_segments`).
     pub(crate) fn rounded(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Shape {
         Shape::of(&rounded_segments(rect, corners))
-    }
-    pub(crate) fn polygon(points: Vec<[f64; 2]>) -> Shape {
-        let b = union_points(points.iter().copied());
-        Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
-    }
-    // A path's, by its data: as text (SVG 2 §9.3), or as a computed value holds it.
-    pub(crate) fn path(data: &str) -> Shape {
-        Shape::of(&segments(data))
-    }
-    pub(crate) fn path_of(data: &style::values::specified::svg_path::SVGPathData) -> Shape {
-        let (subpaths, bbox) = data_geometry(data);
-        Shape::Path(subpaths, bbox)
     }
     fn of(segs: &[Seg]) -> Shape {
         Shape::Path(std::rc::Rc::new(flatten(segs)), bbox_of(segs))
@@ -898,6 +1008,11 @@ fn rounded_segments([x, y, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> Vec<Seg> 
         Seg::Close,
     ]
 }
+// …and an ellipse, of a centre and radii: from its rightmost point clockwise.
+fn ellipse_segments([cx, cy, rx, ry]: [f64; 4]) -> Vec<Seg> {
+    let start = [cx + rx, cy];
+    vec![Seg::Move(start), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, start), Seg::Close]
+}
 // A path's data: its `d` property's (a presentation attribute or CSS), else its attribute's.
 fn path_data(n: &NodeData, s: Option<&ComputedValues>) -> String {
     match s.map(|s| &s.get_svg().d) {
@@ -910,26 +1025,29 @@ fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
     let _ = data.to_css(&mut style_traits::CssWriter::new(&mut out), false);
     out
 }
-// A shape's geometry as its equivalent path's data (SVG 2 §10: a rect's from its top left corner, an ellipse's from its
-// rightmost point, each clockwise) — a path's as written; None for an element of no geometry.
+// …and lines from point to point.
+fn line_segments(points: &[[f64; 2]], closed: bool) -> Vec<Seg> {
+    let lines = points.iter().enumerate().map(|(i, &p)| if i == 0 { Seg::Move(p) } else { Seg::Line(p) });
+    lines.chain((closed && !points.is_empty()).then_some(Seg::Close)).collect()
+}
+// A shape's geometry as its equivalent path (SVG 2 §10: a rect's from its top left corner, an ellipse's from its rightmost
+// point, each clockwise); None for an element of no geometry.
+fn equivalent_segments(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Vec<Seg>> {
+    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
+    Some(match shape(arena, n, s, vp)? {
+        Shape::Rect(r) => rect(r),
+        Shape::Ellipse(ellipse) => ellipse_segments(ellipse),
+        Shape::Path(..) if &*n.local_name == "path" => segments(&path_data(n, s)),
+        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
+        Shape::Path(subpaths, _) => subpaths.iter().flat_map(|(points, closed)| line_segments(points, *closed)).collect(),
+    })
+}
+// …as its data, a path's as written.
 pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
         return Some(path_data(n, s));
     }
-    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
-    let segs = match shape(arena, n, s, vp)? {
-        Shape::Rect(r) => rect(r),
-        Shape::Ellipse([cx, cy, rx, ry]) => vec![Seg::Move([cx + rx, cy]), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, [cx + rx, cy]), Seg::Close],
-        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
-        Shape::Path(subpaths, _) => {
-            let points = |(points, closed): &(Vec<[f64; 2]>, bool)| -> Vec<Seg> {
-                let lines = points.iter().enumerate().map(|(i, &p)| if i == 0 { Seg::Move(p) } else { Seg::Line(p) });
-                lines.chain(closed.then_some(Seg::Close)).collect()
-            };
-            subpaths.iter().flat_map(points).collect()
-        }
-    };
-    Some(segments_text(&segs, &IDENTITY))
+    Some(segments_text(&equivalent_segments(arena, n, s, vp)?, &IDENTITY))
 }
 // …path data under the map `m`.
 pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
@@ -937,7 +1055,7 @@ pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
 }
 // …and its length, for the dashes a `pathLength` scales.
 pub(crate) fn path_length(data: &str) -> f64 {
-    legs(&flatten_in(&segments(data), LENGTH_STEPS)).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum()
+    Track::of(&segments(data)).map_or(0.0, |track| track.length)
 }
 // The data of a path's segments under a map: an arc's as cubics, one for each quarter turn or part of one.
 fn segments_text(segs: &[Seg], m: &Affine) -> String {
@@ -1025,8 +1143,20 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
             _ => fill,
         };
     }
-    let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
-    children_bbox(arena, n, vp, &map, of)
+    let measure = || {
+        let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
+        children_bbox(arena, n, vp, &map, of)
+    };
+    let key = (id, vp.map(f64::to_bits), [of.stroke, of.hit, of.still, matches!(of.zoom, Zoom::Dom), scaling_text()]);
+    match BOXES.with_borrow(|boxes| boxes.as_ref().map(|boxes| boxes.get(&key).copied())) {
+        None => measure(),
+        Some(Some(known)) => known,
+        Some(None) => {
+            let bounds = measure();
+            BOXES.with_borrow_mut(|boxes| boxes.as_mut().map(|boxes| boxes.insert(key, bounds)));
+            bounds
+        }
+    }
 }
 // …a container's: the union of its rendered children's, each under its own transform and `map`, in a viewport of `vp`.
 fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, of: Extent) -> Option<[f64; 4]> {
@@ -1111,7 +1241,7 @@ fn expand_as<R>(root: NodeId, by: Option<NodeId>, inherits: Option<Arc<ComputedV
     }
     EXPANDING.with_borrow_mut(|stack| stack.push(Expansion { root, by, inherits, resolved: Default::default() }));
     let _pop = Pop;
-    on_deep_stack(take)
+    on_deep_stack(|| with_boxes(None, take))
 }
 // …and on the instance the `<use>` `id`, of style `s`, makes of `target`: None for one that makes none.
 pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<ComputedValues>>, target: NodeId, take: impl FnOnce() -> R) -> Option<R> {
@@ -1150,12 +1280,22 @@ pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u 
     }
     Some(id)
 }
+// …the resource one names: a clip, a mask, a filter, a marker, a paint server.
 pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+    resource(arena, from, url_text(url))
+}
+fn url_text(url: &style::values::computed::url::ComputedUrl) -> &str {
     use style::values::computed::url::ComputedUrl;
     match url {
-        ComputedUrl::Invalid(reference) => referenced(arena, from, reference),
-        ComputedUrl::Valid(url) => referenced(arena, from, url.as_str()),
+        ComputedUrl::Invalid(reference) => reference,
+        ComputedUrl::Valid(url) => url.as_str(),
     }
+}
+// …by a `reference`: one with a box, whatever SVG 2 says of `display` on it or around it ("available for referencing even when"
+// it is `none`), nor of `display: contents`, but for a `<marker>` (Chrome and Firefox).
+pub(crate) fn resource(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
+    let dissolved = |id| arena.get(id).is_some_and(|n| &*n.local_name != "marker") && style_in_place(arena, id).is_some_and(|s| boxless(&s));
+    referenced(arena, from, reference).filter(|&id| has_box(arena, id) && !dissolved(id))
 }
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let target = use_target(arena, id, n)?;
@@ -1204,336 +1344,12 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData
     }
 }
 
-// A `<text>`'s bounding box: its fragments' (`text_layout`), each from its ascent above its baseline to its descent below,
+// A `<text>`'s bounding box: its fragments' (svg_text_layout.rs), each from its ascent above its baseline to its descent below,
 // turned about its origin where it is rotated. With `part`, an element inside it — a `<tspan>`, an `<a>`, a `<textPath>` —
 // those of its own characters. None for no character, or a face not resolved yet.
 pub(crate) fn text_bbox(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2]) -> Option<[f64; 4]> {
     let fragments = text_layout(arena, text, part, vp)?;
-    fragments.iter().filter(|f| f.in_part).fold(None, |out, f| union_boxes(out, f.bbox()))
-}
-// A stretch of a `<text>`'s characters set in one go: the element whose font and paint draw them, where its left edge is
-// on its baseline in the text's user space, the angle its glyph is turned by, its advance, its ascent and descent, its
-// letter and word spacing, the text node its characters are of and where in it each is, and whether it is `part`'s (every
-// one where none is given).
-pub(crate) struct Fragment {
-    pub(crate) owner: NodeId,
-    pub(crate) chars: Vec<u16>,
-    pub(crate) x: f64,
-    // …the baseline its glyphs stand on, `baseline` above the one they are aligned by.
-    pub(crate) y: f64,
-    pub(crate) baseline: f64,
-    pub(crate) rotate: f64,
-    pub(crate) advance: f64,
-    pub(crate) face: crate::walk::Face,
-    pub(crate) size: f64,
-    pub(crate) spacing: [f64; 2],
-    pub(crate) text: NodeId,
-    pub(crate) offsets: Vec<u32>,
-    pub(crate) asc: f64,
-    pub(crate) desc: f64,
-    pub(crate) in_part: bool,
-    // Whether it reads right to left, and the shift its own `dx` gives it.
-    pub(crate) rtl: bool,
-    dx: f64,
-}
-impl Fragment {
-    // The map from its glyphs' space — its left edge on the baseline the origin — to the text's user space.
-    pub(crate) fn map(&self) -> Affine {
-        let (sin, cos) = self.rotate.to_radians().sin_cos();
-        [cos, sin, -sin, cos, self.x, self.y]
-    }
-    // …and whether the point is in its cells, turned as they are.
-    fn holds(&self, [x, y]: [f64; 2]) -> bool {
-        invert(&self.map()).is_some_and(|inv| {
-            let [x, y] = apply(&inv, x, y);
-            (0.0..=self.advance).contains(&x) && (-self.asc..=self.desc).contains(&y)
-        })
-    }
-    fn bbox(&self) -> Option<[f64; 4]> {
-        if self.rotate == 0.0 {
-            return Some([self.x, self.y - self.asc, self.x + self.advance, self.y + self.desc]);
-        }
-        let m = self.map();
-        union_points([[0.0, -self.asc], [self.advance, -self.asc], [0.0, self.desc], [self.advance, self.desc]].map(|[x, y]| apply(&m, x, y)).into_iter())
-    }
-}
-// What a character's own `x`, `y`, `dx`, `dy` and `rotate` say of it (SVG 2 §11.4), each where one is given.
-#[derive(Clone, Copy, Default)]
-struct Position([Option<f64>; 5]);
-const POSITIONS: [&str; 5] = ["x", "y", "dx", "dy", "rotate"];
-// The layout of a `<text>` (SVG 2 §11.5), its characters — every rendered descendant's, white space collapsed and trimmed
-// (SVG 1.1 §10.15, `xml:space` default) — on a baseline from its first `x` / `y`. Each is measured in the face of the font
-// of the element it is in, as an HTML run is (font.rs `measure_run`, its `letter-spacing` and `word-spacing`), and put
-// after the one before, or where its own `x` / `y` say — the innermost element's that gives it one, by its place among
-// that element's characters, each chunk in visual order (UAX #9, on the `<text>`'s `direction`; a `<tspan>`'s own
-// `unicode-bidi` embeds nothing) — moved by its `dx` / `dy` and turned by its `rotate`, off the baseline as the element's
-// `dominant-baseline`, `alignment-baseline` and `baseline-shift` say (`off_baseline`). An absolute `x` or `y` starts a
-// chunk, which `text-anchor` anchors on the side its `direction` starts. (Chrome 158: `svg` at 16px Liberation Sans from
-// (120, 50) is (120, 36) 24.906 by 17; ` hi  there ` anchored `middle` at 150 with a 2px spacing at 20px is 82.719 wide
-// from 108.641; `Hi <tspan font-size=30>there</tspan>` anchored `middle` at 200, 115 at 20px is 161.72, 88 76.56 by 33,
-// its `<tspan>` 51.67 by 33; two `<tspan x=100>`s, the second of `dy=22`, anchored `middle`, 72.195, 2 55.936 by 44.) A
-// `<textPath>`'s characters are not on their path, and `textLength` stretches none.
-pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2]) -> Option<Vec<Fragment>> {
-    use style::properties::longhands::text_anchor::computed_value::T as Anchor;
-    const SPACE: u16 = b' ' as u16;
-    // A stretch of the line: its characters, the text node they are of and where in it each is, the element whose font
-    // draws them, and whether it is `part`'s.
-    struct Stretch {
-        chars: Vec<u16>,
-        text: NodeId,
-        offsets: Vec<u32>,
-        owner: NodeId,
-        in_part: bool,
-    }
-    // …all of them, with the units taken so far, where each character begins among them — a code point, which the lists of
-    // positions number (SVG 2 §11.1.1, and Chrome; Firefox numbers UTF-16 units) — and the position each was given.
-    struct Gathered<'a> {
-        arena: &'a RealmArena,
-        part: Option<NodeId>,
-        vp: [f64; 2],
-        stretches: Vec<Stretch>,
-        count: usize,
-        starts: Vec<usize>,
-        positions: std::collections::BTreeMap<usize, Position>,
-    }
-    impl Gathered<'_> {
-        // (…each white space character a space, none at the start or after another, across stretches)
-        fn gather(&mut self, id: NodeId, in_part: bool) {
-            let Some(n) = self.arena.get(id) else { return };
-            let from = self.count;
-            for &c in &n.children {
-                let Some(cn) = self.arena.get(c) else { continue };
-                match cn.kind {
-                    NodeKind::Text => {
-                        let mut last = self.stretches.iter().rev().find_map(|s| s.chars.last().copied());
-                        let (mut chars, mut offsets) = (Vec::new(), Vec::new());
-                        for (&u, offset) in cn.data.iter().zip(0..) {
-                            let u = if [b'\t', b'\n', b'\r'].iter().any(|&w| u == u16::from(w)) { SPACE } else { u };
-                            if u != SPACE || last.is_some_and(|l| l != SPACE) {
-                                chars.push(u);
-                                offsets.push(offset);
-                                last = Some(u);
-                            }
-                        }
-                        if !chars.is_empty() {
-                            let paired = |i: usize| i > 0 && (0xDC00..0xE000).contains(&chars[i]) && (0xD800..0xDC00).contains(&chars[i - 1]);
-                            self.starts.extend((0..chars.len()).filter(|&i| !paired(i)).map(|i| self.count + i));
-                            self.count += chars.len();
-                            self.stretches.push(Stretch { chars, text: c, offsets, owner: id, in_part });
-                        }
-                    }
-                    // (…a `display: none` element's characters, which are not rendered, none of it — nor of what the style
-                    // system, which does not style inside one, has no style for)
-                    NodeKind::Element if is_svg(cn) && !NOT_RENDERED.contains(&&*cn.local_name) && rendered_text(self.arena, c) => {
-                        on_deep_stack(|| self.gather(c, in_part || Some(c) == self.part));
-                    }
-                    _ => {}
-                }
-            }
-            if matches!(&*n.local_name, "text" | "tspan") {
-                self.position(id, n, from);
-            }
-        }
-        // The positions `id`'s own attributes give its characters, from the unit numbered `from` on: each where no element
-        // inside it has given one; its last `rotate` every one's after.
-        fn position(&mut self, id: NodeId, n: &NodeData, from: usize) {
-            let starts = &self.starts[self.starts.partition_point(|&at| at < from)..];
-            for (k, name) in POSITIONS.iter().enumerate() {
-                let Some(list) = n.plain_attr(name) else { continue };
-                let s = style(self.arena, id);
-                let basis = if k % 2 == 0 { self.vp[0] } else { self.vp[1] };
-                let lengths = Lengths::new(self.arena, s.as_deref());
-                // (…none of a list that has an item that is no length, as Chrome and Firefox, nor of one with a comma more than
-                // between two, as Firefox)
-                let item = |t: &str| lengths.px(t, basis);
-                let run = |part: &str| (!part.trim_ascii().is_empty()).then(|| part.split_ascii_whitespace().map(item).collect::<Option<Vec<f64>>>())?;
-                let Some(values) = list.split(',').map(run).collect::<Option<Vec<_>>>().map(|runs| runs.concat()) else { continue };
-                let Some(&last) = values.last() else { continue };
-                let count = if *name == "rotate" { starts.len() } else { values.len() };
-                for (i, &at) in starts.iter().enumerate().take(count) {
-                    self.positions.entry(at).or_default().0[k].get_or_insert(values.get(i).copied().unwrap_or(last));
-                }
-            }
-        }
-    }
-    let mut gathered = Gathered { arena, part, vp, stretches: Vec::new(), count: 0, starts: Vec::new(), positions: Default::default() };
-    gathered.gather(text, part.is_none());
-    let Gathered { mut stretches, positions, .. } = gathered;
-    if let Some(last) = stretches.last_mut().filter(|s| s.chars.last() == Some(&SPACE)) {
-        last.chars.pop();
-    }
-    // (…each measured: its advance, and its ascent and descent at its size — whole pixels at the scale it is drawn at,
-    // its CTM's (Chrome's "screen font size scaling factor": a 20px text under a viewBox's 2× has an ascent of 18 where
-    // the font's is 17.82, a descent of 4.5 where it is 4.32))
-    // (…one asked for by its own transform or a container's, which goes by its box, measured at a scale of 1)
-    thread_local! {
-        static SCALING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    struct Scaling;
-    impl Drop for Scaling {
-        fn drop(&mut self) {
-            SCALING.set(false);
-        }
-    }
-    let scaling = (!SCALING.replace(true)).then_some(Scaling);
-    let scale = scaling.and_then(|_scaling| placed(arena, text, Zoom::Dom)).map_or(1.0, |(m, _, _)| scale_of(&m));
-    let mut fragments: Vec<Fragment> = Vec::with_capacity(stretches.len());
-    let rtl = style(arena, text)?.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
-    let levels = bidi_levels(stretches.iter().map(|st| &st.chars[..]), rtl);
-    let level = |i: usize| levels.get(i).copied().unwrap_or(unicode_bidi::Level::ltr());
-    // (…the first fragment of each chunk, and the `x` it has of its own)
-    let mut chunks = Vec::new();
-    let mut orders: Vec<Vec<unicode_bidi::Level>> = Vec::new();
-    let mut y = 0.0;
-    let mut at = 0;
-    // (…what a cluster's characters past its first are moved by, which moves what comes after it — their `x`, `y` and `rotate`
-    // are of nothing: SVG 2 §11.5)
-    let moved_in = |units: std::ops::Range<usize>| {
-        let inner = positions.range(units).map(|(_, p)| [p.0[2], p.0[3]].map(|d| d.unwrap_or(0.0)));
-        inner.fold([0.0; 2], |sum, d| [sum[0] + d[0], sum[1] + d[1]])
-    };
-    let mut owed = [0.0; 2];
-    for st in stretches.iter().filter(|st| !st.chars.is_empty()) {
-        let os = style(arena, st.owner)?;
-        let font = os.get_font();
-        let (size, zoom) = (font_size(&os), zoom_of(Some(&os)));
-        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?.setting(font);
-        let inherited = os.get_inherited_text();
-        let spacing = [crate::walk::spacing(&inherited.letter_spacing.0, &os) / zoom, crate::walk::spacing(&inherited.word_spacing, &os) / zoom];
-        let (asc, desc) = (crate::walk::js_round(face.asc * size * scale) / scale, crate::walk::js_round(face.desc * size * scale) / scale);
-        let [baseline, shift] = off_baseline(arena, st.owner, text, scale);
-        let mut from = 0;
-        while from < st.chars.len() {
-            let own = positions.get(&(at + from)).copied().unwrap_or_default().0;
-            let rotate = own[4].unwrap_or(0.0);
-            let dx = own[2].unwrap_or(0.0) + if own[0].is_none() { owed[0] } else { 0.0 };
-            let dy = own[3].unwrap_or(0.0) + if own[1].is_none() { owed[1] } else { 0.0 };
-            // (…up to the next cluster with a position of its own, or moved by the one before: a turned one alone)
-            let len = st.chars.len();
-            let mut to = from;
-            while to < len {
-                let cluster = to;
-                to = crate::layout::cluster_end(&st.chars, cluster, len, true);
-                owed = moved_in(at + cluster + 1..at + to);
-                if rotate != 0.0 || owed != [0.0; 2] || positions.contains_key(&(at + to)) || level(at + to) != level(at + from) {
-                    break;
-                }
-            }
-            if fragments.is_empty() || own[0].is_some() || own[1].is_some() {
-                chunks.push((fragments.len(), st.owner, own[0]));
-                orders.push(Vec::new());
-            }
-            y = own[1].unwrap_or(y) + dy;
-            orders.last_mut()?.push(level(at + from));
-            let (chars, offsets) = (st.chars[from..to].to_vec(), st.offsets[from..to].to_vec());
-            let advance = crate::font::with_font(face.handle, |m| m.measure_run(&chars, size, spacing[0], spacing[1], 0.0, 0.0, 0.0))?;
-            let rtl = level(at + from).is_rtl();
-            fragments.push(Fragment { owner: st.owner, chars, x: 0.0, y: y - baseline - shift, baseline, rotate, advance, face, size, spacing, text: st.text, offsets, asc, desc, in_part: st.in_part, rtl, dx });
-            from = to;
-        }
-        at += st.chars.len();
-    }
-    // (…each chunk laid out from where the one before ends, or its own `x`, each character then moved by the `dx`s up to it
-    // in LOGICAL order, and anchored there, the first's `dx` taken: SVG 2 §11.5's algorithm, Chrome and Firefox)
-    let mut pen = 0.0;
-    let ends: Vec<usize> = chunks.iter().skip(1).map(|c| c.0).chain([fragments.len()]).collect();
-    for ((&(from, owner, x), &to), levels) in chunks.iter().zip(&ends).zip(&orders) {
-        let chunk = &mut fragments[from..to];
-        let order = unicode_bidi::BidiInfo::reorder_visual(levels);
-        pen = x.unwrap_or(pen);
-        let at = pen + chunk.first().map_or(0.0, |f| f.dx);
-        for &i in &order {
-            chunk[i].x = pen;
-            pen += chunk[i].advance;
-        }
-        let mut moved = 0.0;
-        for f in chunk.iter_mut() {
-            moved += f.dx;
-            f.x += moved;
-        }
-        pen += moved;
-        let (start, end) = chunk.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(start, end), f| (start.min(f.x), end.max(f.x + f.advance)));
-        let s = style(arena, owner)?;
-        let rtl = s.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
-        let back = match (s.get_inherited_svg().clone_text_anchor(), rtl) {
-            (Anchor::Start, false) | (Anchor::End, true) => start,
-            (Anchor::Middle, _) => (start + end) / 2.0,
-            (Anchor::End, false) | (Anchor::Start, true) => end,
-        };
-        for f in chunk {
-            f.x += at - back;
-        }
-    }
-    Some(fragments)
-}
-// The bidi level of each UTF-16 unit of a text (UAX #9), its base direction `rtl`'s: none — all left to right — where
-// nothing in it is otherwise.
-fn bidi_levels<'a>(stretches: impl Iterator<Item = &'a [u16]>, rtl: bool) -> Vec<unicode_bidi::Level> {
-    let units: Vec<u16> = stretches.flatten().copied().collect();
-    if !rtl && !crate::bidi::rtl_text(&units) {
-        return Vec::new();
-    }
-    let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
-    let text = String::from_utf16_lossy(&units);
-    let bidi = unicode_bidi::BidiInfo::new_with_data_source(&crate::bidi::Classes, &text, Some(base));
-    text.char_indices().flat_map(|(i, c)| std::iter::repeat_n(bidi.levels[i], c.len_utf16())).collect()
-}
-// How far above the baseline of its `<text>` the characters of `id` are set: for the baseline its `alignment-baseline`
-// names, else its `dominant-baseline`, by its face — and by each `baseline-shift` of it and of the elements it is in, up to
-// `text`, a `sub` and a `super` half its font's height, a percentage of its font size. (Chrome 158 at 20px, an ascent of
-// 18 and a descent of 4: `middle` 5.281 down, half the x-height; `central` 7; `hanging` 14.4, 0.8 of the ascent;
-// `mathematical` 9; `text-before-edge` 18; `ideographic` and `text-after-edge` 4 up; `sub` 11 down, `super` 11 up.)
-fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> [f64; 2] {
-    use style::values::generics::box_::{BaselineShiftKeyword as Shift, GenericBaselineShift as BaselineShift};
-    use style::values::specified::box_::{AlignmentBaseline as Alignment, DominantBaseline as Dominant};
-    let up = |&at: &NodeId| arena.get(at).and_then(|n| n.parent).filter(|_| at != text);
-    let (mut baseline, mut shift) = (0.0, 0.0);
-    for at in std::iter::successors(Some(id), up) {
-        let Some(s) = style(arena, at) else { continue };
-        let font = s.get_font();
-        let size = font_size(&s);
-        let metrics = || {
-            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)));
-            face.map_or([0.0; 3], |f| [crate::walk::js_round(f.asc * size * scale) / scale, crate::walk::js_round(f.desc * size * scale) / scale, f.xh * size])
-        };
-        let b = s.get_box();
-        if at == id {
-            let dominant = match b.clone_alignment_baseline() {
-                _ if at == text => s.get_inherited_box().dominant_baseline,
-                Alignment::Baseline | Alignment::MozMiddleWithBaseline => s.get_inherited_box().dominant_baseline,
-                Alignment::TextBottom => Dominant::TextBottom,
-                Alignment::Alphabetic => Dominant::Alphabetic,
-                Alignment::Ideographic => Dominant::Ideographic,
-                Alignment::Middle => Dominant::Middle,
-                Alignment::Central => Dominant::Central,
-                Alignment::Mathematical => Dominant::Mathematical,
-                Alignment::Hanging => Dominant::Hanging,
-                Alignment::TextTop => Dominant::TextTop,
-            };
-            if !matches!(dominant, Dominant::Auto | Dominant::Alphabetic) {
-                let [asc, desc, xh] = metrics();
-                baseline -= match dominant {
-                    Dominant::Auto | Dominant::Alphabetic => 0.0,
-                    Dominant::Middle => xh / 2.0,
-                    Dominant::Central => (asc - desc) / 2.0,
-                    Dominant::Hanging => asc * 0.8,
-                    Dominant::Mathematical => asc / 2.0,
-                    Dominant::TextTop => asc,
-                    Dominant::Ideographic | Dominant::TextBottom => -desc,
-                };
-            }
-        }
-        // (…a `<text>`'s own none: the property is of what is in one)
-        if at != text {
-            shift += match &b.baseline_shift {
-                BaselineShift::Keyword(Shift::Super) => (metrics()[0] + metrics()[1]) / 2.0,
-                BaselineShift::Keyword(Shift::Sub) => -(metrics()[0] + metrics()[1]) / 2.0,
-                BaselineShift::Keyword(_) => 0.0,
-                BaselineShift::Length(lp) => px(lp, size, zoom_of(Some(&s))),
-            };
-        }
-    }
-    [baseline, shift]
+    fragments.iter().filter(|f| f.in_part && !f.hidden).fold(None, |out, f| union_boxes(out, f.bbox()))
 }
 // The scale a map draws at: its axes' mean (1 for none).
 pub(crate) fn scale_of(m: &Affine) -> f64 {
@@ -2084,7 +1900,7 @@ fn text_at(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> Option<
         let (fill, stroke) = areas_taking(&s);
         fill || stroke
     });
-    text_layout(arena, id, None, vp)?.iter().rev().find(|f| f.holds(p) && takes(f.owner)).map(|f| f.owner)
+    text_layout(arena, id, None, vp)?.iter().rev().find(|f| !f.hidden && f.holds(p) && takes(f.owner)).map(|f| f.owner)
 }
 // How far past its geometry's box a shape of the style `s` may take a point: half its stroke, and what a float rounds.
 fn hit_margin(s: Option<&ComputedValues>, vp: [f64; 2]) -> f64 {
@@ -2215,7 +2031,7 @@ impl Scanner<'_> {
 }
 
 // A path's segments in absolute coordinates, each from the end of the one before.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Seg {
     Move([f64; 2]),
     Line([f64; 2]),
@@ -2399,14 +2215,37 @@ fn arc_steps([rx, ry]: [f64; 2], sweep: f64, least: usize) -> usize {
     const STRAY: f64 = 0.01;
     ((sweep.abs() * (rx.max(ry) / (8.0 * STRAY)).sqrt()).ceil().min(1024.0) as usize).max(least)
 }
+// How many steps a curve from `from` is taken in, no fewer than `least`: one, a line and the end of a subpath.
+fn curve_steps(seg: &Seg, least: usize) -> usize {
+    match *seg {
+        Seg::Cubic(..) | Seg::Quad(..) => least,
+        Seg::Arc(_, r, _, _, delta, _) => arc_steps(r, delta, least),
+        Seg::Move(_) | Seg::Line(_) | Seg::Close => 1,
+    }
+}
+// Where a curve from `from` is at `t`, 0 to 1, and which way it goes there.
+fn curve_at(seg: &Seg, from: [f64; 2], t: f64) -> ([f64; 2], [f64; 2]) {
+    let u = 1.0 - t;
+    let both = |f: &dyn Fn(usize) -> f64| [f(0), f(1)];
+    match *seg {
+        Seg::Cubic(c1, c2, p) => (
+            both(&|k| u * u * u * from[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k]),
+            both(&|k| u * u * (c1[k] - from[k]) + 2.0 * u * t * (c2[k] - c1[k]) + t * t * (p[k] - c2[k])),
+        ),
+        Seg::Quad(c, p) => (both(&|k| u * u * from[k] + 2.0 * u * t * c[k] + t * t * p[k]), both(&|k| u * (c[k] - from[k]) + t * (p[k] - c[k]))),
+        Seg::Arc(centre, r, sc, theta1, delta, p) => {
+            let angle = theta1 + delta * t;
+            let ahead = arc_point([0.0; 2], r.map(|r| r * delta.signum()), sc, angle + std::f64::consts::FRAC_PI_2);
+            (if t == 1.0 { p } else { arc_point(centre, r, sc, angle) }, ahead)
+        }
+        Seg::Move(p) | Seg::Line(p) => (p, [p[0] - from[0], p[1] - from[1]]),
+        Seg::Close => (from, [0.0; 2]),
+    }
+}
 // …and its subpaths as polylines, each curve in `STEPS` steps, an arc in as many as keep to it.
 const STEPS: usize = 16;
-fn flatten(segs: &[Seg]) -> Vec<(Vec<[f64; 2]>, bool)> {
-    flatten_in(segs, STEPS)
-}
-// …in `steps` steps each.
-fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
-    let mut out: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
+fn flatten(segs: &[Seg]) -> Subpaths {
+    let mut out: Subpaths = Vec::new();
     let mut cur = [0.0, 0.0];
     for seg in segs {
         if !matches!(seg, Seg::Move(_) | Seg::Close) && out.last().is_none_or(|(_, closed)| *closed) {
@@ -2414,41 +2253,16 @@ fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
         }
         match *seg {
             Seg::Move(p) => out.push((vec![p], false)),
-            Seg::Line(p) => out.last_mut().unwrap().0.push(p),
-            Seg::Cubic(c1, c2, p) => {
-                let p0 = cur;
-                let poly = &mut out.last_mut().unwrap().0;
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let u = 1.0 - t;
-                    let at = |k: usize| u * u * u * p0[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k];
-                    poly.push([at(0), at(1)]);
-                }
-            }
-            Seg::Quad(c, p) => {
-                let p0 = cur;
-                let poly = &mut out.last_mut().unwrap().0;
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let u = 1.0 - t;
-                    let at = |k: usize| u * u * p0[k] + 2.0 * u * t * c[k] + t * t * p[k];
-                    poly.push([at(0), at(1)]);
-                }
-            }
-            Seg::Arc(centre, r, sc, theta1, delta, p) => {
-                let poly = &mut out.last_mut().unwrap().0;
-                let steps = arc_steps(r, delta, steps);
-                for i in 1..steps {
-                    poly.push(arc_point(centre, r, sc, theta1 + delta * i as f64 / steps as f64));
-                }
-                poly.push(p);
-            }
             Seg::Close => {
                 if let Some(last) = out.last_mut() {
                     last.1 = true;
                     cur = last.0[0];
                 }
-                continue;
+            }
+            _ => {
+                let steps = curve_steps(seg, STEPS);
+                let points = (1..=steps).map(|i| curve_at(seg, cur, i as f64 / steps as f64).0);
+                out.last_mut().unwrap().0.extend(points);
             }
         }
         cur = end_of(seg).unwrap_or(cur);
@@ -2532,6 +2346,21 @@ mod tests {
     }
 
     #[test]
+    fn tracks() {
+        let segs = segments("M0 0C0 0 50 0 100 0L100 0L100 50");
+        let track = Track::of(&segs).unwrap();
+        assert!(Rc::ptr_eq(&track, &Track::of(&segs).unwrap()));
+        let near = |([x, y], along): ([f64; 2], [f64; 2]), at: [f64; 2], way: [f64; 2]| (x - at[0]).abs() < 1e-6 && (y - at[1]).abs() < 1e-6 && along == way;
+        // (…where two legs meet the later's direction, one of no length between them passed over; no further than either end)
+        assert!(near(track.at(0.0), [0.0, 0.0], [1.0, 0.0]));
+        assert!(near(track.at(100.0 + 1e-9), [100.0, 0.0], [0.0, 1.0]));
+        assert!(near(track.at(f64::INFINITY), [100.0, 50.0], [0.0, 1.0]));
+        let back = track.reversed().unwrap();
+        assert!(near(back.at(0.0), [100.0, 50.0], [0.0, -1.0]));
+        assert!(near(back.at(1000.0), [0.0, 0.0], [-1.0, 0.0]));
+        assert_eq!(Track::of(&segments("M0 0H10V10Z")).unwrap().distance(f64::INFINITY, false), 20.0 + 200f64.sqrt());
+    }
+    #[test]
     fn rounded_rects() {
         let arena = RealmArena::default();
         let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(&arena, n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
@@ -2539,8 +2368,7 @@ mod tests {
         n.attributes = vec![("rx".into(), "10".into())];
         // (`ry` auto is `rx`: two straights of 80, two of 30, and a whole ellipse of radius 10 at the corners)
         let segs = rounded(&n, [0.0, 0.0, 100.0, 50.0]).unwrap();
-        let outline = flatten_in(&segs, LENGTH_STEPS);
-        let length: f64 = legs(&outline).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        let length = Track::of(&segs).unwrap().length;
         assert!((length - (220.0 + std::f64::consts::TAU * 10.0)).abs() < 1e-3, "{length}");
         let rect = Shape::Path(std::rc::Rc::new(flatten(&segs)), None);
         assert!(!in_fill(&rect, 1.0, 1.0, true));
@@ -2677,15 +2505,29 @@ fn stroke_bbox(sh: &Shape, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]>
 // Where an SVG element is placed: the map from its user space — its own transform applied — to its outer `<svg>`'s
 // content box (an outer `<svg>`'s own its `viewBox`'s), that `<svg>`, and the viewport its lengths' percentages are of —
 // through every SVG ancestor, rendered or not (`map_through`). None outside an outer `<svg>` with a box.
-fn placed(arena: &RealmArena, id: NodeId, zoom: Zoom) -> Option<(Affine, NodeId, [f64; 2])> {
+pub(crate) fn placed(arena: &RealmArena, id: NodeId, zoom: Zoom) -> Option<(Affine, NodeId, [f64; 2])> {
+    placed_by(arena, id, zoom, |outer| content_map(arena, outer))
+}
+// …the user space of that `<svg>`'s content as `start` has it.
+fn placed_by(arena: &RealmArena, id: NodeId, zoom: Zoom, start: impl Fn(NodeId) -> Option<Space>) -> Option<(Affine, NodeId, [f64; 2])> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
     let outer = match outer_svg(arena, id) {
         Some(outer) => outer,
         None if &*n.local_name == "svg" => id,
         None => return None,
     };
-    let (m, vp) = map_through(arena, text_of(arena, id).unwrap_or(id), outer, zoom, |_| true)?;
+    let (m, vp) = map_under(arena, text_of(arena, id).unwrap_or(id), outer, start(outer)?, zoom, |_| true)?;
     Some((m, outer, vp))
+}
+// …for a CTM, in an `<svg>` with no box too: that one's content where it is, a percentage of its `viewBox`, else of the size
+// its attributes give it (Firefox).
+fn located(arena: &RealmArena, id: NodeId) -> Option<(Affine, NodeId, [f64; 2])> {
+    let unplaced = |outer| {
+        let n = arena.get(outer)?;
+        let [w, h] = viewport_size(arena, n, None, [0.0; 2]).map(|v| v.unwrap_or(0.0));
+        Some((IDENTITY, viewbox_map(n, w, h).1))
+    };
+    placed_by(arena, id, Zoom::Dom, |outer| content_map(arena, outer).or_else(|| unplaced(outer)))
 }
 
 // SVGGraphicsElement `getBBox(options)`: `id`'s bounding box in its user space, `[x, y, w, h]` — its geometry's with
@@ -2716,11 +2558,11 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
 // Chrome and Firefox: a circle in an inner `<svg x=10 y=10 width=20 viewBox="0 0 10 10">` of an outer one of a 2×
 // `viewBox` is [2, 0, 0, 2, 10, 10]) — with `screen`, to the viewport's, through its outer `<svg>`, its box and every CSS
 // transform of it and its ancestors on the way (the affine part a perspective leaves, taken at its origin and its two
-// unit points) — as `[a, b, c, d, e, f]`; the identity outside a rendered `<svg>` (a detached element's, Chrome and
-// Firefox). An outer `<svg>`'s own maps its `viewBox` (Chrome; Firefox's getCTM the identity). `getCTM()`'s lengths are
+// unit points) — as `[a, b, c, d, e, f]`; of an
+// element with no box its transform none of it (`has_box`). An outer `<svg>`'s own maps its `viewBox` (Chrome; Firefox's getCTM the identity). `getCTM()`'s lengths are
 // unzoomed, `getScreenCTM()`'s the viewport's (CSS Viewport 1 §4.1; Chrome, where Firefox's is no map to it).
 pub(crate) fn ctm(arena: &RealmArena, id: NodeId, screen: bool) -> Affine {
-    let Some((m, outer, _)) = placed(arena, id, Zoom::Dom) else { return IDENTITY };
+    let Some((m, outer, _)) = located(arena, id) else { return IDENTITY };
     if !screen {
         let unzoomed = || then(&scaling(1.0 / zoom_of(style(arena, outer).as_deref())), &m);
         return nearest_viewport_map(arena, id, outer).unwrap_or_else(unzoomed);
@@ -2755,7 +2597,7 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
         at = n.parent;
     };
     let vn = arena.get(viewport)?;
-    let (_, _, vp) = placed(arena, vn.parent?, Zoom::Dom)?;
+    let (_, _, vp) = located(arena, vn.parent?)?;
     let start = content_space(arena, vn, style(arena, viewport).as_deref(), (IDENTITY, vp));
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }
@@ -2778,7 +2620,7 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
 // The viewport the percentages of `id`'s lengths are of in the SVG DOM's user space, `bbox`'s, where it is placed
 // (`placed`); none — percentages of 0 — elsewhere.
 pub(crate) fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
-    placed(arena, id, Zoom::Dom).map(|(_, _, vp)| vp)
+    placed(arena, id, Zoom::Sizes).map(|(_, _, vp)| vp)
 }
 // What a length's percentages are of: its viewport's width, its height, or its diagonal (a circle's `r`).
 #[derive(Clone, Copy)]
@@ -2806,62 +2648,181 @@ pub(crate) fn percent_in(arena: &RealmArena, id: NodeId, axis: Axis) -> Option<f
     Some(basis / 100.0)
 }
 
-// SVGGeometryElement's path: `id`'s geometry as its equivalent path — a rect's from its top left corner, an ellipse's from
-// its rightmost point, each clockwise; a line's, a polyline's, a polygon's, a path's as written — its curves in fine
-// steps; none for an element of no geometry.
-const LENGTH_STEPS: usize = 1024;
-fn outline(arena: &RealmArena, id: NodeId) -> Option<Subpaths> {
-    let vp = viewport_of(arena, id).unwrap_or_default();
-    let n = arena.get(id).filter(|n| is_svg(n))?;
-    let s = style(arena, id);
-    Some(match shape(arena, n, s.as_deref(), vp)? {
-        Shape::Rect([x, y, w, h]) => vec![(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true)],
-        Shape::Ellipse([cx, cy, rx, ry]) => {
-            let at = |i: usize| {
-                let a = std::f64::consts::TAU * i as f64 / LENGTH_STEPS as f64;
-                [cx + rx * a.cos(), cy + ry * a.sin()]
-            };
-            vec![((0..LENGTH_STEPS).map(at).collect(), true)]
-        }
-        Shape::Path(..) if &*n.local_name == "path" => flatten_in(&segments(&path_data(n, s.as_deref())), LENGTH_STEPS),
-        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => {
-            let r = [x0, y0, x1 - x0, y1 - y0];
-            flatten_in(&rounded_segments(r, [corner_radii(arena, n, s.as_deref(), r, vp)?; 4]), LENGTH_STEPS)
-        }
-        Shape::Path(subpaths, _) => (*subpaths).clone(),
-    })
+// A path to go along (SVGGeometryElement's, a `<textPath>`'s, an `offset-path`): its subpaths' legs one after another, a closed
+// one's back to its start too, and whether it is a loop, its last subpath closed.
+pub(crate) struct Track {
+    legs: Vec<Leg>,
+    pub(crate) length: f64,
+    closed: bool,
 }
-// …its legs: each subpath's segments, a closed one's back to its start too.
-fn legs(subpaths: &Subpaths) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
-    subpaths.iter().flat_map(|(pts, closed)| {
-        let n = pts.len();
-        let edges = if *closed && n > 1 { n } else { n.saturating_sub(1) };
-        (0..edges).map(move |i| (pts[i], pts[(i + 1) % n]))
-    })
+// …a line, or a step of a curve: its ends, the direction of the path at each, its length, and how far along the path it starts.
+#[derive(Clone, Copy)]
+struct Leg {
+    ends: [[f64; 2]; 2],
+    along: [[f64; 2]; 2],
+    length: f64,
+    from: f64,
+}
+impl Leg {
+    fn new(ends @ [a, b]: [[f64; 2]; 2], along: [[f64; 2]; 2]) -> Self {
+        let chord = [b[0] - a[0], b[1] - a[1]];
+        // (…the chord's where a curve has none: at an end its control point is on)
+        let along = along.map(|v| unit_vector(v).or_else(|| unit_vector(chord)).unwrap_or([1.0, 0.0]));
+        Leg { ends, along, length: chord[0].hypot(chord[1]), from: 0.0 }
+    }
+}
+fn unit_vector([x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    let length = x.hypot(y);
+    (length > 0.0).then(|| [x / length, y / length])
+}
+impl Track {
+    // None for a path of no points. One that has curves is kept, the last few of a thread: a box moves along one path frame after
+    // frame, and a script asks a path for point after point.
+    fn of(segs: &[Seg]) -> Option<Rc<Self>> {
+        const KEPT: usize = 4;
+        thread_local! {
+            static TRACKS: std::cell::RefCell<Vec<(Vec<Seg>, Rc<Track>)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let curves = segs.iter().filter(|seg| curve_steps(seg, 2) > 1).count();
+        if curves == 0 {
+            return Self::made(segs, 1).map(Rc::new);
+        }
+        TRACKS.with_borrow_mut(|tracks| {
+            if let Some(at) = tracks.iter().position(|(of, _)| of == segs) {
+                tracks[..=at].rotate_right(1);
+            } else {
+                // (…a curve in no more steps than its share of a path of many)
+                let track = Self::made(segs, (65_536 / curves).clamp(32, 1024))?;
+                tracks.truncate(KEPT - 1);
+                tracks.insert(0, (segs.to_vec(), Rc::new(track)));
+            }
+            Some(tracks[0].1.clone())
+        })
+    }
+    fn made(segs: &[Seg], curved: usize) -> Option<Self> {
+        let mut legs = Vec::new();
+        let (mut cur, mut start) = ([0.0; 2], [0.0; 2]);
+        for seg in segs {
+            match *seg {
+                Seg::Move(p) => start = p,
+                Seg::Close => legs.push(Leg::new([cur, start], [[0.0; 2]; 2])),
+                _ => {
+                    let steps = curve_steps(seg, curved);
+                    let mut last = curve_at(seg, cur, 0.0).1;
+                    let mut from = cur;
+                    for i in 1..=steps {
+                        let (to, along) = curve_at(seg, cur, i as f64 / steps as f64);
+                        legs.push(Leg::new([from, to], [last, along]));
+                        (from, last) = (to, along);
+                    }
+                }
+            }
+            cur = end_of(seg).unwrap_or(start);
+        }
+        if legs.is_empty() {
+            segs.first()?;
+            legs.push(Leg::new([start, start], [[0.0; 2]; 2]));
+        }
+        Self::along(legs, matches!(segs.last(), Some(Seg::Close)))
+    }
+    fn along(mut legs: Vec<Leg>, closed: bool) -> Option<Self> {
+        let mut length = 0.0;
+        for leg in &mut legs {
+            leg.from = length;
+            length += leg.length;
+        }
+        length.is_finite().then_some(Self { legs, length, closed })
+    }
+    // …a shape's, in a viewport of the size `vp`.
+    fn of_shape(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Rc<Self>> {
+        let n = arena.get(id).filter(|n| is_svg(n))?;
+        Self::of(&equivalent_segments(arena, n, style(arena, id).as_deref(), vp)?)
+    }
+    fn mapped(&self, m: &Affine) -> Option<Self> {
+        let linear = [m[0], m[1], m[2], m[3], 0.0, 0.0];
+        let leg = |leg: &Leg| Leg::new(leg.ends.map(|p| apply(m, p[0], p[1])), leg.along.map(|v| apply(&linear, v[0], v[1])));
+        Self::along(self.legs.iter().map(leg).collect(), self.closed)
+    }
+    fn reversed(&self) -> Option<Self> {
+        let back = |[a, b]: [[f64; 2]; 2]| [b, a];
+        let leg = |leg: &Leg| Leg { ends: back(leg.ends), along: back(leg.along.map(|[x, y]| [-x, -y])), ..*leg };
+        Self::along(self.legs.iter().rev().map(leg).collect(), self.closed)
+    }
+    // How far along it a `distance` is that may be past its ends: round and round a loop, as one that is closed is, else no
+    // further than the end (css-motion-1 §2.2.1).
+    pub(crate) fn distance(&self, distance: f64, is_loop: bool) -> f64 {
+        if !(self.closed || is_loop) || self.length == 0.0 || !distance.is_finite() {
+            return distance.clamp(0.0, self.length);
+        }
+        // (…its whole length, to the rounding of a style's length, being its start)
+        let round = distance.rem_euclid(self.length);
+        if self.length - round < self.length * 1e-6 { 0.0 } else { round }
+    }
+    // The point `distance` along it, clamped to it, and the direction it goes in there: where two legs meet, the later one's (SVG
+    // 2 §9.4).
+    pub(crate) fn at(&self, distance: f64) -> ([f64; 2], [f64; 2]) {
+        let distance = distance.max(0.0);
+        // (…the last that starts no further along, past those of no length where there is one of some)
+        let started = self.legs.partition_point(|leg| leg.from <= distance);
+        let Some(leg) = self.legs[..started].iter().rfind(|leg| leg.length > 0.0) else { return (self.legs[0].ends[0], [1.0, 0.0]) };
+        let t = ((distance - leg.from) / leg.length).min(1.0);
+        let between = |[a, b]: [[f64; 2]; 2]| if t < 1.0 { [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] } else { b };
+        (between(leg.ends), between(leg.along))
+    }
+    pub(crate) fn end(&self) -> [f64; 2] {
+        self.legs[self.legs.len() - 1].ends[1]
+    }
+}
+// The shape an `offset-path` of `id`'s names by `url`.
+pub(crate) fn url_shape(arena: &RealmArena, id: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+    let is_shape = |n: &NodeData| matches!(&*n.local_name, "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon");
+    url_target(arena, id, url).filter(|&target| arena.get(target).is_some_and(is_shape))
+}
+// …and its path: its own user space's, no transform in it, and the percentages in it of its own viewport, where css-motion-1
+// §2.1 has the `<coord-box>` be that (Chrome and Firefox).
+pub(crate) fn shape_track(arena: &RealmArena, shape: NodeId) -> Option<Rc<Track>> {
+    Track::of_shape(arena, shape, viewport_of(arena, shape).unwrap_or_default())
+}
+
+// The path the characters of a `<textPath>` are set along (SVG 2 §11.8): its own `path`, where that has one, else the shape its
+// `href` names, moved by that one's own transform — from its end to its start on the path's `right` `side` — and how far along
+// it its text starts, its `startOffset` in the units the shape's `pathLength` makes. None for a reference to no shape, or to a
+// path of no points.
+pub(crate) struct TextPath {
+    pub(crate) track: Rc<Track>,
+    pub(crate) start: f64,
+}
+impl TextPath {
+    pub(crate) fn of(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Self> {
+        let n = arena.get(id)?;
+        let (track, units) = match n.plain_attr("path").and_then(|d| Track::of(&segments(d))) {
+            Some(own) => (own, None),
+            None => {
+                let target = use_target(arena, id, n)?;
+                let tn = arena.get(target)?;
+                let own = style(arena, target).map_or(IDENTITY, |s| declared_transform(arena, target, tn, &s, vp));
+                let track = Track::of_shape(arena, target, vp)?;
+                (if own == IDENTITY { track } else { Rc::new(track.mapped(&own)?) }, tn.plain_attr("pathLength").and_then(crate::svg_lengths::number).filter(|&units| units > 0.0))
+            }
+        };
+        let track = if n.plain_attr("side") == Some("right") { Rc::new(track.reversed()?) } else { track };
+        let unit = units.map_or(1.0, |units| track.length / units);
+        let s = style(arena, id);
+        let start = Lengths::new(arena, s.as_deref()).attr(n, "startOffset", track.length / unit).map_or(0.0, |start| start * unit);
+        Some(Self { track, start })
+    }
 }
 
 // SVGGeometryElement `getTotalLength()`: the length of `id`'s path; None for an element of no geometry.
 pub(crate) fn total_length(arena: &RealmArena, id: NodeId) -> Option<f64> {
-    let outline = outline(arena, id)?;
-    Some(legs(&outline).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum())
+    let n = arena.get(id).filter(|n| is_svg(n))?;
+    let segs = equivalent_segments(arena, n, style(arena, id).as_deref(), viewport_of(arena, id).unwrap_or_default())?;
+    Some(Track::of(&segs).map_or(0.0, |track| track.length))
 }
 // SVGGeometryElement `getPointAtLength(distance)`: the point `distance` along `id`'s path — clamped to it, its start for
 // one of no length; None for an element of no geometry, or a path of no points.
 pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> Option<[f64; 2]> {
-    let outline = outline(arena, id)?;
-    let start = outline.iter().find_map(|(pts, _)| pts.first().copied())?;
-    let mut left = distance.max(0.0);
-    let mut last = start;
-    for (a, b) in legs(&outline) {
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
-        if left <= len && len > 0.0 {
-            let t = left / len;
-            return Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-        left -= len;
-        last = b;
-    }
-    Some(last)
+    Some(shape_track(arena, id)?.at(distance).0)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

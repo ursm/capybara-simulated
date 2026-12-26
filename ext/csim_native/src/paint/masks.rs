@@ -78,7 +78,7 @@ impl Painter<'_> {
     // nothing.
     fn mask_element(&self, el: NodeId, image: &CssImage) -> Option<NodeId> {
         let CssImage::Url(url) = image else { return None };
-        let id = crate::svg_geometry::url_target(self.arena, el, url)?;
+        let id = self.styling_instances(|arena| crate::svg_geometry::url_target(arena, el, url))?;
         self.arena.get(id).filter(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "mask").map(|_| id)
     }
     fn paint_mask_element(&mut self, of: &Subject<'_>, [left, top, w, h]: [f64; 4], mask: NodeId, mode: MaskMode) {

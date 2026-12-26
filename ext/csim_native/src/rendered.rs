@@ -324,7 +324,7 @@ fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> V
     } else if case == TextTransform::LOWERCASE {
         s.to_lowercase()
     } else {
-        // (…the first letter of each word, as the layout takes words: `continues_word`)
+        // (…the first letter of each word, as the layout takes words: `ends_in_word`)
         let mut out = String::with_capacity(s.len());
         let mut at_word = at_word;
         for c in s.chars() {
@@ -333,7 +333,7 @@ fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> V
             } else {
                 out.push(c);
             }
-            at_word = !continues_word(c);
+            at_word = !ends_in_word(c).unwrap_or(!at_word);
         }
         out
     };
@@ -343,7 +343,7 @@ fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> V
 // `text` as `text-transform` lays it out (CSS Text 3 §2.1): its case changed character by character — each one whose
 // mapping keeps its length in UTF-16 units, so the layout's runs and the DOM's offsets stay one to one (a character
 // whose mapping is longer, `ß` to `SS`, is laid out as it is) — `capitalize` the first letter of each word, a word
-// starting after anything but a letter, a digit, an apostrophe or a low line (`continues_word`; Chrome: `foo-bar` is
+// starting after anything but a letter, a digit or what leaves a word as it is (`ends_in_word`; Chrome: `foo-bar` is
 // `Foo-Bar`, `don't` `Don't`, `3rd` `3rd`, `x_y` `X_y`) — `at_word`: whether `text` starts one. None where nothing
 // changes.
 pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_word: bool) -> Option<Vec<u16>> {
@@ -372,7 +372,7 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
         } else {
             c
         };
-        at_word = !continues_word(c);
+        at_word = !ends_in_word(c).unwrap_or(!at_word);
         changed |= m != c;
         let mut pair = [0u16; 2];
         out.extend_from_slice(m.encode_utf16(&mut pair));
@@ -380,8 +380,54 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
     changed.then_some(out)
 }
 
-pub(crate) fn continues_word(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '_')
+// Whether what comes after `c` goes on with a word — None where that is as it was before `c`: after a mark, a soft hyphen or
+// another format control, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and Firefox have them.
+fn ends_in_word(c: char) -> Option<bool> {
+    use icu_properties::props::WordBreak;
+    let continues = c.is_alphanumeric();
+    let transparent = || {
+        let word_break = icu_properties::CodePointMapData::<WordBreak>::new().get(c);
+        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}') || matches!(word_break, WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
+    };
+    (continues || !transparent()).then_some(continues)
+}
+// …and what comes after `text`, None where all of it leaves that as it was.
+pub(crate) fn text_ends_in_word(text: &[u16]) -> Option<bool> {
+    let mut end = text.len();
+    while end > 0 {
+        let from = if end > 1 && (0xDC00..0xE000).contains(&text[end - 1]) { end - 2 } else { end - 1 };
+        // (…half a surrogate pair ends a word)
+        let ends = char::decode_utf16(text[from..end].iter().copied()).last()?.map_or(Some(false), ends_in_word);
+        if ends.is_some() {
+            return ends;
+        }
+        end = from;
+    }
+    None
+}
+
+// What a box is to the words around it: a part of them, or `Apart` from them, where they end — a block, an item, a cell, an
+// atomic inline. None for one that is nothing to them: not rendered, or out of the flow.
+#[derive(PartialEq)]
+enum WordBox {
+    Inline,
+    Apart,
+}
+impl WordBox {
+    // (…`item`: a flex or grid container's, which does not float)
+    fn of(style: &ComputedValues, item: bool) -> Option<WordBox> {
+        use style::computed_values::{float::T as Float, position::T as Position};
+        let b = style.get_box();
+        let display = b.clone_display();
+        if display.is_contents() {
+            return Some(WordBox::Inline);
+        }
+        if display.is_none() || matches!(b.clone_position(), Position::Absolute | Position::Fixed) || !item && b.clone_float() != Float::None {
+            return None;
+        }
+        let inline = matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::Flow);
+        Some(if inline { WordBox::Inline } else { WordBox::Apart })
+    }
 }
 
 // Who the rendered text is read for: `innerText`, or a driver; the selection's stringifier (Selection API: "the rendered
@@ -425,8 +471,10 @@ struct Walk<'a> {
     last_owed: u32,
     // Whether a host's light child renders, and hidden, per slot: 0 not rendered, 1 visible, 2 visibility-hidden.
     slots: rustc_hash::FxHashMap<NodeId, u8>,
-    // Whether the text collected last ends inside a word, which `capitalize` goes on with (`continues_word`).
-    in_word: bool,
+    // For `capitalize` (`starts_in_word`): the text asked of last and whether it ends inside a word, and where among its
+    // siblings a node was found last, by its parent.
+    word_end: Option<(NodeId, bool)>,
+    places: FxHashMap<NodeId, usize>,
 }
 
 const SPACE: u16 = 0x20;
@@ -472,8 +520,8 @@ impl Walk<'_> {
             if i > 0 {
                 out.push(NEWLINE);
             }
-            (self.at_start, self.in_word, self.break_pending) = (true, false, false);
-            let mut line = self.text(&self.arena.text_content(option), transform, Ws::Normal);
+            (self.at_start, self.break_pending) = (true, false);
+            let mut line = self.text(&self.arena.text_content(option), transform, true, Ws::Normal);
             if self.ends_collapsible && line.last() == Some(&SPACE) {
                 line.pop();
             }
@@ -497,10 +545,10 @@ impl Walk<'_> {
             if self.reading != Reading::InnerText && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
                 return Vec::new();
             }
-            let Some(((start, from), (end, to))) = self.clip else { return self.text(&node.data, transform, ws) };
+            let Some(((start, from), (end, to))) = self.clip else { return self.node_text(id, &node.data, 0..node.data.len(), transform, ws) };
             let (from, to) = (if start == id { from as usize } else { 0 }, if end == id { to as usize } else { node.data.len() });
             let from = from.min(node.data.len());
-            return self.text(&node.data[from..to.clamp(from, node.data.len())], transform, ws);
+            return self.node_text(id, &node.data, from..to.clamp(from, node.data.len()), transform, ws);
         }
         if !matches!(node.kind, NodeKind::Element | NodeKind::Document | NodeKind::Fragment) {
             return Vec::new();
@@ -541,23 +589,12 @@ impl Walk<'_> {
                 }
                 self.last_collapsible_only = false;
                 self.any_rendered = true;
-                self.in_word = false;
                 return vec![NEWLINE];
             }
             let style = primary_style(arena, id);
             if let Some(s) = &style {
                 transform = s.get_inherited_text().text_transform;
                 ws = own_ws(s).unwrap_or(ws);
-                // (…a box that is no plain inline one — a block, a cell, an atomic inline, a float, an out-of-flow one —
-                // starts a word: Chrome's `<li>foo</li><li>bar</li>` capitalized is "Foo\nBar", and an inline-block's "X"
-                // in `foo<span style="display:inline-block">x</span>bar` too, the "bar" after it going on with it)
-                let b = s.get_box();
-                let d = b.clone_display();
-                let plain_inline = d.is_contents() || (matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow));
-                let positioned = matches!(b.clone_position(), style::computed_values::position::T::Absolute | style::computed_values::position::T::Fixed);
-                if !plain_inline || positioned || b.clone_float() != style::computed_values::float::T::None {
-                    self.in_word = false;
-                }
             }
             if tag(node) == "details" && node.plain_attr("open").is_none() {
                 // (…a closed one renders its `<summary>` alone)
@@ -658,16 +695,11 @@ impl Walk<'_> {
             let part_ends_collapsible = self.ends_collapsible && !atomic;
             // (…an atomic inline separates the white space around it, though it may contribute no text: `abc <span
             // style="display:inline-block"></span> def` keeps both spaces, Chrome = Firefox)
-            // (…and a replaced one ends a word: Chrome's `foo<img>bar` capitalized is "FooBar", where the text after an
-            // inline-block goes on with the word its own text ended in, "FooXbar")
             let replaced = is_element && REPLACED_INLINE_TAGS.contains(&tag(cn)) && generates_text_box(self.engine, arena, c, cn, self.now);
             if atomic || replaced {
                 self.ends_collapsible = false;
                 self.at_start = false;
                 self.break_pending = false;
-            }
-            if replaced {
-                self.in_word = false;
             }
             // (…a block by its used `display` — block-level or `table-caption`, HTML's innerText — whatever its tag: a
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
@@ -796,8 +828,71 @@ impl Walk<'_> {
         false
     }
 
-    // A text node's contribution: CSS white-space processing per node, streaming across nodes.
-    fn text(&mut self, data: &[u16], transform: TextTransform, ws: Ws) -> Vec<u16> {
+    // Whether the text node `id` starts inside a word, as the layout has it (walk.rs `gather`): what is before it in its block
+    // ends in one — text not shown and generated text too, whatever of it is read. A word ends at a line break and at each box
+    // that is no plain inline one — `foo<img>bar` capitalized is "FooBar", `<li>foo</li><li>bar</li>` "Foo\nBar", and
+    // `foo<span style="display:inline-block">x</span>bar` "FooXBar" (Chrome and Firefox) — and one out of the flow is no part of
+    // the text around it: Firefox after a letter or a space, and CSS Text 3 §2.1, where Chrome goes on from its text. (After
+    // punctuation, Firefox capitalizes nothing beside an absolutely positioned box: `.<i style="position:absolute"></i>foo` is
+    // `.foo`, and `.foo` after it too, no word going on there — its own quirk; Chrome's `.Foo`.)
+    fn starts_in_word(&mut self, id: NodeId) -> bool {
+        let arena = self.arena;
+        let mut at = id;
+        while let Some((parent, node)) = crate::geometry::flat_parent(arena, at).and_then(|p| Some((p, arena.get(p)?))) {
+            // (…found from where the one before it was: each text of many asks)
+            let siblings = crate::geometry::flat_children(arena, node);
+            let seen = self.places.get(&parent).map_or(0, |&k| k.min(siblings.len()));
+            let place = siblings[seen..].iter().position(|&c| c == at).map(|k| seen + k).or_else(|| siblings.iter().position(|&c| c == at));
+            let Some(place) = place else { return false };
+            self.places.insert(parent, place);
+            let before = siblings[..place].iter().rev().find_map(|&c| self.node_ends_in_word(c));
+            if let Some(ends) = before.or_else(|| self.generated_ends_in_word(parent, crate::dom::BEFORE)) {
+                return ends;
+            }
+            if !primary_style(arena, parent).is_some_and(|s| WordBox::of(&s, false) == Some(WordBox::Inline)) {
+                return false;
+            }
+            at = parent;
+        }
+        false
+    }
+    // Whether what comes after `id` goes on with a word, None where it is nothing to that (`ends_in_word`).
+    fn node_ends_in_word(&mut self, id: NodeId) -> Option<bool> {
+        let arena = self.arena;
+        let node = arena.get(id)?;
+        match node.kind {
+            NodeKind::Text => self.word_end.filter(|&(last, _)| last == id).map(|(_, ends)| ends).or_else(|| text_ends_in_word(&node.data)),
+            NodeKind::Element => match WordBox::of(&*primary_style(arena, id)?, arena.parent_of(id).is_some_and(|p| holds_items(arena, p)))? {
+                WordBox::Apart => Some(false),
+                WordBox::Inline if is_line_break(arena, id) || REPLACED_INLINE_TAGS.contains(&tag(node)) => Some(false),
+                WordBox::Inline => self.generated_ends_in_word(id, crate::dom::AFTER).or_else(|| {
+                    let within = || crate::geometry::flat_children(arena, node).iter().rev().find_map(|&c| self.node_ends_in_word(c));
+                    on_deep_stack(within).or_else(|| self.generated_ends_in_word(id, crate::dom::BEFORE))
+                }),
+            },
+            _ => None,
+        }
+    }
+    // …and after its `::before` or its `::after`.
+    fn generated_ends_in_word(&mut self, id: NodeId, which: usize) -> Option<bool> {
+        let style = crate::walk::pseudo_rendered(self.arena, id, which)?;
+        match WordBox::of(&style, holds_items(self.arena, id))? {
+            WordBox::Apart => Some(false),
+            WordBox::Inline => text_ends_in_word(&crate::walk::rendered_generated_text(self.arena, self.engine, id, which)?),
+        }
+    }
+
+    // The contribution of `range` of the text node `id`'s `data`.
+    fn node_text(&mut self, id: NodeId, data: &[u16], range: std::ops::Range<usize>, transform: TextTransform, ws: Ws) -> Vec<u16> {
+        let at_word = transform & TextTransform::CASE_TRANSFORMS == TextTransform::CAPITALIZE && {
+            let starts = self.starts_in_word(id);
+            self.word_end = Some((id, text_ends_in_word(data).unwrap_or(starts)));
+            !text_ends_in_word(&data[..range.start]).unwrap_or(starts)
+        };
+        self.text(&data[range], transform, at_word, ws)
+    }
+    // …and of any text, `at_word` whether it starts a word: CSS white-space processing per node, streaming across nodes.
+    fn text(&mut self, data: &[u16], transform: TextTransform, at_word: bool, ws: Ws) -> Vec<u16> {
         let preserving = ws.preserving();
         let collapses_spaces = !preserving || ws == Ws::PreLine;
         let raw: Vec<u16> = match ws {
@@ -843,10 +938,7 @@ impl Walk<'_> {
             }
         };
         // (…a copy's text as the page has it: no `text-transform`, Chrome and Firefox)
-        let mut text = if self.reading == Reading::Copy { raw } else { apply_transform(raw, transform, !self.in_word) };
-        if let Some(&last) = text.last() {
-            self.in_word = char::from_u32(u32::from(last)).is_some_and(continues_word);
-        }
+        let mut text = if self.reading == Reading::Copy { raw } else { apply_transform(raw, transform, at_word) };
         // (…the run that CROSSES nodes: a collapsible space renders nothing after one, after a break, or before anything)
         if collapses_spaces && text.first() == Some(&SPACE) && (self.at_start || self.ends_collapsible || self.break_pending) {
             text.remove(0);
@@ -927,7 +1019,7 @@ pub(crate) fn is_flex_item(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn holds_items(arena: &RealmArena, id: NodeId) -> bool {
     matches!(inside_of(arena, id), Some(DisplayInside::Flex | DisplayInside::Grid))
 }
-fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
+pub(crate) fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::position::T as Position;
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))
 }
@@ -1113,7 +1205,8 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         last_leading: 0,
         last_owed: 0,
         slots: rustc_hash::FxHashMap::default(),
-        in_word: false,
+        word_end: None,
+        places: FxHashMap::default(),
     };
     let mut out = walk.collect(id, text_transform(arena, parent), inherited_ws(arena, parent), hidden);
     // (…a collapsible space at the very END renders nothing either)

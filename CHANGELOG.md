@@ -41,9 +41,15 @@
 - What a `<use>` shows is measured by the rules that match in its own shadow tree.
 - A `clip-path` on an inline box broken over lines or around a block clips what is in it by its first piece.
 - `box-decoration-break: clone` gives an inline box its margins, borders and padding on every line, and its lines room for
-  them.
+  them — and on each part right-to-left text splits it into.
 - **`margin-trim` on a block container** trims the margins at the edges it names, and those that collapse with them, as in
   Chrome.
+- `text-transform: capitalize` goes on with a word past a soft hyphen, a mark or a middle dot (`ab&shy;cd` is `Abcd`), and starts
+  one after an inline-block, a block and an apostrophe that begins it (`'tis` is `'Tis`), in `innerText` too.
+- A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
+  lines.
+- **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
+  painted, measured and pointed at in them.
 
 ### Embedded documents
 
@@ -129,7 +135,8 @@
 
 - **Vertical writing modes** (`writing-mode: vertical-rl` / `vertical-lr`), boxes of another writing mode than their
   parent's included.
-- **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`).
+- **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
+  numbers with a space between them (`12 34`) too.
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
   out. A percentage padding or margin counts as nothing in what an item asks of its track.
 - **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
@@ -232,6 +239,12 @@
   changed takes a fraction of the first's time.
 - An `inert` attribute on an SVG element does nothing, as in browsers; an SVG element inside an inert HTML one is inert.
   `<use>`s that reference each other in a cycle draw nothing, and a shape of no size takes no point, by its stroke either.
+- **An `offset-path` moves its box**, an SVG element's too: along a `path()`, a `ray()`, a basic shape, a shape of an `<svg>` it
+  names by `url()` or a box of what is around it, by `offset-distance`, `offset-rotate`, `offset-anchor` and
+  `offset-position`, animated or not — its client rects, clicks, scrollable area and screenshots with it.
+- **An SVG text is laid out by all that sets it**: `textLength` and `lengthAdjust`, a `<textPath>` along its path, `writing-mode`,
+  `unicode-bidi`, `text-transform`, `xml:space="preserve"`, and the lines a `white-space: pre` keeps — its client rects,
+  `getBBox()`, clicks and screenshots with it. What is in an element that is no text's (a `<g>` in a `<text>`) is no part of it.
 - An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
@@ -338,6 +351,7 @@
 - `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
   own property names leave out its controls'.
 - A CSS animation ends when its element is moved to where no rule names it.
+- `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
   `:fullscreen`, in a frame too (`allowfullscreen`).
 - `getSelection().toString()` is the text as it is rendered: no hidden text, a line break between blocks.
@@ -452,6 +466,10 @@ A page that works in every browser is to work here, so what both engines do goes
 - `SVGPoint`, `SVGRect` and `SVGMatrix` are interfaces of their own, which no page constructs or clones, not other names of
   `DOMPoint`, `DOMRect` and `DOMMatrix`: `getBBox()` answers an `SVGRect`, `getCTM()` an `SVGMatrix`. An inner `<svg>`'s and a
   `<symbol>`'s `x`, `y`, `width` and `height` are the attributes', whatever CSS says, and so are a `<use>`'s last two.
+- A gradient, a pattern, a `<clipPath>`, a `<mask>` or a `<filter>` that is `display: none`, or in an `<svg>` or a `<defs>`
+  that is, applies to nothing, as in Chrome and Firefox; and a pattern that draws nothing gives way to the paint's fallback
+  colour.
+- `getCTM()` and `getScreenCTM()` leave out the `transform` of an element that has no box, as both browsers do.
 - **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
   downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
 - An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.

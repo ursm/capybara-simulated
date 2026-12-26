@@ -34,6 +34,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 mod background;
 mod borders;
@@ -59,9 +60,10 @@ use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
+use crate::walk::WalkDisplay;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
-// placeholder, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
+// drawn in, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
 // for none; `rtl` 1 where its bidi level is odd (layout.rs `TextRow`) — its text, and the pen steps of a piece drawn a
 // character at a time, `[advance, step, size]` per character — then the matrix that puts it on the page, the identity
 // but for a piece of a vertical writing mode, whose figures are along its line (layout.rs `text_row_matrix`).
@@ -75,6 +77,9 @@ pub(crate) struct Painted {
     pub(crate) spaces: Vec<(usize, [f64; ROW])>,
 }
 pub(crate) const ROW: usize = 16;
+// What a piece is drawn in but its owner's own style, 0: the owner's `::placeholder`, or what a `::first-line` makes of it.
+pub(crate) const IN_PLACEHOLDER: f64 = 1.0;
+pub(crate) const IN_FIRST_LINE: f64 = 2.0;
 impl Painted {
     // Row `i`: a piece's, or past them all, a space's.
     fn row(&self, i: usize) -> &[f64] {
@@ -395,6 +400,8 @@ struct Owner {
     // …the element, and the pseudo-element its values are read off (`before`, `after`, `marker`, `placeholder`).
     element: NodeId,
     pseudo: Option<&'static str>,
+    // …and whether they are what a `::first-line` makes of them (`Painter::text_style`).
+    first_line: bool,
 }
 
 // The boxes drawn as one picture that a layer is of, or in, outermost first — and where among them those with a filter are.
@@ -449,6 +456,29 @@ impl Painter<'_> {
         }
         self.engine.computed_style(self.arena, el, pseudo, self.now)
     }
+    // …the one a piece is drawn in: its owner's, or what a `::first-line` makes of it on the first line, each inline box it is in
+    // inheriting from what that makes of the one around it, and the block of the lines from what it is itself.
+    fn text_style(&mut self, owner: Owner) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        let own = self.style(owner.element, owner.pseudo)?;
+        if !owner.first_line {
+            return Some(own);
+        }
+        let mut within = Vec::new();
+        let mut block = (owner.node, own.clone());
+        while self.arena.get(block.0).is_some_and(|n| {
+            let display = block.1.get_box().walk_display(n.rendering_tag());
+            display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
+        }) {
+            let Some(around) = crate::geometry::flat_parent(self.arena, block.0) else { return Some(own) };
+            let style = self.style(around, None)?;
+            within.push(std::mem::replace(&mut block, (around, style)));
+        }
+        let holder = std::iter::successors(Some(block.0), |&at| crate::geometry::flat_parent(self.arena, at));
+        let Some((at, pseudo)) = holder.filter_map(|at| Some((at, self.engine.first_line_style(at)?.clone()))).next() else { return Some(own) };
+        let of = |at: NodeId| self.arena.get(at).and_then(|n| n.generated_of).map_or(at, |(origin, _)| origin);
+        let first = if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of(block.0), &pseudo, &block.1) };
+        Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around)))
+    }
     // A colour's place in the list's colours: None for a transparent one, which draws nothing — the common case for a
     // background.
     fn color(&mut self, color: AbsoluteColor) -> Option<usize> {
@@ -463,7 +493,7 @@ impl Painter<'_> {
     // measured it with, so the glyphs drawn are the glyphs that were measured, in the face that measured them, setting
     // the capitals it measured (`walk::Face::setting`). None for a font of no size, which draws nothing.
     fn font(&mut self, owner: Owner) -> Option<Font> {
-        let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now)?;
+        let style = self.text_style(owner)?;
         font_of(self.arena, &style)
     }
     // The border box's own borders and padding, which is what separates it from the content box: [top, right, bottom,
@@ -510,6 +540,11 @@ impl Painter<'_> {
             self.list.cmds.push(Cmd::Restore);
         }
     }
+    // `ask` with the style engine lent to the SVG geometry, for a resource's content and for one in what is not displayed, as the
+    // hit test asks (`with_instance_styles`).
+    fn styling_instances<R>(&self, ask: impl FnOnce(&RealmArena) -> R) -> R {
+        crate::svg_geometry::with_instance_styles(self.engine, || ask(self.arena))
+    }
     // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
     fn clip_chain(&self, el: NodeId, content: bool) -> Vec<Cmd> {
         let arena = self.arena;
@@ -517,8 +552,7 @@ impl Painter<'_> {
             self.within.is_none_or(|group| if at == group { itself } else { std::iter::successors(Some(at), |&at| crate::geometry::render_parent(arena, at)).any(|at| at == group) })
         };
         let boxes = crate::geometry::clip_boxes(arena, el, content);
-        // (…a `<clipPath>`'s content styled as the hit test styles it: `with_instance_styles`)
-        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(arena, el));
+        let regions = self.styling_instances(|arena| crate::clip_path::group_regions(arena, el));
         let mut chain = Vec::new();
         for b in boxes.iter().filter(|b| inside(b.clipper, true)) {
             chain.push(self.under(Some(&b.m)));
@@ -539,7 +573,7 @@ impl Painter<'_> {
     }
     // …those of `el`'s own `clip` and `clip-path`.
     fn own_clips(&self, el: NodeId) -> Vec<Cmd> {
-        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(self.arena, el));
+        let regions = self.styling_instances(|arena| crate::clip_path::group_regions(arena, el));
         regions.into_iter().filter(|&(clipper, _)| clipper == el).flat_map(|(_, region)| self.cutting(el, region)).collect()
     }
     fn cutting(&self, clipper: NodeId, region: Region) -> [Cmd; 2] {
@@ -813,7 +847,7 @@ impl Painter<'_> {
         let bounds = if clips {
             Some(if map[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content).1 } else { transformed_bounds(&map, content) })
         } else {
-            let drawn = crate::svg_geometry::with_instance_styles(self.engine, || crate::svg_geometry::content_rect(arena, el));
+            let drawn = self.styling_instances(|arena| crate::svg_geometry::content_rect(arena, el));
             drawn.map(|r| self.bounds(r, IDENTITY))
         };
         Some(SvgFrame { content, map, clips, bounds })
@@ -1132,10 +1166,10 @@ impl Painter<'_> {
             None => (node, None),
         };
         // (…a control's placeholder drawn in its `::placeholder`)
-        if r[6] == 1.0 {
-            return Some(Owner { node: element, element, pseudo: Some("placeholder") });
+        if r[6] == IN_PLACEHOLDER {
+            return Some(Owner { node: element, element, pseudo: Some("placeholder"), first_line: false });
         }
-        Some(Owner { node, element, pseudo })
+        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE })
     }
     // The box a piece paints WITH: the box of the element it was written in, or the nearest ancestor's that has one. Its
     // owner may generate no box of its own — a `<slot>`, any `display: contents` box, a placeholder — whose text the

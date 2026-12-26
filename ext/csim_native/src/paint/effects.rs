@@ -188,17 +188,6 @@ fn left_by(chain: &[Cmd], rect: [f64; 4]) -> Option<[f64; 4]> {
     (left[2] >= left[0] && left[3] >= left[1]).then_some(left)
 }
 
-// The functions of a filter — none where it names a `<filter>` that is none: "then the whole filter chain is ignored. No filter
-// is applied to the object" (Filter Effects 1 §5).
-fn functions<'s>(arena: &RealmArena, el: NodeId, filter: &'s [Filter]) -> &'s [Filter] {
-    let named = |f: &Filter| !matches!(f, Filter::Url(url) if filter_element(arena, el, url).is_none());
-    if filter.iter().all(named) { filter } else { &[] }
-}
-fn filter_element(arena: &RealmArena, el: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
-    let id = crate::svg_geometry::url_target(arena, el, url)?;
-    arena.get(id).filter(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "filter").map(|_| id)
-}
-
 // Whether a box of style `s` is drawn as one picture, of what is in it too.
 pub(super) fn groups(s: &ComputedValues) -> bool {
     let effects = s.get_effects();
@@ -258,10 +247,20 @@ impl Painter<'_> {
         let m = crate::geometry::paint_transform(self.arena, el).flatten().unwrap_or(IDENTITY);
         Subject { el, of_box: true, s, rect, m, map: affine_product(&self.view.map, &m), bbox: self.boxes.get(&el).copied() }
     }
+    // The functions of a filter — none where it names a `<filter>` that is none: "then the whole filter chain is ignored. No
+    // filter is applied to the object" (Filter Effects 1 §5).
+    fn functions<'s>(&self, el: NodeId, filter: &'s [Filter]) -> &'s [Filter] {
+        let named = |f: &Filter| !matches!(f, Filter::Url(url) if self.filter_element(el, url).is_none());
+        if filter.iter().all(named) { filter } else { &[] }
+    }
+    fn filter_element(&self, el: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+        let id = self.styling_instances(|arena| crate::svg_geometry::url_target(arena, el, url))?;
+        self.arena.get(id).filter(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "filter").map(|_| id)
+    }
     // What the filter of the group of `el` makes of ink in the rectangle `ink` of the canvas can reach.
     pub(super) fn spread_by(&self, el: NodeId, ink: [f64; 4]) -> [f64; 4] {
         let Some((s, rect)) = box_style(self.arena, el).filter(|s| !s.get_effects().filter.0.is_empty()).zip(laid_out_box(self.arena, el)) else { return ink };
-        self.spread(&self.subject(el, &s, rect), functions(self.arena, el, &s.get_effects().filter.0), ink)
+        self.spread(&self.subject(el, &s, rect), self.functions(el, &s.get_effects().filter.0), ink)
     }
     // The bounding box of each of `referring`, which are drawn through a `<filter>`, `[left, top, right, bottom]` from the corner
     // of its border box: around what it and all in it inks, clipped as it is in it (Chrome and Firefox, where SVG 2 §8.10 has only
@@ -311,8 +310,8 @@ impl Painter<'_> {
         if opacity <= 0.0 {
             return;
         }
-        let filter = functions(self.arena, of.el, &effects.filter.0);
-        let backdrop = functions(self.arena, of.el, &effects.backdrop_filter.0);
+        let filter = self.functions(of.el, &effects.filter.0);
+        let backdrop = self.functions(of.el, &effects.backdrop_filter.0);
         // (…what is around the box clips what its filters make of it, and not what they are of: the containing block of all in it
         // — where another group may hold a box that what is around it does not clip. A clip path cuts either's picture, not each
         // layer of it, whose edge would show what is under the last)
@@ -375,7 +374,7 @@ impl Painter<'_> {
             // (…a `<filter>`, which can move what it draws anywhere in its region)
             Filter::Url(url) => {
                 let applied = of.applied([0.0; 2], [0.0; 2]);
-                let region = filter_element(self.arena, of.el, url).and_then(|filter| crate::svg_paint::filter_region(self.arena, filter, &applied));
+                let region = self.filter_element(of.el, url).and_then(|filter| crate::svg_paint::filter_region(self.arena, filter, &applied));
                 region.map_or(r, |region| around(r, transformed_bounds(&applied.map, region)))
             }
             _ => r,
@@ -426,7 +425,7 @@ impl Painter<'_> {
                 Step::Shadow { color: Color::of(of.s.resolve_color(&shadow.color)), offset, sigma }
             }
             Filter::Url(url) => {
-                let filter = filter_element(self.arena, of.el, url).filter(|&filter| !crate::svg_paint::undone(self.arena, filter))?;
+                let filter = self.filter_element(of.el, url).filter(|&filter| !crate::svg_paint::undone(self.arena, filter))?;
                 Step::Svg(crate::svg_paint::filter_document(self.arena, self.engine, &of.applied([left, top], [w, h]), filter, srgb)?)
             }
         })

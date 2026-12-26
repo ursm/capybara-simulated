@@ -288,19 +288,35 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(slider['appearance:none']).to eq('..######... .########.. ##########. ##########. .########.. ..######... ...........')
   end
 
-  # "The display property does not apply to the clipPath element; thus, […] clipPath elements are available for referencing
-  # even when the display property on the clipPath element or any of its ancestors is set to none" (CSS Masking 1 §7). Chrome
-  # and Firefox clip nothing by one that is `display: none` itself or in an `<svg>` that is; by one in a `<g>` that is, Chrome
-  # clips and Firefox doesn't.
-  it 'clips by a clipPath that is display: none, as the specification says' do
+  # "clipPath elements are available for referencing even when the display property on the clipPath element or any of its
+  # ancestors is set to none" (CSS Masking 1 §7) — which neither browser does of one that is `display: none` itself, or in a
+  # `<defs>`, a `<symbol>`, an `<a>` or an `<svg>` that is, nor of one in what holds no graphics. By one in a `<g>` that is
+  # `display: none`, or that fails its conditional processing, one of the two clips, and so says the text.
+  it 'clips by no clipPath that has no box' do
     target = '<div id="m" style="width:100px;height:60px;clip-path:url(#c)"></div>'
-    path   = ->(css) { %(<clipPath id="c" style="#{css}"><rect width="50" height="60" /></clipPath>) }
-    [
-      %(<svg width="0" height="0" style="position:absolute">#{path['display:none']}</svg>#{target}),
-      %(<svg style="display:none">#{path['']}</svg>#{target}),
-      %(<svg width="0" height="0" style="position:absolute"><g style="display:none">#{path['']}</g></svg>#{target}),
-      %(<svg width="110" height="70" style="display:block">#{path['display:none']}<rect id="m" width="100" height="60" clip-path="url(#c)" /></svg>)
-    ].each {|body| expect(map_of(body)).to eq(left), body }
+    clip   = ->(css = '') { %(<clipPath id="c" #{css}><rect width="50" height="60" /></clipPath>) }
+    empty  = ->(content) { %(<svg width="0" height="0" style="position:absolute">#{content}</svg>#{target}) }
+    drawn  = {
+      whole => [
+        empty[clip['style="display:none"']],
+        empty[clip['style="display:contents"']],
+        empty[%(<defs style="display:none">#{clip[]}</defs>)],
+        empty[%(<symbol style="display:none">#{clip[]}</symbol>)],
+        empty[%(<a style="display:none">#{clip[]}</a>)],
+        empty[%(<rect>#{clip[]}</rect>)],
+        empty[%(<desc>#{clip[]}</desc>)],
+        %(<svg style="display:none">#{clip[]}</svg>#{target}),
+        %(<svg width="110" height="70" style="display:block">#{clip['style="display:none"']}<rect id="m" width="100" height="60" clip-path="url(#c)" /></svg>)
+      ],
+      left  => [
+        empty[clip[]],
+        empty[%(<g style="display:none">#{clip[]}</g>)],
+        empty[%(<g systemLanguage="xx">#{clip[]}</g>)],
+        empty[%(<g style="display:contents">#{clip[]}</g>)],
+        empty[%(<symbol>#{clip[]}</symbol>)]
+      ]
+    }
+    drawn.each {|map, bodies| bodies.each {|body| expect(map_of(body)).to eq(map), body } }
   end
 
   describe 'the driver' do

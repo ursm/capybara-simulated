@@ -520,6 +520,22 @@ Firefox 162, but for those that give a date:
   its `orientAngle` takes `'auto'`; `<textPath>` has `side`, and `<filter>` `href`.
 - `inert` on an SVG element does nothing; an SVG `<a>` has `hreflang` and `type`, which
   SVG 2 dropped.
+- A `<clipPath>`, gradient, pattern, mask or filter that is `display: none` or `contents`, or in
+  a `display: none` `<defs>`, `<symbol>`, `<svg>`, `<a>` or `<switch>`, or in a shape, a text or
+  a metadata element, applies to nothing, where SVG 2 has `display` leave them be — but under a
+  `display: none` `<g>` or `<marker>` it applies; a filter primitive that is `display: none` is
+  left out; a pattern of no size, no content or an empty `viewBox` gives the fallback colour; and
+  the `transform` of an element with no box is not in its `getCTM()` (2026-12-26).
+- A `<textPath>` whose `path` is empty goes by its `href`, and is one only as a child of a `<text>`
+  or an `<a>`; text on a closed subpath does not go on past its start or end; and `textLength` on
+  an `<a>` does nothing (`svg_text_layout_spec.rb`; 2026-12-26).
+- In css-motion-1 (`motion_path_spec.rb`; 2026-12-26): `offset-path: path()` starts at the corner of
+  the element's own border box, whatever `<coord-box>` is beside it; a shape a `url()` names leaves
+  its `transform` out, takes its percentages of its own viewport, and is none where it is not
+  rendered; a bare `<coord-box>` has the `border-radius` declared; `ray(… sides)` from a point on
+  the box's edge has a length, the text's 0; and a `shape()` that nothing closes is a loop.
+- A block's intrinsic widths measure every line of it in its `::first-line`'s font
+  (`first_line_breaking_spec.rb`; 2026-12-26).
 - In the CSS Typed OM (`typed_om_values_spec.rb`, `typed_om_style_maps_spec.rb`; 2026-12-26): a
   gradient, a shorthand (a `var()` or a CSS-wide keyword in it too), a list one of whose items has no
   object of its own, and the properties `typed_om.rs` lists (`TEXT_ALONE`, `KEYWORD_ALONE`) are plain

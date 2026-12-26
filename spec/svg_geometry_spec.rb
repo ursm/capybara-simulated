@@ -932,4 +932,19 @@ RSpec.describe 'SVG geometry' do
     HTML
     expect(sizes).to eq('5ex' => 37, '5ch' => 40, '2rem' => 32, '1lh' => 18, '1cap' => 10, '1ic' => 16, '10vw' => 0, '50%' => 300)
   end
+
+  # SVG 2 §4.6.3 has getCTM() of an element that is not rendered multiply the `transform`s up to its viewport: both browsers
+  # leave out that of one with no box, `display: none` or in another shape — but in a `<g>` of `display: none`, where Chrome
+  # keeps its own and the `<g>`'s, as the text does.
+  it 'leaves the transform of an element with no box out of its matrix' do
+    matrices = on_page(<<~HTML, "[...document.querySelectorAll('[id]')].map((e) => { const m = e.getCTM(); return [e.id, m.a, m.e, m.f]; })")
+      <svg width=200 height=200 viewBox="0 0 100 100" style="position:absolute">
+        <rect id=none style="display:none" transform="translate(3 4)"/><rect id=in_g transform="scale(2)"/>
+        <g style="display:none" transform="translate(5 6)"><rect id=in_none transform="scale(3)"/></g>
+        <rect transform="translate(1 1)"><rect id=in_rect transform="scale(3)"/></rect>
+      </svg>
+      <svg width=200 height=200 viewBox="0 0 100 100" style="display:none"><rect id=in_svg transform="scale(3)"/></svg>
+    HTML
+    expect(matrices).to eq([['none', 2, 0, 0], ['in_g', 4, 0, 0], ['in_none', 6, 10, 12], ['in_rect', 2, 2, 2], ['in_svg', 1, 0, 0]])
+  end
 end

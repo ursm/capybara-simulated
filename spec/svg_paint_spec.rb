@@ -269,6 +269,20 @@ RSpec.describe 'painted SVG' do
     expect_pixels(image, {[18, 130] => white, [14, 130] => [0, 128, 128]}, tolerance: 60)
   end
 
+  # …along a path, those off its end left out, stretched to a `textLength`, and upright in a vertical line. (Chrome's figures.)
+  it "paints a text's glyphs where its layout sets them" do
+    image = painted(<<~HTML, css: 'text{font-size:40px;font-weight:bold}')
+      <svg width=240 height=200><path id=down d="M100 20V100" fill=none /><text><textPath href="#down" startOffset=60>I I</textPath></text>
+        <text x=10 y=180 textLength=100 lengthAdjust=spacingAndGlyphs>I</text>
+        <text x=200 y=100 style="writing-mode:vertical-rl;text-orientation:upright">I</text></svg>
+    HTML
+    expect_pixels(image, {
+      [115, 85] => black, [115, 70] => white, [115, 107] => white,
+      [60, 165] => black, [45, 165] => black, [15, 165] => white,
+      [200, 115] => black, [200, 128] => black, [188, 120] => white, [212, 120] => white
+    })
+  end
+
   # The boxes in a `<foreignObject>` are of the picture its containers make: faded, masked and covered with the rest of it.
   it "composes a foreignObject's content with its containers" do
     image = painted(<<~HTML, css: '.a{height:40px;background:#00f}.b{position:relative;z-index:9;left:20px;top:-20px;width:40px;height:40px;background:#f00}')
@@ -497,5 +511,40 @@ RSpec.describe 'painted SVG' do
       **masked.to_h {|(x, y), color| [[x, y + 100], color == black ? teal : white] },
       **masked.to_h {|(x, y), color| [[x, y + 140], color == black ? teal : white] }
     })
+  end
+
+  # (…a `<marker>` of `display: none`, and a gradient in a `<g>` that is one, apply in Chrome alone, as SVG 2 §13.7.1 and
+  # §14.1.1 say)
+  it 'refers to no gradient, pattern, mask, filter or marker that has no box' do
+    image = painted(<<~HTML)
+      <svg width=240 height=80><defs>
+        <linearGradient id=g1 style="display:none"><stop stop-color=red /></linearGradient>
+        <g style="display:none"><linearGradient id=g2><stop stop-color=lime /></linearGradient></g>
+        <defs style="display:none"><pattern id=p1 width=1 height=1><rect width=40 height=40 fill=red /></pattern></defs>
+        <pattern id=p2 width=1 height=1><rect width=40 height=40 fill=lime /></pattern>
+        <mask id=k1 style="display:none"/><mask id=k2 /><filter id=f1 style="display:none"/><marker id=m1 style="display:none" markerUnits=userSpaceOnUse markerWidth=20 markerHeight=20><rect width=20 height=20 fill=lime /></marker>
+        <filter id=f2><feFlood flood-color=lime /><feFlood flood-color=red style="display:none"/></filter>
+      </defs>
+      <rect width=20 height=20 fill="url(#g1) blue"/><rect x=30 width=20 height=20 fill="url(#g2) blue"/><rect x=60 width=20 height=20 fill="url(#p1) blue"/>
+      <rect x=90 width=20 height=20 fill="url(#p2) blue"/><rect x=120 width=20 height=20 fill=blue mask="url(#k1)"/><rect x=150 width=20 height=20 fill=blue mask="url(#k2)"/>
+      <path d="M180 0H181" marker-start="url(#m1)"/><rect y=30 width=20 height=20 fill=red filter="url(#f2)"/>
+      </svg>
+    HTML
+    blue, lime = [0, 0, 255], [0, 255, 0]
+    expect_pixels(image, {[10, 10] => blue, [40, 10] => lime, [70, 10] => blue, [100, 10] => lime, [130, 10] => blue, [160, 10] => white, [190, 10] => lime, [10, 40] => lime})
+  end
+
+  # SVG 2 §14.3: "A negative value is an error […]. A value of zero disables rendering of the element (i.e., no paint is
+  # applied)" — where both browsers paint the fallback, as they do for one with nothing in it.
+  it 'paints the fallback for a pattern that draws nothing' do
+    image = painted(<<~HTML)
+      <svg width=240 height=80>
+        <pattern id=zero width=0 height=1><rect width=40 height=40 fill=red /></pattern><pattern id=empty width=1 height=1 />
+        <pattern id=box width=1 height=1 viewBox="0 0 0 5"><rect width=40 height=40 fill=red /></pattern><linearGradient id=stopless />
+        <rect width=20 height=20 fill="url(#zero) blue"/><rect x=30 width=20 height=20 fill="url(#empty) blue"/><rect x=60 width=20 height=20 fill="url(#box) blue"/>
+        <rect x=90 width=20 height=20 fill="url(#zero)"/><rect x=120 width=20 height=20 fill="url(#stopless) blue"/>
+      </svg>
+    HTML
+    expect_pixels(image, {[10, 10] => [0, 0, 255], [40, 10] => [0, 0, 255], [70, 10] => [0, 0, 255], [100, 10] => white, [130, 10] => white})
   end
 end

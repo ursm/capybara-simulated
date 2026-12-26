@@ -31,9 +31,8 @@ RSpec.describe 'text-transform in layout' do
     expect(session.evaluate_script("document.getElementById('c').innerText")).to eq("Hello World (Fine) Foo-Bar Don't 3rd X_y")
   end
 
-  # A word starts at a line break, a block, a cell and an atomic inline — an inline-block's text starts one, and the text
-  # after it goes on with that (Chrome's innerText, each); in the layout a line break or a replaced
-  # atomic inline before a run (an inline-block's text goes on with the words around it: Chrome's "bar" after one).
+  # A word starts at a line break, a block, a cell and an atomic inline, and after each (Chrome and Firefox, in the layout and
+  # `innerText` both); a float is no part of the text around it (Firefox: Chrome's ends a word).
   it 'starts a word where the rendered text breaks' do
     page = <<~HTML
       <!doctype html><meta charset="utf-8"><body style="margin:0;font:16px serif;text-transform:capitalize">
@@ -42,15 +41,62 @@ RSpec.describe 'text-transform in layout' do
       <div id=br><span>foo<br>bar</span></div>
       <div id=p><p>foo</p><p>bar</p></div>
       <div id=img><span>foo</span><img alt="" style="width:5px"><span id=after>bar</span></div>
-      <div id=ib>foo<span style="display:inline-block">x</span><span id=goes-on>bar</span></div>
-      <div style="text-transform:none"><span id=bar>Bar</span><span id=lower>bar</span></div>
+      <div id=ib>foo<span style="display:inline-block">x</span><span id=after-ib>bar</span></div>
+      <div id=empty-ib>foo<span style="display:inline-block"></span>&shy;bar</div>
+      <div id=block><div>foo</div>bar</div>
+      <div id=video>foo<video></video>bar</div>
+      <div id=float>foo<span style="float:left">.</span>bar</div>
+      <div style="text-transform:none"><span id=bar>Bar</span></div>
     HTML
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'
-    texts = session.evaluate_script("['ul', 't', 'br', 'p', 'img', 'ib'].map((id) => document.getElementById(id).innerText)")
-    expect(texts).to eq(["Foo\nBar", "Foo\tBar", "Foo\nBar", "Foo\n\nBar", 'FooBar', 'FooXbar'])
-    widths = session.evaluate_script("['after', 'bar', 'goes-on', 'lower'].map((id) => document.getElementById(id).getBoundingClientRect().width)")
-    expect([widths[0], widths[2]]).to eq([widths[1], widths[3]])
+    texts = session.evaluate_script("['ul', 't', 'br', 'p', 'img', 'ib', 'empty-ib', 'block', 'video', 'float'].map((id) => document.getElementById(id).innerText)")
+    expect(texts).to eq(["Foo\nBar", "Foo\tBar", "Foo\nBar", "Foo\n\nBar", 'FooBar', 'FooXBar', "Foo\u00ADBar", "Foo\nBar", 'FooBar', "Foo\n.\nbar"])
+    widths = session.evaluate_script("['after', 'after-ib', 'bar'].map((id) => document.getElementById(id).getBoundingClientRect().width)")
+    expect(widths.first(2)).to eq([widths[2]] * 2)
+  end
+
+  # A soft hyphen or another format control, a mark, an apostrophe, a low line and a middle dot leave a word as it is (UAX #29; Chrome and Firefox — but at
+  # an inline box's edge, where a soft hyphen ends one in Chrome).
+  it 'goes on with a word past what does not show' do
+    words = ["ab\u00ADnd", "ab\u0301nd", "ab\u00B7nd", "ab\u2060nd", "ab\u00AD<b>nd</b>", "\u00ADnd", 'ab-nd', "'nd", 'ab _nd', "ab'nd"]
+    shown = ["Ab\u00ADnd", "Ab\u0301nd", "Ab\u00B7nd", "Ab\u2060nd", "Ab\u00AD<b>nd</b>", "\u00ADNd", 'Ab-Nd', "'Nd", 'Ab _Nd', "Ab'nd"]
+    svg   = ->(text) { %(<svg><text>#{text}</text></svg>) }
+    page  = <<~HTML
+      <!doctype html><meta charset="utf-8"><body style="margin:0;font:16px serif">
+      <div id=words style="text-transform:capitalize">#{words.map {|w| "<p><span>#{w}</span></p>" }.join}#{svg.("ab\u00ADnd")}</div>
+      <div id=shown>#{shown.map {|w| "<p><span>#{w}</span></p>" }.join}#{svg.("Ab\u00ADnd")}</div>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    session.visit '/'
+    widths, wanted = %w[words shown].map {|id| session.evaluate_script("[...document.querySelectorAll('##{id} :is(span, text)')].map((e) => e.getBoundingClientRect().width)") }
+    expect(widths).to eq(wanted)
+    expect(session.evaluate_script("[...document.querySelectorAll('#words span')].map((e) => e.innerText)")).to eq(shown.map {|w| w.gsub(/<.*?>/, '') })
+  end
+
+  # `innerText` takes words as the layout does: what is hidden, generated or outside the element read is a part of them (Chrome and Firefox,
+  # but that Chrome has a word start after a counter's number, and go on after a block `::before`).
+  it 'reads a word on from text it does not read' do
+    page = <<~HTML
+      <!doctype html><meta charset="utf-8"><style>
+        body { margin: 0; font: 16px serif; text-transform: capitalize; counter-reset: n 7 }
+        .before::before { content: "ab" }
+        .after::after { content: "-" }
+        .count::before { content: counter(n) }
+        .block::before { content: "ab"; display: block }
+      </style>
+      <p><i style="visibility:hidden">a</i>'xa</p>
+      <p><i class=before>'xa</i></p>
+      <p><i class=before>xa</i></p>
+      <p>a<i class=after></i>xa</p>
+      <p><i class=count>xa</i></p>
+      <p><i class=block>xa</i></p>
+      <p>a<b>xa</b></p>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    session.visit '/'
+    texts = session.evaluate_script("[...document.querySelectorAll('p')].map((p) => (p.querySelector('b') || p).innerText)")
+    expect(texts).to eq(["'xa", "'xa", 'xa', 'AXa', 'xa', 'Xa', 'xa'])
   end
 end
 

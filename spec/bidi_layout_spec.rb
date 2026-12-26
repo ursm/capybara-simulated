@@ -298,6 +298,43 @@ RSpec.describe 'bidi layout', engine_global: true do
     expect(got[3]).to eq(%w[r0 r2 r4 r6 r5 l8 l7 l5])
   end
 
+  # Two numbers with a space between them read right to left there (UAX #9 N1: a European number is as a right-to-left letter to
+  # the neutrals beside it), the space a run of its own (Firefox's order; Chrome's is left to right).
+  it 'places numbers beside each other' do
+    session = visit("<div style='width:300px' dir=rtl><div id=n>אב 12 34</div><div id=m>אב 12 <b id=b>cd</b> 34</div></div>")
+    got     = session.evaluate_script(<<~JS)
+      Object.fromEntries(['n', 'm', 'b'].map((id) => {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById(id).firstChild);
+        return [id, [...range.getClientRects()].map((rect) => [rect.x, rect.width])];
+      }))
+    JS
+    expect_rects(got.slice('n', 'b'), {'n' => [[271.2, 28.8], [252, 19.2], [242.4, 9.6], [223.2, 19.2]], 'b' => [[194.4, 19.2]]})
+  end
+
+  # …and the space beside a number an inline box's edge is in, or at, where the line put it: Firefox's rects of the last text of
+  # each (Chrome's the same but for the order), and none without a figure where no space is between two pieces.
+  it 'places the space beside a number that boxes part' do
+    session = visit(<<~HTML)
+      <div style="width:300px"><div dir=rtl>שלום <b>1</b>2 34</div><div dir=rtl>שלום <b>111</b>2 3</div><div dir=rtl>שלום<b> 12</b></div>
+      <div>אב 12<b style="padding:0 5px"> 3</b></div></div><div style="width:max-content">(שלום12)</div>
+    HTML
+    got = session.evaluate_script(<<~JS)
+      Object.fromEntries([...document.querySelectorAll('div:not(:has(div))')].map((div, i) => {
+        const range = document.createRange();
+        range.selectNodeContents(div.lastChild);
+        return [i, [...range.getClientRects()].map((rect) => [rect.x, rect.width])];
+      }))
+    JS
+    expect_rects(got.transform_keys(&:to_i), {
+      0 => [[242.4, 9.6], [223.2, 9.6], [204, 19.2]],
+      1 => [[242.4, 9.6], [204, 9.6], [194.4, 9.6]],
+      2 => [[252, 9.6], [232.8, 19.2]],
+      3 => [[14.6, 9.6], [5, 9.6]],
+      4 => [[0, 9.6], [28.8, 38.4], [9.6, 19.2], [67.2, 9.6]]
+    })
+  end
+
   # `Selection.modify` to a line's boundary goes to its logical start or end, wherever the reordering put that: Chrome
   # and Firefox both `7 0 0 7 7 0` here (selection/bidi/modify.tentative.html's contract).
   it 'extends a selection to the logical boundary of a mixed line' do

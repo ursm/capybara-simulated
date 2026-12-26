@@ -129,7 +129,7 @@ pub(crate) struct Levels {
 
 // The explicit formatting characters an inline box's `unicode-bidi` opens and closes its content with (CSS Writing
 // Modes 3 §2.4.2: `isolate-override` is an isolate holding an override, `plaintext` an FSI isolate).
-fn opening(code: u8, rtl: bool) -> &'static str {
+pub(crate) fn opening(code: u8, rtl: bool) -> &'static str {
     match (code, rtl) {
         (BIDI_EMBED, false) => "\u{202A}",
         (BIDI_EMBED, true) => "\u{202B}",
@@ -143,7 +143,7 @@ fn opening(code: u8, rtl: bool) -> &'static str {
         _ => "",
     }
 }
-fn closing(code: u8) -> &'static str {
+pub(crate) fn closing(code: u8) -> &'static str {
     match code {
         BIDI_EMBED | BIDI_OVERRIDE => "\u{202C}",
         BIDI_ISOLATE | BIDI_PLAINTEXT => "\u{2069}",
@@ -345,10 +345,27 @@ pub(crate) struct LineOrder {
     item_seg: Vec<usize>,
     // …and the items of each box with any on the line: (its fragment table index, its first item, past its last), by index.
     boxes: Vec<(usize, usize, usize)>,
+    // The edges a box that takes them on every fragment has where the reordering splits it (`Cloned`).
+    cloned: Vec<Cloned>,
     origin: f64,
     end: f64,
     rtl: bool,
 }
+// An edge of an inline box's fragment where what the box holds is parted by what is beside it in the line's order (CSS
+// Fragmentation 3 §5.4: "UAs should also apply box-decoration-break to control rendering at bidi-imposed breaks — i.e. when bidi
+// reordering causes an inline to split into non-contiguous fragments"; Firefox does, at each run of one level, and Chrome
+// does not): the left one before the character of the rank `rank`, or the right one after it.
+#[derive(Clone, Copy)]
+struct Cloned {
+    frag: usize,
+    rank: usize,
+    left: bool,
+    margin: bool,
+    w: f64,
+    start: f64,
+}
+// …of a box, by its fragment table index: its left and its right edge, each `[its border and padding, its margin]`.
+pub(crate) type CloneEdges = (usize, [[f64; 2]; 2]);
 #[derive(Clone, Copy)]
 struct Seg {
     p: Placed,
@@ -372,8 +389,8 @@ impl Seg {
 
 impl LineOrder {
     // The line from `origin` to `end`, its paragraph right-to-left where `rtl` says, what it placed (`items`), and the items
-    // of each box with any on it (`boxes`).
-    pub(crate) fn new(items: &[Placed], mut boxes: Vec<(usize, usize, usize)>, origin: f64, end: f64, rtl: bool) -> LineOrder {
+    // of each box with any on it (`boxes`), with the edges of those that take them on every fragment (`clones`).
+    pub(crate) fn new(items: &[Placed], mut boxes: Vec<(usize, usize, usize)>, clones: &[CloneEdges], origin: f64, end: f64, rtl: bool) -> LineOrder {
         let para = u8::from(rtl);
         let neutral = |at: f64, to: f64| Seg { p: Placed { at, to, level: para, kind: Kind::Text, before: para, after: para }, neutral: true, w: to - at, start: 0.0 };
         let mut segs: Vec<Seg> = Vec::with_capacity(items.len() * 2 + 1);
@@ -417,13 +434,52 @@ impl LineOrder {
             s.p.level = level;
         }
         boxes.retain(|b| b.1 < b.2);
-        let mut order = LineOrder { segs, item_seg, boxes, origin, end, rtl };
+        let mut order = LineOrder { segs, item_seg, boxes, cloned: Vec::new(), origin, end, rtl };
+        if !clones.is_empty() {
+            let visual = order.content_order();
+            order.cloned = clones.iter().flat_map(|clone| order.split(clone, &visual)).collect();
+            order.cloned.sort_by_key(|c| c.frag);
+        }
         let mut x = origin;
         for k in order.arrange(&[]) {
-            order.segs[k].start = x;
-            x += order.segs[k].w;
+            let (w, start) = match k.checked_sub(order.segs.len()) {
+                Some(c) => (order.cloned[c].w, &mut order.cloned[c].start),
+                None => (order.segs[k].w, &mut order.segs[k].start),
+            };
+            *start = x;
+            x += w;
         }
+        order.end += order.cloned_width();
         order
+    }
+    // How much wider the line is for the edges the reordering gives boxes that take them on every fragment.
+    pub(crate) fn cloned_width(&self) -> f64 {
+        self.cloned.iter().map(|c| c.w).sum()
+    }
+    // What holds anything on the line, no edge, in visual order: each its rank; and the place of each seg among them.
+    fn content_order(&self) -> (Vec<usize>, Vec<Option<usize>>) {
+        let chars: Vec<usize> = (0..self.segs.len()).filter(|&k| !matches!(self.segs[k].p.kind, Kind::Edge { .. })).collect();
+        let levels: Vec<Level> = chars.iter().map(|&k| Level::new(self.segs[k].p.level).unwrap_or_else(|_| Level::ltr())).collect();
+        let (mut ranks, mut places) = (Vec::new(), vec![None; self.segs.len()]);
+        for (rank, &j) in BidiInfo::reorder_visual(&levels).iter().enumerate().filter(|&(_, &j)| self.segs[chars[j]].w > SEG_EPS) {
+            places[chars[j]] = Some(ranks.len());
+            ranks.push(rank);
+        }
+        (ranks, places)
+    }
+    // The edges of one of those boxes, between each two parts of what it holds that something else on the line is between.
+    fn split(&self, &(frag, [left, right]): &CloneEdges, (ranks, places): &(Vec<usize>, Vec<Option<usize>>)) -> Vec<Cloned> {
+        let Ok(i) = self.boxes.binary_search_by_key(&frag, |bx| bx.0) else { return Vec::new() };
+        let mut held: Vec<usize> = places[self.item_seg[self.boxes[i].1]..=self.item_seg[self.boxes[i].2 - 1]].iter().flatten().copied().collect();
+        held.sort_unstable();
+        let mut out = Vec::new();
+        for parted in held.windows(2).filter(|at| at[1] > at[0] + 1) {
+            for (rank, is_left, edge) in [(ranks[parted[0]], false, right), (ranks[parted[1]], true, left)] {
+                let halves = [(false, edge[0]), (true, edge[1])].into_iter().filter(|(_, w)| *w != 0.0);
+                out.extend(halves.map(|(margin, w)| Cloned { frag, rank, left: is_left, margin, w, start: 0.0 }));
+            }
+        }
+        out
     }
 
     // The visual order of the segs, by index — with zero-width characters at level `markers[m].1` standing before the seg
@@ -516,6 +572,14 @@ impl LineOrder {
                 sorted.push((key, k));
             }
         }
+        // (…and those of the parts of a box, no part of where the markers go)
+        if markers.is_empty() {
+            let out = |c: &Cloned| if c.margin { 2 } else { 1 };
+            sorted.extend(self.cloned.iter().enumerate().map(|(i, c)| match c.left {
+                true => ((c.rank, 0, c.frag as i64, 0, u8::MAX - out(c)), n + i),
+                false => ((c.rank, 2, -(c.frag as i64), 0, out(c)), n + i),
+            }));
+        }
         sorted.sort_by_key(|&(key, _)| key);
         sorted.into_iter().map(|(_, k)| k).collect()
     }
@@ -593,6 +657,13 @@ impl LineOrder {
         if b > tail + SEG_EPS {
             out.push((self.off(tail, b), None));
         }
+        // (…the edges of its own parts, and all of those of a box in it, innermost first: each touches what the ones in it reach)
+        let within = |c: &Cloned| self.boxes.binary_search_by_key(&c.frag, |bx| bx.0).is_ok_and(|i| from <= self.boxes[i].1 && self.boxes[i].2 <= to && c.frag > frag);
+        let inside = self.boxes.iter().skip(self.boxes.partition_point(|bx| bx.0 <= frag)).take_while(|bx| from <= bx.1 && bx.2 <= to).last().map_or(frag, |bx| bx.0);
+        let [first, end] = [frag, inside + 1].map(|f| self.cloned.partition_point(|c| c.frag < f));
+        let mut cloned: Vec<&Cloned> = self.cloned[first..end].iter().filter(|c| c.w > 0.0 && (c.frag == frag && !c.margin || within(c))).collect();
+        cloned.sort_by_key(|c| (std::cmp::Reverse(c.frag), c.margin));
+        out.extend(cloned.iter().map(|c| ([c.start, c.start + c.w], None)));
         // (…an edge that went beside a piece other than the one before it in the line's order — its box's last word, on the
         // side the box reads from, or a box's inside it — with the piece it touches or lies in)
         let meets = |p: &[f64; 2], q: &[f64; 2]| p[0] <= q[1] + SEG_EPS && q[0] <= p[1] + SEG_EPS;
@@ -653,6 +724,14 @@ impl LineOrder {
     // …and where the item `i` starts: its left edge once reordered.
     pub(crate) fn place(&self, i: usize) -> f64 {
         self.segs[self.item_seg[i]].start
+    }
+    // …and how far from there the white space beside it starts, before it in logical order and after it: 0 where it has none.
+    pub(crate) fn spaces(&self, i: usize) -> [f64; 2] {
+        let k = self.item_seg[i];
+        [k.checked_sub(1), Some(k + 1)].map(|at| {
+            let beside = at.and_then(|at| self.segs.get(at)).filter(|s| s.neutral);
+            beside.map_or(0.0, |s| s.start - self.segs[k].start)
+        })
     }
     // …and where white space placed as the item `i` ends once reordered, on its left where it reads right to left, and its level.
     pub(crate) fn end_of(&self, i: usize) -> (f64, u8) {
@@ -715,7 +794,7 @@ mod tests {
     fn keeps_an_edge_beside_its_content() {
         // An rtl box's edges — its opening one its right, 3 wide, its closing one its left, 10 — around the ltr text it
         // holds (level 2), in an rtl paragraph: one piece, its left edge on the left.
-        let order = LineOrder::new(&[edge(0.0, 3.0, 0, true, false), text(3.0, 6.0, 2, 1), edge(6.0, 16.0, 0, false, true)], vec![(0, 0, 3)], 0.0, 16.0, true);
+        let order = LineOrder::new(&[edge(0.0, 3.0, 0, true, false), text(3.0, 6.0, 2, 1), edge(6.0, 16.0, 0, false, true)], vec![(0, 0, 3)], &[], 0.0, 16.0, true);
         assert_eq!(order.interval(0, 0, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[0.0, 16.0]]);
         assert_eq!(order.place(1), 10.0);
     }
@@ -725,7 +804,7 @@ mod tests {
         // x [שלום abc] y in an ltr paragraph, the box ltr with a right padding 2 wide: the padding after `abc`, the box's
         // rightmost content, not after the Hebrew it opens with.
         let items = [text(0.0, 1.0, 0, 0), text(2.0, 6.0, 1, 0), text(7.0, 10.0, 0, 0), edge(10.0, 12.0, 0, false, false), text(13.0, 14.0, 0, 0)];
-        let order = LineOrder::new(&items, vec![(0, 1, 4)], 0.0, 14.0, false);
+        let order = LineOrder::new(&items, vec![(0, 1, 4)], &[], 0.0, 14.0, false);
         assert_eq!([order.place(1), order.place(2), order.place(3)], [2.0, 7.0, 10.0]);
         // (…the box a fragment for each of its runs, in logical order, the padding with the run it went beside)
         assert_eq!(order.interval(0, 1, 4, [f64::INFINITY, f64::NEG_INFINITY]), vec![[2.0, 6.0], [6.0, 12.0]]);
@@ -735,7 +814,7 @@ mod tests {
     fn puts_an_outer_edge_outside_an_inner_one() {
         // [[אב]] in an ltr paragraph, both boxes ltr with a left padding (1 the outer, 2 the inner) and a right one (3, 4).
         let items = [edge(0.0, 1.0, 0, true, true), edge(1.0, 3.0, 1, true, true), text(3.0, 5.0, 1, 0), edge(5.0, 9.0, 1, false, false), edge(9.0, 12.0, 0, false, false)];
-        let order = LineOrder::new(&items, vec![(0, 0, 5), (1, 1, 4)], 0.0, 12.0, false);
+        let order = LineOrder::new(&items, vec![(0, 0, 5), (1, 1, 4)], &[], 0.0, 12.0, false);
         assert_eq!((0..5).map(|i| order.place(i)).collect::<Vec<_>>(), [0.0, 1.0, 3.0, 5.0, 9.0]);
     }
 
@@ -743,7 +822,7 @@ mod tests {
     fn puts_an_empty_box_beside_the_text_after_it() {
         // אב [] abc in an rtl paragraph, the empty box's padding 7 wide: left of `abc`, which it is logically before.
         let items = [text(0.0, 2.0, 1, 1), edge(3.0, 10.0, 0, false, true), text(11.0, 14.0, 2, 1)];
-        let order = LineOrder::new(&items, vec![(0, 1, 2)], 0.0, 14.0, true);
+        let order = LineOrder::new(&items, vec![(0, 1, 2)], &[], 0.0, 14.0, true);
         assert_eq!(order.place(2), 7.0);
         assert_eq!(order.interval(0, 1, 2, [f64::INFINITY, f64::NEG_INFINITY]), vec![[0.0, 7.0]]);
     }
@@ -752,7 +831,7 @@ mod tests {
     fn reverses_an_rtl_line_and_keeps_its_ltr_stretch_in_order() {
         // שלום abc עולם in an rtl paragraph: words at 0..4, 5..8, 9..13 (a unit each), the spaces between — neutrals between
         // R and L, at the paragraph's level.
-        let order = LineOrder::new(&[text(0.0, 4.0, 1, 1), text(5.0, 8.0, 2, 1), text(9.0, 13.0, 1, 1)], Vec::new(), 0.0, 13.0, true);
+        let order = LineOrder::new(&[text(0.0, 4.0, 1, 1), text(5.0, 8.0, 2, 1), text(9.0, 13.0, 1, 1)], Vec::new(), &[], 0.0, 13.0, true);
         assert_eq!([order.place(0), order.place(1), order.place(2)], [9.0, 5.0, 0.0]);
         // (…the point at the start of the first word is its right edge)
         assert_eq!(order.point(0.0), 13.0);
@@ -767,7 +846,7 @@ mod tests {
         // abc [שלום] def in an ltr paragraph, the box's opening margin -5: the Hebrew 5 back over the space before it, and the
         // box's fragment from there — though the space and the Hebrew are both at 4..5 along the line.
         let items = [text(0.0, 3.0, 0, 0), edge(4.0, -1.0, 0, true, true), text(-1.0, 3.0, 1, 0), text(4.0, 7.0, 0, 0)];
-        let order = LineOrder::new(&items, vec![(0, 1, 3)], 0.0, 7.0, false);
+        let order = LineOrder::new(&items, vec![(0, 1, 3)], &[], 0.0, 7.0, false);
         assert_eq!([order.place(0), order.place(2), order.place(3)], [0.0, -1.0, 4.0]);
         assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[-1.0, 3.0]]);
     }
@@ -777,7 +856,7 @@ mod tests {
         // אב [] in an rtl paragraph, an rtl box's closing (left) padding 4 wide after a space that hangs: the line is 2 + 4
         // wide, the padding beside the Hebrew.
         let items = [text(0.0, 2.0, 1, 1), edge(3.0, 7.0, 0, false, true)];
-        let order = LineOrder::new(&items, vec![(0, 1, 2)], 0.0, 6.0, true);
+        let order = LineOrder::new(&items, vec![(0, 1, 2)], &[], 0.0, 6.0, true);
         assert_eq!([order.place(0), order.place(1)], [4.0, 0.0]);
     }
 
@@ -786,7 +865,7 @@ mod tests {
         // ab c DE F gh in an ltr paragraph, where DE F is right-to-left and a box holds "c DE": once the Hebrew reads right
         // to left, the box is "c " on the left and "DE" at the far end of it.
         let items = [text(0.0, 2.0, 0, 0), text(2.0, 3.0, 0, 0), text(4.0, 6.0, 1, 1), text(6.0, 7.0, 1, 0), text(8.0, 11.0, 0, 0)];
-        let order = LineOrder::new(&items, vec![(0, 1, 3)], 0.0, 11.0, false);
+        let order = LineOrder::new(&items, vec![(0, 1, 3)], &[], 0.0, 11.0, false);
         assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[2.0, 4.0], [5.0, 7.0]]);
     }
 

@@ -55,7 +55,7 @@ impl Input {
             return None;
         }
         let gap = bounded(self.flex_main_gap + self.flex_main_gap_frac * room, self.flex_main_gap_math, room).max(0.0);
-        let fit = |width: f64| ((room + gap) / (width + gap).max(1.0) + LINE_FIT_EPS).floor().max(1.0);
+        let fit = |width: f64| ((room + gap + LINE_FIT_EPS) / (width + gap).max(1.0)).floor().max(1.0);
         let count = match (self.column_count, crate::walk::f32_exact(self.column_width)) {
             (count, width) if is_auto(width) => f64::from(count),
             (0, width) => fit(width),

@@ -314,4 +314,27 @@ RSpec.describe 'processing a keyframes argument' do
       'el.animate({opacity: {[Symbol.iterator]: 1}}, 1).effect.getKeyframes().length'
     )).to eq(['THROW TypeError', '1', 'THROW TypeError', 'THROW TypeError'])
   end
+
+  # CSSOM's serialization of each value (Chrome and Firefox alike), whatever the page wrote.
+  it 'reports its values serialized' do
+    values = {
+      transform: 'matrix(2,0,0,2,0,0)',
+      color:     'RED',
+      width:     'calc(1px + 2px)',
+      margin:    '1px  2px',
+      clipPath:  'polygon(0 0,1px 1px,2px 2px)',
+      boxShadow: '1px 1px red',
+      zIndex:    '+1',
+      '--foo':   '  a  b ',
+      left:      'var(--x,  3px)'
+    }
+    reported = values.map {|name, value| "el.animate({#{name.to_s.inspect}: [#{value.inspect}, #{value.inspect}]}, 1).effect.getKeyframes()[0][#{name.to_s.inspect}]" }
+    expect(results(*reported).map {|value| JSON.parse(value) }).to eq([
+      'matrix(2, 0, 0, 2, 0, 0)', 'red', 'calc(3px)', '1px 2px', 'polygon(0px 0px, 1px 1px, 2px 2px)', 'red 1px 1px', '1', 'a  b', 'var(--x,  3px)'
+    ])
+  end
+
+  it 'has the keyframes of a property-indexed argument whose values do not parse, with none of them' do
+    expect(results("el.animate({left: ['bogus', '1p']}, 1).effect.getKeyframes().map((k) => ['left' in k, k.computedOffset])")).to eq(['[[false,0],[false,1]]'])
+  end
 end

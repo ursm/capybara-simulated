@@ -379,7 +379,7 @@ impl Painter<'_> {
         let Some(node) = self.arena.get(el) else { return };
         let several = node.plain_attr("multiple").is_some();
         let chosen = self.arena.chosen_files.get(&el).cloned().unwrap_or_else(|| "No file chosen".to_owned());
-        let own = Owner { node: el, element: el, pseudo: None };
+        let own = Owner { node: el, element: el, pseudo: None, first_line: false };
         let button = Owner { pseudo: Some("file-selector-button"), ..own };
         let [x, y, w, h] = rect;
         let reversed = !s.writing_mode.is_bidi_ltr();
@@ -423,7 +423,7 @@ impl Painter<'_> {
     // A date or time field's fields, one after the other, 1px from what is beside them, and the icon of its picker, but
     // where the user can open none.
     fn paint_temporal(&mut self, el: NodeId, s: &ComputedValues, rect: [f64; 4], faint: bool, unit: f64) {
-        let Some((node, font)) = self.arena.get(el).zip(self.font(Owner { node: el, element: el, pseudo: None })) else { return };
+        let Some((node, font)) = self.arena.get(el).zip(self.font(Owner { node: el, element: el, pseudo: None, first_line: false })) else { return };
         let ty = node.input_type();
         let fixed = faint || node.plain_attr("readonly").is_some();
         let parts = self.arena.temporal_parts(el);

@@ -5,7 +5,8 @@
 // marks — are drawn as one, each where the cluster is (Chrome and Firefox).
 
 use crate::dom::{register, NodeId, RealmArena};
-use crate::svg_geometry::{apply, invert, is_foreign_object, is_svg, measured, numbers_value, rendered_text, renders_children, text_layout, text_of, union_points, viewport_of, Fragment, NOT_RENDERED};
+use crate::svg_geometry::{apply, invert, is_foreign_object, is_svg, measured, numbers_value, rendered_text, renders_children, text_of, union_points, viewport_of, NOT_RENDERED};
+use crate::svg_text_layout::{text_layout, Fragment};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "svgTextLength", length_op);
@@ -50,7 +51,9 @@ impl Fragment {
         let clusters = crate::font::with_font(self.face.handle, |m| {
             let next = || {
                 let units = (at < len).then(|| [at, crate::layout::cluster_end(&self.chars, at, len, true)])?;
-                let end = start + m.measure_run(&self.chars[units[0]..units[1]], self.size, letter, word, 0.0, 0.0, 0.0);
+                // (…a fragment of one cluster as wide as that was laid out)
+                let whole = units == [0, len];
+                let end = if whole { self.advance } else { start + m.measure_run(&self.chars[units[0]..units[1]], self.size, letter, word, 0.0, 0.0, 0.0) };
                 let edges = if self.rtl { [self.advance - end, self.advance - start] } else { [start, end] };
                 (at, start) = (units[1], end);
                 Some(Cluster { units, edges })
@@ -61,9 +64,9 @@ impl Fragment {
     }
 }
 
-// The number of characters `id` renders, and how far they advance.
+// The number of characters `id` renders, and how far they advance — those off their path not at all.
 fn length(arena: &RealmArena, id: NodeId) -> (usize, f64) {
-    fragments(arena, id).fold((0, 0.0), |(count, advance), f| (count + f.chars.len(), advance + f.advance))
+    fragments(arena, id).fold((0, 0.0), |(count, advance), f| (count + f.chars.len(), advance + if f.hidden { 0.0 } else { f.advance }))
 }
 // A character: where it starts and where it ends on the baseline it is aligned by — read from the right, on the right and on the left — its
 // cell's box, `[x, y, w, h]`, and the angle it is turned by.
@@ -80,7 +83,7 @@ fn char_of(arena: &RealmArena, id: NodeId, at: usize) -> Option<Char> {
     let [near, far] = [left, right].map(|x| apply(&m, x, f.baseline));
     let [x, y, x2, y2] = union_points([[left, -f.asc], [right, -f.asc], [left, f.desc], [right, f.desc]].map(|[x, y]| apply(&m, x, y)).into_iter())?;
     let [start, end] = if f.rtl { [far, near] } else { [near, far] };
-    Some(Char { start, end, cell: [x, y, x2 - x, y2 - y], rotate: f.rotate })
+    Some(Char { start, end, cell: [x, y, x2 - x, y2 - y], rotate: f.turn() })
 }
 // How far `count` characters from the one numbered `from` advance, those there are — a cluster's with its first; none where
 // there is no such character.
@@ -99,7 +102,7 @@ fn char_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<usize> {
     let mut at = 0;
     let mut found = None;
     for f in fragments(arena, id) {
-        if let Some([x, _]) = invert(&f.map()).map(|m| apply(&m, x, y)).filter(|&[_, y]| -f.asc <= y && y <= f.desc) {
+        if let Some([x, _]) = invert(&f.map()).filter(|_| !f.hidden).map(|m| apply(&m, x, y)).filter(|&[_, y]| -f.asc <= y && y <= f.desc) {
             let holds = |c: &Cluster| c.edges[0] <= x && x <= c.edges[1];
             found = f.clusters().into_iter().rfind(holds).map(|c| at + c.units[0]).or(found);
         }
