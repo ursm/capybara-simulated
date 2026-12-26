@@ -59,6 +59,8 @@
 - **Lines break at punctuation where both browsers break them** — before an opening bracket after a closing one or a comma
   (`f(a)(b)`), after a question mark (`/search?q=a`) — and in Japanese and Chinese text not before a closing bracket, a full
   stop, a `々` or an ellipsis, nor after an opening bracket.
+- `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
+  width space.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
