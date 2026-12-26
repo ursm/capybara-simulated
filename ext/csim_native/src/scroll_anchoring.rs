@@ -30,7 +30,7 @@ use style::values::computed::OverflowAnchor;
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, laid, placed_box, reach, scroll_shift, scrolled_children, transform_chain, transformed_rect};
+use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_shift, scrolled_children, transform_chain, transformed_rect};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
 use crate::scroll_into_view::{inset, rect_in, scroll_padding};
 use crate::walk::Side;
@@ -227,7 +227,7 @@ pub(crate) fn hold(arena: &mut RealmArena) {
 
 // After the layout: the offset each scroller holding an anchor moves to, by as much as the layout moved the anchor's
 // block-start edge in its block axis — none where it did not move, or a suppression trigger fired, which invalidates the
-// anchor. The move clamps it to the range the scroller's box has now (scroll_boxes.rs `anchoring_move`). The triggers are
+// anchor, as the scroller being one no more does (Chrome and Firefox). The move clamps it to the range the scroller's box has now (scroll_boxes.rs `anchoring_move`). The triggers are
 // spent.
 pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
     let triggers = std::mem::take(&mut *arena.scroll_anchors.triggers.borrow_mut());
@@ -237,7 +237,7 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
     let mut moves = Vec::new();
     held.retain(|&s, anchor| {
-        let Some(sc) = Scroller::of(arena, s) else { return false };
+        let Some(sc) = Scroller::of(arena, s).filter(|_| has_offset(arena, s)) else { return false };
         let Some(at) = sc.at(arena, anchor.node) else { return false };
         let delta = at - anchor.at;
         // (…nor by one in a box that goes with other scrolling than the scroller's, that of what it is placed by: anchors.rs)

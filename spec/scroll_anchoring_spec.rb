@@ -151,6 +151,24 @@ RSpec.describe 'scroll anchoring' do
   # An absolutely positioned or a fixed box is content of its containing block, not of the box around it, which is as tall
   # as its flow: out of view above, it is no anchor for one that hangs down from it, a header pinned to the viewport say
   # (Chrome 159, Firefox 162: 61, and 145).
+  # (…30px of new content above while it is none: 250 in Chrome and Firefox)
+  it 'anchors to nothing while the box is no scroll container' do
+    s = simulated_session(page_app(%(<div id="s" style="overflow:auto;height:200px"><div class="row" id="first"></div>#{'<div class="row"></div>' * 9}</div>)))
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const box = document.getElementById('s');
+        box.scrollTop = 250;
+        box.style.overflow = 'visible';
+        document.getElementById('first').style.height = '130px';
+        box.scrollTop;
+        box.style.overflow = 'auto';
+        return box.scrollTop;
+      })()
+    JS
+    expect(got).to eq(250)
+  end
+
   it 'takes a box for no taller for what is positioned in it' do
     {
       '<header><div style="position:fixed;top:0;height:500px;width:50px"></div></header>'                                     => [60, 1, 61],

@@ -3160,7 +3160,7 @@ impl<'a> Walk<'a> {
         rec.wm = self.wm(id);
         rec.central_lines = central_lines(rec.wm, &style);
         rec.orthogonal = crate::writing_modes::orthogonal(rec.wm, self.outer_wm(id));
-        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
         rec.form_control = flows;
@@ -4375,7 +4375,7 @@ impl<'a> Walk<'a> {
         self.box_edges(id, &mut rec, &style, true)?;
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
         rec.wm = self.wm(id);
-        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         self.push_record(rec);
         self.rec_index.insert(id, idx);
@@ -6866,7 +6866,7 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
-        let [x, y] = used_overflow(style);
+        let [x, y] = used_overflow(node, style);
         let mut flags = 0;
         if x != Overflow::Visible || contained {
             flags |= CLIP_X;
@@ -7669,10 +7669,12 @@ pub(crate) fn scrolls(o: Overflow) -> bool {
 }
 // The overflow a box has in each axis: as computed — but a table is never a scroll container (CSS Overflow 3 §3: `overflow`
 // is of block, flex and grid containers). One of `auto` or `scroll` in either axis is ignored there (CSS Tables 3 §3.6.1), and
-// `hidden` clips alone: Firefox throughout, Chrome on a line and in a flex container.
-pub(crate) fn used_overflow(style: &ComputedValues) -> [Overflow; 2] {
+// `hidden` clips alone: Firefox throughout, Chrome on a line and in a flex container. A textarea is one whatever its
+// `overflow`, a `visible` one's text scrolled as an `auto` one's (Chrome and Firefox).
+pub(crate) fn used_overflow(node: &crate::dom::NodeData, style: &ComputedValues) -> [Overflow; 2] {
     let b = style.get_box();
     match [b.overflow_x, b.overflow_y] {
+        computed if node.rendering_tag() == "textarea" => computed.map(|o| if o == Overflow::Visible { Overflow::Auto } else { o }),
         computed if b.clone_display().inside() != DisplayInside::Table => computed,
         [Overflow::Hidden, Overflow::Hidden] => [Overflow::Clip; 2],
         computed if computed.into_iter().any(scrolls) => [Overflow::Visible; 2],

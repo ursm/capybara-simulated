@@ -1968,6 +1968,14 @@ impl RealmArena {
         self.state.stitched.clear();
         self.boxes_moved();
     }
+    // Node `id` scrolled back to where it started.
+    pub(crate) fn rewind_scroll(&mut self, id: NodeId) {
+        if let Some(node) = self.get_mut_quietly(id) {
+            node.scroll = [0.0; 2];
+            self.scrolled_nodes.retain(|&of| of != id);
+            self.scrolled();
+        }
+    }
     // The start of a layout walk: the epoch it walks at, the clock moved on past it.
     pub(crate) fn begin_layout_walk(&self) -> u64 {
         let walked = self.layout_epoch.get();

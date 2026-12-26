@@ -73,6 +73,40 @@ RSpec.describe 'Scroll boxes' do
     end
   end
 
+  it 'starts the page over once its root has no box' do
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><div style="height:3000px"></div>']] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const {style} = document.documentElement;
+        scrollTo(0, 100);
+        style.display = 'none';
+        const seen = [scrollY];
+        style.display = '';
+        return [...seen, scrollY];
+      })()
+    JS
+    expect(got).to eq([0, 0])
+  end
+
+  # (…a textarea is one whatever its `overflow`: Chrome and Firefox.)
+  it 'keeps the offset of a textarea whose overflow is visible' do
+    html = '<!doctype html><meta charset=utf-8><textarea id=t style="width:100px;height:50px"></textarea>'
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        t.value = 'line\\n'.repeat(30);
+        t.scrollTop = 40;
+        t.style.overflow = 'visible';
+        const seen = [t.scrollTop];
+        t.scrollTop = 20;
+        return [...seen, t.scrollTop];
+      })()
+    JS
+    expect(got).to eq([40, 20])
+  end
+
   it 'moves its content by no offset while it is no scroll container' do
     html = <<~HTML
       <!doctype html><meta charset=utf-8>
