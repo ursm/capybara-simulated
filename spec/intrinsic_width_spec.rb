@@ -266,6 +266,11 @@ RSpec.describe 'intrinsic widths' do
     expect(widths['a<wbr><span style="padding:0 20px"></span>b']).to eq([52, 64])
     expect(widths['b<span style="padding-right:20px"></span><span style="margin:0 12px">ff</span>', 'overflow-wrap:anywhere']).to eq([32, 80])
     expect(widths['日<span style="padding-left:20px">本</span>']).to eq([40, 60])
+    # (…what is between two characters where each may break, a soft hyphen or none: the hyphen it shows counts under `break-all` alone)
+    expect(widths['ab&shy;cdef', 'overflow-wrap:anywhere']).to eq([12, 72])
+    expect(widths['ab&shy;cdef', 'word-break:break-all']).to eq([24, 72])
+    # (…and a zero-width space is one before a hyphen too, UAX #14 LB8)
+    expect(widths['&nbsp;&#x200b;-', 'word-break:break-all']).to eq([12, 24])
   end
 
   it 'fills the room an inline-block\'s content overflows' do

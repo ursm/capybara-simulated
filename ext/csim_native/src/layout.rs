@@ -12052,8 +12052,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                             && text[start..i].iter().any(|&u| is_cut_unit(u))
                             && (start..i).any(|k| cuts_after(text, k, i));
                         // …and a SOFT hyphen, whose piece counts the hyphen it would show at the break (the word so
-                        // far plus `soft_hyphen_width` is a min-content candidate for every such piece).
-                        let word_shy = run_has_shy && text[start..i].contains(&SOFT_HYPHEN);
+                        // far plus `soft_hyphen_width` is a min-content candidate for every such piece) — there too.
+                        let word_shy = run_has_shy && !per_char && text[start..i].contains(&SOFT_HYPHEN);
                         if word_cut || word_shy {
                             let mut u = start;
                             while u < i {
@@ -12099,6 +12099,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 }
                                 line += adv;
                                 word += adv;
+                                // (…and none of the hyphen at an emergency break: Chrome and Firefox)
+                                if !grapheme && text[u + ulen - 1] == SOFT_HYPHEN {
+                                    min = min.max(word + soft_hyphen_width(run)? + ends);
+                                }
                                 if own || is_wide_unit(text[u + ulen - 1]) {
                                     if u + ulen < i {
                                         opportunity!();

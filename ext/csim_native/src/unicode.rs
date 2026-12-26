@@ -126,6 +126,10 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
     let classes = icu_properties::CodePointMapData::<Lb>::new();
     let (p, n) = (classes.get32(prev), classes.get32(next));
+    // (…nothing glues to a zero-width space: LB8)
+    if p == Lb::ZWSpace {
+        return false;
+    }
     matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::PrefixNumeric)
         || matches!(
             n,
