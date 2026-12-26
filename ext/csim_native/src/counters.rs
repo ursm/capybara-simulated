@@ -22,11 +22,12 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 use style::counter_style::CounterStyle;
-use style::properties::ComputedValues;
+use style::properties::{ComputedValues, LonghandId};
 use style::servo_arc::Arc;
 use style::values::generics::counters::{GenericContent, GenericContentItem as Item};
 use style::Atom;
 
+use crate::counter_styles::Names;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, MARKER, PICKER_ICON};
 use crate::style::StyleEngine;
@@ -74,18 +75,23 @@ pub(crate) fn marker_of<'s>(arena: &RealmArena, engine: Option<&StyleEngine>, it
 impl Marker<'_> {
     // Does what it writes read the document around it — a counter (the `list-item` one, for a counter style that writes
     // its value), or the quote depth?
-    pub(crate) fn reads_tree(&self) -> bool {
+    pub(crate) fn reads_tree(&self, names: &Names) -> bool {
         match self {
             Marker::None => false,
             Marker::Content(m) => reads_tree(&m.get_counters().content),
-            Marker::Type(style) => crate::counter_styles::depends_on_value(style),
+            Marker::Type(style) => crate::counter_styles::depends_on_value(style, names),
         }
     }
 }
+// The counter styles the names of `longhand` name, `style`'s — the element's own or its generated box's
+// (`StyleEngine::counter_styles_named`).
+pub(crate) fn names<'e>(arena: &RealmArena, engine: Option<&'e StyleEngine>, element: NodeId, style: &ComputedValues, longhand: LonghandId) -> Names<'e> {
+    engine.map_or_else(Names::default, |engine| engine.counter_styles_named(arena, element, style, longhand))
+}
 // What a marker of a counter style writes for its item's `list-item` counter at `value`, its suffix included.
-pub(crate) fn type_text(style: &CounterStyle, item: &ComputedValues, value: i64) -> Vec<u16> {
+pub(crate) fn type_text(style: &CounterStyle, item: &ComputedValues, value: i64, names: &Names) -> Vec<u16> {
     let rtl = item.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
-    crate::counter_styles::marker_text(style, value, rtl).encode_utf16().collect()
+    crate::counter_styles::marker_text(style, value, rtl, names).encode_utf16().collect()
 }
 // A list item's `::marker` style: the one a walk computed at or after the item's last stamp (`RealmArena::marker_styles`),
 // else computed now and kept with the epoch of the walk that asks — the style engine keeps none of a marker no rule
@@ -216,12 +222,13 @@ impl Pass<'_> {
                 self.apply(&m, depth, false, None);
             }
         }
-        if !marker.reads_tree() {
+        let names = names(self.arena, self.engine, id, item, LonghandId::ListStyleType);
+        if !marker.reads_tree(&names) {
             return;
         }
         let text = match marker {
             Marker::Content(m) => self.content_text(&m, id),
-            Marker::Type(style) => type_text(style, item, self.innermost("list-item").map_or(0, |c| c.value)),
+            Marker::Type(style) => type_text(style, item, self.innermost("list-item").map_or(0, |c| c.value), &names),
             Marker::None => return,
         };
         self.texts.insert((id, MARKER), text);
@@ -331,17 +338,18 @@ impl Pass<'_> {
     fn content_text(&mut self, style: &ComputedValues, element: NodeId) -> Vec<u16> {
         let GenericContent::Items(items) = &style.get_counters().content else { return Vec::new() };
         let node = self.arena.get(element);
+        let names = names(self.arena, self.engine, element, style, LonghandId::Content);
         let mut out = String::new();
         for item in &items.items[..items.alt_start.min(items.items.len())] {
             match item {
                 Item::Counter(name, cs) => {
                     let value = self.innermost(&name.0).map_or(0, |c| c.value);
-                    out.push_str(&crate::counter_styles::counter_text(cs, value));
+                    out.push_str(&crate::counter_styles::counter_text(cs, value, &names));
                 }
                 Item::Counters(name, separator, cs) => {
                     let values: Vec<i64> = self.counters.iter().filter(|c| c.name == name.0).map(|c| c.value).collect();
                     let values = if values.is_empty() { vec![0] } else { values };
-                    let written: Vec<String> = values.iter().map(|&v| crate::counter_styles::counter_text(cs, v)).collect();
+                    let written: Vec<String> = values.iter().map(|&v| crate::counter_styles::counter_text(cs, v, &names)).collect();
                     out.push_str(&written.join(&**separator));
                 }
                 Item::OpenQuote => {

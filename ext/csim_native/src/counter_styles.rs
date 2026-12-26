@@ -1,36 +1,73 @@
-// The predefined counter styles (CSS Counter Styles 3 §6 and §7, "Simple Predefined Counter Styles") — what a counter's
-// value is written as, in a list item's marker and in a `counter()` / `counters()` — and the anonymous ones `symbols()`
-// makes (§5). Each is a SYSTEM over a list of symbols (§3.1), with a range outside which the value falls back to
-// `decimal`, a negative sign for the systems that take one, and the suffix a marker writes after the representation.
+// The counter styles (CSS Counter Styles 3) — what a counter's value is written as, in a list item's marker and in a
+// `counter()` / `counters()`: the predefined ones (§6 and §7, "Simple Predefined Counter Styles"), those an author's
+// `@counter-style` rules define (`CounterStyles`), and the anonymous ones `symbols()` makes (§5). Each is a SYSTEM over a
+// list of symbols (§3.1), with ranges outside which the value is written in the fallback style, a negative sign for the
+// systems that take one, and the prefix and suffix a marker writes round the representation.
 //
-// A name no predefined style has — an author's `@counter-style`, which the style engine keeps no table of — is
-// `decimal`, as a name that names no style is (§3.1.1). The complex predefined styles of §7.1 (the Japanese, Korean
+// A name that names no style is `decimal` (§3.1.1). The complex predefined styles of §7.1 (the Japanese, Korean
 // and Chinese longhand forms, `ethiopic-numeric`) are not modeled yet: they write their values as `cjk-decimal` does
 // (their fallback outside their range), with their own suffixes.
-use style::counter_style::{CounterStyle, Symbol, SymbolsType};
+use std::borrow::Cow;
 
-#[derive(Clone, Copy)]
+use rustc_hash::FxHashMap;
+use style::counter_style::{CounterBound, CounterStyle, CounterStyleRule, Symbol, SymbolsType};
+use style::Atom;
+
+use crate::dom::{NodeId, RealmArena};
+
+#[derive(Clone, Copy, PartialEq)]
 enum System {
     Cyclic,
-    Fixed,
+    // (…the value its first symbol is of)
+    Fixed(i64),
     Symbolic,
     Alphabetic,
     Numeric,
     Additive,
 }
 
-// A counter style: its system, symbols (for `Additive`, each `weight:symbol`), the least and greatest value it
-// represents, its marker suffix, and the length its representation is padded to with its first symbol (§3.1.6 `pad`).
-struct Predefined<'s> {
-    system: System,
-    symbols: &'s [&'s str],
-    range: (i64, i64),
-    suffix: &'static str,
-    pad: usize,
+// A style's symbols (for `Additive`, each `weight:symbol`): a predefined style's or a `symbols()`'s, or a rule's own.
+#[derive(Clone, PartialEq)]
+enum Symbols<'s> {
+    Listed(&'s [&'s str]),
+    Own(Vec<String>),
+}
+impl Symbols<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Symbols::Listed(list) => list.len(),
+            Symbols::Own(list) => list.len(),
+        }
+    }
+    fn get(&self, i: usize) -> Option<&str> {
+        match self {
+            Symbols::Listed(list) => list.get(i).copied(),
+            Symbols::Own(list) => list.get(i).map(String::as_str),
+        }
+    }
 }
 
-const ANY: (i64, i64) = (i64::MIN, i64::MAX);
-const POSITIVE: (i64, i64) = (1, i64::MAX);
+// A counter style: its system and symbols, the values it represents, the sign round a negative one, what a marker writes
+// round the representation, the length that is padded to and with what (§3.6 `pad`), and the style of the values it does
+// not represent (`decimal` where None).
+#[derive(Clone, PartialEq)]
+struct Style<'s> {
+    system: System,
+    symbols: Symbols<'s>,
+    ranges: Cow<'s, [(i64, i64)]>,
+    negative: [Cow<'s, str>; 2],
+    prefix: Cow<'s, str>,
+    suffix: Cow<'s, str>,
+    pad: (usize, Cow<'s, str>),
+    fallback: Option<Atom>,
+}
+
+const ANY: &[(i64, i64)] = &[(i64::MIN, i64::MAX)];
+const FROM_ZERO: &[(i64, i64)] = &[(0, i64::MAX)];
+const POSITIVE: &[(i64, i64)] = &[(1, i64::MAX)];
+// The longest representation, in symbols, past which the value is the fallback's: §3.1 lets a UA limit one to no fewer than
+// 60, and an unlimited one is a gigabyte for a counter near 2³¹. (Chrome's; Firefox's is longer.)
+const LONGEST: usize = 120;
 const DOT: &str = ". ";
 const COMMA: &str = "\u{3001}";
 
@@ -110,23 +147,53 @@ const HEBREW: &[&str] = &[
     "200:ר", "100:ק", "90:צ", "80:פ", "70:ע", "60:ס", "50:נ", "40:מ", "30:ל", "20:כ", "19:יט", "18:יח", "17:יז", "16:טז", "15:טו",
     "10:י", "9:ט", "8:ח", "7:ז", "6:ו", "5:ה", "4:ד", "3:ג", "2:ב", "1:א",
 ];
+const DISCLOSURE_CLOSED: &[&str] = &["\u{25B8}"];
 
-fn numeric(symbols: &'static [&'static str]) -> Predefined<'static> {
-    Predefined { system: System::Numeric, symbols, range: ANY, suffix: DOT, pad: 0 }
+impl System {
+    // The values a system represents where its `range` is `auto` (§3.5).
+    fn ranges(self) -> &'static [(i64, i64)] {
+        match self {
+            System::Cyclic | System::Fixed(_) | System::Numeric => ANY,
+            System::Symbolic | System::Alphabetic => POSITIVE,
+            System::Additive => FROM_ZERO,
+        }
+    }
+    // Whether it writes a negative value with a sign (§3.2 "uses a negative sign").
+    fn negates(self) -> bool {
+        matches!(self, System::Symbolic | System::Alphabetic | System::Numeric | System::Additive)
+    }
+}
+impl<'s> Style<'s> {
+    // A style of a system over its symbols, all else as a rule that says no more has it (§3) but the suffix.
+    fn of(system: System, symbols: Symbols<'s>, suffix: &'s str) -> Style<'s> {
+        Style {
+            system,
+            symbols,
+            ranges: system.ranges().into(),
+            negative: ["-".into(), "".into()],
+            prefix: "".into(),
+            suffix: suffix.into(),
+            pad: (0, "".into()),
+            fallback: None,
+        }
+    }
+}
+fn numeric(symbols: &'static [&'static str]) -> Style<'static> {
+    Style::of(System::Numeric, Symbols::Listed(symbols), DOT)
 }
 
 // The predefined style `name` names — none for a name §6 does not define.
-fn predefined(name: &str) -> Option<Predefined<'static>> {
-    let additive = |symbols, range| Predefined { system: System::Additive, symbols, range, suffix: DOT, pad: 0 };
-    let alphabetic = |symbols, suffix| Predefined { system: System::Alphabetic, symbols, range: POSITIVE, suffix, pad: 0 };
-    let cyclic = |symbol: &'static [&'static str]| Predefined { system: System::Cyclic, symbols: symbol, range: ANY, suffix: " ", pad: 0 };
+fn predefined(name: &str) -> Option<Style<'static>> {
+    let additive = |symbols, ranges: &'static [(i64, i64)]| Style { ranges: ranges.into(), ..Style::of(System::Additive, Symbols::Listed(symbols), DOT) };
+    let alphabetic = |symbols, suffix| Style::of(System::Alphabetic, Symbols::Listed(symbols), suffix);
+    let cyclic = |symbol| Style::of(System::Cyclic, Symbols::Listed(symbol), " ");
     Some(match name {
         "decimal" => numeric(DECIMAL),
-        "decimal-leading-zero" => Predefined { pad: 2, ..numeric(DECIMAL) },
+        "decimal-leading-zero" => Style { pad: (2, "0".into()), ..numeric(DECIMAL) },
         "arabic-indic" => numeric(ARABIC_INDIC),
         "bengali" => numeric(BENGALI),
         "cambodian" | "khmer" => numeric(KHMER),
-        "cjk-decimal" => Predefined { suffix: COMMA, range: (0, i64::MAX), ..numeric(CJK_DECIMAL) },
+        "cjk-decimal" => Style { suffix: COMMA.into(), ranges: FROM_ZERO.into(), ..numeric(CJK_DECIMAL) },
         "devanagari" => numeric(DEVANAGARI),
         "gujarati" => numeric(GUJARATI),
         "gurmukhi" => numeric(GURMUKHI),
@@ -141,12 +208,12 @@ fn predefined(name: &str) -> Option<Predefined<'static>> {
         "telugu" => numeric(TELUGU),
         "thai" => numeric(THAI),
         "tibetan" => numeric(TIBETAN),
-        "lower-roman" => additive(LOWER_ROMAN, (1, 3999)),
-        "upper-roman" => additive(UPPER_ROMAN, (1, 3999)),
-        "armenian" | "upper-armenian" => additive(UPPER_ARMENIAN, (1, 9999)),
-        "lower-armenian" => additive(LOWER_ARMENIAN, (1, 9999)),
-        "georgian" => additive(GEORGIAN, (1, 19999)),
-        "hebrew" => additive(HEBREW, (1, 10999)),
+        "lower-roman" => additive(LOWER_ROMAN, &[(1, 3999)]),
+        "upper-roman" => additive(UPPER_ROMAN, &[(1, 3999)]),
+        "armenian" | "upper-armenian" => additive(UPPER_ARMENIAN, &[(1, 9999)]),
+        "lower-armenian" => additive(LOWER_ARMENIAN, &[(1, 9999)]),
+        "georgian" => additive(GEORGIAN, &[(1, 19999)]),
+        "hebrew" => additive(HEBREW, &[(1, 10999)]),
         "lower-alpha" | "lower-latin" => alphabetic(LOWER_LATIN, DOT),
         "upper-alpha" | "upper-latin" => alphabetic(UPPER_LATIN, DOT),
         "lower-greek" => alphabetic(LOWER_GREEK, DOT),
@@ -160,113 +227,251 @@ fn predefined(name: &str) -> Option<Predefined<'static>> {
         "circle" => cyclic(&["\u{25E6}"]),
         "square" => cyclic(&["\u{25AA}"]),
         "disclosure-open" => cyclic(&["\u{25BE}"]),
-        "disclosure-closed" => cyclic(&["\u{25B8}"]),
+        "disclosure-closed" => cyclic(DISCLOSURE_CLOSED),
         // (…§7.1's complex styles, written as their fallback)
         "japanese-informal" | "japanese-formal" | "simp-chinese-informal" | "simp-chinese-formal" | "trad-chinese-informal"
         | "trad-chinese-formal" | "cjk-ideographic" => return predefined("cjk-decimal"),
-        "korean-hangul-formal" | "korean-hanja-informal" | "korean-hanja-formal" => Predefined { suffix: ", ", ..predefined("cjk-decimal")? },
-        "ethiopic-numeric" => Predefined { suffix: "/ ", ..predefined("cjk-decimal")? },
+        "korean-hangul-formal" | "korean-hanja-informal" | "korean-hanja-formal" => Style { suffix: ", ".into(), ..predefined("cjk-decimal")? },
+        "ethiopic-numeric" => Style { suffix: "/ ".into(), ..predefined("cjk-decimal")? },
         _ => return None,
     })
 }
 
 // The representation of `value` in a system over `symbols` (§3.1.1–3.1.6), none where the system cannot represent it —
-// for the caller to fall back to `decimal`. `value` is never negative here but for the cyclic, fixed and symbolic
+// for the caller to write it in the fallback style. `value` is never negative here but for the cyclic, fixed and symbolic
 // systems, which take one as it is.
-fn represent(system: System, symbols: &[&str], value: i64) -> Option<String> {
+fn represent(system: System, symbols: &Symbols, value: i64) -> Option<String> {
     let n = symbols.len() as i64;
-    if n == 0 {
-        return None;
-    }
-    Some(match system {
-        System::Cyclic => symbols[(value - 1).rem_euclid(n) as usize].to_owned(),
-        System::Fixed => symbols.get(usize::try_from(value - 1).ok()?)?.to_string(),
+    let symbol = |i: i64| symbols.get(usize::try_from(i).ok()?);
+    // (…digits found last to first)
+    let written = |digits: Vec<i64>| digits.into_iter().rev().map(symbol).collect::<Option<String>>();
+    match system {
+        System::Cyclic => symbol((value - 1).checked_rem_euclid(n)?).map(str::to_owned),
+        System::Fixed(first) => symbol(value - first).map(str::to_owned),
         System::Symbolic => {
-            if value < 1 {
-                return None;
-            }
-            // (…a representation past 60 symbols is the fallback's: §3.1 lets a UA limit one, and an unlimited one is a
-            // gigabyte for a counter near 2³¹)
-            let times = (value - 1) / n + 1;
-            if times > 60 {
-                return None;
-            }
-            symbols[((value - 1) % n) as usize].repeat(times as usize)
+            let i = value.checked_sub(1).filter(|&i| i >= 0 && n > 0)?;
+            let (symbol, times) = (symbol(i % n)?, (i / n + 1) as usize);
+            (times <= LONGEST).then(|| symbol.repeat(times))
         }
         System::Alphabetic => {
             if value < 1 || n < 2 {
                 return None;
             }
             let mut v = value;
-            let mut out = Vec::new();
+            let mut digits = Vec::new();
             while v != 0 {
                 v -= 1;
-                out.push(symbols[(v % n) as usize]);
+                digits.push(v % n);
                 v /= n;
             }
-            out.iter().rev().copied().collect()
+            written(digits)
         }
         System::Numeric => {
             if n < 2 {
                 return None;
             }
             let mut v = value;
-            let mut out = vec![symbols[(v % n) as usize]];
+            let mut digits = vec![v % n];
             v /= n;
             while v != 0 {
-                out.push(symbols[(v % n) as usize]);
+                digits.push(v % n);
                 v /= n;
             }
-            out.iter().rev().copied().collect()
+            written(digits)
         }
         System::Additive => {
-            let tuples = symbols.iter().filter_map(|s| s.split_once(':')).filter_map(|(w, s)| Some((w.parse::<i64>().ok()?, s)));
+            let mut tuples = (0..symbols.len()).filter_map(|i| symbols.get(i)?.split_once(':')).filter_map(|(w, s)| Some((w.parse::<i64>().ok()?, s)));
             if value == 0 {
-                return tuples.into_iter().find(|&(w, _)| w == 0).map(|(_, s)| s.to_owned());
+                return tuples.find(|&(w, _)| w == 0).map(|(_, s)| s.to_owned());
             }
             let mut v = value;
-            let mut out = String::new();
-            for (w, s) in tuples {
-                if w == 0 || w > v {
-                    continue;
+            let (mut out, mut length) = (String::new(), 0);
+            for (w, s) in tuples.filter(|&(w, _)| w != 0) {
+                let times = (v / w) as usize;
+                length += times;
+                if length > LONGEST {
+                    return None;
                 }
-                out.push_str(&s.repeat((v / w) as usize));
+                out.push_str(&s.repeat(times));
                 v %= w;
                 if v == 0 {
-                    break;
+                    return Some(out);
                 }
             }
-            if v != 0 {
-                return None;
-            }
-            out
+            None
         }
-    })
-}
-
-// Whether a system writes a negative value with a sign (§3.1.1 "uses a negative sign").
-fn negates(system: System) -> bool {
-    matches!(system, System::Symbolic | System::Alphabetic | System::Numeric | System::Additive)
-}
-
-// `value` written in a predefined style's way, its range, negative sign and pad honoured, `decimal` outside its range.
-fn generate(style: &Predefined, value: i64) -> String {
-    if value < style.range.0 || value > style.range.1 {
-        return generate(&numeric(DECIMAL), value);
     }
-    let negative = value < 0 && negates(style.system);
-    let Some(mut text) = represent(style.system, style.symbols, if negative { value.saturating_neg() } else { value }) else {
-        return generate(&numeric(DECIMAL), value);
+}
+
+// The counter styles the `@counter-style` rules of the document and of each shadow tree define, by name, each with what it
+// extends taken in (§3.1.7): `None` the document's.
+#[derive(Default, PartialEq)]
+pub(crate) struct CounterStyles(FxHashMap<Option<NodeId>, Defined>);
+type Defined = FxHashMap<Atom, Style<'static>>;
+impl CounterStyles {
+    // …those of the rules each tree has: the document's first, which a shadow tree's rules can extend.
+    pub(crate) fn new<'r>(arena: &RealmArena, trees: impl Iterator<Item = (Option<NodeId>, FxHashMap<Atom, &'r CounterStyleRule>)>) -> CounterStyles {
+        let mut rules: Vec<_> = trees.filter(|(_, rules)| !rules.is_empty()).collect();
+        // (…a tree after those round it)
+        rules.sort_by_cached_key(|&(root, _)| std::iter::successors(root, |&root| tree_round(arena, root)).count());
+        let mut styles = CounterStyles::default();
+        for (root, rules) in rules {
+            let round = styles.names(arena, root);
+            let mut defined = Defined::default();
+            for name in rules.keys() {
+                define(name, &rules, &round, &mut defined);
+            }
+            styles.0.insert(root, defined);
+        }
+        styles
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    // The styles names find in the tree of the shadow root `root`, or the document's where None.
+    pub(crate) fn names(&self, arena: &RealmArena, root: Option<NodeId>) -> Names<'_> {
+        let trees = std::iter::successors(Some(root), |&root| root.map(|root| tree_round(arena, root)));
+        Names(trees.filter_map(|root| self.0.get(&root)).collect())
+    }
+}
+// The shadow root whose tree the host of `root` is in, none for the document's.
+fn tree_round(arena: &RealmArena, root: NodeId) -> Option<NodeId> {
+    crate::slots::enclosing_shadow_root(arena, arena.get(root)?.host?)
+}
+
+// What a counter style's name names in a tree: a style defined in it, or in the trees round it, innermost first, else a
+// predefined one.
+#[derive(Clone, Default)]
+pub(crate) struct Names<'a>(Vec<&'a Defined>);
+impl Names<'_> {
+    fn find(&self, name: &Atom) -> Option<Cow<'_, Style<'static>>> {
+        self.0.iter().find_map(|defined| defined.get(name)).map(Cow::Borrowed).or_else(|| predefined(name).map(Cow::Owned))
+    }
+}
+
+// The style the rule `name` of `rules` defines, put in `defined` — and the ones it extends before it: one extending itself, however
+// far round, extends `decimal` (§3.1.7), as one extending a name that names none does.
+fn define(name: &Atom, rules: &FxHashMap<Atom, &CounterStyleRule>, round: &Names, defined: &mut Defined) {
+    use style::counter_style::System as Declared;
+    let extended = |name: &Atom| match rules.get(name)?.resolved_system() {
+        Declared::Extends(other) => Some(other.0.clone()),
+        _ => None,
     };
-    let sign = if negative { 1 } else { 0 };
-    let len = text.chars().count() + sign;
-    if len < style.pad {
-        text.insert_str(0, &style.symbols[0].repeat(style.pad - len));
+    // (…from `name` to the first that extends none of the rules here not defined yet)
+    let mut chain = vec![name.clone()];
+    while let Some(next) = extended(&chain[chain.len() - 1]).filter(|next| rules.contains_key(next) && !defined.contains_key(next)) {
+        if let Some(from) = chain.iter().position(|name| *name == next) {
+            for name in chain.drain(from..) {
+                defined.insert(name.clone(), of_rule(rules[&name], || numeric(DECIMAL)));
+            }
+            break;
+        }
+        chain.push(next);
     }
-    if negative {
-        text.insert(0, '-');
+    for name in chain.into_iter().rev() {
+        if !defined.contains_key(&name) {
+            let base = || {
+                let other = extended(&name);
+                let found = other.and_then(|other| defined.get(&other).cloned().or_else(|| round.find(&other).map(Cow::into_owned)));
+                found.unwrap_or_else(|| numeric(DECIMAL))
+            };
+            let style = of_rule(rules[&name], base);
+            defined.insert(name, style);
+        }
     }
-    text
+}
+// A rule's style, over the one it extends (`base`).
+fn of_rule(rule: &CounterStyleRule, base: impl FnOnce() -> Style<'static>) -> Style<'static> {
+    use style::counter_style::System as Declared;
+    let text = |symbol: &Symbol| match symbol {
+        Symbol::String(s) => s.to_string(),
+        Symbol::Ident(ident) => ident.0.to_string(),
+    };
+    // (…one the parser resolved, but for the first value of a `fixed` system)
+    let integer = |i: &style::values::specified::Integer| i.get().map(i64::from);
+    let d = rule.descriptors();
+    let system = match rule.resolved_system() {
+        Declared::Cyclic => Some(System::Cyclic),
+        Declared::Numeric => Some(System::Numeric),
+        Declared::Alphabetic => Some(System::Alphabetic),
+        Declared::Symbolic => Some(System::Symbolic),
+        Declared::Additive => Some(System::Additive),
+        Declared::Fixed { first_symbol_value } => Some(System::Fixed(first_symbol_value.as_ref().and_then(integer).unwrap_or(1))),
+        Declared::Extends(_) => None,
+    };
+    let mut style = match system {
+        Some(System::Additive) => {
+            let tuples = d.additive_symbols.iter().flat_map(|tuples| tuples.0.iter());
+            Style::of(System::Additive, Symbols::Own(tuples.map(|t| format!("{}:{}", integer(&t.weight).unwrap_or(0), text(&t.symbol))).collect()), DOT)
+        }
+        Some(system) => Style::of(system, Symbols::Own(d.symbols.iter().flat_map(|symbols| symbols.0.iter()).map(text).collect()), DOT),
+        None => base(),
+    };
+    if let Some(ranges) = &d.range {
+        let bound = |bound: &CounterBound, infinite| match bound {
+            CounterBound::Integer(at) => integer(at).unwrap_or(infinite),
+            CounterBound::Infinite => infinite,
+        };
+        // (…none of them `auto`)
+        style.ranges = match &ranges.0[..] {
+            [] => style.system.ranges().into(),
+            ranges => ranges.iter().map(|r| (bound(&r.start, i64::MIN), bound(&r.end, i64::MAX))).collect(),
+        };
+    }
+    if let Some(negative) = &d.negative {
+        style.negative = [text(&negative.0).into(), negative.1.as_ref().map_or_else(String::new, text).into()];
+    }
+    if let Some(prefix) = &d.prefix {
+        style.prefix = text(prefix).into();
+    }
+    if let Some(suffix) = &d.suffix {
+        style.suffix = text(suffix).into();
+    }
+    if let Some(pad) = &d.pad {
+        style.pad = (integer(&pad.0).map_or(0, |length| length as usize), text(&pad.1).into());
+    }
+    if let Some(fallback) = &d.fallback {
+        style.fallback = Some(fallback.0.0.clone());
+    }
+    style
+}
+
+// `value` written in a style's way, its ranges, negative sign and pad honoured — and outside those ranges, or where its system
+// has none for it, in its fallback's, a chain of them that comes back to one of its own ending in `decimal` (§3.7).
+fn generate(style: &Style, value: i64, names: &Names) -> String {
+    if let Some(text) = written(style, value) {
+        return text;
+    }
+    let mut tried: Vec<Atom> = Vec::new();
+    let mut next = style.fallback.clone();
+    while let Some(name) = next.filter(|name| !tried.contains(name)) {
+        let Some(style) = names.find(&name) else { break };
+        if let Some(text) = written(&style, value) {
+            return text;
+        }
+        next = style.fallback.clone();
+        tried.push(name);
+    }
+    value.to_string()
+}
+// …None where it is the fallback's to write.
+fn written(style: &Style, value: i64) -> Option<String> {
+    if !style.ranges.iter().any(|&(from, to)| (from..=to).contains(&value)) {
+        return None;
+    }
+    let negative = value < 0 && style.system.negates();
+    let text = represent(style.system, &style.symbols, if negative { value.saturating_neg() } else { value })?;
+    let (length, with) = &style.pad;
+    if *length == 0 && !negative {
+        return Some(text);
+    }
+    let clusters = |text: &str| {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        crate::text_selection::cluster_edges(&text, 0, text.len() as u32).filter(|&edge| edge > 0).count()
+    };
+    let [before, after] = if negative { style.negative.each_ref().map(|sign| &**sign) } else { [""; 2] };
+    let missing = length.saturating_sub(clusters(&text) + clusters(before) + clusters(after));
+    (missing <= LONGEST).then(|| format!("{before}{}{text}{after}", with.repeat(missing)))
 }
 
 // The strings of the anonymous style `symbols()` makes (§5)…
@@ -279,53 +484,50 @@ fn anonymous_symbols(symbols: &[Symbol]) -> Vec<&str> {
         })
         .collect()
 }
-// …and the style itself: its system over them, the system's own range (§3.1.6 `auto`), a space its suffix.
-fn anonymous<'s>(ty: SymbolsType, symbols: &'s [&'s str]) -> Predefined<'s> {
-    let (system, range) = match ty {
-        SymbolsType::Cyclic => (System::Cyclic, ANY),
-        SymbolsType::Numeric => (System::Numeric, ANY),
-        SymbolsType::Alphabetic => (System::Alphabetic, POSITIVE),
-        SymbolsType::Symbolic => (System::Symbolic, POSITIVE),
-        SymbolsType::Fixed => (System::Fixed, ANY),
+// …and the style itself: its system over them, a space its suffix.
+fn anonymous<'s>(ty: SymbolsType, symbols: &'s [&'s str]) -> Style<'s> {
+    let system = match ty {
+        SymbolsType::Cyclic => System::Cyclic,
+        SymbolsType::Numeric => System::Numeric,
+        SymbolsType::Alphabetic => System::Alphabetic,
+        SymbolsType::Symbolic => System::Symbolic,
+        SymbolsType::Fixed => System::Fixed(1),
     };
-    Predefined { system, symbols, range, suffix: " ", pad: 0 }
+    Style::of(system, Symbols::Listed(symbols), " ")
 }
 
-// What `value` is written as in `style` — the representation a `counter()` writes (none for `none`, a string the string
-// itself).
-pub(crate) fn counter_text(style: &CounterStyle, value: i64) -> String {
+// What `value` is written as in `style`, its name one of `names` — the representation a `counter()` writes (none for `none`, a
+// string the string itself).
+pub(crate) fn counter_text(style: &CounterStyle, value: i64, names: &Names) -> String {
     match style {
         CounterStyle::None => String::new(),
         CounterStyle::String(s) => s.to_string(),
-        CounterStyle::Name(name) => generate(&predefined(&name.0).unwrap_or_else(|| numeric(DECIMAL)), value),
-        CounterStyle::Symbols { ty, symbols } => generate(&anonymous(*ty, &anonymous_symbols(&symbols.0)), value),
+        CounterStyle::Name(name) => names.find(&name.0).map_or_else(|| value.to_string(), |style| generate(&style, value, names)),
+        CounterStyle::Symbols { ty, symbols } => generate(&anonymous(*ty, &anonymous_symbols(&symbols.0)), value, names),
     }
 }
 
-// …and the marker a list item's `list-style-type` makes of its `list-item` counter: the representation and the style's
-// suffix (§3.1.4 "prefix" / "suffix") — `rtl` an item whose `disclosure-closed` points the other way (§6.1).
-pub(crate) fn marker_text(style: &CounterStyle, value: i64, rtl: bool) -> String {
+// …and the marker a list item's `list-style-type` makes of its `list-item` counter: the representation between the style's
+// prefix and suffix (§3.3, §3.4) — `rtl` an item whose `disclosure-closed` points the other way (§6.1).
+pub(crate) fn marker_text(style: &CounterStyle, value: i64, rtl: bool, names: &Names) -> String {
+    let marker = |style: &Style| {
+        let turned = rtl && style.symbols == Symbols::Listed(DISCLOSURE_CLOSED);
+        let text = if turned { "\u{25C2}".to_owned() } else { generate(style, value, names) };
+        format!("{}{text}{}", style.prefix, style.suffix)
+    };
     match style {
-        CounterStyle::Name(name) if rtl && &*name.0 == "disclosure-closed" => "\u{25C2} ".to_owned(),
-        CounterStyle::Name(name) => {
-            let style = predefined(&name.0).unwrap_or_else(|| numeric(DECIMAL));
-            format!("{}{}", generate(&style, value), style.suffix)
-        }
-        CounterStyle::Symbols { ty, symbols } => {
-            let strings = anonymous_symbols(&symbols.0);
-            let style = anonymous(*ty, &strings);
-            format!("{}{}", generate(&style, value), style.suffix)
-        }
-        _ => counter_text(style, value),
+        CounterStyle::Name(name) => marker(&names.find(&name.0).unwrap_or_else(|| Cow::Owned(numeric(DECIMAL)))),
+        CounterStyle::Symbols { ty, symbols } => marker(&anonymous(*ty, &anonymous_symbols(&symbols.0))),
+        _ => counter_text(style, value, names),
     }
 }
 
 // Whether a style's text depends on the value at all: a cyclic style of one symbol does not, so the marker it makes
 // needs no counter to be resolved (a `disc` list's).
-pub(crate) fn depends_on_value(style: &CounterStyle) -> bool {
+pub(crate) fn depends_on_value(style: &CounterStyle, names: &Names) -> bool {
     match style {
         CounterStyle::None | CounterStyle::String(_) => false,
-        CounterStyle::Name(name) => predefined(&name.0).is_none_or(|p| !matches!(p.system, System::Cyclic) || p.symbols.len() > 1),
+        CounterStyle::Name(name) => names.find(&name.0).is_none_or(|s| s.system != System::Cyclic || s.symbols.len() > 1 || s.ranges != ANY),
         CounterStyle::Symbols { ty, symbols } => !(matches!(ty, SymbolsType::Cyclic) && symbols.0.len() <= 1),
     }
 }
@@ -340,7 +542,7 @@ mod tests {
 
     #[test]
     fn writes_the_predefined_styles() {
-        let t = |s: &str, v| counter_text(&name(s), v);
+        let t = |s: &str, v| counter_text(&name(s), v, &Names::default());
         assert_eq!(t("decimal", 0), "0");
         assert_eq!(t("decimal", -12), "-12");
         assert_eq!(t("decimal-leading-zero", 7), "07");
@@ -358,17 +560,17 @@ mod tests {
         assert_eq!(t("arabic-indic", 42), "\u{664}\u{662}");
         assert_eq!(t("disc", 5), "\u{2022}");
         assert_eq!(t("no-such-style", 3), "3");
-        assert_eq!(marker_text(&name("decimal"), 3, false), "3. ");
-        assert_eq!(marker_text(&name("disc"), 3, false), "\u{2022} ");
-        assert_eq!(marker_text(&name("hiragana"), 2, false), "い\u{3001}");
-        assert_eq!(marker_text(&name("disclosure-closed"), 1, true), "\u{25C2} ");
-        assert_eq!(marker_text(&name("korean-hanja-formal"), 3, false), "三, ");
-        let symbols = |ty, list: &[&str], v| generate(&anonymous(ty, list), v);
+        assert_eq!(marker_text(&name("decimal"), 3, false, &Names::default()), "3. ");
+        assert_eq!(marker_text(&name("disc"), 3, false, &Names::default()), "\u{2022} ");
+        assert_eq!(marker_text(&name("hiragana"), 2, false, &Names::default()), "い\u{3001}");
+        assert_eq!(marker_text(&name("disclosure-closed"), 1, true, &Names::default()), "\u{25C2} ");
+        assert_eq!(marker_text(&name("korean-hanja-formal"), 3, false, &Names::default()), "三, ");
+        let symbols = |ty, list: &[&str], v| generate(&anonymous(ty, list), v, &Names::default());
         assert_eq!(symbols(SymbolsType::Alphabetic, &["a", "b"], 3), "aa");
         assert_eq!(symbols(SymbolsType::Alphabetic, &["a", "b"], -1), "-1");
         assert_eq!(symbols(SymbolsType::Symbolic, &["*"], 3), "***");
         assert_eq!(symbols(SymbolsType::Symbolic, &["*"], 2_147_483_647), "2147483647");
-        assert!(!depends_on_value(&name("disc")));
-        assert!(depends_on_value(&name("decimal")));
+        assert!(!depends_on_value(&name("disc"), &Names::default()));
+        assert!(depends_on_value(&name("decimal"), &Names::default()));
     }
 }

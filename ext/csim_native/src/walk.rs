@@ -901,11 +901,12 @@ impl<'a> Generated<'a> {
             return None;
         }
         let marker = crate::counters::marker_of(self.arena, self.engine, id, &item, self.walked);
+        let names = crate::counters::names(self.arena, self.engine, id, &item, style::properties::LonghandId::ListStyleType);
         match marker {
             Marker::None => None,
-            _ if marker.reads_tree() => Some(self.counted_text(id, MARKER)),
+            _ if marker.reads_tree(&names) => Some(self.counted_text(id, MARKER)),
             Marker::Content(m) => generated_text(&m, self.arena.get(id)?),
-            Marker::Type(style) => Some(crate::counters::type_text(style, &item, 0)),
+            Marker::Type(style) => Some(crate::counters::type_text(style, &item, 0, &names)),
         }
     }
     // Whether a list item's marker goes OUTSIDE its box: `list-style-position: outside` on a block-level item — on an

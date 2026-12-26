@@ -48,6 +48,8 @@
   one after an inline-block, a block and an apostrophe that begins it (`'tis` is `'Tis`), in `innerText` too.
 - `text-transform: capitalize` writes a word's first letter in title case (`ǆ` as `ǅ`, `ß` as `Ss`, Georgian as it is), and
   leaves a circled letter alone.
+- **`@counter-style` rules** define what a marker and a `counter()` write: every system, `extends`, ranges, padding and fallbacks,
+  in the page's sheets and a shadow tree's, and as a script changes a rule.
 - `letter-spacing` is not added to the letters of a cursive script (Arabic, Syriac, Mongolian, …).
 - **White space alone in its element** (`a<b> </b>b`), or between two images, has its rect, its carets and its place under a
   point, and stays between its element's margins in right-to-left text. A point where one text node ends and the next starts

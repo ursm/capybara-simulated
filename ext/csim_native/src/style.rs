@@ -308,6 +308,8 @@ pub(crate) struct StyleEngine {
     // Each shadow root's own sheets (its `<style>` elements and adopted sheets), and whether they changed since
     // their cascade data was built.
     shadow_styles: rustc_hash::FxHashMap<NodeId, ShadowStyles>,
+    // The counter styles those sheets and the document's define, as of the last flush.
+    counter_styles: crate::counter_styles::CounterStyles,
     // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush — and whether one is a
     // `:host(:has(…))` or a `:host:has(…)`, or one's argument has an `:empty`, an edge or an `:nth-*()`
     // (`ts_state_to_selector`): what the relative selector invalidation does not take up, so a change it would have to
@@ -769,6 +771,7 @@ impl StyleEngine {
             rules_changed: true,
             initial_values_stale: false,
             shadow_styles: Default::default(),
+            counter_styles: Default::default(),
             has_relative: false,
             relative_host: false,
             relative_structure: false,
@@ -891,6 +894,7 @@ impl StyleEngine {
         self.in_unrendered_frame = false;
         self.snapshots.clear();
         self.shadow_styles.clear();
+        self.counter_styles = Default::default();
         self.hint_blocks.borrow_mut().clear();
         self.styled = None;
         self.restyle_all = true;
@@ -1256,6 +1260,7 @@ impl StyleEngine {
             self.stylist.rebuild_initial_values_for_custom_properties();
         }
         let registrations_may_move = self.stylist.stylesheets_have_changed();
+        let counter_styles_may_move = registrations_may_move || self.shadow_styles.iter().any(|(&root, s)| s.dirty || arena.get(root).is_none());
         let had_property_rules = registrations_may_move && self.has_property_rules();
         // (…the names whose `@position-try` rules moved, in any of them)
         let mut position_tries = PrecomputedHashSet::default();
@@ -1294,6 +1299,9 @@ impl StyleEngine {
         if registrations_may_move && (had_property_rules || self.has_property_rules()) {
             self.web_animations.registrations_moved();
         }
+        if counter_styles_may_move {
+            self.update_counter_styles(arena);
+        }
         self.snapshot_moved_states(arena);
         // (…a state a `:host`'s `:has()` reads moved, which no map records either — as an attribute it reads is written,
         // `relative_reads_attributes_unseen`)
@@ -1327,6 +1335,80 @@ impl StyleEngine {
             self.verify_against_restyling_everything(arena, doc);
         }
         self.styled = Some(arena.mutations);
+    }
+    // The counter styles the names of `longhand` name for the element `id` in `style`, its own or its generated box's: those of the
+    // tree of the rule that declares it (CSS Shadow 1 §3.5), on the element it is inherited from — a `:host` rule's and a
+    // `::slotted()` one's the shadow tree's. (Chrome; Firefox has the document's styles alone.)
+    pub(crate) fn counter_styles_named(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, longhand: LonghandId) -> crate::counter_styles::Names<'_> {
+        if self.counter_styles.is_empty() {
+            return Default::default();
+        }
+        let tree = |element: NodeId, style: &ComputedValues| {
+            let level = self.declaring_level(style, &[longhand])?;
+            Some(match level.origin() {
+                CascadeOrigin::Author => in_arena(arena, self, || level.get_shadow_root_for_scoped(StyleNode::new(arena, element)).map(|root| root.id)),
+                _ => crate::slots::enclosing_shadow_root(arena, element),
+            })
+        };
+        let inherited = || std::iter::successors(crate::geometry::flat_parent(arena, id), |&n| crate::geometry::flat_parent(arena, n)).find_map(|n| tree(n, &*primary_style(arena, n)?));
+        self.counter_styles.names(arena, tree(id, style).or_else(inherited).flatten())
+    }
+    // The cascade level of the declaration that gives `style` one of `longhands`: none where it inherits them all, as an
+    // `inherit` of its own says too — a tree-scoped name stays with the tree it was declared in as it is inherited (CSS Shadow 1
+    // §3.5). What a `revert` rolls back to is what the rules of the origins below say, a `revert-layer` or a `revert-rule` those
+    // below it — of the rules the cascade took: an `@appearance-base` one where the appearance is base, no `@starting-style` one.
+    pub(crate) fn declaring_level(&self, style: &ComputedValues, longhands: &[LonghandId]) -> Option<CascadeLevel> {
+        use style::properties::CSSWideKeyword;
+        let guard = self.lock.read();
+        let base = style.flags.contains(ComputedValueFlags::IS_IN_APPEARANCE_BASE_SUBTREE);
+        let taken = if base { RuleCascadeFlags::APPEARANCE_BASE } else { RuleCascadeFlags::empty() };
+        let (mut origin, mut layer) = (None, None);
+        for rule in style.rules.as_ref()?.self_and_ancestors() {
+            let (level, priority) = (rule.cascade_level(), rule.cascade_priority());
+            if origin == Some(level.origin()) || layer == Some(priority) || !taken.contains(priority.flags()) {
+                continue;
+            }
+            let Some(block) = rule.style_source().map(|source| source.read(&guard)) else { continue };
+            let declared = |longhand| block.get(PropertyDeclarationId::Longhand(longhand)).filter(|&(_, importance)| importance == level.importance());
+            let Some((longhand, says)) = longhands.iter().find_map(|&longhand| Some((longhand, declared(longhand)?.0))) else { continue };
+            match says.get_css_wide_keyword() {
+                Some(CSSWideKeyword::Inherit) => return None,
+                Some(CSSWideKeyword::Unset) if longhand.inherited() => return None,
+                Some(CSSWideKeyword::Revert) => origin = Some(level.origin()),
+                Some(CSSWideKeyword::RevertLayer) => layer = Some(priority),
+                Some(CSSWideKeyword::RevertRule) => {}
+                _ => return Some(level),
+            }
+        }
+        None
+    }
+    // …as the sheets define them now: where that is another set, every element that has a generated box — a marker, or a
+    // `content` that may write a counter — is laid out again, its style the one it was.
+    fn update_counter_styles(&mut self, arena: &RealmArena) {
+        use style::stylesheets::{CssRule, StylesheetInDocument};
+        let guard = self.lock.read();
+        let page = self.stylist.iter_extra_data_origins().filter(|(_, origin)| *origin == Origin::Author);
+        // (…the last of a name, by its layer)
+        let page = page.flat_map(|(data, _)| data.counter_styles.iter()).filter_map(|(name, rules)| Some((name.clone(), rules.last()?.0.read_with(&guard))));
+        let device = self.stylist.device();
+        let shadows = self.shadow_styles.iter().map(|(&root, shadow)| {
+            let sheets = shadow.sheets.iter().filter(|a| a.sheet.is_effective_for_device(device, &NO_CUSTOM_MEDIA, &guard));
+            let rules = sheets.flat_map(|a| a.sheet.contents(&guard).effective_rules(device, &*NO_CUSTOM_MEDIA, &guard));
+            let named = rules.filter_map(|rule| match rule {
+                CssRule::CounterStyle(rule) => Some(rule.read_with(&guard)),
+                _ => None,
+            });
+            (Some(root), named.map(|rule| (rule.name().0.clone(), rule)).collect())
+        });
+        let trees = std::iter::once((None, page.collect())).chain(shadows);
+        let styles = crate::counter_styles::CounterStyles::new(arena, trees);
+        drop(guard);
+        if styles != self.counter_styles {
+            self.counter_styles = styles;
+            for id in arena.element_ids().filter(|&id| arena.get(id).is_some_and(|n| n.generated_boxes().next().is_some())) {
+                arena.stamp_change(id);
+            }
+        }
     }
     fn forget_snapshots(&mut self, arena: &RealmArena) {
         for opaque in self.snapshots.keys() {
