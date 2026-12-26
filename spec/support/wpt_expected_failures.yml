@@ -2093,8 +2093,6 @@ css/css-conditional/container-queries/inline-size-bfc-floats.html:
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 399x after padding is applied. #second is removed from the rendering"
 - "#container width 400px after padding is applied. #second is removed from the rendering"
-css/css-conditional/container-queries/pseudo-elements-002b.html:
-- "== css/css-conditional/container-queries/pseudo-elements-002b-ref.html"
 css/css-conditional/container-queries/pseudo-elements-008.html:
 - Originating element container  for ::highlight
 css/css-conditional/container-queries/pseudo-elements-009.html:
@@ -2534,9 +2532,6 @@ css/css-grid/grid-layout-properties.html:
 - grid-template.<line-names>
 - grid-template.<string>+
 - grid-template.<string><track-size>+
-css/css-grid/grid-model/grid-item-accepts-first-letter-001.html:
-- ".grid,.inline-grid 1"
-- ".grid,.inline-grid 2"
 css/css-masking/animations/clip-composition.html:
 - 'Compositing CSS Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (-1)
@@ -3609,6 +3604,30 @@ css/css-properties-values-api/initial-value-unit-arithmetic.html:
 - syntax:'<length>', initialValue:'calc(5px * 3px / 6px)' is valid
 css/css-properties-values-api/registered-property-ident-function.html:
 - The ident() function is resolved in a registered custom property
+css/css-pseudo/first-letter-001.html:
+- "== css/css-pseudo/first-letter-001-ref.html"
+css/css-pseudo/first-letter-allowed-properties.html:
+- textJustify should be applied to first-letter pseudo elements.
+css/css-pseudo/first-letter-and-sibling-display-change.html:
+- "== css/css-pseudo/first-letter-block-to-inline-ref.html"
+css/css-pseudo/first-letter-and-whitespace.html:
+- "== css/css-pseudo/first-letter-and-whitespace-ref.html"
+css/css-pseudo/first-line-allowed-properties.html:
+- textJustify should be applied to first-line pseudo elements (display:block)
+- textJustify should be applied to first-line pseudo elements (display:flex)
+- textJustify should be applied to first-line pseudo elements (display:inline)
+css/css-pseudo/first-line-and-marker.html:
+- "== css/css-pseudo/first-line-and-marker-ref.html"
+css/css-pseudo/first-line-line-height-001.html:
+- "== css/css-pseudo/first-line-line-height-001-ref.html"
+css/css-pseudo/first-line-line-height-002.html:
+- "== css/css-pseudo/first-line-line-height-002-ref.html"
+css/css-pseudo/first-line-line-height-003.html:
+- "== css/css-pseudo/first-line-line-height-003-ref.html"
+css/css-pseudo/first-line-opacity-001.html:
+- "== css/css-pseudo/first-line-opacity-001-ref.html"
+css/css-pseudo/first-line-with-inline-block-before.html:
+- "== css/css-pseudo/first-line-with-inline-block-before-ref.html"
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:
@@ -3649,13 +3668,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - '"::part(mypart)::view-transition-image-pair(*)" should be a valid selector'
 - '"::part(mypart)::view-transition-new(*)" should be a valid selector'
 - '"::part(mypart)::view-transition-old(*)" should be a valid selector'
-- |-
-  ::part styles with ::part(mypart) {
-                    font: 20px/1 Ahem;
-                  }
-                  ::part(mypart)::first-letter {
-                    font-size: 86px;
-                  } and <div part=mypart>X<br>X</div>
 - |-
   ::part styles with ::part(mypart)::details-content {
                     height: 371px;
@@ -8714,8 +8726,6 @@ html/cross-origin-opener-policy/coep-blob-popup.https.html:
 - 'COOP+COEP blob URL popup: <a>'
 - 'COOP+COEP blob URL popup: window.open()'
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
-- '::first-letter styles applied ("<div class=''first-letter-uppercase'' style=''width:0''>abc
-  def")'
 - '::first-line styles applied ("<div class=''first-line-uppercase'' style=''width:0''>abc
   def")'
 - '::first-line styles applied ("<div class=''first-line-uppercase''>abc")'

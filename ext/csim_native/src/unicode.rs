@@ -178,7 +178,12 @@ pub(crate) fn is_sign(cp: u32) -> bool {
 pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
     let classes = icu_properties::CodePointMapData::<Lb>::new();
-    let (p, n) = (classes.get32(prev), classes.get32(next));
+    // (…a mark of a script a dictionary breaks one as any other: LB1)
+    let class = |cp: u32| match classes.get32(cp) {
+        Lb::ComplexContext if is_combining_mark(cp) => Lb::CombiningMark,
+        class => class,
+    };
+    let (p, n) = (class(prev), class(next));
     // (…nothing glues to a zero-width space: LB8)
     if p == Lb::ZWSpace {
         return false;
@@ -224,6 +229,26 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
                 | Lb::ZWSpace
         )
         || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen | Lb::UnambiguousHyphen))
+}
+
+// …and whether `prev` is a sign of an amount before which a letter or a digit goes on (LB24, LB25), which a full-width one of
+// them does not part from it for all it is as wide as an ideograph: `％5`, `￠a`. (Not between the characters of
+// `word-break: break-all`, which are ideographs to it.)
+pub(crate) fn sign_joins(prev: u32, next: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    let classes = icu_properties::CodePointMapData::<Lb>::new();
+    classes.get32(prev) == Lb::PostfixNumeric && matches!(classes.get32(next), Lb::Alphabetic | Lb::HebrewLetter | Lb::Numeric)
+}
+
+// Whether `word-break: keep-all` allows no line break between `prev` and `next`: two letters or numbers, or two characters of the
+// classes of theirs and of the ideographs', an emoji among them, but for those of a script a dictionary breaks (CSS Text 3 §5.2;
+// Chrome breaks beside an emoji and a `／`, Firefox after a `々` — and so both between the two).
+pub(crate) fn keeps_together(prev: u32, next: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    let class = |cp| icu_properties::CodePointMapData::<Lb>::new().get32(cp);
+    let pair = [prev, next];
+    pair.iter().all(|&cp| (is_letter(cp) || is_number(cp)) && class(cp) != Lb::ComplexContext)
+        || pair.iter().all(|&cp| matches!(class(cp), Lb::Numeric | Lb::Alphabetic | Lb::Ambiguous | Lb::Ideographic))
 }
 
 // The first STRONG directional character of a text (HTML §3.2.6.4, `dir=auto`): Some(true) for one of Bidi_Class R or AL,

@@ -589,7 +589,6 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
     if !g.runs.get(runs.clone()).is_some_and(|runs| runs.iter().any(preserves)) {
         return;
     }
-    let owner_at = |mark: &PaintMark, at: u32| mark.owners.iter().rev().find(|&&(o, _)| o <= at).and_then(|&(_, nid)| NodeId::from_i64(nid as i64));
     let value = runs.clone().filter_map(|run| g.mark(run)).any(|m| m.sources.iter().any(|s| s.flags & CONTROL_VALUE != 0));
     let mut empty: Vec<EmptyLine> = Vec::new();
     // (…the pieces, each with the line it is on: a wrapped line's own no line of these; and the lines an atom alone is on,
@@ -781,6 +780,8 @@ impl RealmArena {
             // (…past the white space its line renders beside it)
             let off = |far: f64, side: bool| if dy == 0.0 { (far - self.white_beside(g, k, side)).max(0.0) } else { far };
             let dx = if px < left { off(left - px, false) } else if px > left + r[6] { off(px - (left + r[6]), true) } else { 0.0 };
+            // (…a floated `::first-letter` on no line of the text beside it, which has a point off it: Chrome, Firefox)
+            let dy = if dy == 0.0 && dx > 0.0 && self.is_floated_letter(mark, start) { f64::MIN_POSITIVE } else { dy };
             let [glyphs, h] = mark.band_of(r);
             if pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| (dy, dx) < d) {
                 on = Some(((dy, dx), k, [px, py]));
@@ -999,7 +1000,11 @@ impl RealmArena {
         let (mut before, mut after) = (None, None);
         for i in g.pieces_of(node).filter(|&i| g.rows[i][1] != g.rows[i][2]) {
             let (run, start, end) = (g.rows[i][0] as usize, g.rows[i][1] as u32, g.rows[i][2] as u32);
-            let place = self.run_offset(g.mark(run)?, node, at)?;
+            // (…never to a floated `::first-letter`, on no line of the text after it)
+            if self.is_floated_letter(g.mark(run)?, start) {
+                continue;
+            }
+            let place = self.run_nearest(g.mark(run)?, node, at)?;
             if end <= place {
                 let feeds = preserves(&g.runs[run]) && g.texts[run].as_deref().is_some_and(|text| text[end as usize..place as usize].contains(&0x0A));
                 before = Some((i, feeds));
@@ -1021,7 +1026,7 @@ impl RealmArena {
     }
     fn rendered_rects(&self, g: &TextView, node: NodeId, from: u32, to: u32) -> Vec<[f64; 4]> {
         let mut out = Vec::new();
-        let mut joined: Option<usize> = None;
+        let mut joined: Option<(usize, u32)> = None;
         let mut spaces = g.spaces_of(node).peekable();
         for i in g.pieces_of(node) {
             let r = &g.rows[i];
@@ -1033,7 +1038,7 @@ impl RealmArena {
                 continue;
             }
             let Some(mark) = g.mark(r[0] as usize) else { continue };
-            let (Some(a), Some(b)) = (self.run_offset(mark, node, from), self.run_offset(mark, node, to)) else { continue };
+            let Some((a, b)) = self.run_range(mark, node, from, to) else { continue };
             // (…the white space beside it that did not go with it, a run of its own: `12 34` in right-to-left text)
             let [top, h] = mark.band_of(r);
             let turned = |after: bool| {
@@ -1051,8 +1056,9 @@ impl RealmArena {
                 }
                 // (…the node's pieces on one line one rect, the white space between them in it: Chrome's line fragment — one for each
                 // run of one bidi level, that white space of it too (`12 34` in right-to-left text is two), as the line put the runs where
-                // they are, in logical order: Firefox's, Chrome's left to right)
-                let one_run = joined.is_some_and(|k| g.rows[k][13] == r[13] && g.rows[k + 1..=i].iter().all(|q| q[13] == r[13] && q[14] == r[13] && q[11] > 0.0));
+                // they are, in logical order: Firefox's, Chrome's left to right — and a `::first-letter`'s apart from the rest)
+                let part = mark.sources.iter().find(|s| s.node == node).map_or(0, |s| s.start);
+                let one_run = joined.is_some_and(|(k, of)| of == part && g.rows[k][13] == r[13] && g.rows[k + 1..=i].iter().all(|q| q[13] == r[13] && q[14] == r[13] && q[11] > 0.0));
                 let (along, across) = if crate::writing_modes::is_vertical(r[TEXT_ROW_WM] as u8) { (1, 0) } else { (0, 1) };
                 match out.last_mut().filter(|last: &&mut [f64; 4]| one_run && last[across] == rect[across] && last[across + 2] == rect[across + 2]) {
                     Some(last) => {
@@ -1062,7 +1068,7 @@ impl RealmArena {
                     }
                     None => out.push(rect),
                 }
-                joined = Some(i);
+                joined = Some((i, part));
             }
             out.extend(turned(true));
         }
@@ -1097,7 +1103,8 @@ impl RealmArena {
         let (run, start, end) = (r[0] as usize, r[1] as u32, r[2] as u32);
         let mark = g.mark(run)?;
         let feed = g.texts.get(run).and_then(|t| t.as_deref()).and_then(|text| text.get(end as usize)) == Some(&0x0A);
-        let (lo, hi) = (self.run_offset(mark, node, from)?.max(start), self.run_offset(mark, node, to)?.min(end + u32::from(feed)));
+        let (lo, hi) = self.run_range(mark, node, from, to)?;
+        let (lo, hi) = (lo.max(start), hi.min(end + u32::from(feed)));
         if lo > hi || (lo == hi && from != to) {
             return None;
         }
@@ -1123,12 +1130,27 @@ impl RealmArena {
     }
 
     // The run's offset of the place `offset` in `node`, through the part of the run that node's data is — none where the
-    // run (`mark`'s) holds none of it.
+    // run (`mark`'s) holds none of it, or a part that place is not in.
     fn run_offset(&self, mark: &PaintMark, node: NodeId, offset: u32) -> Option<u32> {
+        self.run_range(mark, node, offset, offset).map(|(at, _)| at)
+    }
+    // Whether the place `at` of a run is in a `::first-letter` that floats.
+    fn is_floated_letter(&self, mark: &PaintMark, at: u32) -> bool {
+        !self.first_letters.borrow().is_empty()
+            && owner_at(mark, at).and_then(|owner| self.get(owner)).is_some_and(|n| crate::geometry::is_first_letter(n) && crate::geometry::laid(self, n).is_some())
+    }
+    // …those of the range `from..to` of it, what the run holds of that; none where it holds nothing of one.
+    fn run_range(&self, mark: &PaintMark, node: NodeId, from: u32, to: u32) -> Option<(u32, u32)> {
+        let s = mark.sources.iter().find(|s| s.node == node)?;
+        let (lo, hi) = (from.max(s.start), to.min(s.end));
+        (lo < hi || lo == hi && from == to).then(|| (self.run_nearest(mark, node, lo), self.run_nearest(mark, node, hi))).and_then(|(a, b)| a.zip(b))
+    }
+    // …and of the place in the run nearest `offset`, whether or not it holds that.
+    fn run_nearest(&self, mark: &PaintMark, node: NodeId, offset: u32) -> Option<u32> {
         let k = mark.sources.iter().position(|s| s.node == node)?;
         let s = mark.sources[k];
         let past = mark.sources.get(k + 1).map_or(u32::MAX, |n| n.offset);
-        Some((s.offset + self.source_local(s, offset)).min(past))
+        Some((s.offset + self.source_local(s, offset.clamp(s.start, s.end))).min(past))
     }
 
     // The caret's rect at (`node`, `offset`) in the viewport (`text_rects` of the place) — where the place ends a line a
@@ -1487,8 +1509,9 @@ impl RealmArena {
 
     // The offset in what the run holds of a source's node of its `offset`: past what the walk took out before it.
     fn source_local(&self, source: Source, offset: u32) -> u32 {
-        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return offset };
-        n.data.iter().take(offset as usize).filter(|&&u| !taken(source.flags, u)).count() as u32
+        let start = source.start;
+        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return offset - start };
+        n.data.iter().take(offset as usize).skip(start as usize).filter(|&&u| !taken(source.flags, u)).count() as u32
     }
 
     // The middle of the line next above (below, without `up`) the caret whose middle is at `mid` among the text `root`
@@ -1862,9 +1885,10 @@ impl RealmArena {
     // The offset in a source's node of the `local`th unit of what the run holds of it: in a text node's data, past what
     // the walk took out of it before then; in a control's value, the same.
     fn source_offset(&self, source: Source, local: u32) -> u32 {
-        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return local };
+        let start = source.start;
+        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return start + local };
         let mut kept = 0;
-        for (i, &u) in n.data.iter().enumerate() {
+        for (i, &u) in n.data.iter().enumerate().skip(start as usize) {
             if taken(source.flags, u) {
                 continue;
             }
@@ -1873,7 +1897,7 @@ impl RealmArena {
             }
             kept += 1;
         }
-        n.data.len() as u32
+        source.end.min(n.data.len() as u32)
     }
 }
 
@@ -1941,6 +1965,10 @@ impl RowPoint<'_> {
 // The source the run's offset `at` is in: the last that starts at or before it.
 fn source_at(sources: &[Source], at: u32) -> Option<&Source> {
     sources.iter().rev().find(|s| s.offset <= at)
+}
+// …and the box the place `at` of a run is written in.
+fn owner_at(mark: &PaintMark, at: u32) -> Option<NodeId> {
+    mark.owners.iter().rev().find(|&&(o, _)| o <= at).and_then(|&(_, nid)| NodeId::from_i64(nid as i64))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -2254,7 +2282,7 @@ impl RealmArena {
             (before, after) = ((parent, index), (parent, index + 1));
             for i in g.pieces_of(place.0).filter(|&i| g.rows[i][1] != g.rows[i][2]) {
                 let r = &g.rows[i];
-                let at = self.run_offset(g.mark(r[0] as usize)?, place.0, place.1)?;
+                let at = self.run_nearest(g.mark(r[0] as usize)?, place.0, place.1)?;
                 if r[2] as u32 > at {
                     own = own.or_else(|| self.run_place(g, r[0] as usize, r[1] as u32));
                     break;

@@ -410,6 +410,47 @@ pub(crate) fn text_ends_in_word(text: &[u16]) -> Option<bool> {
     None
 }
 
+// Where among `siblings`, `parent`'s children, `id` is — found from where the one asked of before it was: each of many asks.
+fn place_among(places: &mut FxHashMap<NodeId, usize>, parent: NodeId, siblings: &[NodeId], id: NodeId) -> Option<usize> {
+    let seen = places.get(&parent).map_or(0, |&k| k.min(siblings.len()));
+    let place = siblings[seen..].iter().position(|&c| c == id).map(|k| seen + k).or_else(|| siblings.iter().position(|&c| c == id))?;
+    places.insert(parent, place);
+    Some(place)
+}
+
+// Whether the line that `id`, a box out of the flow, is written on has more in the flow after it.
+fn line_goes_on(arena: &RealmArena, id: NodeId, places: &mut FxHashMap<NodeId, usize>) -> bool {
+    let mut at = id;
+    while let Some((parent, node)) = arena.parent_of(at).and_then(|p| Some((p, arena.get(p)?))) {
+        let Some(place) = place_among(places, parent, &node.children, at) else { return false };
+        if let Some(goes_on) = node.children[place + 1..].iter().find_map(|&c| on_line(arena, c)) {
+            return goes_on;
+        }
+        if !primary_style(arena, parent).is_some_and(|s| WordBox::of(&s, false) == Some(WordBox::Inline)) {
+            return false;
+        }
+        at = parent;
+    }
+    false
+}
+// …and whether what `id` starts with is on the line before it, or ends that: None where it is nothing to it.
+fn on_line(arena: &RealmArena, id: NodeId) -> Option<bool> {
+    let node = arena.get(id)?;
+    match node.kind {
+        NodeKind::Text => {
+            let preserved = || arena.parent_of(id).and_then(|p| primary_style(arena, p)).and_then(|s| own_ws(&s)).is_some_and(Ws::preserving);
+            (node.data.iter().any(|&u| !is_collapsible_ws(u)) || !node.data.is_empty() && preserved()).then_some(true)
+        }
+        NodeKind::Element => match WordBox::of(&*primary_style(arena, id)?, false)? {
+            WordBox::Apart => Some(!block_display(arena, id)),
+            WordBox::Inline if is_line_break(arena, id) => Some(false),
+            WordBox::Inline if REPLACED_INLINE_TAGS.contains(&tag(node)) => Some(true),
+            WordBox::Inline => on_deep_stack(|| node.children.iter().find_map(|&c| on_line(arena, c))),
+        },
+        _ => None,
+    }
+}
+
 // What a box is to the words around it: a part of them, or `Apart` from them, where they end — a block, an item, a cell, an
 // atomic inline. None for one that is nothing to them: not rendered, or out of the flow.
 #[derive(PartialEq)]
@@ -434,15 +475,22 @@ impl WordBox {
     }
 }
 
-// Who the rendered text is read for: `innerText`, or a driver; the selection's stringifier (Selection API: "the rendered
+// Who the rendered text is read for: a driver, which reads an element's by the styles of elements alone (WebDriver's atoms, a
+// `::first-letter`'s `text-transform` none of them); `innerText`; the selection's stringifier (Selection API: "the rendered
 // text"), which reads nothing unselectable — a `user-select: none`'s, an inert node's — Chrome and Firefox; or a copy,
 // which besides reads the flat tree, an image as its `alt`, and the text without its `text-transform`, a no-break space a
 // plain one (Chrome's and Firefox's; Firefox's stringifier too but for the flat tree, not Chrome's).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Reading {
+    Driver,
     InnerText,
     Selection,
     Copy,
+}
+impl Reading {
+    fn is_selected(self) -> bool {
+        matches!(self, Reading::Selection | Reading::Copy)
+    }
 }
 
 // The rendered text collection's state, which STREAMS across the walk: whether a collapsible space renders depends on
@@ -473,6 +521,12 @@ struct Walk<'a> {
     last_collapsible_only: bool,
     last_leading: u32,
     last_owed: u32,
+    // (…and, in an `innerText`, whether the line it started on goes on past the first, and what `collect` has of the line it
+    // ends on: whether something is on it, and white space after that — `line_goes_on`)
+    last_goes_on: bool,
+    last_line: (bool, bool),
+    // Whether the line goes on past the box out of the flow asked of last, until something in the flow comes.
+    goes_on: Option<bool>,
     // Whether a host's light child renders, and hidden, per slot: 0 not rendered, 1 visible, 2 visibility-hidden.
     slots: rustc_hash::FxHashMap<NodeId, u8>,
     // For `capitalize` (`starts_in_word`): the text asked of last and whether it ends inside a word, and where among its
@@ -488,6 +542,15 @@ pub(crate) fn is_collapsible_ws(u: u16) -> bool {
 }
 fn is_js_space(u: u16) -> bool {
     char::from_u32(u32::from(u)).is_some_and(char::is_whitespace) || u == 0xFEFF
+}
+
+// Whether `id` is an option of a drop-down that is closed, or a group of them: nothing of it is rendered.
+fn in_closed_drop_down(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.is_html_named("option") || n.is_html_named("optgroup"))
+        && arena.html_ancestor(id, "select", false).is_some_and(|select| !arena.is_list_box(select) && !arena.picker_of(select).is_some_and(|picker| is_open(arena, picker)))
+}
+fn is_open(arena: &RealmArena, picker: NodeId) -> bool {
+    primary_style(arena, picker).is_some_and(|s| !s.get_box().clone_display().is_none())
 }
 
 // The options of a customizable select whose text is read as a line of each, `id` being that select, one of them or a group of
@@ -507,7 +570,7 @@ fn options_as_lines(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, no
     if engine.shown(arena, select, now) == 0 {
         return None;
     }
-    if primary_style(arena, picker).is_some_and(|s| !s.get_box().clone_display().is_none()) {
+    if is_open(arena, picker) {
         return (option && generates_box(arena, id)).then(|| vec![id]);
     }
     if option {
@@ -540,13 +603,15 @@ impl Walk<'_> {
         self.last_collapsible_only = true;
         self.last_leading = 0;
         self.last_owed = 0;
+        self.last_goes_on = false;
+        self.last_line = (false, false);
         let arena = self.arena;
         let Some(node) = arena.get(id) else { return Vec::new() };
         if node.kind == NodeKind::Text {
             if hidden {
                 return Vec::new();
             }
-            if self.reading != Reading::InnerText && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
+            if self.reading.is_selected() && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
                 return Vec::new();
             }
             let Some(((start, from), (end, to))) = self.clip else { return self.node_text(id, &node.data, 0..node.data.len(), transform, ws) };
@@ -560,7 +625,7 @@ impl Walk<'_> {
         let (mut transform, mut ws) = (transform, ws);
         if node.kind == NodeKind::Element {
             if let Some(options) = options_as_lines(self.engine, arena, id, self.now) {
-                return if hidden || self.reading != Reading::InnerText { Vec::new() } else { self.lines_of(&options, transform) };
+                return if hidden || self.reading.is_selected() { Vec::new() } else { self.lines_of(&options, transform) };
             }
             if !generates_text_box(self.engine, arena, id, node, self.now) {
                 return Vec::new();
@@ -570,11 +635,11 @@ impl Walk<'_> {
                 return Vec::new();
             }
             // (…a select's options no text of the page's a user selects: Chrome, Firefox)
-            if self.reading != Reading::InnerText && tag(node) == "select" {
+            if self.reading.is_selected() && tag(node) == "select" {
                 return Vec::new();
             }
             // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
-            if self.reading != Reading::InnerText && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+            if self.reading.is_selected() && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
                 return Vec::new();
             }
             // (…an image a copy takes as its `alt`, Chrome and Firefox)
@@ -636,6 +701,7 @@ impl Walk<'_> {
         let (mut shown_since, mut space_since) = (false, false);
         // (…and those owed before anything is written here, which are the parent's to put in front of it)
         let mut leading = 0u32;
+        let mut leading_goes_on = false;
         let mut collapsible_only = true;
         // (…the last cell and the last row among the children, each found as the first is met: the ones before it are
         // followed by another)
@@ -688,6 +754,17 @@ impl Walk<'_> {
             // cell's edge is a block's to the text around it too, an anonymous cell's: `<span style="display:table-cell">
             // a</span> x <span …>b</span>` is "a\txb")
             let atomic = is_element && is_atomic_inline(arena, c);
+            // (…a box out of the flow, which the line `innerText` reads goes on past: the white space on either side of it one
+            // stretch, and the line's end alone the end of it — Chrome, Firefox)
+            let line = (self.reading == Reading::InnerText && is_element && !flex_context && leaves_flow(arena, c)).then(|| {
+                let started = !self.at_start && !self.break_pending;
+                (self.at_start, self.ends_collapsible || space_since, self.break_pending, started, space_since)
+            });
+            if line.is_none() && self.goes_on.is_some() && on_line(arena, c).is_some() {
+                self.goes_on = None;
+            }
+            let goes_on = line.is_some() && *self.goes_on.get_or_insert_with(|| line_goes_on(arena, c, &mut self.places));
+            let kept_goes_on = if line.is_some() { self.goes_on.take() } else { None };
             if is_cell && self.ends_collapsible && out.last() == Some(&SPACE) {
                 out.pop();
             }
@@ -697,6 +774,7 @@ impl Walk<'_> {
             let mut part = on_deep_stack(|| self.collect(c, transform, ws, c_hidden));
             let (part_leading, part_owed) = (self.last_leading, self.last_owed);
             let part_collapsible = self.last_collapsible_only;
+            let (part_goes_on, part_line) = (self.last_goes_on, self.last_line);
             if (atomic || is_cell) && self.ends_collapsible && part.last() == Some(&SPACE) {
                 part.pop();
                 self.ends_collapsible = false;
@@ -716,6 +794,12 @@ impl Walk<'_> {
                 self.break_pending = false;
                 shown_since |= pending > 0;
             }
+            // (…and what a block or an atomic inline holds is on lines of its own)
+            if line.is_some() {
+                self.goes_on = kept_goes_on;
+            } else if self.goes_on.is_some() && is_element && primary_style(arena, c).is_some_and(|s| WordBox::of(&s, false) == Some(WordBox::Apart)) {
+                self.goes_on = None;
+            }
             // (…a block by its used `display` — block-level or `table-caption`, HTML's innerText — whatever its tag: a
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
             // display (HTML: two breaks); and a `<br>` that is no line break — block-level, floated, absolutely
@@ -732,34 +816,53 @@ impl Walk<'_> {
             // (…and an empty cell or row its separator all the same)
             let owes = part_leading > 0 || part_owed > 0;
             if part.is_empty() && !is_cell && !is_row && !owes && !(is_block && cn.shadow_root.is_none() && generates_text_box(self.engine, arena, c, cn, self.now)) {
+                if let Some((at_start, ends, breaks, ..)) = line {
+                    (self.at_start, self.ends_collapsible, self.break_pending) = (at_start, ends && !space_since, breaks);
+                }
                 continue;
             }
             // (…a `<p>` asks for TWO breaks whatever its display)
             let breaks = if is_element && tag(cn) == "p" { 2 } else { 1 };
+            // (…but what is in the line, a select's options too, ends none before it)
+            let in_line = self.reading == Reading::InnerText && (atomic || replaced) && !is_block;
+            let through = goes_on || in_line || part_goes_on && !is_block;
             // (…what the child owes before its content — its own block-ness, and a block starting it through an inline, a
             // cell or a row — goes in front of it here, or, nothing written here yet, before this node's content in its
             // parent's)
             let before = if is_block { breaks.max(part_leading) } else { part_leading };
             // (…the line it ends taking the collapsible space at its end with it — a floated image ends none)
-            if before > 0 && !replaced && space_before {
+            if before > 0 && !replaced && !through && space_before {
                 if out.last() == Some(&SPACE) {
                     out.pop();
                 }
                 space_before = false;
                 self.ends_collapsible &= !part.is_empty();
             }
+            // (…white space since a box in the line on a line of its own between them: `one\n \ntwo`)
+            let spaced = through && space_since && before > 0 && !part.is_empty() && !part_collapsible;
+            let since = pending;
             if out.is_empty() {
-                leading = leading.max(before);
+                if before > leading {
+                    (leading, leading_goes_on) = (before, through);
+                }
             } else {
                 pending = pending.max(before);
             }
             if !part.is_empty() && !(pending > 0 && part_collapsible) {
                 if pending > 0 {
-                    if space_before && out.last() == Some(&SPACE) {
+                    if space_before && !through && !shown_since && out.last() == Some(&SPACE) {
                         out.pop();
                     }
-                    if rendered_before {
-                        out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
+                    if out.is_empty() && self.reading == Reading::InnerText {
+                        // (…a box with no text of its own before the first of it: its breaks the parent's, as above)
+                        leading = leading.max(pending);
+                        self.ends_collapsible = true;
+                    } else if rendered_before {
+                        if spaced {
+                            out.extend(std::iter::repeat_n(NEWLINE, since as usize));
+                            out.push(SPACE);
+                        }
+                        out.extend(std::iter::repeat_n(NEWLINE, if spaced { before } else { pending } as usize));
                         self.ends_collapsible = true;
                         self.any_rendered = true;
                     }
@@ -793,8 +896,15 @@ impl Walk<'_> {
                 pending = pending.max(breaks);
             }
             pending = pending.max(part_owed);
-            if is_block || part_owed > 0 {
+            if let Some((at_start, ends, breaks, started, _)) = line {
+                // (…a space the box itself shows at its end none of the line's)
+                let shows = !part.is_empty() && out.last() == Some(&SPACE);
+                (self.at_start, self.ends_collapsible, self.break_pending) = (at_start, ends && !shows, breaks || ends && shows);
+                shown_since = started;
+            } else if is_block {
                 (shown_since, space_since) = (false, false);
+            } else if part_owed > 0 {
+                (shown_since, space_since) = if in_line { (true, false) } else { part_line };
             }
             // (…and a cell is followed by a tab, a row by a line feed — text, which the required breaks before it are
             // written in front of and do not merge with: `<tr><td><div>x</div></td></tr><tr><td>y` is "x\n\ny", Chrome =
@@ -835,6 +945,9 @@ impl Walk<'_> {
         self.last_collapsible_only = collapsible_only;
         // (…a trailing required break is NOT written: this element's block-ness is the PARENT's business)
         (self.last_leading, self.last_owed) = (leading, pending);
+        if self.reading == Reading::InnerText {
+            (self.last_goes_on, self.last_line) = (leading_goes_on, (shown_since, space_since));
+        }
         out
     }
 
@@ -873,12 +986,8 @@ impl Walk<'_> {
         let arena = self.arena;
         let mut at = id;
         while let Some((parent, node)) = crate::geometry::flat_parent(arena, at).and_then(|p| Some((p, arena.get(p)?))) {
-            // (…found from where the one before it was: each text of many asks)
             let siblings = crate::geometry::flat_children(arena, node);
-            let seen = self.places.get(&parent).map_or(0, |&k| k.min(siblings.len()));
-            let place = siblings[seen..].iter().position(|&c| c == at).map(|k| seen + k).or_else(|| siblings.iter().position(|&c| c == at));
-            let Some(place) = place else { return false };
-            self.places.insert(parent, place);
+            let Some(place) = place_among(&mut self.places, parent, siblings, at) else { return false };
             let before = siblings[..place].iter().rev().find_map(|&c| self.node_ends_in_word(c));
             if let Some(ends) = before.or_else(|| self.generated_ends_in_word(parent, crate::dom::BEFORE)) {
                 return ends;
@@ -918,6 +1027,27 @@ impl Walk<'_> {
 
     // The contribution of `range` of the text node `id`'s `data`.
     fn node_text(&mut self, id: NodeId, data: &[u16], range: std::ops::Range<usize>, transform: TextTransform, ws: Ws) -> Vec<u16> {
+        let letter = if self.reading == Reading::Driver { None } else { letter_in(self.arena, id) };
+        let apart = |floats: bool| floats && self.reading == Reading::InnerText;
+        let Some((letter, cased, floats)) = letter.filter(|&(_, cased, floats)| cased != transform || apart(floats)) else { return self.part_text(id, data, range, transform, ws) };
+        let floats = apart(floats);
+        let (mut out, mut collapsible) = (Vec::new(), true);
+        for (part, transform) in [(0..letter.start, transform), (letter.clone(), cased), (letter.end..data.len(), transform)] {
+            let part = part.start.max(range.start)..part.end.min(range.end);
+            if !part.is_empty() {
+                let (line, floated) = ((self.at_start, self.ends_collapsible, self.break_pending), floats && part.start >= letter.start && part.end <= letter.end);
+                out.extend(self.part_text(id, data, part, transform, ws));
+                collapsible &= self.last_collapsible_only;
+                // (…the line starting after a floated one: `I am` is `Iam`, Chrome and Firefox)
+                if floated {
+                    (self.at_start, self.ends_collapsible, self.break_pending) = line;
+                }
+            }
+        }
+        self.last_collapsible_only = collapsible;
+        out
+    }
+    fn part_text(&mut self, id: NodeId, data: &[u16], range: std::ops::Range<usize>, transform: TextTransform, ws: Ws) -> Vec<u16> {
         let at_word = transform & TextTransform::CASE_TRANSFORMS == TextTransform::CAPITALIZE && {
             let starts = self.starts_in_word(id);
             self.word_end = Some((id, text_ends_in_word(data).unwrap_or(starts)));
@@ -1095,8 +1225,8 @@ fn inside_of(arena: &RealmArena, id: NodeId) -> Option<DisplayInside> {
 // The VISIBLE text of `id` a driver reads (WebDriver's getText): none for a node not rendered or skipped, a textarea's
 // value, else the rendered text collection from `id` under what its parent hands down — its `text-transform`, its
 // `white-space` mode and its `visibility`.
-pub(crate) fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Vec<u16> {
-    visible_text_in(engine, arena, id, None, Reading::InnerText, now)
+fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, reading: Reading, now: f64) -> Vec<u16> {
+    visible_text_in(engine, arena, id, None, reading, now)
 }
 // Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
 // — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
@@ -1152,6 +1282,21 @@ fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (Nod
 fn in_range(arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, root: Option<NodeId>) -> bool {
     clip.is_none_or(|clip| intersects(arena, id, clip, root))
 }
+// Which characters of the text node `id` the last layout had for a `::first-letter`, that one's `text-transform`, and whether it
+// floats.
+fn letter_in(arena: &RealmArena, id: NodeId) -> Option<(std::ops::Range<usize>, TextTransform, bool)> {
+    let at = arena.get(crate::geometry::flat_parent(arena, id)?)?.pseudo_box(crate::dom::FIRST_LETTER).filter(|&at| crate::geometry::has_box(arena, at))?;
+    let letters = arena.first_letters.borrow();
+    let letter = letters.get(&at).filter(|letter| letter.text == id)?;
+    Some((letter.range.start as usize..letter.range.end as usize, letter.style.get_inherited_text().text_transform, letter.style.get_box().clone_float().is_floating()))
+}
+// …which the layout has to be up to date for, where one in the subtree of `id` is not as the text round it.
+pub(crate) fn place_letters(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    if with_engine_in(scope, cid, |engine, arena, now| engine.sets_first_letter_apart(arena, id, now)) == Some(true) {
+        let _ = crate::walk_ops::lay_out_realm(scope, cid);
+    }
+}
+
 // The rendered text of what a Range holds — `innerText`'s of the element holding it, read within it: what a copy holds as
 // text/plain, or the selection stringifies to (`reading`): `<p>one</p><p>two</p>` is `one\n\ntwo`, `display: none`
 // nothing (Chrome, Firefox) — and a space the range starts or ends with kept where the line shows it, between what is
@@ -1236,6 +1381,9 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         ends_collapsible: false,
         break_pending: false,
         any_rendered: false,
+        last_goes_on: false,
+        last_line: (false, false),
+        goes_on: None,
         last_collapsible_only: true,
         last_leading: 0,
         last_owed: 0,
@@ -1598,6 +1746,9 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
             return Some(text);
         }
     }
+    if inner {
+        place_letters(scope, cid, id);
+    }
     let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
         // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
@@ -1605,7 +1756,8 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         // light child no rendered slot takes is not rendered (Chrome and Firefox: its textContent, "ab", where a
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
-        if not_rendered { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
+        let reading = if inner { Reading::InnerText } else { Reading::Driver };
+        if not_rendered || inner && in_closed_drop_down(arena, id) { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) }.into()
     })?;
     if !textarea {
         if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {

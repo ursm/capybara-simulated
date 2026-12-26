@@ -7,7 +7,7 @@
 // the layout places in flow like any other and which sticks only as the page scrolls past it.
 
 use crate::deep_stack::on_deep_stack;
-use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, MARKER, PICKER_ICON};
+use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
 use crate::hit_test::box_parent_or_inline;
@@ -38,6 +38,19 @@ pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         Some(host) if pn.kind != NodeKind::Element => Some(host),
         _ => Some(p),
     }
+}
+// The element a box is of, as its styles and its tree have it: itself, or the one a generated box is of — a `::first-letter`'s
+// in a `::before`'s text that one's.
+pub(crate) fn originating_element(arena: &RealmArena, id: NodeId) -> NodeId {
+    std::iter::successors(Some(id), |&at| arena.get(at)?.generated_of.map(|(origin, _)| origin)).last().unwrap_or(id)
+}
+// Whether the current layout gave `id` a box, or an inline box's fragments.
+pub(crate) fn has_box(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| laid(arena, n).is_some() || laid_frags(arena, n).is_some())
+}
+// Whether a node is the box of a `::first-letter`.
+pub(crate) fn is_first_letter(node: &crate::dom::NodeData) -> bool {
+    node.generated_of.is_some_and(|(_, which)| usize::from(which) == FIRST_LETTER)
 }
 // …and in the RENDERING, the element whose box `id`'s is drawn inside: that parent — none for an element in the top
 // layer, rendered as the root's sibling (CSS Position 4 §3.1: "Ancestor elements with overflow, opacity, mask, etc.
@@ -102,6 +115,7 @@ pub(crate) fn rendered_legend(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn box_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
         Some((origin, which)) if usize::from(which) == crate::dom::MARKER => arena.marker_styles.borrow().get(&origin).and_then(|(_, style)| style.clone()),
+        Some((_, which)) if usize::from(which) == FIRST_LETTER => crate::style::letter_style(arena, id),
         Some((origin, which)) if usize::from(which) != crate::dom::PICKER => crate::style::generated_style(arena, origin, usize::from(which)),
         _ => crate::style::primary_style(arena, id),
     }
@@ -1816,14 +1830,14 @@ pub(crate) fn scrolled_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
 }
 fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
     let Some(node) = arena.get(id) else { return };
-    let of = |which: [usize; 3]| which.into_iter().filter_map(|which| node.pseudo_box(which));
-    let (first, last) = (of([CHECKMARK, MARKER, BEFORE]), [AFTER, PICKER_ICON].into_iter().filter_map(|which| node.pseudo_box(which)));
+    let of = |which: [usize; 4]| which.into_iter().filter_map(|which| node.pseudo_box(which));
+    let (first, last) = (of([CHECKMARK, MARKER, BEFORE, FIRST_LETTER]), [AFTER, PICKER_ICON].into_iter().filter_map(|which| node.pseudo_box(which)));
     for c in first.chain(flat_children(arena, node).iter().copied()).chain(last) {
         let Some(cn) = arena.get(c) else { continue };
         if cn.kind != NodeKind::Element {
             continue;
         }
-        if laid(arena, cn).is_some() || laid_frags(arena, cn).is_some() {
+        if has_box(arena, c) {
             out.push(c);
         } else if (arena.foreign_laid && crate::svg_geometry::renders_children(cn)) || box_style(arena, c).is_some_and(|s| s.get_box().walk_display(cn.rendering_tag()).is_contents()) {
             on_deep_stack(|| push_box_children(arena, c, out));

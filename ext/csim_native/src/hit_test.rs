@@ -700,7 +700,7 @@ impl<'a> Painting<'a> {
         let mut out: Vec<NodeId> = Vec::new();
         for (layer, _) in found {
             let id = layer.node();
-            let el = self.arena.get(id).and_then(|n| n.generated_of).map_or(id, |(origin, _)| origin);
+            let el = crate::geometry::originating_element(self.arena, id);
             if !out.contains(&el) {
                 out.push(el);
             }

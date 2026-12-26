@@ -329,6 +329,34 @@ RSpec.describe 'line breaking' do
     expect(broken(shapes.keys)).to eq(shapes)
   end
 
+  # A percent or a cent sign goes with the letter or the digit after it, wide as it is, and a combining mark is no character of
+  # its own, in an element of its own neither (Chrome 159 and Firefox 162 alike; both break between a hyphen and another, but not
+  # where a mark is on the first).
+  it 'breaks after a full-width sign and a combining mark as after what they go with' do
+    shapes = {
+      'x％5'              => ['x％5', 35],
+      'x％a'              => ['x％a', 35],
+      '％<b>5</b>'        => ['％5', 26],
+      'x％あ'             => ['x％|あ', 26],
+      ")\u0301("          => [")\u0301|(", 10],
+      "a,\u0301(b)"       => ["a,\u0301|(b)", 29],
+      "x–\u03015"         => ["x–\u0301|5", 19],
+      "-<b>\u0301</b>-"   => ["-\u0301-", 19],
+      "日<b>\u0301</b>（" => ["日\u0301|（", 16]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # …nor is a soft hyphen an opportunity before what no line starts with (UAX #14 LB13), in an element of its own too: Chrome's,
+  # Firefox breaking there.
+  it 'does not break at a soft hyphen before a closing mark' do
+    shapes = {
+      'abっ&shy;!cd'        => ["ab|っ\u00ad!cd", 45],
+      'abー<b>&shy;!</b>cd' => ["ab|ー\u00ad!cd", 45]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
   # Between two elements, by one rule for the lines and the min-content width: the text after a space of a `nowrap` one goes on in
   # its line, a wide character too, and one whose words break anywhere may end a line whatever follows and whatever wraps around it
   # (Chrome 159 and Firefox 162 alike; the space `nowrap` ends in is an opportunity to Firefox's measure alone).
@@ -349,6 +377,39 @@ RSpec.describe 'line breaking' do
     session = page(widths.keys.map {|body| "<div>#{body}</div>" }.join, 'div { width: min-content } b { overflow-wrap: anywhere; font-weight: normal }')
     got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => Math.round(div.getBoundingClientRect().width))")
     expect(widths.keys.zip(got).to_h).to eq(widths)
+  end
+
+  # `word-break: keep-all` (CSS Text 3 §5.2): none between two letters or numbers, across elements too, and the rest as they are.
+  # (Chrome 159 and Firefox 162 alike.)
+  it 'keeps the letters of a word together under word-break: keep-all' do
+    kept = ->(text) { %(<p style="word-break:keep-all">#{text}</p>) }
+    shapes = {
+      kept['日本 語']             => ['日本 |語', 32],
+      kept['日本、語文']          => ['日本、|語文', 48],
+      kept['（日本）語']          => ['（日本）|語', 64],
+      kept['日本x語1']            => ['日本x語1', 67],
+      kept['日ー本ッカ']          => ['日ー本ッカ', 80],
+      kept['日<b>本</b>語']       => ['日本語', 48],
+      kept['日本<wbr>語']         => ['日本|語', 32],
+      kept['日本…語']             => ['日本…|語', 42],
+      kept['日本ไทย日本']         => ['日本|ไทย|日本', 32],
+      '日本<b>語文</b>章'         => ['日|本|語|文|章', 16]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # (…CSS Text 3 has an emoji and a `／` among the letters, as Firefox, and a `々`, as Chrome — both break between the two)
+  it 'keeps what is of an ideograph\'s class with the letters under word-break: keep-all' do
+    bodies = %w[日😀本 日／本 日々本 々☆].map {|text| %(<p style="word-break:keep-all">#{text}</p>) }
+    expect(broken(bodies).values.map(&:first)).to eq(%w[日😀本 日／本 日々本 々|☆])
+  end
+
+  # …but where `overflow-wrap` breaks one no line has room for. (Chrome 159 and Firefox 162 alike.)
+  it 'breaks a word of keep-all that no line has room for under overflow-wrap' do
+    texts   = {'日本語の文章です' => 3, '日本語<b>の文</b>章です' => 3, 'あ 日本語、' => 3, '日本。語' => 2}
+    session = page(texts.keys.map {|text| "<div>#{text}</div>" }.join, 'div { line-height: 24px; width: 50px; word-break: keep-all; overflow-wrap: break-word }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => div.getBoundingClientRect().height / 24)")
+    expect(texts.keys.zip(got).to_h).to eq(texts)
   end
 
   # An emoji is a character a line breaks on either side of, as a wide one is (UAX #14's ID and EB) — a whole cluster of them, a

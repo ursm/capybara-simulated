@@ -338,13 +338,9 @@ fn with_functions(engine: &StyleEngine, style: &Arc<ComputedValues>, resolver: &
 
 // ── the target anchor element ──────────────────────────────────────────────────────────────────────────────────────
 
-// The element a box is of, as its styles and its tree have it: a generated box's the one it is of.
-fn element_of(arena: &RealmArena, id: NodeId) -> NodeId {
-    arena.get(id).and_then(|n| n.generated_of).map_or(id, |(origin, _)| origin)
-}
 // The shadow root of the tree a name declared at cascade level `level` for box `id` is of, None for the document's.
 fn scope_root(engine: &StyleEngine, arena: &RealmArena, id: NodeId, level: CascadeLevel) -> Option<NodeId> {
-    engine.scope_root(arena, element_of(arena, id), level)
+    engine.scope_root(arena, geometry::originating_element(arena, id), level)
 }
 
 // Where a box is in flat tree order: which child each element on the way down to it is, a `::before` ahead of all of them and
@@ -798,7 +794,7 @@ impl Settling<'_> {
         let Some(at) = option.checked_sub(1) else { return Some(base.clone()) };
         let fallbacks = &base.get_position().position_try_fallbacks;
         let item = fallbacks.value.0.get(at)?;
-        self.finder.engine.position_option(self.arena(), element_of(self.arena(), id), base, fallbacks.scope, block, item)
+        self.finder.engine.position_option(self.arena(), geometry::originating_element(self.arena(), id), base, fallbacks.scope, block, item)
     }
     // The options of box `id` in the order they are tried (`position-try-order`), the first one last.
     fn options(&self, id: NodeId, base: &Arc<ComputedValues>, block: WritingMode) -> Vec<usize> {
@@ -1043,7 +1039,7 @@ fn settle(engine: &StyleEngine, arena: &RealmArena, rounds: u32) -> bool {
     }
     let hides = anchors.boxes.borrow().values().flatten().any(|b| b.hidden);
     anchors.hides.set(hides);
-    settling.moved.iter().for_each(|&id| arena.note_restyled(element_of(arena, id)));
+    settling.moved.iter().for_each(|&id| arena.note_restyled(geometry::originating_element(arena, id)));
     let again = !settling.moved.is_empty();
     if !again {
         anchors.rounds.set(0);
@@ -1088,7 +1084,7 @@ pub(crate) fn rules_moved(arena: &RealmArena, names: &PrecomputedHashSet<Atom>) 
     };
     for (&id, was) in anchors.boxes.borrow_mut().iter_mut().filter(|(_, was)| was.as_ref().is_some_and(|was| names_one(was))) {
         *was = None;
-        arena.note_restyled(element_of(arena, id));
+        arena.note_restyled(geometry::originating_element(arena, id));
     }
     anchors.moved();
 }
@@ -1097,7 +1093,7 @@ pub(crate) fn rules_moved(arena: &RealmArena, names: &PrecomputedHashSet<Atom>) 
 // between.
 pub(crate) fn removed(arena: &RealmArena, root: NodeId) {
     if !arena.anchors.is_empty() {
-        arena.anchors.boxes.borrow_mut().retain(|&id, _| arena.shadow_including_root(element_of(arena, id)) != root);
+        arena.anchors.boxes.borrow_mut().retain(|&id, _| arena.shadow_including_root(geometry::originating_element(arena, id)) != root);
     }
 }
 
