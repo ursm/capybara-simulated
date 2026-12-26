@@ -5,7 +5,7 @@
 // marks — are drawn as one, each where the cluster is (Chrome and Firefox).
 
 use crate::dom::{register, NodeId, RealmArena};
-use crate::svg_geometry::{apply, invert, is_foreign_object, is_svg, measured, numbers_value, rendered_text, renders_children, text_of, union_points, viewport_of, NOT_RENDERED};
+use crate::svg_geometry::{apply, invert, is_foreign_object, is_svg, measured, numbers_value, rendered_text, renders_children, text_box_in_viewport, text_of, union_points, viewport_of, NOT_RENDERED};
 use crate::svg_text_layout::{text_layout, Fragment};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -84,6 +84,37 @@ fn char_of(arena: &RealmArena, id: NodeId, at: usize) -> Option<Char> {
     let [x, y, x2, y2] = union_points([[left, -f.asc], [right, -f.asc], [left, f.desc], [right, f.desc]].map(|[x, y]| apply(&m, x, y)).into_iter())?;
     let [start, end] = if f.rtl { [far, near] } else { [near, far] };
     Some(Char { start, end, cell: [x, y, x2 - x, y2 - y], rotate: f.turn() })
+}
+// The rects in the viewport of what is in a range of a text node's data in an SVG text (CSSOM View §6.1): one for each stretch laid
+// out in one go, around its characters there, and for a range of one place the caret's — before the character it is before, or
+// after the last (Chrome; Firefox has none for a caret). None for a text node of no SVG text.
+pub(crate) fn text_rects(arena: &RealmArena, node: NodeId, from: u32, to: u32) -> Option<Vec<[f64; 4]>> {
+    let parent = arena.get(node)?.parent.filter(|&p| arena.get(p).is_some_and(is_svg))?;
+    let text = text_of(arena, parent).unwrap_or(parent);
+    let rect = |f: &Fragment, [left, right]: [f64; 2]| {
+        let m = f.map();
+        let corners = [[left, -f.asc], [right, -f.asc], [left, f.desc], [right, f.desc]];
+        text_box_in_viewport(arena, text, union_points(corners.map(|[x, y]| apply(&m, x, y)).into_iter())?)
+    };
+    let mut rects = Vec::new();
+    let mut after = None;
+    for f in fragments(arena, parent).filter(|f| f.text == node && !f.hidden) {
+        let clusters = f.clusters();
+        let offset = |c: &Cluster| f.offsets[c.units[0]];
+        if from == to {
+            // (…the edge a character starts at, and the one it ends at)
+            let [start, end] = if f.rtl { [1, 0] } else { [0, 1] };
+            if let Some(c) = clusters.iter().find(|c| offset(c) >= from) {
+                return Some(rect(&f, [c.edges[start]; 2]).into_iter().collect());
+            }
+            after = clusters.last().and_then(|c| rect(&f, [c.edges[end]; 2]));
+            continue;
+        }
+        let edges = clusters.iter().filter(|c| (from..to).contains(&offset(c))).map(|c| c.edges);
+        rects.extend(edges.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]).and_then(|edges| rect(&f, edges)));
+    }
+    rects.extend(after);
+    Some(rects)
 }
 // How far `count` characters from the one numbered `from` advance, those there are — a cluster's with its first; none where
 // there is no such character.

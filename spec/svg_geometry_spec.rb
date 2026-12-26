@@ -407,6 +407,41 @@ RSpec.describe 'SVG geometry' do
     expect(got[2].first(2)).to eq([5, 78])
   end
 
+  # A Range's rects in an SVG text (CSSOM View §6.1): one round the characters of each stretch, and the caret's where the range is
+  # one place. The x and the width are Chrome 159's, and Firefox 162's but for a caret, of which it has none, and a text in several
+  # stretches, whose rects it draws together.
+  it 'gives a Range its rects in a text' do
+    body = [
+      '<text x="10" y="30">ab<tspan dx="5">cd</tspan></text>',
+      '<text x="10 50" y="30">abcd</text>',
+      '<text x="100" y="30">אבג ab</text>',
+      '<text x="10" y="30">  ab   cd  </text>'
+    ].map {|text| "<svg width='300' height='40' style='display:block'>#{text}</svg>" }.join
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body style='margin:0;font:20px \"Liberation Sans\"'>#{body}"]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const texts = [...document.querySelectorAll('text')].map((text) => text.firstChild);
+        const rects = (node, from, to) => {
+          const range = document.createRange();
+          range.setStart(node, from);
+          range.setEnd(node, to);
+          return [...range.getClientRects()].map((r) => [r.x, r.width].map((x) => Math.round(x * 10) / 10));
+        };
+        return [
+          rects(texts[0], 0, 2), rects(texts[0].nextSibling.firstChild, 0, 2), rects(texts[1], 0, 4), rects(texts[2], 0, 6),
+          rects(texts[2], 0, 1), rects(texts[3], 0, 11), rects(texts[3], 3, 4), rects(texts[0], 1, 1), rects(texts[3], 11, 11)
+        ];
+      })()
+    JS
+    expect(got).to eq(
+      [
+        [[10, 22.2]], [[37.2, 21.1]], [[10, 11.1], [50, 32.2]], [[100, 33], [133, 27.8]],
+        [[120.4, 12.6]], [[10, 48.9]], [[21.1, 11.1]], [[21.1, 0]], [[58.9, 0]]
+      ]
+    )
+  end
+
   # What conditional processing excludes (SVG 2 §5.6) is not visible, nor anything in it (Chrome and Firefox).
   it 'answers checkVisibility() of conditionally excluded content' do
     s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })

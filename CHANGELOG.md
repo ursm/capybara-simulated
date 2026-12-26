@@ -260,6 +260,7 @@
   `unicode-bidi`, `text-transform`, `xml:space="preserve"`, and the lines a `white-space: pre` keeps — its client rects,
   `getBBox()`, clicks and screenshots with it. What is in an element that is no text's (a `<g>` in a `<text>`) is no part of it.
   Nothing is drawn of an `<a>` in it, or of a `<textPath>`, that is `display: contents`.
+- **A Range over an SVG text's characters has its rects**, and its caret.
 - An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
