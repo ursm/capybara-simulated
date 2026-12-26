@@ -170,9 +170,9 @@ RSpec.describe 'an out-of-flow box in the area of a grid' do
       })
     JS
     expect(insets).to eq([
-      %w[0px 195.4px 25px 0px],       # Chrome: 0px 195.391px 25px 0px
-      %w[20px 20.5px 5px 174.9px],    # Chrome: 20px 20.5px 5px 174.891px
-      %w[0px 174.9px -10px 20.5px]    # Chrome: 0px 174.891px -10px 20.5px
+      %w[0px 195.391px 25px 0px], # (Chrome's)
+      %w[20px 20.5px 5px 174.891px],
+      %w[0px 174.891px -10px 20.5px]
     ])
   end
 

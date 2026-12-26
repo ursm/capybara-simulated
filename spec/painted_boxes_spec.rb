@@ -504,4 +504,14 @@ RSpec.describe 'painted boxes' do
       [320, 30] => black
     })
   end
+
+  # A glyph is at the nearest quarter of a pixel of where its text is, in Chrome 159 and Firefox 162: what is a hundredth of a
+  # pixel from another looks the same.
+  it 'draws a glyph at a quarter of a pixel' do
+    at      = [10, 10.12, 10.15, 10.35, 10.4, 10.6, 10.65, 10.85, 10.9]
+    session = visit(at.each_with_index.map {|x, i| %(<p style="left:#{x}px;top:#{i * 30}px">X) }.join, css: 'body{background:#fff}p{position:absolute;margin:0;font:20px/20px Ahem}')
+    image   = shot(session)
+    covered = at.each_index.map {|i| 1 - (image[10, (i * 30) + 10][0] / 255r) }
+    expect(covered.map {|part| (part * 4).round(1).to_f }).to eq([4, 4, 3, 3, 2, 2, 1, 1, 0])
+  end
 end

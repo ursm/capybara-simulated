@@ -264,7 +264,7 @@ RSpec.describe 'line breaking' do
     r, w = lay('<div id=t style="width:min-content">aaaa&shy;bbbbbb</div>')
     expect(r['t'][2]).to be_within(0.01).of(w.call('bbbbbb'))              # the widest piece, hyphen included where shown
     r2, w2 = lay('<div id=t style="width:min-content">aaaaaaa&shy;bb</div>')
-    expect(r2['t'][2]).to be_within(0.01).of(w2.call('aaaaaaa-'))
+    expect(r2['t'][2]).to eq(76.8125)                                      # its 76.8 in 1/64ths, rounded up
   end
 
   # ── breaking inside a word ──

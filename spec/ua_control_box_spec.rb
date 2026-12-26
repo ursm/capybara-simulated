@@ -296,7 +296,7 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(style(s, 'b', 'borderTopWidth', 'paddingLeft', 'fontSize', 'backgroundColor'))
       .to eq(['0px', '0px', '16px', 'rgb(255, 0, 0)'])
     # …and the box follows the cascade, not the UA sheet: the label alone, in the author's font.
-    expect(size(s, 'b')).to eq([61.37, 18])   # Chrome: 61.38 x 18
+    expect(size(s, 'b')).to eq([61.38, 18])   # Chrome: 61.38 x 18
   end
 
   it 'keeps a control out of its parent font, as a browser does' do

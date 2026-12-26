@@ -339,7 +339,7 @@ RSpec.describe 'native layout inline-atomic' do
     end
     # …and a gap that sits EXACTLY at the line's END is either cut as hanging or kept and widened, which is a
     # whole gap's share of the free space — which must not be decided on the last bit of two sums accumulated
-    # in different orders. That is the coincidence `LINE_FIT_EPS` is for, applied to this comparison too. The
+    # in different orders. That is the coincidence layout.rs `overflows` is for, in this comparison too. The
     # first shape lands on it: a `white-space: pre` run's SINGLE trailing space, then a collapsible one, then
     # the atomic, at a width where native's following gap came out 125.59999999999998 against an end of 125.6 —
     # its atomic at 133.12 where Chrome says 140.

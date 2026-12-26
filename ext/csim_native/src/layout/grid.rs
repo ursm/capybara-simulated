@@ -173,7 +173,7 @@ impl Axis<'_> {
         if let Some(handed) = &self.handed {
             return (handed.tracks.len() + 1).saturating_sub(self.head[3] as usize - len) / len;
         }
-        let basis = size;
+        let (basis, gap) = (size, units(gap));
         let fixed = |at: usize| {
             let t = Track::read(&self.tracks[at * TRACK_STRIDE..], basis);
             match (t.min, t.max) {
@@ -184,14 +184,18 @@ impl Axis<'_> {
             }
         };
         let count = self.tracks.len() / TRACK_STRIDE;
-        let copy: f64 = (start..start + len).map(|at| fixed(at).max(1.0) + gap).sum();
-        let rest: f64 = (0..start).chain(start + len..count).map(|at| fixed(at) + gap).sum();
+        // How many `in_units` of the tracks come to `room`, a gap after the last counted on both sides.
+        let reach = |room: f64, in_units: fn(f64) -> f64| {
+            let copy: f64 = (start..start + len).map(|at| in_units(fixed(at)).max(1.0) + gap).sum();
+            let rest: f64 = (0..start).chain(start + len..count).map(|at| in_units(fixed(at)) + gap).sum();
+            (units(room) + gap - rest) / copy
+        };
         let room = if is_auto(size) { max } else { size };
-        // (…a gap after the last track counted on both sides)
+        // (…a track no more than a unit from its length: 33.33px ones fill 300px with 9, at most and at least, Chrome and Firefox)
         if !is_auto(room) {
-            (((room + gap - rest + LINE_FIT_EPS) / copy).floor()).clamp(1.0, MAX_LINE as f64) as usize
+            reach(room, units).floor().clamp(1.0, MAX_LINE as f64) as usize
         } else if !is_auto(min) && min > 0.0 {
-            (((min + gap - rest - LINE_FIT_EPS) / copy).ceil()).clamp(1.0, MAX_LINE as f64) as usize
+            reach(min, units_up).ceil().clamp(1.0, MAX_LINE as f64) as usize
         } else {
             1
         }

@@ -719,15 +719,7 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
     let text = text.replace('\0', "");
     let (name, face_scale, vertical) = crate::font::with_font(handle, |fm| fm.source())?;
     let primary = face(&name)?;
-    let (placed, advance) = shape(&text, handle, size, if kerning { &[] } else { &[b"kern"] }, rtl);
-    let (rings, sprites, edges) = outlines(&placed);
-    let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);
-    for (x, y) in rings.iter().flatten().copied().chain(corners) {
-        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
-    }
-    // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
-    let ink = edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
+    let (mut placed, advance) = shape(&text, handle, size, if kerning { &[] } else { &[b"kern"] }, rtl);
     // (…the face's vertical metrics carry its `size-adjust` already; its em square and baselines are at the size it
     // draws at)
     let (asc, desc) = vertical.map_or((0.8 * face_scale, 0.2 * face_scale), |v| (v.asc, v.desc));
@@ -735,7 +727,7 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
     let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r).round(), (face_size * (1.0 - r)).round()));
     let mut line = Line {
         advance,
-        ink,
+        ink: [0.0; 4],
         // (…`+ 0.0`: a descent that rounds to zero is 0, not -0)
         ascent: (asc * size).round() + 0.0,
         descent: (desc * size).round() + 0.0,
@@ -743,6 +735,23 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
         baselines: base_baselines(&primary, face_size),
         mask: None,
     };
+    // Each glyph drawn at the nearest quarter of a pixel, as Chrome and Firefox draw it: a text a hundredth of one from another
+    // is drawn the same.
+    if let Some(place) = place.filter(|place| place.turn.is_none()) {
+        let (squeeze, (x, _)) = line.pen(place);
+        let origin = place.anchor.0 + x;
+        if squeeze == 1.0 {
+            placed.iter_mut().for_each(|g| g.x = ((origin + g.x) * 4.0).round() / 4.0 - origin);
+        }
+    }
+    let (rings, sprites, edges) = outlines(&placed);
+    let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);
+    for (x, y) in rings.iter().flatten().copied().chain(corners) {
+        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+    }
+    // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
+    line.ink = edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
     if let Some(place) = place.filter(|_| l.is_finite()) {
         line.mask = match place.turn {
             None => line.draw(place, (l, t, r, b), &rings, &sprites),

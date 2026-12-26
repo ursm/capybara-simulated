@@ -252,6 +252,10 @@
   `&thinsp;`), which stood in the middle of a word before; at a `<wbr>` at the start of a line; after every space of
   `white-space: break-spaces`, whose spaces go on to the next line; after an ideographic space (U+3000) and not before
   one; and after a wrapping element's space inside a `nowrap` one. A newline beside a zero-width space is no space.
+- **A width measured and set again holds the same lines**, in the digits a page writes it back in
+  (`rect.width.toFixed(2)`, `getComputedStyle(el).width`), as in the browsers: a box its text sizes is a whole number of
+  1/64px, rounded up. Boxes whose rounded percentages come to a hair more than the whole (`16.67%` six times in 300px) stay
+  one row, and `repeat(auto-fill, 33.34px)` is three tracks in 100px.
 - **The rectangles of text** (`getClientRects()` of an element or a `Range`): one of no width for a line break alone on
   its line, in a `pre` or by a `<br>`, a line of vertical text in one piece, and the words of a justified line where the
   spaces before them leave them.
