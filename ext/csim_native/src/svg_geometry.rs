@@ -229,9 +229,9 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 // its children's (`StyleEngine::inheriting_style`) — an icon of a sprite in the `fill` and the `currentColor` of its
 // `<use>`, a `<text>` of a `<defs>` used with `font-size: 40px` set at 40. In a `<clipPath>`'s, a pattern's, a mask's,
 // a marker's content it is the element's in place, resolved on its own where the traversal styled none of it, as it
-// does nothing under a `display: none` (`StyleEngine::undisplayed_style`). Asked where a geometry read or the painter
-// lent the engine (`with_instance_styles`), each element's resolved once an expansion; elsewhere — a client rect, a hit
-// test, no engine at hand — none, and an element of an instance has the style it has in place, or is rendered with none.
+// does nothing under a `display: none` (`StyleEngine::undisplayed_style`). Asked where a geometry read, a scroll or the
+// painter lent the engine (`with_instance_styles`), each element's resolved once an expansion; elsewhere, no engine at hand,
+// none, and an element of an instance has the style it has in place, or is rendered with none.
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
 }
@@ -2887,21 +2887,21 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
 }
 
-// What `ask` measures of the realm the op works in, again once a face it is measured by is told.
+// What `ask` measures of the realm the op works in — of `cid` — the clones of a `<use>` styled as in its instance
+// (`with_instance_styles`), again once a face it is measured by is told.
 pub(crate) fn measured<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&RealmArena) -> R) -> R {
     let cid = crate::dom::realm_id(scope);
-    crate::font_resolve::with_style_faces(scope, cid, |scope| ask(crate::dom::realm(scope, cid)))
+    measured_in(scope, cid, ask)
+}
+pub(crate) fn measured_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&RealmArena) -> R) -> R {
+    crate::font_resolve::with_style_faces(scope, cid, |scope| crate::rendered::styling_instances(scope, cid, &ask))
 }
 
 // __dom.svgBBox(element, fill, stroke) -> `bbox`'s [x, y, w, h], or null for an empty box.
 fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let (fill, stroke) = (args.get(1).is_true(), args.get(2).is_true());
-    let cid = crate::dom::realm_id(scope);
-    let answer = crate::font_resolve::with_style_faces(scope, cid, |scope| {
-        crate::rendered::with_engine_in(scope, cid, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)))
-    });
-    match answer.flatten() {
+    match measured(scope, |arena| bbox(arena, id, fill, stroke)) {
         Some(b) => {
             let value = numbers_value(scope, &b);
             rv.set(value);

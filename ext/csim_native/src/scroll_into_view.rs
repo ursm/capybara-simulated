@@ -356,6 +356,21 @@ fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: Dr
     }
 }
 
+// What `plan` answers over realm `cid`'s boxes, the engine lent to it for what a `<use>` shows, which nothing else styles
+// (svg_geometry.rs `with_instance_styles`).
+fn planned<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, plan: impl FnOnce(&mut RealmArena) -> R) -> R {
+    let d = dom(scope);
+    let arena = d.arena.enter(cid);
+    match d.styles.get(&cid) {
+        Some(engine) => crate::svg_geometry::with_instance_styles(engine, || plan(arena)),
+        None => plan(arena),
+    }
+}
+// …the box of `id` in the viewport so.
+fn box_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<[f64; 4]> {
+    planned(scope, cid, |arena| rendered_box(arena, id))
+}
+
 // The moves of a plan made, innermost first, each queuing its box's scroll events: whether any box moved.
 fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, moves: Vec<(NodeId, [f64; 2])>) -> bool {
     moves.into_iter().fold(false, |moved, (p, to)| scroll_move(scope, cid, p, to.map(Some)) || moved)
@@ -381,9 +396,9 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
         return;
     }
     let aligns = physical(arena, id, block, inline);
-    let plan = cssom_plan(arena, id, aligns);
+    let plan = planned(scope, cid, |arena| cssom_plan(arena, id, aligns));
     make(scope, cid, plan);
-    let landed = rendered_box(realm(scope, cid), id);
+    let landed = box_of(scope, cid, id);
     scroll_frames(scope, cid, landed, aligns);
 }
 // The element `id` a `focus()` focused shown: centred along an axis it isn't shown on — a `<textarea>` with no text selected
@@ -409,7 +424,7 @@ pub(crate) fn scroll_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Nod
 // those its frame is in.
 pub(crate) fn show_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
     scroll_if_needed(scope, cid, id, false);
-    let shown = rendered_box(realm(scope, cid), id);
+    let shown = box_of(scope, cid, id);
     scroll_frames(scope, cid, shown, [Align::CenterUnlessShown; 2]);
 }
 // The box `p` scrolled, and none around it, to align what is at `target` in it.
@@ -495,7 +510,7 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     if lay_out_realm(scope, cid).is_err() {
         return false;
     }
-    let plan = if_needed_plan(realm(scope, cid), id, nearest);
+    let plan = planned(scope, cid, |arena| if_needed_plan(arena, id, nearest));
     make(scope, cid, plan)
 }
 

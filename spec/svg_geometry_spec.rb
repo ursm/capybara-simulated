@@ -853,6 +853,37 @@ RSpec.describe 'SVG geometry' do
   end
 
   # (…an icon of a sprite, which is no element of the page there)
+  # The instance is in a shadow tree of its own (SVG 2 §5.6.3), whose elements the rules match as the clones they are, with
+  # no `svg` or `.on` around them that is around the `<use>` alone — for a client rect as for a painting.
+  it "measures a use's instance by the rules that match in its own tree" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block} rect{width:10px;height:10px} .off rect{width:40px} .on rect{height:50px} rect:nth-child(2){x:20px}</style>
+      <svg width=0 height=0 class=off><defs><path/><rect id=shape /></defs></svg>
+      <svg width=100 height=100 class=on><use id=use href="#shape"/></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('(({x, y, width, height}) => [x, y, width, height])(use.getBoundingClientRect())')).to eq([0, 0, 10, 10])
+    expect(s.evaluate_script('[document.elementFromPoint(5, 5)?.id, document.elementFromPoint(5, 30)?.id, document.elementFromPoint(25, 5)?.id]')).to eq(['use', '', ''])
+  end
+
+  # (…a scroll to it too, and a range's rects, the referenced element in a tree that is not rendered: Chrome and Firefox)
+  it "scrolls to a use by its instance's transforms" do
+    page = <<~HTML
+      <svg style="display:none"><g id=gg><rect width=10 height=10 transform="translate(20 30)"/></g></svg>
+      <div style="height:3000px"></div><svg style="display:block" width=200 height=100><use id=u href=#gg y=60 /></svg><div style="height:3000px"></div>
+    HTML
+    got = on_page(page, <<~JS)
+      (() => {
+        u.scrollIntoView();
+        const range = document.createRange();
+        range.selectNode(u);
+        const {x, y, width, height} = range.getBoundingClientRect();
+        return [scrollY, [x, y, width, height]];
+      })()
+    JS
+    expect(got).to eq([3090, [20, 0, 10, 10]])
+  end
+
   it 'finds a use by what its instance draws' do
     hits = on_page(<<~HTML, '[[5, 5], [55, 5], [80, 5], [115, 15], [105, 5], [135, 15], [205, 45], [5, 65], [55, 65], [105, 65], [155, 65]].map(([x, y]) => document.elementFromPoint(x, y).id)')
       <svg id=sv width=300 height=100 style="display:block"><defs><rect id=dr width=30 height=30 /><g id=dg><rect width=20 height=20 /></g><rect id=dn width=30 height=30 pointer-events=none /><use id=du href=#dr /></defs>

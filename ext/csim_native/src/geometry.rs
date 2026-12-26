@@ -1335,9 +1335,11 @@ pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &Realm
     use crate::layout::{CLIP_X, CLIP_Y};
     let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
     let first = laid_out.then(|| {
-        client_rects(arena, id)
-            .and_then(|rects| rects.iter().find(|&&[_, _, w, h]| w > 0.0 && h > 0.0).or(rects.first()).copied())
-            .or_else(|| rendered_box(arena, id))
+        crate::svg_geometry::with_instance_styles(engine, || {
+            client_rects(arena, id)
+                .and_then(|rects| rects.iter().find(|&&[_, _, w, h]| w > 0.0 && h > 0.0).or(rects.first()).copied())
+                .or_else(|| rendered_box(arena, id))
+        })
     });
     let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
     // (…as edges, `[left, top, right, bottom]`, each cut in turn)
@@ -2159,12 +2161,12 @@ pub(crate) fn content_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
         Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)].map(|v| v / zoom_of(arena, id)))
     })
 }
-// What `read` measures of `id` in realm `cid` — a graphics element's again once a face it is measured by is told.
+// What `read` measures of `id` in realm `cid` — a graphics element's as svg_geometry.rs `measured` has it.
 fn of_element<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, read: fn(&RealmArena, NodeId) -> R) -> R {
     if !crate::dom::realm(scope, cid).get(id).is_some_and(crate::svg_geometry::is_svg) {
         return read(crate::dom::realm(scope, cid), id);
     }
-    crate::font_resolve::with_style_faces(scope, cid, |scope| read(crate::dom::realm(scope, cid), id))
+    crate::svg_geometry::measured_in(scope, cid, |arena| read(arena, id))
 }
 fn answer_into<const N: usize>(
     scope: &mut v8::PinScope<'_, '_>,

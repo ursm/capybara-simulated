@@ -38,6 +38,7 @@
 - `getComputedStyle(el).transform` has an SVG element's `transform` attribute, and a gradient's and a pattern's too, which an
   animation or a transition of it starts from.
 - `transform-box: content-box` and `fill-box` are followed on HTML boxes.
+- What a `<use>` shows is measured by the rules that match in its own shadow tree.
 
 ### Embedded documents
 

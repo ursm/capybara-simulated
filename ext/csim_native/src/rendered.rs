@@ -1305,16 +1305,17 @@ pub(crate) fn frames_rendered(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, ho
 // measured with, which nothing measured before, is told (font_resolve.rs `teach_style_faces`), what the pass `kept`
 // forgotten.
 pub(crate) fn measured_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, kept: &crate::clip_path::Clips, ask: impl Fn(&RealmArena) -> R) -> R {
-    let read = |scope: &mut v8::PinScope<'_, '_>| {
-        let styled = with_engine_in(scope, cid, |engine, arena, _| crate::svg_geometry::with_instance_styles(engine, || ask(arena)));
-        styled.unwrap_or_else(|| ask(crate::dom::realm(scope, cid)))
-    };
-    let answer = read(scope);
+    let answer = styling_instances(scope, cid, &ask);
     if !crate::font_resolve::teach_style_faces(scope, cid) {
         return answer;
     }
     kept.forget();
-    read(scope)
+    styling_instances(scope, cid, &ask)
+}
+// …asked once.
+pub(crate) fn styling_instances<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&RealmArena) -> R) -> R {
+    let styled = with_engine_in(scope, cid, |engine, arena, _| crate::svg_geometry::with_instance_styles(engine, || ask(arena)));
+    styled.unwrap_or_else(|| ask(crate::dom::realm(scope, cid)))
 }
 
 // The generations of a realm that a style read's answer keys on (`Answered`, canvas_state.rs `inherited_rtl`): the
