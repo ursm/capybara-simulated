@@ -740,9 +740,10 @@ fn rides(cp: u32, prev: i64) -> bool {
     matches!(cp, 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF) && prev >= 0 && crate::unicode::is_emoji_base(prev as u32)
 }
 
-// Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character.
+// Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character, nor on a
+// letter of a cursive script, whose joins it would break (CSS Text 3 §8.2.1; Chrome and Firefox).
 fn takes_spacing(cp: u32, prev: i64) -> bool {
-    !joined(cp, prev) && !zero_width(cp)
+    !joined(cp, prev) && !zero_width(cp) && !crate::unicode::is_cursive(cp)
 }
 // Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
 // a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a
@@ -752,14 +753,19 @@ fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
     (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
 }
+// (…a pictograph's modifier and its variation selector with it)
+fn ends_pictograph(prev: i64) -> bool {
+    let cp = prev.unsigned_abs() as u32;
+    matches!(cp, 0xFE0F | 0x1F3FB..=0x1F3FF) || crate::unicode::is_extended_pictographic(cp)
+}
 fn flag(cp: u32, prev: i64) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
 }
 // What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
-// comes next adds nothing to — or nothing it joins where `cp` ended a flag.
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph.
 fn after(cp: u32, prev: i64) -> i64 {
     match () {
-        _ if flag(cp, prev) => -1,
+        _ if flag(cp, prev) || cp == 0x200D && !ends_pictograph(prev) => -1,
         _ if joined(cp, prev) => -i64::from(cp),
         _ => i64::from(cp),
     }

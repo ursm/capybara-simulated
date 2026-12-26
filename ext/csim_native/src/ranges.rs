@@ -660,7 +660,10 @@ fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         for part in selected(arena, s, e) {
             match part {
                 Selected::Element(el) => rects.extend(crate::geometry::client_rects(arena, el).unwrap_or_default().concat()),
-                Selected::Text(t, from, to) => rects.extend(arena.text_rects(g, t, from, to).concat()),
+                Selected::Text(t, from, to) => {
+                    let drawn = crate::svg_text::text_rects(arena, t, from, to);
+                    rects.extend(drawn.unwrap_or_else(|| arena.text_rects(g, t, from, to)).concat());
+                }
             }
         }
         rects

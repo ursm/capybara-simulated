@@ -46,6 +46,26 @@
   Chrome.
 - `text-transform: capitalize` goes on with a word past a soft hyphen, a mark or a middle dot (`ab&shy;cd` is `Abcd`), and starts
   one after an inline-block, a block and an apostrophe that begins it (`'tis` is `'Tis`), in `innerText` too.
+- `text-transform: capitalize` writes a word's first letter in title case (`ǆ` as `ǅ`, `ß` as `Ss`, Georgian as it is), and
+  leaves a circled letter alone.
+- **`@counter-style` rules** define what a marker and a `counter()` write: every system, `extends`, ranges, padding and fallbacks,
+  in the page's sheets and a shadow tree's, and as a script changes a rule.
+- `letter-spacing` is not added to the letters of a cursive script (Arabic, Syriac, Mongolian, …).
+- **White space alone in its element** (`a<b> </b>b`), or between two images, has its rect, its carets and its place under a
+  point, and stays between its element's margins in right-to-left text. A point where one text node ends and the next starts
+  finds the one it is on.
+- A Range over a tab in preserved text is as wide as the tab, and one over white space its line removed, or over a line feed,
+  has a rect of no width there.
+- **Lines break at punctuation where both browsers break them** — before an opening bracket after a closing one or a comma
+  (`f(a)(b)`), after a question mark (`/search?q=a`) — and in Japanese and Chinese text not before a closing bracket, a full
+  stop, a `々` or an ellipsis, nor after an opening bracket.
+- A line breaks on either side of an emoji (`😀😀😀` wraps), and never inside one.
+- A line breaks after a hyphen before a symbol (`x-★`), and `overflow-wrap` breaks between two elements' characters that
+  `word-break: break-all` holds together. A soft hyphen before another element shows its hyphen only where that fits.
+- `word-break: break-word` breaks a word that does not fit, as `overflow-wrap: anywhere` does.
+- The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
+- `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
+  width space.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
@@ -253,6 +273,8 @@
 - **An SVG text is laid out by all that sets it**: `textLength` and `lengthAdjust`, a `<textPath>` along its path, `writing-mode`,
   `unicode-bidi`, `text-transform`, `xml:space="preserve"`, and the lines a `white-space: pre` keeps — its client rects,
   `getBBox()`, clicks and screenshots with it. What is in an element that is no text's (a `<g>` in a `<text>`) is no part of it.
+  Nothing is drawn of an `<a>` in it, or of a `<textPath>`, that is `display: contents`.
+- **A Range over an SVG text's characters has its rects**, and its caret.
 - An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.

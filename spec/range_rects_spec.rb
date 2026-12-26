@@ -185,13 +185,137 @@ RSpec.describe 'range rects' do
       session.evaluate_script(<<~'JS')
         (() => {
           const nodes = ['ab\n ', '  \ncd'].map((text) => e.appendChild(document.createTextNode(text)));
-          const points = [0, 11, 21, 60].map((x) => { const p = document.caretPositionFromPoint(x, 30); return [nodes.indexOf(p.offsetNode), p.offset]; });
+          const points = [0, 8, 11, 21].map((x) => { const p = document.caretPositionFromPoint(x, 30); return [nodes.indexOf(p.offsetNode), p.offset]; });
           const lefts = [[0, 3], [0, 4], [1, 1], [1, 2]].map(([n, at]) => { const r = document.createRange(); r.setStart(nodes[n], at); return Math.round(r.getBoundingClientRect().left / 9.6); });
           return [points, lefts];
         })()
       JS
     end
-    expect(got).to eq([[[0, 3], [0, 4], [1, 1], [1, 2]], [0, 1, 2, 3]])
+    expect(got).to eq([[[0, 3], [0, 4], [1, 0], [1, 1]], [0, 1, 2, 3]])
+  end
+
+  # White space with no text of its own node beside it — alone in an inline box, between two images — is where the line has it,
+  # inside its box's margins whichever way the text runs; what only goes on from a space before it is there with no width, and
+  # what the line took out whole has no rect. (The rect of its first character and the carets either side, `[x, width]`:
+  # Chrome 159 and Firefox 162 alike, but for the last: Firefox has a rect of no width.)
+  it 'has the white space alone in its text node where the line has it' do
+    image  = '<img width=10 height=10>'
+    shapes = {
+      ['ltr', 'a<b> </b>b']                                         => [[[10, 10]], [[10, 0]], [[19, 0]]],
+      ['rtl', 'a<b> </b>b']                                         => [[[281, 10]], [[281, 0]], [[290, 0]]],
+      ['ltr', 'א<b> </b>ב']                                         => [[[10, 10]], [[19, 0]], [[10, 0]]],
+      ['rtl', 'א<b> </b>ב']                                         => [[[281, 10]], [[290, 0]], [[281, 0]]],
+      ['ltr', "#{image} #{image}"]                                  => [[[10, 10]], [[10, 0]], [[20, 0]]],
+      ['ltr', 'א<b style="margin:0 9px 0 4px"> </b>ב']              => [[[14, 10]], [[23, 0]], [[14, 0]]],
+      ['rtl', 'א<b style="margin:0 9px 0 4px"> </b>ב']              => [[[272, 10]], [[281, 0]], [[272, 0]]],
+      ['rtl', 'a<b style="white-space:pre">  </b>b']                => [[[271, 10]], [[271, 0]], [[281, 0]]],
+      ['ltr', 'a <b> b</b>']                                        => [[[19, 0]], [[19, 0]], [[19, 0]]],
+      ['ltr', 'a <b> </b>b']                                        => [[], [], []]
+    }
+    sections = shapes.keys.map {|dir, body| "<section dir=#{dir}>#{body}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace }</style>#{sections}"
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [...document.querySelectorAll('section')].map((s) => {
+          const node = [...s.querySelectorAll('b'), s].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && n.data[0] === ' ');
+          return [[0, 1], [0, 0], [1, 1]].map(([from, to]) => {
+            const range = document.createRange();
+            range.setStart(node, from);
+            range.setEnd(node, to);
+            return [...range.getClientRects()].map((r) => [r.x, r.width].map(Math.round));
+          });
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
+  # A tab is as wide as from the pen to its stop, whatever is before it, and what a line removes or ends at — the white space at its
+  # start or its end, a second collapsed space, a newline — is there with no width: at the end of what is before it, or at the
+  # start of what comes after it. (Each character's `[x, y, width]`, Chrome 159 and Firefox 162 alike.)
+  it 'has a tab from the pen to its stop, and what a line removes or ends at with no width' do
+    shapes = {
+      ['ltr', 'pre', "a\tb"]          => [[[0, 0, 10]], [[10, 0, 67]], [[77, 0, 10]]],
+      ['ltr', 'pre', "ab\t\tc"]       => [[[0, 0, 10]], [[10, 0, 10]], [[19, 0, 58]], [[77, 0, 77]], [[154, 0, 10]]],
+      ['ltr', 'normal', ' a  b ']     => [[[0, 0, 0]], [[0, 0, 10]], [[10, 0, 10]], [[19, 0, 0]], [[19, 0, 10]], [[29, 0, 0]]],
+      ['ltr', 'pre-line', "a\n\nb"]   => [[[0, 0, 10]], [[10, 0, 0]], [[0, 22, 0]], [[0, 44, 10]]],
+      ['ltr', 'pre-line', "a \n b"]   => [[[0, 0, 10]], [[10, 0, 0]], [[10, 0, 0]], [[0, 22, 0]], [[0, 22, 10]]],
+      ['ltr', 'pre', "\n\na"]         => [[[0, 0, 0]], [[0, 22, 0]], [[0, 44, 10]]]
+    }
+    sections = shapes.keys.map {|dir, white_space, text| "<section dir=#{dir} style=\"white-space:#{white_space}\">#{text}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace }</style>#{sections}"
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [...document.querySelectorAll('section')].map((s) => {
+          const [node, top] = [s.firstChild, s.getBoundingClientRect().y];
+          return [...node.data].map((_, at) => {
+            const range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + 1);
+            return [...range.getClientRects()].map((r) => [r.x, r.y - top, r.width].map(Math.round));
+          });
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
+  # …a newline after white space alone in its text too, which the line removes: where that white space went. (The `[x, y, width]` of
+  # the newline, Chrome 159 and Firefox 162 alike.)
+  it 'has the newline a line ends at after an element' do
+    shapes = {
+      "<img> \nb"                                        => [7, 0, 0],
+      "a<img> \n"                                        => [17, 0, 0],
+      "<b>a</b> \n<i> \n </i>b"                          => [10, 0, 0],
+      "<span style=\"white-space:pre\">a </span> \n b"   => [19, 0, 0]
+    }
+    sections = shapes.keys.map {|body| "<section>#{body}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { font: 16px/22px monospace; white-space: pre-line } img { width: 7px; height: 7px }</style>#{sections}"
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [...document.querySelectorAll('section')].map((s) => {
+          const node = [...s.childNodes].find((n) => n.nodeType === 3 && n.data.includes('\n'));
+          const range = document.createRange();
+          range.setStart(node, 1);
+          range.setEnd(node, 2);
+          const r = range.getBoundingClientRect();
+          return [r.x, r.y - s.getBoundingClientRect().y, r.width].map(Math.round);
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
+  # A point on white space finds the text node it is in, and of the places in one spot — either side of white space collapsed
+  # away or a zero-width space, the end of a text node and the start of the next — the one on the point's side.
+  # (Chrome 159 and Firefox 162 alike, `[node, offset]` at each `x`.)
+  it 'finds the place on the side of it the point is' do
+    shapes = {
+      [['a', '<b> </b>', 'b'], [12, 17]]    => [[1, 0], [1, 1]],
+      [['a ', '<b> b</b>'], [12, 17, 21]]   => [[0, 1], [0, 2], [1, 1]],
+      [['a ', '  b'], [15, 21]]             => [[0, 2], [1, 2]],
+      [["a\u200Bb"], [5, 11]]               => [[0, 1], [0, 2]],
+      [['ab', 'cd'], [15, 21]]              => [[0, 2], [1, 0]]
+    }
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body style="margin:0;font:16px/22px monospace"><div id=t>']] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS', shapes.keys)
+        arguments[0].map(([parts, xs]) => {
+          const nodes = parts.map((part) => {
+            const node = document.createRange().createContextualFragment(part).firstChild;
+            t.append(node);
+            return node.firstChild ?? node;
+          });
+          const places = xs.map((x) => { const p = document.caretPositionFromPoint(x, 11); return [nodes.indexOf(p.offsetNode), p.offset]; });
+          t.replaceChildren();
+          return places;
+        })
+      JS
+    end
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
   end
 
   # The space a line starts with is no part of it — beside a float, after an indent, or inside the opening edge of an inline

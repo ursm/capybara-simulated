@@ -284,6 +284,183 @@ RSpec.describe 'line breaking' do
     expect(r['t'][3]).to be_within(0.01).of(3 * line_height)                # …where `break-all` fills every line
   end
 
+  # ── punctuation ──
+  # What each breaks into where no two pieces fit on a line, and how wide its widest piece is (Chrome 159 and Firefox 162 alike,
+  # but for the width of `「あ」、`, whose marks Chrome draws closer together: 56).
+  it 'breaks between punctuation, and beside a wide character but where its punctuation holds on to it' do
+    shapes = {
+      'f(a)(b)'             => ['f(a)|(b)', 38],
+      'a,[b]'               => ['a,|[b]', 29],
+      'a!(b)'               => ['a!|(b)', 29],
+      'what?!'              => ['what?!', 58],
+      'a-%b'                => ['a-|%b', 19],
+      'a?<b>b</b>'          => ['a?|b', 19],
+      'f(a)<b>(b)</b>'      => ['f(a)|(b)', 38],
+      '日本（にほん）語'    => ['日|本|（に|ほ|ん）|語', 32],
+      '「あ」、い。う'      => ['「あ」、|い。|う', 64],
+      '日本々・あ'          => ['日|本々・|あ', 48],
+      'あ……い'              => ['あ……|い', 35],
+      '日-0'                => ['日-0', 35],
+      '日<b>（に</b>）語'   => ['日|（に）|語', 48],
+      '「<b>あ</b>」い'     => ['「あ」|い', 48],
+      '「ab<b>cd</b>」'     => ['「abcd」', 70],
+      '日<img>、'           => ['日|、', 16],
+      '100-<b>%x</b>'       => ['100-|%x', 38],
+      '月–3月'              => ['月–|3|月', 19],
+      '日/€5'               => ['日/|€5', 26],
+      'a…b'                 => ['a…|b', 19],
+      'a‥b'                 => ['a‥|b', 19],
+      'a…=b'                => ['a…|=b', 19],
+      'a!é'                 => ['a!|é', 19],
+      'a|é'                 => ['a||é', 19],
+      '{a}é'                => ['{a}|é', 29],
+      'a-|b'                => ['a-||b', 19],
+      '日——日'              => ['日|——|日', 19],
+      'a—<b>—</b>b'         => ['a|——|b', 19],
+      '10%–20%'             => ['10%–|20%', 38],
+      '12<b>–34</b>'        => ['12–|34', 29],
+      'a -<b>€5</b>'        => ['a |-|€5', 19],
+      'a -<b>5</b>'         => ['a |-5', 19],
+      'x-☆'                 => ['x-|☆', 19],
+      'x-€5'                => ['x-|€5', 19],
+      'x–$'                 => ['x–|$', 19],
+      'ab<nobr>日日</nobr>' => ['ab|日日', 32]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # Between two elements, by one rule for the lines and the min-content width: the text after a space of a `nowrap` one goes on in
+  # its line, a wide character too, and one whose words break anywhere may end a line whatever follows and whatever wraps around it
+  # (Chrome 159 and Firefox 162 alike; the space `nowrap` ends in is an opportunity to Firefox's measure alone).
+  it 'measures the breaks between two elements that the lines take' do
+    shapes = {
+      '<span style="white-space:nowrap">aa </span>日'                                                             => ['aa 日', 45],
+      '日本<i style="white-space:nowrap"> bb</i>'                                                                 => ['日|本 bb', 45],
+      'aaa<img><i style="white-space:nowrap"> bb</i>'                                                             => ['aaa| bb', 29],
+      '<span style="white-space:nowrap">aa-</span>日'                                                             => ['aa-|日', 29],
+      '<p style="white-space:nowrap"><b style="white-space:normal;word-break:break-all">aa</b>bb</p>'             => ['a|a|bb', 19],
+      '<p style="word-break:break-all"><b style="white-space:nowrap">aa</b>bb</p>'                                => ['aa|b|b', 19]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  it 'has the emergency breaks of overflow-wrap: anywhere in its min-content width, before a mark no line starts with too' do
+    widths  = {'<b>aaa</b>.b' => 19, '<b>日（</b>日b' => 16}
+    session = page(widths.keys.map {|body| "<div>#{body}</div>" }.join, 'div { width: min-content } b { overflow-wrap: anywhere; font-weight: normal }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => Math.round(div.getBoundingClientRect().width))")
+    expect(widths.keys.zip(got).to_h).to eq(widths)
+  end
+
+  # An emoji is a character a line breaks on either side of, as a wide one is (UAX #14's ID and EB) — a whole cluster of them, a
+  # flag's two letters, and none after a joiner whatever follows (Chrome 159 and Firefox 162 alike).
+  it 'breaks on either side of an emoji, and never inside one' do
+    shapes = {
+      'a😀b'               => ['a|😀|b', 20],
+      '(😀)'               => ['(😀)', 39],
+      '😀👨‍👩‍👧😀'      => ['😀|👨‍👩‍👧|😀', 20],
+      '👍🏽<b>b</b>'       => ['👍🏽|b', 20],
+      '👨‍<b>👩</b>'      => ['👨‍👩', 40],
+      '🇯🇵🇫🇷'            => ['🇯🇵|🇫🇷', 20],
+      '日‍本'              => ['日‍本', 32],
+      '😀‍&nbsp;😀'        => ["😀‍\u00A0😀", 49]
+    }
+    expect(broken(shapes.keys)).to eq(shapes)
+  end
+
+  # The space of `break-spaces` goes with the wide character before it, an indent with the one that starts the line, and a
+  # joiner after no pictograph joins nothing (Chrome 159 and Firefox 162 alike).
+  it 'measures what goes with a wide character' do
+    widths = {
+      '<div style="white-space:break-spaces">日 </div>'         => 26,
+      '<div style="white-space:break-spaces">日<b> </b>x</div>' => 26,
+      '<div style="text-indent:10px">日本</div>'                => 26,
+      '<div style="word-break:break-all">&zwj;😀/a</div>'       => 30
+    }
+    session = page(widths.keys.join, 'div { width: min-content }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => Math.round(div.getBoundingClientRect().width))")
+    expect(widths.keys.zip(got).to_h).to eq(widths)
+  end
+
+  # An `overflow-wrap` breaks what `word-break: break-all` holds together where no line has room for it, an inline element's edge
+  # in it or not; a soft hyphen before punctuation no line starts with is none (Chrome; Firefox has one there), and one before
+  # another element shows its hyphen where that fits; an ideographic space hangs with the preserved ones before it.
+  it 'takes the break a line has room for' do
+    lines = {
+      ['25px;word-break:break-all;overflow-wrap:break-word', '日本<b>、</b>'] => 3,
+      ['25px;word-break:break-all;overflow-wrap:break-word', 'abc<b>..</b>d'] => 3,
+      ['25px;word-break:break-all', '日本<b>、</b>']                          => 2,
+      ['60px', '日本語&shy;<b>。</b>']                                        => 2,
+      ['60px', 'foo ab&shy;<b>, x</b>']                                       => 2,
+      ['30px;white-space:pre-wrap', 'abc 　def']                               => 2
+    }
+    session = page(lines.keys.map {|style, body| "<div style=\"width:#{style}\">#{body}</div>" }.join, 'div { line-height: 24px }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => [Math.round(div.getBoundingClientRect().height / 24), div.scrollWidth - div.clientWidth])")
+    expect(got.map(&:first)).to eq(lines.values)
+    expect(got.map(&:last)).to eq([0, 0, 7, 0, 0, 0])
+  end
+
+  # (Chrome 159 and Firefox 162 alike, but for `字）` in Chrome, whose marks are drawn closer together.)
+  it 'asks for room for what is beside a word, and none for the ideographic space it ends in' do
+    lines = {
+      ['48px', 'aa <b>bb</b>　cc']                                                    => 2,
+      ['48px', 'aa bb<b>　cc</b>']                                                    => 2,
+      ['33px;overflow-wrap:break-word', '<b style="padding:0 4px">字）</b>']          => 2,
+      ['33px;overflow-wrap:break-word', '<b style="padding:0 4px">aaa</b>']           => 2,
+      ['38px;overflow-wrap:anywhere', '<b style="padding-right:8px">本。</b>次']      => 2,
+      ['1px', 'ﾃｽﾄ<b>。</b>']                                                         => 3
+    }
+    session = page(lines.keys.map {|style, body| "<div style=\"width:#{style}\">#{body}</div>" }.join, 'div { line-height: 24px } b { font-weight: normal }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => Math.round(div.getBoundingClientRect().height / 24))")
+    expect(lines.keys.zip(got).to_h).to eq(lines)
+  end
+
+  # CSS Text 3 §5.2: "the same effect as word-break: normal and overflow-wrap: anywhere, regardless of the actual value of the
+  # overflow-wrap property" (Chrome 159 and Firefox 162: three lines each, and a min-content width of one letter's).
+  it 'breaks a word anywhere under word-break: break-word' do
+    letter = fits('a') - 1
+    ['', 'overflow-wrap:normal'].each do |wrap|
+      width = fits('abc')
+      r, = lay("<div id=b style=\"width:#{width}px;word-break:break-word;#{wrap}\"><span id=t>abcdefgh</span></div>" \
+               "<div style=\"width:min-content;word-break:break-word;#{wrap}\" id=m>abcdefgh</div>")
+      expect(r['t'][3]).to be_within(0.01).of(3 * line_height)
+      expect(r['m'][2]).to be_within(1).of(letter)
+    end
+  end
+
+  # `word-break: break-all` breaks between any two characters, a soft hyphen's own opportunity among them (Chrome 159 and Firefox
+  # 162: each line filled, the hyphen shown at its break alone).
+  it 'fills the lines of a break-all text that has soft hyphens' do
+    width = fits('aaaaa')
+    r, w = lay("<div id=b style=\"width:#{width}px;word-break:break-all\"><span id=t>aaa-bb&shy;cccc</span></div>")
+    expect(r['t'][3]).to be_within(0.01).of(2 * line_height)
+    expect(r['t'][2]).to be_within(0.01).of(w.call('aaaaa'))
+  end
+
+  # The lines each of `bodies` breaks into where no two pieces fit on one, and how wide its widest piece is.
+  def broken(bodies)
+    session = page(bodies.map {|body| "<div>#{body}</div>" }.join, 'div { width: 1px } p { margin: 0 } img { width: 5px; height: 5px }')
+    got = session.evaluate_script(<<~'JS')
+      [...document.querySelectorAll('div')].map((div) => {
+        const texts = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let [lines, top] = ['', null];
+        while (texts.nextNode()) {
+          let end = 0;
+          [...texts.currentNode.data].forEach((c) => {
+            range.setStart(texts.currentNode, end);
+            range.setEnd(texts.currentNode, end += c.length);
+            const { y } = range.getBoundingClientRect();
+            if (top !== null && y > top + 5) lines += '|';
+            [lines, top] = [lines + c, y];
+          });
+        }
+        div.style.width = 'min-content';
+        return [lines, Math.round(div.getBoundingClientRect().width)];
+      })
+    JS
+    bodies.zip(got).to_h
+  end
+
   # ── display: contents ──
   it 'keeps a display: contents box\'s inline content on the line' do
     r, w = lay('<div style="width:300px"><span id=x>x</span><span style="display:contents"><span id=m>aaaa bbbb</span></span><span id=y>y</span></div>')

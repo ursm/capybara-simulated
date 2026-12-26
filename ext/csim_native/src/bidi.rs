@@ -318,7 +318,7 @@ pub(crate) enum Kind {
     // The isolate initiator or PDI an isolating box's edge stands as: nothing on the line, but a character at its own level,
     // which ends every run of a higher level there.
     Isolate,
-    // Preserved white space with no text of its run on the line, at the level the white space between two placed things has.
+    // White space with no text of its run on the line, at the level the white space between two placed things has.
     Space,
     // An inline box's margin, or its border and padding, on one side — `frag` its fragment table index, `opening` whether
     // its OPENING edge (its start side), `left` whether its physical left one, `margin` which of the two. It is no
@@ -733,14 +733,10 @@ impl LineOrder {
             beside.map_or(0.0, |s| s.start - self.segs[k].start)
         })
     }
-    // …and where white space placed as the item `i` ends once reordered, on its left where it reads right to left, and its level.
-    pub(crate) fn end_of(&self, i: usize) -> (f64, u8) {
+    // …and where white space placed as the item `i` does, which may hang off the line's end, and its level.
+    pub(crate) fn white(&self, i: usize) -> (f64, u8) {
         let s = &self.segs[self.item_seg[i]];
-        let at = match s.hangs() {
-            true => self.off(s.p.to, s.p.to)[0],
-            false => s.start + if s.p.level % 2 == 1 { 0.0 } else { s.w },
-        };
-        (at, s.p.level)
+        (if s.hangs() { self.off(s.p.at, s.p.to)[0] } else { s.start }, s.p.level)
     }
 }
 

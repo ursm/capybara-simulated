@@ -536,6 +536,16 @@ Firefox 162, but for those that give a date:
   the box's edge has a length, the text's 0; and a `shape()` that nothing closes is a loop.
 - A block's intrinsic widths measure every line of it in its `::first-line`'s font
   (`first_line_breaking_spec.rb`; 2026-12-26).
+- An `<a>` in an SVG text and a `<textPath>` of `display: contents` are not drawn, where CSS Display's
+  appendix B hoists what is in them (`svg_geometry_spec.rb`; 2026-12-27).
+- `letter-spacing` is kept off a letter by its script (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+  Hanifi Rohingya), not by whether it joins (`letter_spacing_spec.rb`; 2026-12-27).
+- A Range over white space or a newline that a line removed has a rect of no width at that line's edge
+  (`range_rects_spec.rb`; 2026-12-27).
+- Lines break at punctuation where UAX #14 has no break: between `?` and a letter, `-` and `%`, `)` and `(`,
+  `!` or `|` and a letter that is not ASCII, and a hyphen and a symbol; and not after a `/` before an ASCII
+  letter. After a text of `overflow-wrap: anywhere` or `word-break: break-all` one may break whatever the
+  `white-space` of the element round both (`line_breaking_spec.rb`; 2026-12-27).
 - In css-anchor-position-1 (`anchor_positioning_spec.rb`, `native_layout_anchor_spec.rb`; 2026-12-26):
   the anchor of a name is the last acceptable box of that name in tree order, a near ancestor's no
   sooner (csswg-drafts#13364), and one that is not the default anchor, nor scrolled with it, is where it

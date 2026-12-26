@@ -426,7 +426,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
-        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.blanks)));
+        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.whites)));
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if let (Some(painted), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {

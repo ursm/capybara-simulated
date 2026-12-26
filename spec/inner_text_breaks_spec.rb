@@ -189,6 +189,28 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text("abc <span style='display:inline-block'></span> def")).to eq('abc  def')
   end
 
+  # …at the start of its line too, after a break or a block, whatever kind it is; one laid out as a block ends the line before
+  # it, and its own line's white space goes. (Chrome 159 and Firefox 162.)
+  it 'keeps the white space beside an image on a line of its own' do
+    expect(inner_text('a<br><img> b')).to                          eq("a\n b")
+    expect(inner_text('<b>a<br><img></b> b')).to                   eq("a\n b")
+    expect(inner_text('<p>q</p><img> b')).to                       eq("q\n\n b")
+    expect(inner_text('<p>q</p><img> <b>b</b>')).to                eq("q\n\n b")
+    expect(inner_text('<div>q</div><img> <div>b</div>')).to        eq("q\nb")
+    expect(inner_text('a <canvas></canvas> b')).to                 eq('a  b')
+    expect(inner_text('a <video></video> b')).to                   eq('a  b')
+    expect(inner_text('a <iframe></iframe> b')).to                 eq('a  b')
+    expect(inner_text('a <img style="display:block"> b')).to       eq("a\nb")
+    expect(inner_text('a <img><p> b</p>')).to                      eq("a \n\nb")
+  end
+
+  # White space with a line feed in it beside a ZERO WIDTH SPACE renders nothing (CSS Text 3 §4.1.3).
+  it 'drops the line feed beside a zero width space, and the spaces around it' do
+    expect(inner_text("a \n\u200Bb")).to  eq("a\u200Bb")
+    expect(inner_text("a\u200B\n b")).to  eq("a\u200Bb")
+    expect(inner_text("a \u200B b")).to   eq("a \u200B b")
+  end
+
   # …and an inline-block, -flex or -table lays its content out as a block does: its own leading and trailing collapsible
   # white space renders nothing (Chrome = Firefox).
   it 'drops the white space at either end of an atomic inline\'s content' do
@@ -197,6 +219,20 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text("a<span style='display:inline-block'>&nbsp;b </span>c")).to eq("a\u00a0bc")
     expect(inner_text("<span style='display:inline-block'>a </span><span style='display:inline-block'> b</span>")).to eq('ab')
     expect(inner_text("x <span style='display:inline-flex'> abc </span> y")).to eq('x abc y')
+  end
+
+  # The white space at the end of a block goes with its line, the one before a line break too, whatever is beside it. (Chrome 159
+  # and Firefox 162.)
+  it 'drops the white space a line ends in beside an image' do
+    expect(inner_text('<div>a</div><img> <br>b')).to        eq("a\n\nb")
+    expect(inner_text('<div>a </div><img> b')).to           eq("a\n b")
+    expect(inner_text('<div><img> </div><img>x')).to        eq('x')
+    expect(inner_text('<div>a<img> </div><img>')).to        eq('a')
+    expect(inner_text('<ul><li><img> </li></ul>')).to       eq('')
+    expect(inner_text('<div>L <img> </div>x')).to           eq("L \nx")
+    expect(inner_text('<label>L <input> </label><p>x')).to  eq("L \n\nx")
+    expect(inner_text('<table><td>a <img> <td>b')).to       eq("a \tb")
+    expect(inner_text('<button> </button> <div><img></div>')).to eq('')
   end
 
   # …and a required break SEPARATES: with nothing left before it — the input renders but

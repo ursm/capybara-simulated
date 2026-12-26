@@ -181,8 +181,11 @@ pub(crate) fn renders_children(n: &NodeData) -> bool {
 // `display: none`, or "excluded because of conditional processing", as if it were: one of its tests false, or a child of a
 // `<switch>` that is not the first whose tests are true. (…of its rendered children: a `<title>` is none of them, as
 // Firefox has it — Chrome renders nothing of a `<switch>` that begins with one)
+// And so is a link in a text, or a `<textPath>`, of `display: contents`, where CSS Display 3 Appendix B hoists its content as a
+// `<tspan>`'s (Chrome and Firefox).
 pub(crate) fn undisplayed(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>) -> bool {
-    if s.is_some_and(|s| s.get_box().clone_display().is_none()) || !tests_true(n) {
+    let dropped = |s: &ComputedValues| boxless(s) && matches!(&*n.local_name, "a" | "textPath") && text_of(arena, id).is_some();
+    if s.is_some_and(|s| s.get_box().clone_display().is_none() || dropped(s)) || !tests_true(n) {
         return true;
     }
     let switch = n.parent.and_then(|p| arena.get(p)).filter(|p| is_svg(p) && &*p.local_name == "switch");
@@ -1406,6 +1409,11 @@ pub(crate) fn rect_in_viewport(arena: &RealmArena, id: NodeId, stroke: bool) -> 
         (m, bbox_in(arena, id, vp, of))
     };
     in_viewport(arena, outer, &m, b.or_else(|| (DRAWN.contains(&&*n.local_name) && !never_drawn(arena, id)).then_some([0.0; 4]))?)
+}
+// …and of a box of the user space the `<text>` `text` is laid out in, `[left, top, right, bottom]`.
+pub(crate) fn text_box_in_viewport(arena: &RealmArena, text: NodeId, b: [f64; 4]) -> Option<[f64; 4]> {
+    let outer = outer_svg(arena, text).filter(|&outer| !undisplayed_in(arena, text, outer))?;
+    in_viewport(arena, outer, &user_map(arena, text, outer)?.0, b)
 }
 // …and of an element with a box that no geometry read finds (`unseen_box_in`), what an intersection is computed with: the
 // origin of the `<svg>` it is in (Firefox; Chrome's is its geometry as if it were drawn).

@@ -78,6 +78,15 @@ pub(crate) fn is_letter(cp: u32) -> bool {
 pub(crate) fn is_number(cp: u32) -> bool {
     in_ranges(&NUMBERS, cp)
 }
+// …and whether it is a digit of a decimal system (UAX #14's NU).
+pub(crate) fn is_digit(cp: u32) -> bool {
+    icu_properties::CodePointMapData::<icu_properties::props::LineBreak>::new().get32(cp) == icu_properties::props::LineBreak::Numeric
+}
+// Whether a line may break on either side of `cp` as of an ideograph (UAX #14's ID, and the emoji that take a modifier, EB).
+pub(crate) fn is_ideographic(cp: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    matches!(icu_properties::CodePointMapData::<Lb>::new().get32(cp), Lb::Ideographic | Lb::EBase)
+}
 // The Script of `cp` (UAX #24) — None for Common and Inherited, which every script's text shares: where one script's
 // text meets another's, a caret moving by words finds a word's edge (Chrome: `희진DJ` is two words).
 pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
@@ -86,6 +95,43 @@ pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
         Script::Common | Script::Inherited => None,
         script => Some(script),
     }
+}
+// Whether `cp` is of a cursive script: one of those Chrome and Firefox take for one, which leave out some that Unicode gives a
+// Joining_Type (Adlam, Sogdian, Manichaean) — or, of no one script, an Arabic-Indic digit or the stroke that prolongs a join
+// (U+0640).
+pub(crate) fn is_cursive(cp: u32) -> bool {
+    use icu_properties::props::Script;
+    let cursive = |script| {
+        matches!(
+            script,
+            Script::Arabic | Script::Syriac | Script::Nko | Script::Mandaic | Script::Mongolian | Script::PhagsPa | Script::HanifiRohingya
+        )
+    };
+    cp >= 0x600 && (matches!(cp, 0x640 | 0x660..=0x669) || script(cp).is_some_and(cursive))
+}
+// `c` in title case (Unicode's Titlecase_Mapping, which the standard library has only for its nightly compilers): its
+// uppercase, the first letter of it where that is several — but the digraphs that have a third form (`ǆ` to `ǅ`), a Greek
+// letter with an iota subscript, which keeps it, and a Georgian one, which is as it is.
+pub(crate) fn titlecase(c: char) -> impl Iterator<Item = char> {
+    let one = match c {
+        '\u{1C4}'..='\u{1C6}' => Some('\u{1C5}'),
+        '\u{1C7}'..='\u{1C9}' => Some('\u{1C8}'),
+        '\u{1CA}'..='\u{1CC}' => Some('\u{1CB}'),
+        '\u{1F1}'..='\u{1F3}' => Some('\u{1F2}'),
+        '\u{10D0}'..='\u{10FF}' => Some(c),
+        '\u{1F80}'..='\u{1FAF}' => char::from_u32(c as u32 | 8),
+        '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => char::from_u32(c as u32 + 9),
+        '\u{1FBC}' | '\u{1FCC}' | '\u{1FFC}' => Some(c),
+        _ => None,
+    };
+    // (…`ŉ` an apostrophe and its letter)
+    let capitals = if c == '\u{149}' { 2 } else { 1 };
+    let rest = move |(i, u): (usize, char)| match u {
+        '\u{399}' if i > 0 => '\u{345}',
+        _ if i >= capitals => u.to_lowercase().next().unwrap_or(u),
+        _ => u,
+    };
+    one.into_iter().chain(c.to_uppercase().enumerate().map(rest).filter(move |_| one.is_none()))
 }
 // Whether `c` stands upright in a vertical line of `text-orientation: mixed` (UAX #50, its Vertical_Orientation U or Tu:
 // CSS Writing Modes 4 §5.1).
@@ -113,14 +159,21 @@ pub(crate) fn is_emoji_base(cp: u32) -> bool {
     matches!(cp, 0x23 | 0x2A | 0x30..=0x39) || is_extended_pictographic(cp)
 }
 
+// A currency sign, a percent sign or another that an amount is written with (UAX #14's PR and PO).
+pub(crate) fn is_sign(cp: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    matches!(icu_properties::CodePointMapData::<Lb>::new().get32(cp), Lb::PrefixNumeric | Lb::PostfixNumeric)
+}
+
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
-// its rules): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/` (LB13), a hyphen or another character one
-// breaks after (LB21), none AFTER an opening one (LB14), none on either side of a quotation mark (LB19) or a word joiner
-// (LB11), none before a combining mark or a joiner (LB9, which binds one across an element boundary too), and none around
-// a no-break space (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after
-// character), and none after a currency sign or before a `%` / `°` (LB23a / LB25, with letters read as ideographs:
-// `ab$cd` is "ab" / "$cd").
+// its rules, as it does beside an ideograph anywhere): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/`
+// (LB13), a hyphen, another character one breaks after or a `々` / `・` / `〜` (LB21), an ellipsis (LB22), none AFTER an
+// opening one (LB14), none on either side of a quotation mark (LB19) or a word joiner (LB11), none before a combining mark
+// or on either side of a joiner (LB8a, LB9, which bind one across an element boundary too), none around a no-break space
+// (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after character), and none after a
+// currency sign or before a `%` / `°` beside what an amount is written with, no other sign (LB23a / LB25, with letters read as
+// ideographs: `ab$cd` is "ab" / "$cd"), nor between two em dashes (LB17), nor before a Hebrew letter after a slash (LB21b).
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
 pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
@@ -130,7 +183,28 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     if p == Lb::ZWSpace {
         return false;
     }
-    matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::PrefixNumeric)
+    let sign = |class: Lb| matches!(class, Lb::PrefixNumeric | Lb::PostfixNumeric);
+    let amount = |class: Lb| {
+        !sign(class)
+            && !matches!(
+                class,
+                Lb::Space
+                    | Lb::BreakAfter
+                    | Lb::Hyphen
+                    | Lb::UnambiguousHyphen
+                    | Lb::BreakBoth
+                    | Lb::InfixNumeric
+                    | Lb::BreakSymbols
+                    | Lb::Exclamation
+                    | Lb::Nonstarter
+                    | Lb::Inseparable
+            )
+    };
+    matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::ZWJ)
+        || (p == Lb::PrefixNumeric && !sign(n) && n != Lb::BreakBoth)
+        || (p == Lb::BreakSymbols && n == Lb::HebrewLetter)
+        || (p == Lb::BreakBoth && n == Lb::BreakBoth)
+        || (n == Lb::PostfixNumeric && amount(p))
         || matches!(
             n,
             Lb::ClosePunctuation
@@ -141,11 +215,13 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
                 | Lb::Hyphen
                 | Lb::UnambiguousHyphen
                 | Lb::BreakAfter
+                | Lb::Nonstarter
+                | Lb::Inseparable
                 | Lb::Quotation
                 | Lb::WordJoiner
                 | Lb::CombiningMark
                 | Lb::ZWJ
-                | Lb::PostfixNumeric
+                | Lb::ZWSpace
         )
         || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen | Lb::UnambiguousHyphen))
 }

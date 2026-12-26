@@ -9,8 +9,8 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
 use crate::subresource_plan::{J_CSS_IMAGE, J_CSS_MASK};
 use crate::walk::WalkDisplay;
-use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId};
-use style::rule_tree::{CascadeOrigin, StrongRuleNode};
+use style::properties::{ComputedValues, LonghandId};
+use style::rule_tree::CascadeOrigin;
 use style::values::computed::text::TextTransform;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -285,11 +285,8 @@ impl StyleEngine {
     // What says an element's `white-space`, a rule's origin or its `style`'s; none where it inherits it.
     fn white_space_origin(&self, arena: &RealmArena, id: NodeId) -> Option<CascadeOrigin> {
         let style = primary_style(arena, id)?;
-        let guard = self.lock.read();
         // (…either of the longhands it is read from: the user agent's sheet gives a `<select>` `text-wrap-mode` alone)
-        let longhands = [LonghandId::WhiteSpaceCollapse, LonghandId::TextWrapMode].map(PropertyDeclarationId::Longhand);
-        let says = |rule: &StrongRuleNode| rule.style_source().is_some_and(|s| longhands.iter().any(|&longhand| s.read(&guard).contains(longhand)));
-        style.rules.as_ref()?.self_and_ancestors().find(|&rule| says(rule)).map(|rule| rule.cascade_level().origin())
+        self.declaring_level(&style, &[LonghandId::WhiteSpaceCollapse, LonghandId::TextWrapMode]).map(|level| level.origin())
     }
 }
 // Whether a text child of `parent` collapses its white space (the mode in force there keeps none of it).
@@ -328,8 +325,8 @@ fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> V
         let mut out = String::with_capacity(s.len());
         let mut at_word = at_word;
         for c in s.chars() {
-            if at_word && c.is_alphanumeric() {
-                out.extend(c.to_uppercase());
+            if at_word && is_letter_unit(c) {
+                out.extend(crate::unicode::titlecase(c));
             } else {
                 out.push(c);
             }
@@ -367,8 +364,8 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
             one(Box::new(c.to_uppercase()), c)
         } else if case == TextTransform::LOWERCASE {
             one(Box::new(c.to_lowercase()), c)
-        } else if at_word && c.is_alphanumeric() {
-            one(Box::new(c.to_uppercase()), c)
+        } else if at_word && is_letter_unit(c) {
+            one(Box::new(crate::unicode::titlecase(c)), c)
         } else {
             c
         };
@@ -380,14 +377,21 @@ pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_wo
     changed.then_some(out)
 }
 
+// Whether `c` is a letter or a digit, what `capitalize` puts in title case as the first of a word (CSS Text 3's typographic
+// letter unit: the general categories L and N) — which a circled letter is not (Firefox; Chrome has `ⓐ` as `Ⓐ`).
+fn is_letter_unit(c: char) -> bool {
+    if c.is_ascii() { c.is_ascii_alphanumeric() } else { crate::unicode::is_letter(c as u32) || crate::unicode::is_number(c as u32) }
+}
 // Whether what comes after `c` goes on with a word — None where that is as it was before `c`: after a mark, a soft hyphen or
-// another format control, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and Firefox have them.
+// another format control, a circled letter, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and
+// Firefox have them.
 fn ends_in_word(c: char) -> Option<bool> {
     use icu_properties::props::WordBreak;
-    let continues = c.is_alphanumeric();
+    let continues = is_letter_unit(c);
     let transparent = || {
         let word_break = icu_properties::CodePointMapData::<WordBreak>::new().get(c);
-        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}') || matches!(word_break, WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
+        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}')
+            || matches!(word_break, WordBreak::ALetter | WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
     };
     (continues || !transparent()).then_some(continues)
 }
@@ -457,7 +461,7 @@ struct Walk<'a> {
     selectable: rustc_hash::FxHashMap<NodeId, bool>,
     // Nothing rendered yet: a leading collapsible space is dropped.
     at_start: bool,
-    // The last thing rendered was a collapsible space.
+    // The last thing rendered was a collapsible space, or a line break: one after it renders nothing.
     ends_collapsible: bool,
     // A required break comes before whatever is collected next.
     break_pending: bool,
@@ -589,6 +593,7 @@ impl Walk<'_> {
                 }
                 self.last_collapsible_only = false;
                 self.any_rendered = true;
+                (self.ends_collapsible, self.break_pending) = (true, false);
                 return vec![NEWLINE];
             }
             let style = primary_style(arena, id);
@@ -626,6 +631,9 @@ impl Walk<'_> {
         // Required line breaks are PENDING until something is written after them: they merge (consecutive
         // requirements collapse to the largest), and collapsible white space next to one renders nothing.
         let mut pending = 0u32;
+        // (…and whether an image, or another box with no text of its own, comes after them on the next line — white space
+        // beside it renders — and then white space, which renders if anything else on that line follows)
+        let (mut shown_since, mut space_since) = (false, false);
         // (…and those owed before anything is written here, which are the parent's to put in front of it)
         let mut leading = 0u32;
         let mut collapsible_only = true;
@@ -661,10 +669,10 @@ impl Walk<'_> {
             if ws_only && (flex_context || table_structure) {
                 continue;
             }
-            let space_before = self.ends_collapsible;
+            let mut space_before = self.ends_collapsible;
             // (…a required break SEPARATES: with nothing rendered in front of it there is nothing to separate)
             let rendered_before = self.any_rendered;
-            if pending > 0 {
+            if pending > 0 && !shown_since {
                 self.break_pending = true;
             }
             let is_element = cn.kind == NodeKind::Element;
@@ -683,7 +691,7 @@ impl Walk<'_> {
             if is_cell && self.ends_collapsible && out.last() == Some(&SPACE) {
                 out.pop();
             }
-            if atomic || is_cell {
+            if atomic || is_cell || (is_element && block_display(arena, c)) {
                 self.at_start = true;
             }
             let mut part = on_deep_stack(|| self.collect(c, transform, ws, c_hidden));
@@ -691,15 +699,22 @@ impl Walk<'_> {
             let part_collapsible = self.last_collapsible_only;
             if (atomic || is_cell) && self.ends_collapsible && part.last() == Some(&SPACE) {
                 part.pop();
+                self.ends_collapsible = false;
             }
             let part_ends_collapsible = self.ends_collapsible && !atomic;
             // (…an atomic inline separates the white space around it, though it may contribute no text: `abc <span
             // style="display:inline-block"></span> def` keeps both spaces, Chrome = Firefox)
-            let replaced = is_element && REPLACED_INLINE_TAGS.contains(&tag(cn)) && generates_text_box(self.engine, arena, c, cn, self.now);
+            // (…as a replaced element does, but as a block, which ends the line before it)
+            let replaced = is_element
+                && REPLACED_INLINE_TAGS.contains(&tag(cn))
+                && !(tag(cn) == "object" && renders_object_fallback(arena, cn))
+                && (!block_display(arena, c) || out_of_flow(arena, c) || floated(arena, c))
+                && generates_frame_box(self.engine, arena, c, self.now);
             if atomic || replaced {
                 self.ends_collapsible = false;
                 self.at_start = false;
                 self.break_pending = false;
+                shown_since |= pending > 0;
             }
             // (…a block by its used `display` — block-level or `table-caption`, HTML's innerText — whatever its tag: a
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
@@ -725,6 +740,14 @@ impl Walk<'_> {
             // cell or a row — goes in front of it here, or, nothing written here yet, before this node's content in its
             // parent's)
             let before = if is_block { breaks.max(part_leading) } else { part_leading };
+            // (…the line it ends taking the collapsible space at its end with it — a floated image ends none)
+            if before > 0 && !replaced && space_before {
+                if out.last() == Some(&SPACE) {
+                    out.pop();
+                }
+                space_before = false;
+                self.ends_collapsible &= !part.is_empty();
+            }
             if out.is_empty() {
                 leading = leading.max(before);
             } else {
@@ -740,7 +763,10 @@ impl Walk<'_> {
                         self.ends_collapsible = true;
                         self.any_rendered = true;
                     }
-                    pending = 0;
+                    if space_since && before == 0 && !matches!(part.first(), Some(&(NEWLINE | SPACE))) {
+                        out.push(SPACE);
+                    }
+                    (pending, shown_since, space_since) = (0, false, false);
                     self.at_start = false;
                     self.break_pending = false;
                 } else if space_before && !part_collapsible && part.first() == Some(&NEWLINE) && out.last() == Some(&SPACE) {
@@ -749,19 +775,27 @@ impl Walk<'_> {
                 }
                 out.extend_from_slice(&part);
                 self.ends_collapsible = part_ends_collapsible;
-                if part.last() == Some(&NEWLINE) {
-                    self.ends_collapsible = true;
-                    self.break_pending = false;
-                }
                 if !part_collapsible {
                     collapsible_only = false;
                 }
+            } else if shown_since && !part.is_empty() {
+                // (…written with what follows, and not in `out` until then)
+                space_since = true;
+                self.ends_collapsible = false;
             }
             // (…and what it owes after: its own block-ness, and a block ending it through an inline)
             if is_block {
+                // (…its last line's end the end of what it wrote: the collapsible space there renders nothing)
+                if self.ends_collapsible && !part.is_empty() && out.last() == Some(&SPACE) {
+                    out.pop();
+                    self.ends_collapsible = false;
+                }
                 pending = pending.max(breaks);
             }
             pending = pending.max(part_owed);
+            if is_block || part_owed > 0 {
+                (shown_since, space_since) = (false, false);
+            }
             // (…and a cell is followed by a tab, a row by a line feed — text, which the required breaks before it are
             // written in front of and do not merge with: `<tr><td><div>x</div></td></tr><tr><td>y` is "x\n\ny", Chrome =
             // Firefox; a hidden one adds its children's items and no separator)
@@ -925,13 +959,11 @@ impl Walk<'_> {
             _ if preserving => data.to_vec(),
             _ => {
                 let mut out: Vec<u16> = Vec::with_capacity(data.len());
-                for &u in data {
-                    if is_collapsible_ws(u) {
-                        if out.last() != Some(&SPACE) {
-                            out.push(SPACE);
-                        }
-                    } else {
+                for (i, &u) in data.iter().enumerate() {
+                    if !is_collapsible_ws(u) {
                         out.push(u);
+                    } else if (i == 0 || !is_collapsible_ws(data[i - 1])) && !crate::layout::break_removed(data, i) {
+                        out.push(SPACE);
                     }
                 }
                 out
@@ -952,7 +984,7 @@ impl Walk<'_> {
             if !self.last_collapsible_only {
                 self.any_rendered = true;
             }
-            self.ends_collapsible = collapses_spaces && text.last() == Some(&SPACE);
+            self.ends_collapsible = text.last() == Some(&NEWLINE) || (collapses_spaces && text.last() == Some(&SPACE));
         }
         text
     }
@@ -1022,6 +1054,9 @@ pub(crate) fn holds_items(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::position::T as Position;
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))
+}
+fn floated(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| s.get_box().clone_float().is_floating())
 }
 // Does `id` generate a box — anything but `display: contents`?
 pub(crate) fn generates_box(arena: &RealmArena, id: NodeId) -> bool {

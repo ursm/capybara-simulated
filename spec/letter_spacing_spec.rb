@@ -62,6 +62,16 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow', engine_global: 
       .to be_within(0.01).of(10)
   end
 
+  # A letter of a cursive script takes none, which would break its joins (CSS Text 3 §8.2.1), nor does one of such a script that
+  # joins nothing (U+0621), or a digit. (Chrome 159 and Firefox 162 alike. Adlam joins as well, and takes it in both; an ASCII
+  # letter beside Arabic takes its own.)
+  it 'adds none to a cursive script' do
+    texts = {'سلام' => 0, 'دار' => 0, 'ءء' => 0, '٣٤' => 0, 'ܫܠܡܐ' => 0, 'ᠮᠣᠩ' => 0, 'ߒߞߏ' => 0, 'سabل' => 20, 'سل ام' => 10, 'שלום' => 40, '𞤀𞤁' => 20}
+    session = page(texts.keys.map {|text| "<div><i>#{text}</i> <i style='letter-spacing:10px'>#{text}</i></div>" }.join, 'i { display: inline-block }')
+    gains = session.evaluate_script("[...document.querySelectorAll('div')].map(({ children: [a, b] }) => Math.round(b.getBoundingClientRect().width - a.getBoundingClientRect().width))")
+    expect(texts.keys.zip(gains).to_h).to eq(texts)
+  end
+
   it 'resolves a font-relative letter-spacing' do
     expect(gain('<div><span id=t style="letter-spacing:1em">abcd</span></div>', '<div><span id=t>abcd</span></div>'))
       .to be_within(0.01).of(64)                      # 4 x 16px

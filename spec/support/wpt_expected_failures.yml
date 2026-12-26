@@ -8719,7 +8719,6 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html:
 - '::first-line styles applied ("<div class=''first-line-uppercase'' style=''width:0''>abc
   def")'
 - '::first-line styles applied ("<div class=''first-line-uppercase''>abc")'
-- <canvas> should not collapse following space ("<div><canvas></canvas> abc")
 - <img> contents ignored ("<img src='about:blank' class='poke'>")
 - <object> contents ignored ("<div><object>abc")
 - <optgroup> containing <optgroup> ("<select><optgroup class='poke-optgroup'></select>")
@@ -8728,8 +8727,6 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html:
 - <textarea> contents ignored ("<textarea>abc")
 - Replaced element <canvas> with display:block should be treated as block-level ("<div>abc
   <canvas style='display:block'></canvas> def")
-- Replaced element <img> with display:block should be treated as block-level ("<div>abc
-  <img style='display:block'> def")
 - display:block <script> is rendered ("<div><script style='display:block'>abc")
 - display:block <style> is rendered ("<div><style style='display:block'>abc")
 - text-transform handles Turkish casing ("<div><div lang='tr' style='text-transform:uppercase'>i
