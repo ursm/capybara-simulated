@@ -3479,7 +3479,11 @@ fn line_layout(
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
             if on_line {
                 let left = band_l!(total) + dx;
-                reach = [reach[0].min(left), reach[1].max(left + end + parted + gaps.len() as f64 * extra)];
+                // (…without the preserved spaces the band has no room for at the end of a line none wraps, which hang there: CSS
+                // Text 3 §4.1.2, "conditionally")
+                let over = if $wrap { 0.0 } else { hang_pre.min(-free).max(0.0) };
+                let (before, past) = if line_rtl.get() { (over, 0.0) } else { (0.0, over) };
+                reach = [reach[0].min(left + before), reach[1].max(left + end + parted + gaps.len() as f64 * extra - past)];
             }
             let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
             // An out-of-flow MARKER is not a box on the line — it records a static position, which may sit
@@ -4813,7 +4817,11 @@ fn line_layout(
                                     note_open!(at, to, false);
                                     hang = 0.0;
                                     hang_gap = None;
-                                    hang_pre = 0.0;
+                                    // (…the ideographic spaces it ends in hang as preserved ones do)
+                                    hang_pre = past_end;
+                                    if past_end > 0.0 {
+                                        pre_gap = Some(line_gaps.len());
+                                    }
                                     let (asc, desc) = text_extent(run, &text[u..gap_end]);
                                     grow!(Extent { hung, asc, desc });
                                     line_has_content = true;

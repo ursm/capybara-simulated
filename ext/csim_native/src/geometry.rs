@@ -554,7 +554,14 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     }
     for &(record, rect) in tall {
         if let Some(element) = element_around(record) {
-            union(arena.tall_glyphs.entry(element).or_insert(NO_REACH), corners(rect));
+            let mut rect = corners(rect);
+            // (…along the line no further than the line reaches: white space that hangs at its end is no overflow)
+            if let Some((b, [l, t, r, bottom])) = laid.boxes.get(record).and_then(|b| Some((b, b.line_rect?))) {
+                let (start, from, to) = if crate::writing_modes::is_vertical(inputs[record].wm) { (1, b.y + t, b.y + bottom) } else { (0, b.x + l, b.x + r) };
+                rect[start] = rect[start].max(from).min(to);
+                rect[start + 2] = rect[start + 2].max(from).min(to);
+            }
+            union(arena.tall_glyphs.entry(element).or_insert(NO_REACH), rect);
         }
     }
     // (…a box broken over columns keeps its pieces beside it, as an inline box does its fragments)

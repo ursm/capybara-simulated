@@ -60,6 +60,7 @@
   (`f(a)(b)`), after a question mark (`/search?q=a`) — and in Japanese and Chinese text not before a closing bracket, a full
   stop, a `々` or an ellipsis, nor after an opening bracket.
 - A line breaks on either side of an emoji (`😀😀😀` wraps), and never inside one.
+- The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
 - `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
   width space.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same

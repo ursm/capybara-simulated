@@ -635,6 +635,19 @@ RSpec.describe 'the scrollable overflow region' do
     expect_regions(%(<div class="m" style="overflow:auto;width:150px;height:100px">#{svg}</div>) => [[150, 100]])
   end
 
+  # The white space that hangs at a line's end is no overflow: the preserved spaces of a line none wraps too, those the box has no
+  # room for (CSS Text 3 §4.1.2), and an ideographic space before a wrap. (Chrome 159 and Firefox 162.)
+  it 'leaves the white space that hangs out' do
+    box = 'overflow:auto;width:32px;font:16px/24px monospace'
+    expect_regions(
+      %(<div class="m" style="#{box};white-space:pre-wrap">aaa  </div>)               => [[32, 24]],
+      %(<div class="m" style="#{box};white-space:pre-wrap;direction:rtl">aaa  </div>) => [[32, 24]],
+      %(<div class="m" style="#{box};white-space:pre-wrap">aaaaa  </div>)             => [[48, 24]],
+      %(<div class="m" style="#{box};white-space:pre">aaa  </div>)                    => [[48, 24]],
+      %(<div class="m" style="#{box}">ああ　い</div>)                                 => [[32, 48]]
+    )
+  end
+
   # What a `<foreignObject>` holds is measured where its `<svg>` was laid out: in a sticky box, whose sticking is of how far its
   # scroller scrolls, the two asked for each other without end.
   it 'measures a foreignObject in a sticky box' do
