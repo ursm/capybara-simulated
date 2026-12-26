@@ -257,6 +257,7 @@ mod svg_geometry;
 mod svg_lengths;
 mod svg_paint;
 mod svg_text;
+mod svg_text_layout;
 mod svg_timelines;
 mod svg_values;
 mod tables;

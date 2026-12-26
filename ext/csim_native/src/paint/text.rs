@@ -22,7 +22,7 @@ use crate::walk::WalkDisplay;
 
 // How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
 // under it.
-const EM_MIDDLE: f64 = 0.38;
+pub(crate) const EM_MIDDLE: f64 = 0.38;
 // How far past the ink it skips a line stops: its own thickness, and no further than this (Chrome's).
 const MOST_SKIPPED: f64 = 13.0;
 

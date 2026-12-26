@@ -5563,7 +5563,7 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
     with_spaces(e) - u
 }
 // The code point at `text[at]`, before `end` — a PAIRED surrogate's, or the unit itself.
-fn code_point(text: &[u16], at: usize, end: usize) -> u32 {
+pub(crate) fn code_point(text: &[u16], at: usize, end: usize) -> u32 {
     match (text[at], text.get(at + 1)) {
         (h @ 0xD800..=0xDBFF, Some(&l @ 0xDC00..=0xDFFF)) if at + 1 < end => 0x10000 + (((h as u32) - 0xD800) << 10) + ((l as u32) - 0xDC00),
         (c, _) => c as u32,

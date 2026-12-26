@@ -129,7 +129,7 @@ pub(crate) struct Levels {
 
 // The explicit formatting characters an inline box's `unicode-bidi` opens and closes its content with (CSS Writing
 // Modes 3 §2.4.2: `isolate-override` is an isolate holding an override, `plaintext` an FSI isolate).
-fn opening(code: u8, rtl: bool) -> &'static str {
+pub(crate) fn opening(code: u8, rtl: bool) -> &'static str {
     match (code, rtl) {
         (BIDI_EMBED, false) => "\u{202A}",
         (BIDI_EMBED, true) => "\u{202B}",
@@ -143,7 +143,7 @@ fn opening(code: u8, rtl: bool) -> &'static str {
         _ => "",
     }
 }
-fn closing(code: u8) -> &'static str {
+pub(crate) fn closing(code: u8) -> &'static str {
     match code {
         BIDI_EMBED | BIDI_OVERRIDE => "\u{202C}",
         BIDI_ISOLATE | BIDI_PLAINTEXT => "\u{2069}",

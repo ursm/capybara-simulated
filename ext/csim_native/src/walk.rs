@@ -4015,7 +4015,7 @@ impl<'a> Walk<'a> {
     }
     // The faces of the `<text>` elements an `<svg>` renders — and of every element inside one, a `<tspan>` of a font of
     // its own — named with the pass's own (`face`): the box a geometry read gives one is measured in its faces
-    // (svg_geometry.rs `text_bbox`), with no walk to ask for them then. Only the containers whose children render are
+    // (svg_text_layout.rs), with no walk to ask for them then. Only the containers whose children render are
     // looked into — no `<defs>`, `<symbol>`, shape or `<use>`.
     fn svg_text_faces(&mut self, id: NodeId) {
         let Some(node) = self.arena.get(id) else { return };
@@ -6140,12 +6140,7 @@ impl<'a> Walk<'a> {
         let size = font_size(owner);
         let ls = spacing(&owner.get_inherited_text().letter_spacing.0, owner);
         let ws = spacing(&owner.get_inherited_text().word_spacing, owner);
-        use style::values::generics::font::GenericLineHeight as LineHeight;
-        let lh = match &f.line_height {
-            LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
-            LineHeight::Number(n) => f32_exact(n.0) * size,
-            LineHeight::Length(l) => f32_exact(l.0.px()),
-        };
+        let lh = line_height(owner, &face);
         let asc = crate::font::half_leading(lh, js_round(face.asc * size) + js_round(face.desc * size)) + js_round(face.asc * size);
         // The tab stops: the BLOCK's font counts the spaces and gives the half-space minimum, the owner's `tab-size`
         // says how many.
@@ -6154,12 +6149,7 @@ impl<'a> Walk<'a> {
         let bws = spacing(&block.get_inherited_text().word_spacing, block);
         let bare = block_face.space * font_size(block);
         let unit_space = bare + bls + bws;
-        use style::values::generics::length::GenericLengthOrNumber as LengthOrNumber;
-        let raw = match &owner.get_inherited_text().tab_size {
-            LengthOrNumber::Number(n) => f32_exact(n.0) * unit_space,
-            LengthOrNumber::Length(l) => f32_exact(l.0.px()),
-        };
-        let tab = if raw.is_finite() { if raw > 0.0 { raw } else { bls } } else { 8.0 * unit_space };
+        let tab = tab_stop(owner, unit_space, bls);
         let (content_asc, content_desc) = (js_round(face.asc * size), js_round(face.desc * size));
         Ok(FontInfo {
             face: face.handle,
@@ -6167,11 +6157,11 @@ impl<'a> Walk<'a> {
             ls,
             ws,
             lh,
-            lh_normal: matches!(f.line_height, LineHeight::Normal),
+            lh_normal: matches!(f.line_height, style::values::generics::font::GenericLineHeight::Normal),
             asc,
             content_asc,
             content_h: content_asc + content_desc,
-            tab_px: tab.max(0.0),
+            tab_px: tab,
             tab_min: bare / 2.0,
             central: false,
             first: None,
@@ -7479,7 +7469,7 @@ fn plaintext(style: &ComputedValues) -> bool {
     style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
 }
 // A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's.
-fn unicode_bidi(style: &ComputedValues) -> u8 {
+pub(crate) fn unicode_bidi(style: &ComputedValues) -> u8 {
     use style::computed_values::unicode_bidi::T as UnicodeBidi;
     match style.get_text().unicode_bidi {
         UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,
@@ -7529,6 +7519,27 @@ pub(crate) fn js_round(x: f64) -> f64 {
 }
 // A line height of `normal` at `size`: a face's ascent, descent and line gap (in ems), each rounded at the size — a line
 // box's and a canvas's `lh`.
+// The line height an element's `line-height` comes to in the face `face`.
+pub(crate) fn line_height(style: &ComputedValues, face: &Face) -> f64 {
+    use style::values::generics::font::GenericLineHeight as LineHeight;
+    let size = font_size(style);
+    match &style.get_font().line_height {
+        LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
+        LineHeight::Number(n) => f32_exact(n.0) * size,
+        LineHeight::Length(l) => f32_exact(l.0.px()),
+    }
+}
+// How far apart an element's `tab-size` sets its tab stops, a space with its spacing `space` wide, its letter spacing
+// `letter_spacing`.
+pub(crate) fn tab_stop(style: &ComputedValues, space: f64, letter_spacing: f64) -> f64 {
+    use style::values::generics::length::GenericLengthOrNumber as LengthOrNumber;
+    let stop = match &style.get_inherited_text().tab_size {
+        LengthOrNumber::Number(n) => f32_exact(n.0) * space,
+        LengthOrNumber::Length(l) => f32_exact(l.0.px()),
+    };
+    let stop = if stop.is_finite() { if stop > 0.0 { stop } else { letter_spacing } } else { 8.0 * space };
+    stop.max(0.0)
+}
 pub(crate) fn normal_line_height(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
     js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
 }

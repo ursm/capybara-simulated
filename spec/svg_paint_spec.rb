@@ -269,6 +269,20 @@ RSpec.describe 'painted SVG' do
     expect_pixels(image, {[18, 130] => white, [14, 130] => [0, 128, 128]}, tolerance: 60)
   end
 
+  # …along a path, those off its end left out, stretched to a `textLength`, and upright in a vertical line. (Chrome's figures.)
+  it "paints a text's glyphs where its layout sets them" do
+    image = painted(<<~HTML, css: 'text{font-size:40px;font-weight:bold}')
+      <svg width=240 height=200><path id=down d="M100 20V100" fill=none /><text><textPath href="#down" startOffset=60>I I</textPath></text>
+        <text x=10 y=180 textLength=100 lengthAdjust=spacingAndGlyphs>I</text>
+        <text x=200 y=100 style="writing-mode:vertical-rl;text-orientation:upright">I</text></svg>
+    HTML
+    expect_pixels(image, {
+      [115, 85] => black, [115, 70] => white, [115, 107] => white,
+      [60, 165] => black, [45, 165] => black, [15, 165] => white,
+      [200, 115] => black, [200, 128] => black, [188, 120] => white, [212, 120] => white
+    })
+  end
+
   # The boxes in a `<foreignObject>` are of the picture its containers make: faded, masked and covered with the rest of it.
   it "composes a foreignObject's content with its containers" do
     image = painted(<<~HTML, css: '.a{height:40px;background:#00f}.b{position:relative;z-index:9;left:20px;top:-20px;width:40px;height:40px;background:#f00}')

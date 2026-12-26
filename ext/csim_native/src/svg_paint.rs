@@ -9,7 +9,7 @@
 // And a `<mask>` or a `<filter>` a CSS box names is a document of its own too (`mask_document`, `filter_document`): what the
 // painter masks the box's group by, and what draws the picture of that group through the filter.
 //
-// Not painted: the text of a `<textPath>` along its path, a bitmap glyph (a colour emoji), a `<use>` of
+// Not painted: a bitmap glyph (a colour emoji), a `<use>` of
 // another document, a `mask-image` that is no `<mask>` inside the `<svg>`, `<image>`s inside a filter (`<feImage>`).
 
 use std::fmt::Write;
@@ -29,6 +29,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
 use crate::svg_geometry::{self as geometry, Affine, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
+use crate::svg_text_layout::{text_layout, Fragment};
 
 // An `<svg>`'s content as a document in the picture's pixels, and the `<image>`s it draws, each a picture named
 // `image:N` by its place among them (a `<foreignObject>`'s, `object:N`, the painter's).
@@ -400,8 +401,8 @@ impl<'a> Writer<'a> {
             self.extent([x0, y0, x1 - x0, y1 - y0]);
         }
         let space = Space { bbox, ..Space::of(at.vp) };
-        for fragment in geometry::text_layout(arena, id, None, at.vp).iter().flatten() {
-            let Some(s) = geometry::style(arena, fragment.owner).filter(|s| !geometry::invisible(s)) else { continue };
+        for fragment in text_layout(arena, id, None, at.vp).iter().flatten() {
+            let Some(s) = geometry::style(arena, fragment.owner).filter(|s| !fragment.hidden && !geometry::invisible(s)) else { continue };
             let Some(d) = glyphs(fragment, geometry::scale_of(&at.m)) else { continue };
             let (fill, (paint, line), hints) = (self.fill(&s, space), self.stroke(&s, space, 1.0), hints(&s));
             let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != id);
@@ -414,7 +415,7 @@ impl<'a> Writer<'a> {
     }
     // The lines among `which` that decorate a fragment, the outermost element's first, each filled and stroked as the element
     // that declares it is (SVG 2 §11.13). (Each a whole one, whatever its `text-decoration-style`, that skips no ink.)
-    fn decorate(&mut self, fragment: &geometry::Fragment, space: Space, which: TextDecorationLine, faded: &str) {
+    fn decorate(&mut self, fragment: &Fragment, space: Space, which: TextDecorationLine, faded: &str) {
         let arena = self.arena;
         let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != self.svg);
         let styles: Vec<Arc<ComputedValues>> = inside.filter_map(|at| geometry::style(arena, at)).filter(|s| s.get_text().text_decoration_line.intersects(which)).collect();
@@ -762,8 +763,8 @@ impl<'a> Writer<'a> {
                 return;
             }
             "text" => {
-                let fragments = geometry::text_layout(arena, id, None, vp).unwrap_or_default();
-                fragments.iter().filter_map(|f| glyphs(f, geometry::scale_of(&geometry::then(&self.page, &m)))).collect()
+                let fragments = text_layout(arena, id, None, vp).unwrap_or_default();
+                fragments.iter().filter(|f| !f.hidden).filter_map(|f| glyphs(f, geometry::scale_of(&geometry::then(&self.page, &m)))).collect()
             }
             "image" | "foreignObject" => return,
             _ => escaped(&geometry::equivalent_path(arena, n, Some(&s), vp).unwrap_or_default()),
@@ -1009,14 +1010,24 @@ fn rings_path(rings: &[Ring], scale: f64, m: &Affine) -> String {
     out
 }
 // A text fragment's glyphs, as path data in the text's user space — outlined at the size they are drawn at (`scale`), so
-// that their curves are as fine as the picture shows them. None for a fragment of white space.
-fn glyphs(fragment: &geometry::Fragment, scale: f64) -> Option<String> {
+// that their curves are as fine as the picture shows them. None for a fragment of white space, or squeezed
+// to nothing.
+fn glyphs(fragment: &Fragment, scale: f64) -> Option<String> {
     let text = String::from_utf16_lossy(&fragment.chars);
-    if text.trim().is_empty() || fragment.face.handle < 0 {
+    if text.trim().is_empty() || fragment.face.handle < 0 || fragment.stretch == 0.0 {
         return None;
     }
     let spacing = fragment.spacing.map(|v| v * scale);
-    let set = || crate::text::rings(&text, fragment.face.handle, fragment.size * scale, fragment.rtl, spacing, fragment.advance * scale);
+    // (…as wide as its glyphs are: one upright in a vertical line, whose advance is down it, has a width of its own)
+    let own = |m: &crate::font::FontMetrics| m.measure_run(&fragment.chars, fragment.size, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let width = if fragment.upright { crate::font::with_font(fragment.face.handle, own)? } else { fragment.advance / fragment.stretch };
+    let set = || crate::text::rings(&text, fragment.face.handle, fragment.size * scale, fragment.rtl, spacing, width * scale);
     let rings = crate::font::probing(|| std::panic::catch_unwind(set)).ok()?;
-    Some(rings_path(&rings, scale, &fragment.map()))
+    let mut map = geometry::then(&fragment.map(), &[fragment.stretch, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    if fragment.upright {
+        // (…turned back about the middle of its em box)
+        let middle = crate::paint::text::EM_MIDDLE * fragment.size;
+        map = geometry::then(&map, &[0.0, -1.0, 1.0, 0.0, fragment.advance / fragment.stretch / 2.0 + middle, width / 2.0 - middle]);
+    }
+    Some(rings_path(&rings, scale, &map))
 }

@@ -5,6 +5,7 @@
 @namespace url(http://www.w3.org/1999/xhtml);
 @namespace svg url(http://www.w3.org/2000/svg);
 @namespace mathml url(http://www.w3.org/1998/Math/MathML);
+@namespace xml url(http://www.w3.org/XML/1998/namespace);
 
 /* 15.3.1 Hidden elements */
 area, base, basefont, datalist, head, link, meta, noembed,
@@ -619,6 +620,7 @@ svg|svg:not(:root), svg|symbol, svg|image, svg|marker, svg|pattern, svg|foreignO
    Chrome's and Firefox's sheets leave it: they compute `inline`, and what keeps them from being drawn is what they are,
    svg_geometry.rs `NOT_RENDERED`. Chrome drops it for these two as well, Firefox does not.) */
 svg|script, svg|style { display: none !important; }
+svg|*[xml|space=preserve] { white-space-collapse: preserve-spaces; }
 /* (…its box a block container's whatever it declares: Chrome's sheet says so, where Firefox's computes `inline`) */
 svg|foreignObject { display: block; }
 svg|a:any-link { cursor: pointer; }
