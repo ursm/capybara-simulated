@@ -1401,17 +1401,6 @@ css/css-anchor-position/anchor-ident-function.html:
 - Property anchor-scope value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
   calc(42 * sign(1em - 1px)))'
 - Property position-anchor value 'ident("--myident" calc(42 * sign(1em - 1px)))'
-css/css-anchor-position/anchor-inherited.html:
-- ".child 1"
-css/css-anchor-position/anchor-position-inline-001.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-css/css-anchor-position/anchor-position-inline-002.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-css/css-anchor-position/anchor-position-inline-003.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 css/css-anchor-position/anchor-position-inline-004.html:
 - "== css/css-anchor-position/anchor-position-inline-004-ref.html"
 css/css-anchor-position/anchor-position-multicol-015.html:
@@ -1446,8 +1435,6 @@ css/css-anchor-position/anchored-transition-display-none-001.html:
   ready to capture)"
 css/css-anchor-position/anchored-transition-display-none-002.html:
 - "== css/css-anchor-position/anchored-transition-display-none-002-ref.html"
-css/css-anchor-position/inherit-height-from-fallback.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-anchor-position/position-try-backdrop.html:
 - "::backdrop can use position-try-fallbacks"
 css/css-anchor-position/position-try-ident-function.html:
