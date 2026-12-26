@@ -1535,6 +1535,8 @@ pub(crate) struct RealmState {
     // …and how far, `[left, top, right, bottom]`, the glyphs of the lines of an element's own reach where they reach past
     // the lines (`walk_ops::tall_glyphs`): scrollable overflow, geometry.rs `extent`.
     pub(crate) tall_glyphs: rustc_hash::FxHashMap<NodeId, [f64; 4]>,
+    // …and how far each inline box with preserved white space that hangs at the end of a line reaches without that.
+    pub(crate) unhung: rustc_hash::FxHashMap<NodeId, [f64; 4]>,
     // …and the gaps between the columns of each multi-column container, on the page: where its `column-rule` is painted — and
     // the boxes in them with the columns one after the other in one (`layout::LaidColumns`). Empty on a page with none.
     pub(crate) column_gaps: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>>,
@@ -1965,6 +1967,7 @@ impl RealmArena {
         self.state.grid_tracks.clear();
         self.state.column_gaps.clear();
         self.state.tall_glyphs.clear();
+        self.state.unhung.clear();
         self.state.stitched.clear();
         self.boxes_moved();
     }

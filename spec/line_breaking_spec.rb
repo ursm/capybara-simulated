@@ -475,6 +475,27 @@ RSpec.describe 'line breaking' do
     expect(lines.keys.zip(got).to_h).to eq(lines)
   end
 
+  # A `break-spaces` line may break after every ideographic space, which takes its room (CSS Text 3 §3). (Chrome 159 and Firefox
+  # 162; the last two Chrome's, Firefox keeping the spaces beside each other in one line there.)
+  it 'breaks after each ideographic space of break-spaces' do
+    # (…each `[lines, scrollWidth]`)
+    boxes = {
+      ['46px', '　　　　']                          => [2, 46],
+      ['46px', '日　　本']                          => [2, 46],
+      ['46px', 'aa<b>　　　</b>']                   => [2, 46],
+      ['46px;word-break:break-all', 'aa　　　']     => [2, 46],
+      ['46px;word-break:keep-all', 'aa　　　']      => [2, 46],
+      ['46px;overflow-wrap:anywhere', '日　　　']   => [2, 46],
+      ['46px', '日　　.']                           => [2, 46],
+      ['min-content', '日　　本']                   => [2, 32],
+      ['min-content', 'ab　&shy;cd']               => [2, 35],
+      ['min-content', '<i>　</i><b>　</b><u>　</u>'] => [3, 16]
+    }
+    session = page(boxes.keys.map {|width, body| "<div style=\"width:#{width}\">#{body}</div>" }.join, 'div { line-height: 24px; white-space: break-spaces } b { font-weight: normal }')
+    got     = session.evaluate_script("[...document.querySelectorAll('div')].map((div) => [Math.round(div.getBoundingClientRect().height / 24), div.scrollWidth])")
+    expect(boxes.keys.zip(got).to_h).to eq(boxes)
+  end
+
   # CSS Text 3 §5.2: "the same effect as word-break: normal and overflow-wrap: anywhere, regardless of the actual value of the
   # overflow-wrap property" (Chrome 159 and Firefox 162: three lines each, and a min-content width of one letter's).
   it 'breaks a word anywhere under word-break: break-word' do
