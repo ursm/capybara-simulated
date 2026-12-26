@@ -120,6 +120,8 @@
   of the one it had, and `set('')` leaves the keys to come at the first field.
 - A click on a half of a number field's spinner steps it, and a range moves by Left, Right, Page Up, Page Down, Home and End.
 - A number typed as far as its decimal point (`4.`) says `change` as the field is left.
+- `set('')` on a field with nothing to clear does nothing, as WebDriver's: no event, and the focus stays where it was. The text
+  a field was cleared of, typed again, is a `change`.
 
 ### Layout
 

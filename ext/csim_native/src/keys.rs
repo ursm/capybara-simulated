@@ -1779,11 +1779,14 @@ impl KeyGesture {
     // Capybara's `set`, as Selenium does it (`set_plan`): the element focused first where that is a text control or an
     // editing host, as Selenium's typing focuses it — delegated focus handlers (Redmine's inline autocomplete, Trix's
     // editor, Stimulus' actionable-on-focus controllers) wire up there — and the zero-delay work they queued run, which
-    // may swap the control out from under it (`set_focused`).
+    // may swap the control out from under it (`set_focused`). A field with nothing to clear is left alone, the focus where it
+    // was (`already_clear`).
     fn set_begin(&mut self, arena: &mut RealmArena, set: &mut SetJob) {
         self.plan_set(arena, set, true);
         if set.how & SET_KIND == SET_NONE {
             self.answer = false;
+            set.at = SetAt::Done;
+        } else if set.text.is_empty() && set.how & SET_SUBMIT == 0 && arena.already_clear(set.n) {
             set.at = SetAt::Done;
         } else if set.how & SET_FOCUS != 0 {
             self.tell(Step::Focus(set.n));

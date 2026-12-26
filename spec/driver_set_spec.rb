@@ -37,4 +37,28 @@ RSpec.describe 'Element#set' do
     s.find('#i').set('ab')
     expect(s.evaluate_script("log.filter((t) => t === 'keydown').length")).to eq(2)
   end
+  # Selenium's `set('')` is WebDriver's Element Clear, which does nothing to a field with no value that satisfies its
+  # constraints: no event, the focus where it was (ChromeDriver 159, geckodriver 0.37.1). A required one, which
+  # doesn't, geckodriver clears, as WebDriver says; ChromeDriver does not.
+  it 'leaves a field with nothing to clear alone' do
+    s = session_for('<input id=other><input id=e><textarea id=t></textarea><input type=number id=n><input id=r required>')
+    s.find('#other').click
+    s.find('#e').set('')
+    s.find('#t').set('')
+    s.find('#n').set('')
+    expect(s.evaluate_script('[log.join(), document.activeElement.id]')).to eq(['', 'other'])
+
+    s.find('#r').set('')
+    expect(s.evaluate_script('log.join()')).to include('change')
+  end
+
+  # …the text it cleared typed again is a change, as the field loses the focus (both).
+  it 'commits what is typed again after it cleared the field' do
+    s = session_for('<input id=e value=abc><input id=after>')
+    s.find('#e').set('')
+    s.evaluate_script('log.splice(0)')
+    s.find('#e').send_keys('abc')
+    s.find('#after').click
+    expect(s.evaluate_script("log.filter((t) => t === 'change').length")).to eq(1)
+  end
 end

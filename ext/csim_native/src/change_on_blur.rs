@@ -37,11 +37,23 @@ impl RealmArena {
         self.change_baselines.insert(id, (value, false));
     }
 
-    // The user edited the control's value (`edited`), or a `change` the edit fired at once committed it (not).
+    // The user edited the control's value (`edited`), or a `change` the edit fired at once committed it (not), its value now
+    // what a blur compares against: `abc` cleared and typed again fires another, as in the browsers, whose clearing takes
+    // the focus off it.
     pub(crate) fn mark_change(&mut self, id: NodeId, edited: bool) {
-        if let Some(entry) = self.change_baselines.get_mut(&id) {
-            entry.1 = edited;
+        match self.change_baselines.get_mut(&id) {
+            Some(entry) if edited => entry.1 = true,
+            Some(_) => self.change_armed(id),
+            None => {},
         }
+    }
+
+    // Whether clearing the control does nothing, no event and no focus: it has no value, nor a constraint it does not satisfy
+    // (WebDriver's Element Clear, "clear a resettable element"; geckodriver — ChromeDriver asks the value alone of a text
+    // field).
+    pub(crate) fn already_clear(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| is_change_on_blur_control(n) && self.change_value(n).is_empty())
+            && (!self.will_validate(id) || self.validity(id) == 0)
     }
 
     // Whether the user edited it since it was focused, and its value is another: what it had is forgotten, and it fires
@@ -67,7 +79,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.changeEdited(nid, edited): the user edited the control's value (true), or a `change` the edit fired at once —
-// Capybara's `set` — committed it (false), so the blur after fires none.
+// Capybara's `set` — committed it (false), so the blur after fires none but for another edit.
 fn edited_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let edited = args.get(1).is_true();
