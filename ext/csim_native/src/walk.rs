@@ -2075,6 +2075,11 @@ impl Edges {
     }
 }
 
+// Whether each piece of a box broken in pieces has all its edges.
+fn clones(cs: &ComputedValues) -> bool {
+    cs.get_border().box_decoration_break == style::computed_values::box_decoration_break::T::Clone
+}
+
 // A block's font as its runs and its line box take it.
 #[derive(Clone, Copy, PartialEq)]
 struct FontInfo {
@@ -5962,11 +5967,12 @@ impl<'a> Walk<'a> {
         let c_wrap = wrap_mode(cs);
         // Its edges, and the same with NO basis, which an intrinsic measure reads (`edgeInsets(c, null)`).
         let edges = match &piece {
-            Some(p) => Edges::of(cs)?.slice(p.first, p.last, cs.get_inherited_box().direction == Direction::Rtl),
-            None => Edges::of(cs)?,
+            Some(p) if !clones(cs) => Edges::of(cs)?.slice(p.first, p.last, cs.get_inherited_box().direction == Direction::Rtl),
+            _ => Edges::of(cs)?,
         };
-        let plain_open = edges.plain_ml + edges.plain_left;
-        let plain_close = edges.plain_right + edges.plain_mr;
+        // (…a right-to-left box's opening edge its right one, as its lines have it: `InlineBox::oriented`)
+        let (left, right) = (edges.plain_ml + edges.plain_left, edges.plain_right + edges.plain_mr);
+        let (plain_open, plain_close) = if cs.get_inherited_box().direction == Direction::Rtl { (right, left) } else { (left, right) };
         let varies = |k: usize| edges.math[k].is_some();
         let close_lands = edges.right != 0.0 || edges.mr != 0.0 || edges.f_right != 0.0 || edges.f_mr != 0.0 || varies(2) || varies(3);
         let edged = edges.ml + edges.left != 0.0
@@ -6060,6 +6066,7 @@ impl<'a> Walk<'a> {
             rel_math,
             unicode_bidi: unicode_bidi(cs),
             rtl: cs.get_inherited_box().direction == Direction::Rtl,
+            clone: clones(cs),
         });
         Ok(self.entries.len() - 1)
     }
