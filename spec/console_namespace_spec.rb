@@ -39,7 +39,7 @@ RSpec.describe 'the console and CSS namespaces' do
     JS
     expect(got).to eq([
       [true, false, true], [true, false, true], [true, true, true], [true, true, true],
-      '[object console]', '[object CSS]', 0, true, 19, %w[escape supports], 65, [1, 1, 0, 0],
+      '[object console]', '[object CSS]', 0, true, 19, %w[escape supports], 66, [1, 1, 0, 0],
       %w[TypeError TypeError TypeError ok ok], [true, true, false, '\\31 a']
     ])
   end

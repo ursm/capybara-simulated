@@ -309,6 +309,10 @@
 - **The CSS Typed OM**: `element.computedStyleMap()`, `element.attributeStyleMap` and a style rule's `styleMap`, the
   `CSS.px(1)` factories, `CSSStyleValue.parse()`, `CSSNumericValue` with its arithmetic and conversions, the `CSSMath…`
   values and `CSSTransformValue` with its components. An animation's `currentTime` and `startTime` take a `CSS.ms(5)`.
+- **`CSS.registerProperty()`**: a custom property registered from script has its computed value, its initial one and its own
+  inheritance, is interpolated by transitions and animations, and wins over an `@property` rule of its name. The Typed OM
+  reads a registered property as what its syntax says (`computedStyleMap().get('--size')` a `CSSUnitValue`), and takes no
+  `CSS.px(5)` for a custom property, as in Chrome.
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.
@@ -451,6 +455,11 @@ A page that works in every browser is to work here, so what both engines do goes
 - The `load` of a document written into a frame comes after its `DOMContentLoaded`, not amid it, where a handler of that
   removes the last frame it waits for.
 - `selectionDirection` is `forward` where it said `none`.
+- A keyframe's `var()` follows the property as another animation leaves it, and its `inherit` the parent's animated value.
+- `light-dark()` takes images. `CSSPropertyRule.syntax` is the syntax without its quotes.
+- A page that sets a property such as `Object.prototype[2]` no longer has it taken for an argument a call left out.
+- What a member of one window's prototypes makes of a frame's style value, matrix, point, `Headers` or `FormData` is of the
+  frame, and what such a call on a frame's style sheet or animation throws is the caller's.
 - In the CSS Typed OM, a gradient, a shorthand and a list one of whose items has no object of its own are plain
   `CSSStyleValue`s, and a two-dimensional `CSSScale` is written with both of its factors.
 - A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.

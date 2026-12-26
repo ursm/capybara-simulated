@@ -219,6 +219,7 @@ mod offscreen_canvas;
 mod ranges;
 mod reflect;
 mod reflect_keywords;
+mod registered_properties;
 // Bringing a box into view: the scroll boxes that move, and to where (`scrollIntoView`, a driver's scroll-if-needed).
 // What is rendered, and the text it renders (`innerText`, the visible text a driver reads).
 mod rendered;

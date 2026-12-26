@@ -173,7 +173,9 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
         }
         (Rule::Css(CssRule::LayerBlock(l)), "name") => l.name.as_ref().map_or_else(String::new, |n| css(n)),
         (Rule::Css(CssRule::Property(p)), "name") => format!("--{}", p.name.0),
-        (Rule::Css(CssRule::Property(p)), "syntax") => p.descriptors.syntax.as_ref().map_or_else(String::new, |s| css(s)),
+        (Rule::Css(CssRule::Property(p)), "syntax") => {
+            p.descriptors.syntax.as_ref().and_then(|syntax| syntax.specified_string()).unwrap_or_default().to_owned()
+        }
         (Rule::Css(CssRule::Property(p)), "inherits") => p.descriptors.inherits.as_ref().map_or_else(String::new, |i| css(i)),
         // (…none where it declares none, and an empty one where it declares that)
         (Rule::Css(CssRule::Property(p)), "initial") => css(&**p.descriptors.initial_value.as_ref()?),

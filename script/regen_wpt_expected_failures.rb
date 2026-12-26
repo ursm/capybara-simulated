@@ -143,11 +143,36 @@ TARGET_IN_A_FRAME_ON_EDGE =
   '(measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg) rotateZ(20deg)` a rectangle 199.34 by 0, under ' \
   '`rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check when the test or the text changes.'
 
+# The note of the two list files that accumulate a `<length-percentage>` over iterations.
+LENGTH_PERCENTAGE_ACCUMULATED =
+  'IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third iteration ' \
+  'under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated. Current Web ' \
+  'Animations 2 has, "current iteration times", "the property value of target property on keyframe" replaced with "the ' \
+  'result of combining the property value on the final keyframe … with the property value on keyframe … using the ' \
+  'accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome 159 has no ' \
+  '`iterationComposite` (measured 2026-12-26). Re-check when the test changes.'
+
 # In-scope files whose failures are the driver following the spec's CURRENT text where the test asserts otherwise, and
 # the text is not withdrawn — so no earned out-of-scope (CLAUDE.md rule 1, case 3, needs a withdrawn text), but no
 # backlog to chase either until one of the two changes. Each note is written above its file's entry in the in-scope
 # allowlist, quoting both, so the next regen keeps it. Map: rel => note.
 IN_SCOPE_NOTES = {
+  'css/css-properties-values-api/animation/custom-property-animation-length-percentage-comma-list.html' =>
+    LENGTH_PERCENTAGE_ACCUMULATED,
+  'css/css-properties-values-api/animation/custom-property-animation-length-percentage-space-list.html' =>
+    LENGTH_PERCENTAGE_ACCUMULATED,
+  'css/css-properties-values-api/animation/custom-property-animation-transform-function.html' =>
+    'IN SCOPE, against the test: it has the `<transform-function>` `translateX(250px)` added to `translateX(100px)` make ' \
+    '`translateX(350px)`, as their accumulation does. Current css-properties-values-api-1 §2.5 has a transform function ' \
+    'interpolate "as per the transform property", and css-transforms-2 §15 "Addition of two transform lists Va and Vb is ' \
+    'defined as list concatenation": `translateX(100px) translateX(250px)`, as Firefox 162 has it; Chrome 159 has the ' \
+    'test\'s (measured 2026-12-26). Re-check when the test or the text changes.',
+  'css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html' =>
+    'IN SCOPE, against the test: it has no transition run from `translateX(100px)` to `translateX(200px) rotate(90deg)` ' \
+    'for the syntax `<transform-function>|<transform-list>`. Current css-properties-values-api-1 §2.5: "a value that ' \
+    'parsed as a <transform-list>, a <transform-function>, or a <transform-function>+ instead interpolates as per the ' \
+    'transform property", which interpolates those two. Firefox 162 runs it, Chrome 159 does not (measured 2026-12-26). ' \
+    'Re-check when the test or the text changes.',
   'navigation-timing/response-start-after-coop-bcg-switch.https.html' =>
     'IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *` ' \
     'that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the ' \

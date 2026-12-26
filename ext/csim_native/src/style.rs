@@ -16,12 +16,14 @@ use selectors::OpaqueElement;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::bloom::each_relevant_element_hash;
 use style::computed_value_flags::ComputedValueFlags;
+use style::custom_properties::{SubstitutionFunctionKind, VariableValue};
+use style::custom_properties_map::OwnMap;
 use style::context::{
     QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
     CascadeInputs, ThreadLocalStyleContext, TreeCountingCaches, UpdateAnimationsTasks,
 };
 use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
-use style::dom::{DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::dom::{AttributeTracker, DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::device::Device;
 use style::media_queries::{MediaList, MediaType};
@@ -34,8 +36,9 @@ use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
-    ComputedValues, FirstLineReparenting, LonghandId, OwnedPropertyDeclarationId,
-    PropertyDeclarationBlock, PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
+    CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, LonghandId,
+    OwnedPropertyDeclarationId, PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
+    ShorthandId, SourcePropertyDeclaration, StyleBuilder,
 };
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
@@ -60,9 +63,11 @@ use style::stylesheets::OriginSet;
 use cssparser::{Parser, ParserInput};
 use style_traits::ParsingMode;
 use style::queries::values::PrefersColorScheme;
+use style::properties_and_values::registry::PropertyRegistration;
+use style::properties_and_values::rule::Descriptors as Registration;
 use style::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, RestyleDamage, SelectorImpl};
 use style::servo_arc::{Arc, ArcBorrow};
-use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
+use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, StylesheetGuards};
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{AllowImportRules, CssRuleType, DocumentStyleSheet, Origin, UrlExtraData};
 use style::animation::DocumentAnimationSet;
@@ -296,6 +301,9 @@ pub(crate) struct StyleEngine {
     restyle_all: bool,
     // …and the rules did, so what an element's animations are made of may have: its `@keyframes` are looked up again.
     rules_changed: bool,
+    // The initial values of the registered custom properties are to be computed again: a script registered one, or the
+    // device they are computed for (the viewport's units, the colour scheme) is another.
+    initial_values_stale: bool,
     // Each shadow root's own sheets (its `<style>` elements and adopted sheets), and whether they changed since
     // their cascade data was built.
     shadow_styles: rustc_hash::FxHashMap<NodeId, ShadowStyles>,
@@ -433,7 +441,6 @@ fn sheet_image_urls(
     guard: &style::shared_lock::SharedRwLockReadGuard<'_>,
     out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>,
 ) {
-    use style::properties::PropertyDeclaration;
     use style::stylesheets::{CssRule, StylesheetInDocument};
     use style::values::generics::counters::{GenericContent, GenericContentItem};
     use style::values::generics::image::{CrossFadeImage, GenericImage};
@@ -572,7 +579,7 @@ static NO_CUSTOM_MEDIA: std::sync::LazyLock<style::stylesheets::CustomMediaMap> 
 // Every property stylo can parse, whichever of Servo's layout switches it waits behind — this engine's layout is
 // its own, so a switch Servo keeps off for its own layout's sake says nothing about ours — and every feature the
 // browsers ship that stylo keeps behind a switch of its own. (What stays off is what no browser ships yet: `alpha()`,
-// `progress()`, custom media, `light-dark()` images, elliptical corners, cross-document view transitions.)
+// `progress()`, custom media, elliptical corners, cross-document view transitions.)
 pub(crate) fn enable_properties() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -599,6 +606,7 @@ pub(crate) fn enable_properties() {
         set_pref!("layout.css.font-tech.enabled", true);
         set_pref!("layout.css.margin-rules.enabled", true);
         set_pref!("layout.css.basic-shape-shape.enabled", true);
+        set_pref!("layout.css.light-dark.images.enabled", true);
         set_pref!("layout.css.background-clip.border-area.enabled", true);
         // (…`fit-content(<length>)` as a size: Chrome and Firefox have it a track's alone)
         set_pref!("layout.css.fit-content-function.enabled", false);
@@ -754,6 +762,7 @@ impl StyleEngine {
             snapshots: SnapshotMap::new(),
             restyle_all: true,
             rules_changed: true,
+            initial_values_stale: false,
             shadow_styles: Default::default(),
             has_relative: false,
             relative_host: false,
@@ -788,6 +797,9 @@ impl StyleEngine {
             root_font_moved: Cell::new(false),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
+        for registration in &arena.registered_properties {
+            engine.stylist.custom_property_script_registry_mut().register(registration.clone());
+        }
         engine.set_html_document(html_document);
         engine.set_quirks(quirks);
         engine
@@ -877,6 +889,10 @@ impl StyleEngine {
         self.restyle_all = true;
         self.rules_changed = true;
         self.scanned_epoch = u64::MAX;
+        if !self.stylist.custom_property_script_registry().get_all().is_empty() {
+            *self.stylist.custom_property_script_registry_mut() = Default::default();
+            self.initial_values_stale = true;
+        }
     }
 
     // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Each is
@@ -912,7 +928,7 @@ impl StyleEngine {
             let text = format!("{prop}: {value}");
             let mut input = ParserInput::new(&text);
             let parsed = parse_property_declaration_list(&context, &mut Parser::new(&mut input), &[]);
-            let own = |d: &style::properties::PropertyDeclaration| match (id.as_shorthand(), d.id()) {
+            let own = |d: &PropertyDeclaration| match (id.as_shorthand(), d.id()) {
                 (Ok(shorthand), PropertyDeclarationId::Longhand(l)) => shorthand.longhands().any(|s| s == l),
                 (Err(longhand), declared) => declared == longhand,
                 _ => false,
@@ -1075,6 +1091,25 @@ impl StyleEngine {
         self.rules_moved();
     }
 
+    // A script registered a custom property: what is declared of it computes to other values, everywhere, and so do the
+    // keyframes that set it.
+    pub(crate) fn register_property(&mut self, registration: PropertyRegistration) {
+        self.stylist.custom_property_script_registry_mut().register(registration);
+        self.web_animations.registrations_moved();
+        self.initial_values_stale = true;
+        self.styled = None;
+        self.rules_changed = true;
+        self.restyle_all = true;
+    }
+    // What a custom property is registered as, by a script or an `@property` rule: of any syntax, where by neither.
+    pub(crate) fn registration_of(&self, name: &Atom) -> &Registration {
+        self.stylist.get_custom_property_registration(name)
+    }
+    // Whether an `@property` rule of the document's sheets registers one.
+    fn has_property_rules(&self) -> bool {
+        self.stylist.iter_origins().any(|(data, _)| data.custom_property_registrations().iter().next().is_some())
+    }
+
     // Every element's language may have moved — its document's default language did (language.rs) — and `:lang()` is
     // read through no attribute of theirs: everything is styled again.
     pub(crate) fn languages_moved(&mut self) {
@@ -1210,6 +1245,11 @@ impl StyleEngine {
         let Some(doc) = self.doc else { return };
         self.follow_color_schemes(arena, doc);
         let _layout = LayoutThreadState::enter();
+        if std::mem::take(&mut self.initial_values_stale) {
+            self.stylist.rebuild_initial_values_for_custom_properties();
+        }
+        let registrations_may_move = self.stylist.stylesheets_have_changed();
+        let had_property_rules = registrations_may_move && self.has_property_rules();
         let sheets_moved = {
             let guard = self.lock.read();
             // (…the rules built for these very sheets before taken again — their parses are shared across the realm's
@@ -1241,6 +1281,9 @@ impl StyleEngine {
             self.first_line_ruled = ruled(&PseudoElement::FirstLine) || !self.first_lines.is_empty();
             sheets_moved
         };
+        if registrations_may_move && (had_property_rules || self.has_property_rules()) {
+            self.web_animations.registrations_moved();
+        }
         self.snapshot_moved_states(arena);
         // (…a state a `:host`'s `:has()` reads moved, which no map records either — as an attribute it reads is written,
         // `relative_reads_attributes_unseen`)
@@ -1493,6 +1536,7 @@ impl StyleEngine {
             self.image_referrers = None;
             self.rules_changed = true;
         }
+        self.initial_values_stale = true;
         self.styled = None;
         self.restyle_all = true;
     }
@@ -2508,10 +2552,7 @@ impl StyleEngine {
     fn keyframe_inputs_hold(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
         let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
         let Some(style) = self.effect_target_style(arena, target).filter(|_| !inputs.contextual) else { return false };
-        let same_parent = match (&inputs.parent, self.target_parent_style(arena, target)) {
-            (Some(was), Some(now)) => Arc::ptr_eq(was, &now),
-            (was, now) => was.is_none() && now.is_none(),
-        };
+        let same_parent = same_style(&inputs.parent, &self.target_parent_style(arena, target));
         let (was, now) = (&*inputs.style, &*style);
         let rule_tree = self.stylist.rule_tree();
         same_parent
@@ -2522,9 +2563,126 @@ impl StyleEngine {
             && was.get_inherited_text() == now.get_inherited_text()
     }
 
+    // …and whether what they refer to moved with no restyle of the target: its parent's values (one of a property that does
+    // not inherit restyles no child), or a custom property of its own that another animation sets.
+    fn keyframe_inputs_moved(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
+        let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
+        let parent_moved = || !same_style(&inputs.parent, &self.target_parent_style(arena, target));
+        let variables_moved = || {
+            let Some(now) = self.effect_target_style(arena, target) else { return false };
+            let value = |style: &ComputedValues, name| style.custom_properties().get(self.registration_of(name), name).cloned();
+            !Arc::ptr_eq(&inputs.style, &now) && inputs.variables.iter().any(|name| value(&inputs.style, name) != value(&now, name))
+        };
+        inputs.contextual && parent_moved() || !inputs.variables.is_empty() && variables_moved()
+    }
+
+    // A keyframe's declaration of a registered custom property with its `var()`s replaced, for its value to be one of the
+    // syntax, which can be interpolated: None for any other declaration. One that cannot be, or that `refers_back` to the
+    // property it sets, is as good as `unset`.
+    fn substituted(
+        &self,
+        declaration: &PropertyDeclaration,
+        context: &Context,
+        attributes: &mut AttributeTracker,
+        mut refers_back: impl FnMut(&Atom, &VariableValue) -> bool,
+    ) -> Option<PropertyDeclaration> {
+        let PropertyDeclaration::Custom(custom) = declaration else { return None };
+        let CustomDeclarationValue::Unparsed(value) = &custom.value else { return None };
+        if !value.has_references() || self.registration_of(&custom.name).is_universal() {
+            return None;
+        }
+        let functions = context.builder.substitution_functions();
+        let result = match refers_back(&custom.name, value) {
+            true => Err(()),
+            false => style::custom_properties::substitute(value, functions, &self.stylist, context, attributes),
+        };
+        let value = result.ok().and_then(|result| {
+            let mut input = ParserInput::new(&result.css);
+            let parsed = style::custom_properties::SpecifiedValue::parse(&mut Parser::new(&mut input), None, &value.url_data);
+            parsed.ok().map(|parsed| CustomDeclarationValue::Unparsed(Arc::new(parsed)))
+        });
+        Some(PropertyDeclaration::Custom(CustomDeclaration {
+            name: custom.name.clone(),
+            value: value.unwrap_or(CustomDeclarationValue::CSSWideKeyword(CSSWideKeyword::Unset)),
+        }))
+    }
+    // What the custom properties of `target` are made of by the animations that show in it.
+    fn animated_variables<'a>(
+        &'a self,
+        arena: &RealmArena,
+        target: &waapi::Target,
+        guard: &'a SharedRwLockReadGuard,
+    ) -> rustc_hash::FxHashMap<&'a Atom, AnimatedVariable<'a>> {
+        let mut variables: rustc_hash::FxHashMap<&Atom, AnimatedVariable> = Default::default();
+        for effect in self.web_animations.effects_shown(target, &|a, b| tree_order(arena, a, b)) {
+            let mut of_effect: rustc_hash::FxHashMap<&Atom, (AnimatedVariable, bool, bool)> = Default::default();
+            for keyframe in &effect.keyframes {
+                let replaces = keyframe.composite.unwrap_or(effect.composite) == waapi::CompositeOperation::Replace;
+                for declaration in keyframe.block.read_with(guard).declarations() {
+                    let PropertyDeclaration::Custom(custom) = declaration else { continue };
+                    let (variable, from, to) = of_effect.entry(&custom.name).or_default();
+                    if let CustomDeclarationValue::Unparsed(value) = &custom.value {
+                        variable.values.push(value);
+                    }
+                    *from |= replaces && keyframe.offset == 0.0;
+                    *to |= replaces && keyframe.offset == 1.0;
+                }
+            }
+            for (name, (variable, from, to)) in of_effect {
+                let below = variables.entry(name).or_default();
+                if !below.replaced {
+                    below.values.extend(variable.values);
+                    below.replaced = from && to;
+                }
+            }
+        }
+        variables
+    }
+    // Whether `value`, a keyframe's of the custom property `name`, comes back to it through the `var()`s of what the
+    // properties it refers to are made of: the animations that show in the element, and under them what the rules of `base`,
+    // its style without them, declare. A fallback counts where `style` has no value it stands in for (Chrome and Firefox).
+    fn refers_back(
+        &self,
+        name: &Atom,
+        value: &VariableValue,
+        animated: &rustc_hash::FxHashMap<&Atom, AnimatedVariable>,
+        style: &ComputedValues,
+        base: &ComputedValues,
+        guard: &SharedRwLockReadGuard,
+    ) -> bool {
+        let missing = |name: &Atom| {
+            let registration = self.registration_of(name);
+            registration.is_universal() && style.custom_properties().get(registration, name).is_none()
+        };
+        let mut reached = Vec::new();
+        let mut seen: rustc_hash::FxHashSet<Atom> = Default::default();
+        let mut reach = |value: &VariableValue, reached: &mut Vec<Atom>| {
+            each_variable(&value.references, &missing, &mut |name| {
+                if seen.insert(name.clone()) {
+                    reached.push(name.clone());
+                }
+            });
+        };
+        reach(value, &mut reached);
+        while let Some(variable) = reached.pop() {
+            if variable == *name {
+                return true;
+            }
+            let animated = animated.get(&variable);
+            animated.into_iter().flat_map(|a| &a.values).for_each(|value| reach(value, &mut reached));
+            if !animated.is_some_and(|a| a.replaced) {
+                if let Some(CustomDeclarationValue::Unparsed(value)) = declared_variable(base, &variable, guard) {
+                    reach(value, &mut reached);
+                }
+            }
+        }
+        false
+    }
+
     // An effect's keyframes as values of its target (web-animations §5.3.3 "computing property values"): computed
     // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
-    // element — and what they were computed from; None while the target has no style.
+    // element — and the custom properties its animations give it for its `var()`s, and what they were computed from; None
+    // while the target has no style.
     fn compute_keyframes(
         &self,
         arena: &RealmArena,
@@ -2535,10 +2693,11 @@ impl StyleEngine {
         let base = self.base_style(arena, target, &style);
         let parent = self.target_parent_style(arena, target);
         // (…the style of the container a `cqw` is of read out of the arena)
-        let (computed, contextual) = in_arena(arena, self, || {
+        let (computed, refers) = in_arena(arena, self, || {
             let guard = self.lock.read();
             let device = self.stylist.device();
             let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
+            builder.substitution_functions.custom_properties = style.custom_properties().clone();
             // (…a `rem` of the root's own is of the font it has unanimated, as a `font-size` in one is of the initial one)
             builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
             let mut conditions = RuleCacheConditions::default();
@@ -2552,14 +2711,31 @@ impl StyleEngine {
                 &mut counting,
             );
             let mut computed = waapi::ComputedKeyframes::default();
-            let mut contextual = false;
+            let mut refers = KeyframeReferences::default();
+            let animated = std::cell::OnceCell::new();
+            let element = StyleNode::new(arena, target.node);
             for keyframe in &effect.keyframes {
                 let block = keyframe.block.read_with(&guard);
-                contextual = contextual || block.declarations().iter().any(refers_beyond_the_style);
+                block.declarations().iter().for_each(|declaration| refers.add_those_of(declaration, block));
+                for value in refers.attributed.drain(..) {
+                    take_attributes(&value, &element, &mut context.builder.substitution_functions.attributes);
+                }
                 // (Each value is of the physical property the target's writing mode maps it to: one keyframe that sets a
                 // property twice — logical and physical — sets it to the value declared last.)
                 let mut values: Vec<AnimationValue> = Vec::new();
-                for value in block.to_animation_value_iter(&mut context, &base, device.default_computed_values()) {
+                for declaration in block.normal_declaration_iter() {
+                    let mut attributes = AttributeTracker::new(&element);
+                    let substituted = self.substituted(declaration, &context, &mut attributes, |name, value| {
+                        let animated = animated.get_or_init(|| self.animated_variables(arena, target, &guard));
+                        let back = self.refers_back(name, value, animated, &style, &base, &guard);
+                        // (…until another effect of the target's goes, which moves no value of it)
+                        refers.beyond |= back;
+                        back
+                    });
+                    let declaration = substituted.as_ref().unwrap_or(declaration);
+                    let initial = device.default_computed_values();
+                    let value = AnimationValue::from_declaration(declaration, &mut context, &base, initial, &mut attributes);
+                    let Some(value) = value else { continue };
                     values.retain(|v| v.id() != value.id());
                     values.push(value);
                 }
@@ -2580,9 +2756,10 @@ impl StyleEngine {
             for (id, _, base_value) in &mut computed.properties {
                 *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
             }
-            (computed, contextual)
+            (computed, refers)
         });
-        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual }))
+        let KeyframeReferences { beyond, variables, .. } = refers;
+        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, variables }))
     }
 
     // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
@@ -2610,14 +2787,18 @@ impl StyleEngine {
     // computed now its target is styled, and its target's animated values composed again.
     // (…and every one whose animations changed otherwise, as an op or a style made them.)
     fn compute_effects(&mut self, arena: &RealmArena) {
-        self.compute_stale_effects(arena);
-        // (…whose values may move the root's font, which the keyframes in `rem` are then computed from)
-        if self.root_font_moved.get() {
-            self.compute_stale_effects(arena);
+        // (…whose values may move what others are computed from: the root's font, which the keyframes in `rem` are, a custom
+        // property, the parent of a keyframe's `inherit` — one effect after another at most, but where two come back to each
+        // other)
+        for _ in 0..=self.web_animations.effects.len() + 1 {
+            if !self.compute_stale_effects(arena) {
+                break;
+            }
         }
     }
 
-    fn compute_stale_effects(&mut self, arena: &RealmArena) {
+    // …True where it moved the values of any element.
+    fn compute_stale_effects(&mut self, arena: &RealmArena) -> bool {
         if self.root_font_moved.take() {
             self.web_animations.context_moved();
         }
@@ -2625,7 +2806,7 @@ impl StyleEngine {
             .web_animations
             .effects
             .iter()
-            .filter(|(_, e)| (e.computed.is_none() || (e.restyled && !e.given)) && e.target.is_some())
+            .filter(|(_, e)| e.target.is_some() && (e.computed.is_none() || !e.given && (e.restyled || self.keyframe_inputs_moved(arena, e))))
             .map(|(&id, _)| id)
             .collect();
         let mut restyle = self.web_animations.take_targets_to_restyle();
@@ -2639,14 +2820,18 @@ impl StyleEngine {
             }
             let computed = self.compute_keyframes(arena, effect);
             let effect = self.web_animations.effects.get_mut(&id).unwrap();
-            if computed.is_some() {
+            // (…the same values again, where what they were computed from is styled anew alike — a pseudo-element's own
+            // element is each time the pseudo-element is — move nothing)
+            let moved = computed.as_ref().is_some_and(|(computed, _)| effect.computed.as_ref() != Some(computed));
+            if moved {
                 restyle.extend(effect.target.as_ref().map(|t| t.node));
             }
             (effect.computed, effect.computed_from) = computed.unzip();
             effect.restyled = false;
         }
-        let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
+        let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return false };
         self.traverse_animated(arena, doc, &restyle);
+        true
     }
 
     // The elements of `restyle` take the values their animations have now, and what inherits them does: an animation-only
@@ -3403,7 +3588,8 @@ impl StyleEngine {
     // Whether, while the states are held, `id`'s style alone was brought up to date (`restyle_to`) — in the verify mode for
     // any question.
     fn brought_to(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
-        if !(self.states_held || self.verify) || !self.only_written(now_ms) || arena.sheets.asks_containers || !self.restyle_to(arena, id) {
+        let whole = |engine: &Self| !engine.only_written(now_ms) || arena.sheets.asks_containers || engine.web_animations.refers_beyond_targets();
+        if !(self.states_held || self.verify) || whole(self) || !self.restyle_to(arena, id) {
             return false;
         }
         if self.verify {
@@ -3660,41 +3846,135 @@ fn transition_changes(
     (listed, changes)
 }
 
-// Whether a keyframe's declaration computes from anything beyond its element's own style and rules: its parent
-// (`inherit`, `unset`, `revert`), the root's font or line (`rem`, `rlh`), the viewport or a container (their units), an
-// attribute, an environment variable, an anchor or its place among its siblings.
-fn refers_beyond_the_style(declaration: &style::properties::PropertyDeclaration) -> bool {
-    fn scan(input: &mut Parser) -> bool {
+// What the declarations of an effect's keyframes compute from but its element's own font, colour and rules: anything beyond
+// its style — its parent (`inherit`, `unset`, `revert`), the root's font or line (`rem`, `rlh`), the viewport or a container
+// (their units), an attribute, an environment variable, an anchor or its place among its siblings — and the custom
+// properties of it their `var()`s name. `attributed`: the values with an `attr()` in them.
+#[derive(Default)]
+struct KeyframeReferences {
+    beyond: bool,
+    variables: Vec<Atom>,
+    attributed: Vec<VariableValue>,
+}
+impl KeyframeReferences {
+    fn add_those_of(&mut self, declaration: &PropertyDeclaration, block: &PropertyDeclarationBlock) {
+        let mut text = String::new();
+        if declaration.to_css(&mut text).is_err() {
+            self.beyond = true;
+            return;
+        }
+        // (…a longhand of a shorthand with a `var()` in it has no text of its own)
+        if let (true, PropertyDeclarationId::Longhand(longhand)) = (text.is_empty(), declaration.id()) {
+            let written = longhand.shorthands().any(|shorthand| block.shorthand_to_css(shorthand, &mut text).is_ok() && !text.is_empty());
+            debug_assert!(written, "a declaration of no text");
+        }
+        let mut input = ParserInput::new(&text);
+        if self.scan(&mut Parser::new(&mut input), false) {
+            let mut input = ParserInput::new(&text);
+            self.attributed.extend(VariableValue::parse(&mut Parser::new(&mut input), None, &crate::cssom_decl::url_data("about:blank")).ok());
+        }
+    }
+    // …Whether there is an `attr()` in it (`named`: of a `var()`'s arguments, the first of them its variable's name).
+    fn scan(&mut self, input: &mut Parser, mut named: bool) -> bool {
         use cssparser::Token;
+        let mut attributed = false;
         while let Ok(token) = input.next_including_whitespace_and_comments() {
-            let found = match token {
-                Token::Ident(ident) => ["inherit", "unset", "revert", "revert-layer"].iter().any(|k| ident.eq_ignore_ascii_case(k)),
+            let mut of_var = false;
+            match token {
+                Token::Ident(ident) if std::mem::take(&mut named) => {
+                    let variable = Atom::from(ident.strip_prefix("--").unwrap_or(ident));
+                    if !self.variables.contains(&variable) {
+                        self.variables.push(variable);
+                    }
+                },
+                Token::Ident(ident) => {
+                    self.beyond |= ["inherit", "unset", "revert", "revert-layer"].iter().any(|k| ident.eq_ignore_ascii_case(k));
+                },
                 Token::Dimension { unit, .. } => {
                     let unit = unit.to_ascii_lowercase();
-                    unit == "rem" || unit == "rlh" || unit.starts_with("cq") || ["vw", "vh", "vi", "vb", "vmin", "vmax"].iter().any(|v| unit.ends_with(v))
+                    self.beyond |= unit == "rem"
+                        || unit == "rlh"
+                        || unit.starts_with("cq")
+                        || ["vw", "vh", "vi", "vb", "vmin", "vmax"].iter().any(|v| unit.ends_with(v));
                 },
                 Token::Function(name) => {
                     let name = name.to_ascii_lowercase();
-                    ["attr", "env", "anchor", "anchor-size", "sibling-index", "sibling-count"].contains(&name.as_str())
+                    of_var = name == "var";
+                    attributed |= name == "attr";
+                    self.beyond |= ["attr", "env", "anchor", "anchor-size", "sibling-index", "sibling-count"].contains(&name.as_str());
                 },
-                _ => false,
-            };
+                _ => {},
+            }
             let nested = matches!(
                 token,
                 Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock
             );
-            if found || (nested && input.parse_nested_block(|block| Ok::<_, cssparser::ParseError<()>>(scan(block))).unwrap_or(true)) {
-                return true;
+            if nested {
+                let _ = input.parse_nested_block(|block| {
+                    attributed |= self.scan(block, of_var);
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
             }
         }
-        false
+        attributed
     }
-    let mut text = String::new();
-    if declaration.to_css(&mut text).is_err() {
-        return true;
+}
+
+fn same_style(a: &Option<Arc<ComputedValues>>, b: &Option<Arc<ComputedValues>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => a.is_none() && b.is_none(),
     }
-    let mut input = ParserInput::new(&text);
-    scan(&mut Parser::new(&mut input))
+}
+
+// What a custom property is made of by the animations that show in an element (`StyleEngine::animated_variables`): the
+// values of their keyframes, and whether those replace whatever is under them.
+#[derive(Default)]
+struct AnimatedVariable<'a> {
+    values: Vec<&'a VariableValue>,
+    replaced: bool,
+}
+
+// Each custom property a value's `var()`s name, those in the fallback of one that is `missing` too.
+fn each_variable(references: &style::custom_properties::References, missing: &dyn Fn(&Atom) -> bool, visit: &mut dyn FnMut(&Atom)) {
+    for reference in &references.refs {
+        let variable = reference.substitution_kind == SubstitutionFunctionKind::Var;
+        if variable {
+            visit(&reference.name);
+        }
+        if let Some(fallback) = reference.fallback.as_ref().filter(|_| !variable || missing(&reference.name)) {
+            each_variable(&fallback.references, missing, visit);
+        }
+    }
+}
+
+// The attributes of `element` that a value's `attr()`s name, as the cascade has those of a style's values: what one of a type
+// is substituted from.
+fn take_attributes(value: &VariableValue, element: &StyleNode, attributes: &mut OwnMap) {
+    let mut tracker = AttributeTracker::new(element);
+    let mut left = vec![&value.references];
+    while let Some(references) = left.pop() {
+        for reference in &references.refs {
+            if reference.substitution_kind == SubstitutionFunctionKind::Attr {
+                let (name, data) = (&reference.name, &reference.attribute_data);
+                let value = style::custom_properties::get_attr_value_for_cycle_resolution(name, data, &value.url_data, &mut tracker);
+                attributes.insert(name.clone(), value.ok());
+            }
+            left.extend(reference.fallback.as_ref().map(|fallback| &fallback.references));
+        }
+    }
+}
+
+// What the rules of `style` declare the custom property `name` as.
+fn declared_variable<'a>(style: &'a ComputedValues, name: &Atom, guard: &'a SharedRwLockReadGuard) -> Option<&'a CustomDeclarationValue> {
+    let id = PropertyDeclarationId::Custom(name);
+    style.rules.as_ref()?.self_and_ancestors().find_map(|rule| {
+        let (declaration, importance) = rule.style_source()?.read(guard).get(id)?;
+        match declaration {
+            PropertyDeclaration::Custom(custom) if importance.important() == rule.cascade_level().is_important() => Some(&custom.value),
+            _ => None,
+        }
+    })
 }
 
 // The names a declaration answers to: its property's, and those of the shorthands it is part of.

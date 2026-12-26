@@ -388,7 +388,6 @@ const INTERFACES = [
       'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
       'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
       'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
-      'css-properties-values-api': 'registerProperty: custom property registration is not implemented',
       'css-images-4': 'elementSources: element() images are not implemented',
       'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
@@ -966,7 +965,7 @@ const RUNTIME = [
   'PLATFORM', 'createObject', 'rootInterface', 'inheritInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
-  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
+  'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'makeIterableSlots', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
   'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace', 'makeNamespace'
 ];
@@ -1075,9 +1074,9 @@ all.engines = parseIdl(`
   };
   partial interface SVGFECompositeElement { const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7; };`);
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
-// word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
-// an error (below), and the entry goes.
-const EDITORS_DRAFT_REDEFINITIONS = {
+// word for word, with the draft it is from — or both engines have otherwise than the spec; each member takes the other's
+// place. One @webref/idl has come to agree with is an error (below), and the entry goes.
+const REDEFINITIONS = {
   // https://drafts.csswg.org/cssom-view/#extensions-to-the-mouseevent-interface: of Pointer Events' `long`s, as Chrome and
   // Firefox convert them (a non-finite one a TypeError; what the attributes then answer: events.js `MouseEvent`)
   'cssom-view-ed': `
@@ -1086,7 +1085,10 @@ const EDITORS_DRAFT_REDEFINITIONS = {
       double screenY = 0.0;
       double clientX = 0.0;
       double clientY = 0.0;
-    };`
+    };`,
+  // Chrome and Firefox require `inherits`, which the draft came to default to true
+  'css-properties-values-api-engines': `
+    partial dictionary PropertyDefinition { required boolean inherits; };`
 };
 // Every interface, callback interface, mixin and dictionary of every spec, by name: what an interface type, an
 // `includes` or a dictionary type names. And what adds to one beside its definition — a mixin it includes, a partial
@@ -1117,12 +1119,13 @@ for (const spec of Object.keys(EDITORS_DRAFT_ADDITIONS)) {
   }
 }
 
-for (const [spec, text] of Object.entries(EDITORS_DRAFT_REDEFINITIONS)) {
+for (const [spec, text] of Object.entries(REDEFINITIONS)) {
   for (const d of parseIdl(text)) {
     const { members } = dictionaries.get(d.name);
     for (const m of d.members) {
       const at = members.findIndex((o) => o.name === m.name);
-      if (at === -1 || typeName(members[at].idlType) === typeName(m.idlType)) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from EDITORS_DRAFT_REDEFINITIONS`);
+      const same = (o) => typeName(o.idlType) === typeName(m.idlType) && o.required === m.required;
+      if (at === -1 || same(members[at])) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
       members[at] = m;
     }
   }
@@ -2049,7 +2052,7 @@ function generateInterface(def, options = {}) {
     if (m.type === 'iterable') {
       // (…a pair iterator, Web IDL §3.7.10: the implementation's pairs, `impl.pairs(self)` or each by its index,
       // `impl.pairAt(self, i)`, read live)
-      if (m.idlType.length === 2) {
+      if (isPairIterable(m)) {
         if (!options.install) throw new Error(`${label}: a pair iterator of an interface the binding makes is not generated yet`);
         pairIterator = true;
         continue;
@@ -2268,11 +2271,10 @@ function generateInterface(def, options = {}) {
   for (const c of checks) lines.push(`  const IS_${c} = interfaceCheck('${c}');`);
   lines.push(`  // (…made by the platform alone: the interface has no constructor)`);
   lines.push(`  class ${name} {`);
-  // (…its state's arguments by position: no array to make per object, no spread to run a page's iterator, and a length of 0
-  // on the interface object)
-  lines.push(`    constructor() {`);
-  lines.push(`      constructedBy(PLATFORM, arguments[0], '${name}');`);
-  lines.push(`      impl.init(makeSlots(this, KEY), arguments[1], arguments[2], arguments[3], arguments[4], arguments[5], arguments[6]);`);
+  // (…its state's arguments by position: no array to make per object, no spread to run a page's iterator)
+  lines.push(`    constructor(${parameterList(['platform', 'a', 'b', 'c', 'd', 'e', 'f'], 0)}) {`);
+  lines.push(`      constructedBy(PLATFORM, platform, '${name}');`);
+  lines.push(`      impl.init(makeSlots(this, KEY), a, b, c, d, e, f);`);
   lines.push(`    }`);
   lines.push(...body);
   lines.push(`  }`);
@@ -2361,6 +2363,7 @@ function generateNamespace(def, options) {
 // The event handler IDL attributes each installed interface has, by its name — the elements' the engine's table of
 // event handler content attributes is made from (`rustSource`).
 const EVENT_HANDLERS_OF = new Map();
+const isPairIterable = (m) => m.type === 'iterable' && m.idlType.length === 2;
 function isGlobal(def) { return (def.extAttrs || []).some((e) => e.name === 'Global'); }
 function installInterface(def, iface, { body, statics, unforgeables, incumbentSetters, incumbentOperations, unscopables, constructors, constants, handlers, lenientHandlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
   const name = def.name;
@@ -2428,15 +2431,16 @@ function interfaceTests(name, checks, lines) {
 const announced = (def) => `// interface ${def.name}${def.inheritance ? ` : ${def.inheritance}` : ''} (${def.spec})`;
 
 // A hand-written class's: `install<Name>(iface, impl)`, which answers what is left to define, and its constructor's
-// arguments converted as Web IDL's constructor steps would (Chrome's messages) — `convert<Name>Arguments(arguments)`.
+// arguments converted as Web IDL's constructor steps would (Chrome's messages) — `convert<Name>Arguments(p0, …)`.
 function handWrittenClassInstall(def, constructors, { lines, defines }, checks) {
   const name = def.name;
   if (constructors.length > 1) throw new Error(`${name}: an overloaded constructor of a hand-written class is not generated yet`);
   const parts = [];
   if (constructors.length && constructors[0].arguments.length) {
     const converting = new Set();
-    const steps = constructorSteps(name, constructors, converting, (converted) => [`return [${converted.join(', ')}];`], 'args');
-    parts.push(`export function convert${name}Arguments(args) {`, ...interfaceTests(name, converting, steps), ...steps.map((l) => `  ${l}`), `}`, '');
+    if (requiredArguments(constructors[0])) throw new Error(`${name}: a hand-written class's constructor with a required argument is not generated yet`);
+    const steps = constructorSteps(name, constructors, converting, (converted) => [`return [${converted.join(', ')}];`]);
+    parts.push(`export function convert${name}Arguments(${positional(constructors[0].arguments.length).join(', ')}) {`, ...interfaceTests(name, converting, steps), ...steps.map((l) => `  ${l}`), `}`, '');
   }
   parts.push(
     `${announced(def)}, installed on the class that makes its objects`,
@@ -2475,7 +2479,7 @@ function elementClass(def, constructors, installed, checks) {
   }
   const steps = ctor ? `return construct(${name}, new.target);` : `throw new TypeError("Failed to construct '${name}': Illegal constructor");`;
   const { lines, defines } = installed;
-  return classFunction(def, 'Parent, construct, impl', [], [steps], { lines: [...lines, ...legacyFactories(def, checks)], defines }, checks);
+  return classFunction(def, 'Parent, construct, impl', [], 0, [steps], { lines: [...lines, ...legacyFactories(def, checks)], defines }, checks);
 }
 // Its legacy factory functions (Web IDL §3.7.2; webidl.js `defineLegacyFactoryFunction`), whose object
 // `impl.construct_<Name>(…)` makes of its arguments, converted as a constructor's.
@@ -2484,14 +2488,15 @@ function legacyFactories(def, checks) {
   return factoriesOf(def).flatMap((factory) => {
     const name = factory.rhs.value;
     const steps = constructorSteps(name, [{ arguments: factory.arguments }], checks, (converted) => [`return impl.construct_${name}(${converted.join(', ')});`]);
-    return [`  defineLegacyFactoryFunction('${name}', ${requiredArguments(factory)}, ${def.name}.prototype, function () {`, ...steps.map((l) => `    ${l}`), `  });`];
+    return [`  defineLegacyFactoryFunction('${name}', ${requiredArguments(factory)}, ${def.name}.prototype, function (${parameterList(positional(factory.arguments.length), 0)}) {`, ...steps.map((l) => `    ${l}`), `  });`];
   });
 }
 // The function that makes an interface's class, `define<Name>(…)`: the class — flat, `class extends Object`, which makes no
 // object before its body, its constructor's statements `steps` — chained to the class of the interface it inherits by its
 // [[Prototype]]s alone, with no `super`; its members installed (`installInterface`); and it, or `{ iface, members }` where
-// those leave something to define. `before`, what is to be there ahead of it, its brand's registration first.
-function classFunction(def, parameters, before, steps, { lines, defines }, checks) {
+// those leave something to define. `before`, what is to be there ahead of it, its brand's registration first. The
+// constructor has `count` positional parameters and a `length` of 0, which `defineLength` corrects.
+function classFunction(def, parameters, before, count, steps, { lines, defines }, checks) {
   const name = def.name;
   return [
     announced(def),
@@ -2499,7 +2504,7 @@ function classFunction(def, parameters, before, steps, { lines, defines }, check
     ...before,
     ...interfaceTests(name, checks, lines),
     `  const ${name} = ({ ${name}: class extends Object {`,
-    `    constructor() {`,
+    `    constructor(${parameterList(positional(count), 0)}) {`,
     ...steps.map((l) => `      ${l}`),
     `    }`,
     `  } }).${name};`,
@@ -2517,7 +2522,7 @@ function classFunction(def, parameters, before, steps, { lines, defines }, check
 function onlyClass(def, constructors, installed, checks) {
   const name = def.name;
   if (constructors.length) throw new Error(`${name}: a classOnly interface with a constructor is not generated yet`);
-  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, [], [`throw new TypeError("Failed to construct '${name}': Illegal constructor");`], installed, checks);
+  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, [], 0, [`throw new TypeError("Failed to construct '${name}': Illegal constructor");`], installed, checks);
 }
 
 // A `made` interface's class: a script's construction converts its arguments and hands them to `impl.construct`, which
@@ -2526,24 +2531,25 @@ function madeClass(def, constructors, installed, checks) {
   const name = def.name;
   if (!constructors.length) throw new Error(`${name}: a \`made\` interface with no constructor is a classOnly one`);
   const steps = constructorSteps(name, constructors, checks, (converted, overload) => [`return impl.construct${overload}(${['new.target', ...converted].join(', ')});`]);
-  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, [`  registerInterface('${name}', impl.brand);`], steps, installed, checks);
+  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, [`  registerInterface('${name}', impl.brand);`], longest(constructors), steps, installed, checks);
 }
 
 // A constructor's statements: its arguments counted and converted, as Web IDL's constructor steps have them (Chrome's
 // messages), and handed to `call(converted, overload)`, whose statements return — `overload` '' for a lone constructor; for
 // each of an overloaded one's (Web IDL §3.6 overload resolution, as an overloaded operation's) its arguments' names, `_sw_sh_settings`.
 const requiredArguments = (m) => m.arguments.filter((a) => !a.optional && !a.variadic).length;
-function constructorSteps(name, constructors, checks, call, source = 'arguments') {
+const longest = (constructors) => Math.max(0, ...constructors.map((m) => m.arguments.filter((a) => !a.variadic).length));
+function constructorSteps(name, constructors, checks, call) {
   const failed = `Failed to construct '${name}': `;
-  const counted = (n) => (n ? [`if (${source}.length < ${n}) throw new TypeError(${JSON.stringify(`${failed}${n} argument${n === 1 ? '' : 's'} required, but only `)} + ${source}.length + ' present.');`] : []);
-  const converted = (m) => convertArguments(name, m, checks, () => null, source);
+  const counted = (n) => (n ? [`if (arguments.length < ${n}) throw new TypeError(${JSON.stringify(`${failed}${n} argument${n === 1 ? '' : 's'} required, but only `)} + arguments.length + ' present.');`] : []);
+  const converted = (m) => convertArguments(name, m, checks, byPosition);
   if (constructors.length === 1) return [...counted(requiredArguments(constructors[0])), ...call(converted(constructors[0]), '')];
   const overloads = overloadsOf(name, 'constructor', constructors);
   const overloadCall = (m) => {
     const statements = call(converted(m), `_${m.arguments.map((a) => a.name).join('_') || 'none'}`);
     return statements.length === 1 ? statements[0] : `{ ${statements.join(' ')} }`;
   };
-  return [...counted(overloads.required), ...overloadSwitch(name, 'constructor', overloads, source, checks, overloadCall, failed)];
+  return [...counted(overloads.required), ...overloadSwitch(name, 'constructor', overloads, checks, overloadCall, failed)];
 }
 
 // A shell's class: its object's slots one record, filled by the implementation (see `shell`).
@@ -2552,6 +2558,7 @@ function shellClass(def, constructors, installed, checks, legacy) {
   // (…the interfaces it inherits that are shells too, the topmost first: the record stamped by that one's brand)
   const chain = [];
   for (let d = def; d && interfaceOptions(d.name).shell; d = definitions.get(d.inheritance)) chain.unshift(d.name);
+  const iterable = chain.some((n) => definitions.get(n).members.some(isPairIterable));
   const { platform, record } = interfaceOptions(name);
   const before = [
     `  checkPlatformSteps('${name}', impl, ${platform}${record ? ', true' : ''});`,
@@ -2562,7 +2569,7 @@ function shellClass(def, constructors, installed, checks, legacy) {
   // of it where its `init` made one)
   // (…a legacy platform object made of it, its slots' owner then, before its `init` sees them)
   const made = [
-    `const slots = makeSlots(createObject(new.target), '${chain[0]}'${record ? ', impl.record()' : ''});`,
+    `const slots = ${iterable ? 'makeIterableSlots' : 'makeSlots'}(createObject(new.target), '${chain[0]}'${record ? ', impl.record()' : ''});`,
     ...chain.slice(1).map((n) => `slots.${n} = true;`),
     ...(legacy ? [`legacyObject(slots.owner);`] : [])
   ];
@@ -2573,12 +2580,13 @@ function shellClass(def, constructors, installed, checks, legacy) {
     `impl.construct${overload}(${['slots', ...converted.map((_, i) => `a${i}`)].join(', ')});`,
     `return slots.owner;`
   ]) : [];
-  const platformArguments = ['slots', ...Array.from({ length: platform ?? 0 }, (_, i) => `arguments[${i + 1}]`)].join(', ');
+  const platformArguments = ['slots', ...positional((platform ?? 0) + 1).slice(1)].join(', ');
   const constructed = [...made, ...(platform === undefined ? [] : [`impl.init(${platformArguments});`]), `return slots.owner;`];
-  const steps = !constructors.length ? [`constructedBy(PLATFORM, arguments[0], '${name}');`, ...constructed]
+  const steps = !constructors.length ? [`constructedBy(PLATFORM, p0, '${name}');`, ...constructed]
     : platform === undefined ? scripted
-      : [`if (arguments[0] !== PLATFORM) {`, ...scripted.map((l) => `  ${l}`), `}`, ...constructed];
-  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, before, steps, installed, checks);
+      : [`if (p0 !== PLATFORM) {`, ...scripted.map((l) => `  ${l}`), `}`, ...constructed];
+  const count = Math.max(longest(constructors), platform === undefined && constructors.length ? 0 : (platform ?? 0) + 1);
+  return classFunction(def, `${def.inheritance ? 'Parent, ' : ''}impl`, before, count, steps, installed, checks);
 }
 
 // An event interface: its class, its members in it, enumerable, chained to the class of the interface it inherits by its
@@ -2597,7 +2605,7 @@ function eventInterface(def, { init, slots = {}, steps = [] }, { memberList, bod
   if (ctor && ctor.arguments.length !== 2) throw new Error(`${name}: an event constructor of other than a type and an init is not generated yet`);
   if (unforgeables.length && def.inheritance) throw new Error(`${name}: [LegacyUnforgeable] members of other than the root event interface are not generated yet`);
   const required = ctor ? ctor.arguments.filter((a) => !a.optional).length : 0;
-  const converted = ctor ? convertArguments(name, ctor, checks, () => null) : [];
+  const converted = ctor ? convertArguments(name, ctor, checks, (a, i) => ['type', 'init'][i]) : [];
   const given = new Map();
   for (let d = ctor && dictionaries.get(ctor.arguments[1].idlType.idlType); d; d = d.inheritance && dictionaries.get(d.inheritance)) {
     for (const m of dictionaryMembers(d)) given.set(m.name, m);
@@ -2735,8 +2743,17 @@ function stepCall(iface, step, args) {
   return interfaceOptions(iface).engine && args[0] === 'self' ? `self.${step}(${args.slice(1).join(', ')})` : `impl.${step}(${args.join(', ')})`;
 }
 
-// An operation: its required arguments its parameters (so its `length` is their count, Web IDL §3.7.7), the optional
-// ones read from `arguments`, a variadic one the rest — each converted, and handed to the implementation (or to `steps`,
+// A function's parameters, its `length` the first `required` of them: the next has a default, past which none counts. Every
+// argument has its own — `arguments[i]` of one not passed is `Object.prototype[i]`, a page's — and `arguments` tells how
+// many were.
+const parameterList = (names, required) => names.map((name, i) => (i === required ? `${name} = undefined` : name)).join(', ');
+// …named by their positions, where the overloads or a constructor's two callers name them each in their own way.
+const position = (i) => `p${i}`;
+const positional = (count) => Array.from({ length: count }, (_, i) => position(i));
+const byPosition = (a, i) => (a.variadic ? null : position(i));
+
+// An operation: its arguments its parameters, the required ones its `length` (Web IDL §3.7.7), a variadic one the rest —
+// each converted, and handed to the implementation (or to `steps`,
 // the binding's own).
 // (…`incumbent`: its steps `(incumbent, …arguments)`, the incumbent its implementation's last argument — the arguments
 // counted past it)
@@ -2747,8 +2764,8 @@ function operation(iface, m, checks, selfCheck, implName = m.name, steps = undef
   if (args.some((a, i) => (a.optional || a.variadic) && i < requiredCount)) throw new Error(`${iface}.${m.name}: a required argument after an optional one`);
   // (…a variadic one after optional ones the rest of `arguments`, past them: `setTimeout(handler, timeout, ...arguments)`)
   const rest = !args.some((a) => a.optional);
-  const params = args.filter((a) => !a.optional && (rest || !a.variadic)).map((a) => (a.variadic ? `...${argName(a)}` : argName(a))).join(', ');
-  const converted = convertArguments(iface, m, checks, (a) => ((a.variadic && rest) || (!a.optional && !a.variadic) ? argName(a) : null));
+  const params = parameterList(args.filter((a) => rest || !a.variadic).map((a) => (a.variadic ? `...${argName(a)}` : argName(a))), rest ? -1 : requiredCount);
+  const converted = convertArguments(iface, m, checks, (a) => (rest || !a.variadic ? argName(a) : null));
   // (…`this` checked first, then the arguments counted — Web IDL's order, as Chrome's)
   const check = requiredCount ? `required(arguments, ${requiredCount}, '${m.name}', '${iface}'${incumbent ? ', 1' : ''}); ` : '';
   const self = selfCheck ? `const self = ${selfCheck(promiseOf(m) && `Failed to execute '${m.name}' on '${iface}': `)}; ` : '';
@@ -2761,13 +2778,13 @@ function operation(iface, m, checks, selfCheck, implName = m.name, steps = undef
 const promiseOf = (m) => m.idlType && m.idlType.generic === 'Promise';
 const rejecting = (steps) => `try { ${steps} } catch (e) { return rejectedPromise(e); }`;
 
-// Each argument of `m` converted to its type: a required one read as `named(a)` gives it, an optional one from
-// `arguments` (one passed as undefined is one not passed, Web IDL §3.6 — but a dictionary, or one defaulting to `{}`,
-// is converted from undefined: its members' defaults), a variadic one the rest.
-function convertArguments(iface, m, checks, named, source = 'arguments') {
+// Each argument of `m` converted to its type, read as `named(a, i)` gives it (an optional one passed as undefined is one not
+// passed, Web IDL §3.6 — but a dictionary, or one defaulting to `{}`, is converted from undefined: its members' defaults), a
+// variadic one it gives none for the rest of `arguments`.
+function convertArguments(iface, m, checks, named) {
   return m.arguments.map((a, i) => {
     const where = { iface, member: m.name, index: i };
-    const expr = named(a) ?? (a.variadic ? `restOf(${source}, ${i})` : `${source}[${i}]`);
+    const expr = named(a, i) ?? `restOf(arguments, ${i})`;
     // (…a variadic one its list converted in place — a rest parameter's or `restOf`'s, each element the fresh array's own
     // property, so no setter of a page's meets it — by a loop of its own, whose conversion each site's feedback inlines)
     // (…an `any` one, which converts nothing, the list as it is)
@@ -2794,19 +2811,19 @@ function overloadedOperation(iface, group, checks, selfCheck) {
   const promise = group.some(promiseOf);
   if (promise && !group.every(promiseOf)) throw new Error(`${iface}.${name}: overloads returning a promise and not are not generated`);
   const overloads = overloadsOf(iface, name, group);
-  const params = overloads.shortest.arguments.slice(0, overloads.required).map(argName).join(', ');
+  const params = parameterList(positional(overloads.most), overloads.required);
   const implName = (m) => `${name}_${m.arguments.length ? m.arguments.map((a) => a.name).join('_') : 'none'}`;
   const lines = selfCheck ? [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `)};`] : [];
   if (overloads.required) lines.push(`required(arguments, ${overloads.required}, '${name}', '${iface}');`);
-  const call = (m) => withCEReactions(m, `return ${stepCall(iface, implName(m), [...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, () => null)])};`);
-  lines.push(...overloadSwitch(iface, name, overloads, 'arguments', checks, call, `Failed to execute '${name}' on '${iface}': `));
+  const call = (m) => withCEReactions(m, `return ${stepCall(iface, implName(m), [...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, byPosition)])};`);
+  lines.push(...overloadSwitch(iface, name, overloads, checks, call, `Failed to execute '${name}' on '${iface}': `));
   const body = promise ? ['try {', ...lines.map((l) => `  ${l}`), '} catch (e) {', '  return rejectedPromise(e);', '}'] : lines;
   return [`${name}(${params}) {`, ...body.map((l) => `      ${l}`), `    }`].join('\n');
 }
 
 // An overload set's cases: for each count of arguments up to the longest overload's, the one overload that count
-// calls, or the two it is told apart between (`distinguished`); and its shortest overload, whose required arguments
-// are the set's.
+// calls, or the two it is told apart between (`distinguished`); and its shortest overload's required arguments, which are
+// the set's.
 function overloadsOf(iface, name, group) {
   if (group.some((m) => m.arguments.some((a) => a.variadic))) throw new Error(`${iface}.${name}: an overload with a variadic argument is not generated yet`);
   const least = (m) => m.arguments.filter((a) => !a.optional).length;
@@ -2821,18 +2838,17 @@ function overloadsOf(iface, name, group) {
       cases.push([n, pair.resolved]);
     } else if (takers.length) cases.push([n, takers[0]]);
   }
-  const shortest = group.reduce((a, b) => (least(b) < least(a) ? b : a));
-  return { cases, most, required: least(shortest), shortest };
+  return { cases, most, required: Math.min(...group.map(least)) };
 }
 
-// …and the switch that resolves it over `source` (`arguments`, or a constructor's `args`), `call(m)` the statement
-// that runs overload `m`: a count of arguments no overload takes a TypeError after `prefix` (Chrome's message).
-function overloadSwitch(iface, name, { cases, most, required }, source, checks, call, prefix) {
-  const lines = [`switch (mathMin(${source}.length, ${most})) {`];
+// …and the switch that resolves it over the arguments passed, the parameters `positional`, `call(m)` the statement that
+// runs overload `m`: a count of arguments no overload takes a TypeError after `prefix` (Chrome's message).
+function overloadSwitch(iface, name, { cases, most, required }, checks, call, prefix) {
+  const lines = [`switch (mathMin(arguments.length, ${most})) {`];
   // (…the counts one overload takes falling through to its one call)
   cases.forEach(([n, m], i) => {
     if (i + 1 < cases.length && cases[i + 1][1] === m) { lines.push(`  case ${n}:`); return; }
-    const v = `${source}[${m.index}]`;
+    const v = position(m.index);
     if (m.dictionary) {
       // (…two of the count told apart by the distinguishing argument: undefined, null or an object the dictionary's)
       lines.push(`  case ${n}: if (${nullish(v)} || isObject(${v})) ${call(m.dictionary)}`);
@@ -2864,7 +2880,7 @@ function overloadSwitch(iface, name, { cases, most, required }, source, checks, 
   });
   if (cases.length < most - required + 1) {
     const arities = `${prefix}Valid arities are: [${cases.map(([n]) => n).join(', ')}], but `;
-    lines.push(`  default: throw new TypeError(${JSON.stringify(arities)} + ${source}.length + ' arguments provided.');`);
+    lines.push(`  default: throw new TypeError(${JSON.stringify(arities)} + arguments.length + ' arguments provided.');`);
   }
   lines.push(`}`);
   return lines;
