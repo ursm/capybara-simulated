@@ -659,6 +659,18 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
+  it 'moves a spanner by its own offsets and none of a relative box around it' do
+    shift = 'position:relative;top:7px;left:3px'
+    expect_fragments(
+      columns(two, within(shift, box(40), spanner, box(40))) =>
+        [[[0, 0, 400, 50]], [[3, 7, 190, 20], [213, 7, 190, 20], [3, 37, 190, 20], [213, 37, 190, 20]], [[3, 7, 190, 20], [213, 7, 190, 20]], [[0, 20, 400, 10]], [[3, 37, 190, 20], [213, 37, 190, 20]]],
+      columns(two, within(shift, box(40), box(10, 'column-span:all;position:relative;top:2px'))) =>
+        [[[0, 0, 400, 30]], [[3, 7, 190, 20], [213, 7, 190, 20], [3, 37, 190, 0]], [[3, 7, 190, 20], [213, 7, 190, 20]], [[0, 22, 400, 10]]],
+      columns(two, %(<span style="#{shift}">a#{spanner}</span>)) =>
+        [[[0, 0, 400, 30]], [[0, 20, 400, 10]]]
+    )
+  end
+
   it 'has the box around a spanner in the first column of a right-to-left container' do
     expect_fragments(
       columns("#{two};direction:rtl", within('', spanner, box(40))) =>
@@ -867,6 +879,20 @@ RSpec.describe 'multi-column layout' do
     expect(session.evaluate_script(<<~JS)).to eq(['172px', '60px', 19.2])
       [getComputedStyle(a).left, getComputedStyle(a).top, Math.round(t.getBoundingClientRect().x * 10) / 10]
     JS
+  end
+
+  # (…the second box at 160 is Chrome's: Firefox holds it by the rectangle around the pieces of its `<div>`, at -50.)
+  it 'sticks a box in the columns for as long as its containing block goes on in one' do
+    held = '<div class="s" style="position:sticky;top:5px;height:10px"></div>'
+    session = laid_out(<<~HTML)
+      <div style="width:400px;columns:2">#{held}<div style="height:110px"></div></div>
+      <div style="width:400px;columns:2"><div>#{held}<div style="height:110px"></div></div></div>
+      <div style="width:400px;columns:2"><div class="s" style="position:sticky;top:5px;height:120px"></div></div>
+      <div style="height:2000px"></div>
+    HTML
+    at = ->(y) { session.evaluate_script("(scrollTo(0, #{y}), [...document.querySelectorAll('.s')].map((s) => s.getBoundingClientRect().y))") }
+
+    expect([0, 40, 100, 160].to_h {|y| [y, at.(y)] }).to eq(0 => [5, 60, 120], 40 => [5, 20, 80], 100 => [-50, 5, 20], 160 => [-110, 5, -40])
   end
 
   it 'has the lines of a text where the columns have them' do

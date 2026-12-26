@@ -370,7 +370,8 @@ fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
 }
 // `id` as a sticky box — its border box, its margins and whether it is a rendered legend — None for any other. An INLINE
 // box is one too (§2.1: `sticky` "applies to: all elements except table-column-group and table-column boxes"): the box
-// around its fragments, which stick together.
+// around its fragments, which stick together. One broken over columns has its size of itself, from where it starts
+// (`own_box`), as its containing block has (`containing_rect`): Chrome's; Firefox goes by boxes around the pieces.
 struct StickyBox {
     rect: [f64; 4],
     margins: [f64; 4],
@@ -380,7 +381,7 @@ fn sticky_box(arena: &RealmArena, id: NodeId) -> Option<StickyBox> {
     let node = arena.get(id)?;
     if let Some(b) = laid(arena, node) {
         let margins = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
-        return (b.position == POSITION_STICKY).then_some(StickyBox { rect: [b.x, b.y, b.w, b.h], margins, legend: b.legend });
+        return (b.position == POSITION_STICKY).then(|| own_box(arena, id)).flatten().map(|rect| StickyBox { rect, margins, legend: b.legend });
     }
     if !arena.sticky_inline_seen.get() || line_frags(arena, node).is_none_or(<[_]>::is_empty) {
         return None;
@@ -461,10 +462,10 @@ fn sticky_containing_block(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 // The rect a sticky box may not leave, its containing block's content box — all of it a SCROLL CONTAINER scrolls
 // through, where it is one: a sticky child of a scroller sticks for as long as the scroller has content to scroll
 // (Chrome and Firefox: stuck 5px into a 200px scroller scrolled 250px down, where the content box alone let it go),
-// short of its padding.
+// short of its padding. One broken over columns has its size of itself, from where it starts.
 fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
     let b = laid(arena, arena.get(cb)?)?;
-    let [x, y, w, h] = content_box(b);
+    let [x, y, w, h] = within(own_box(arena, cb)?, &b.edges.unwrap_or([0.0; 12]));
     if b.clip & CLIP_SCROLLS == 0 || Some(cb) == arena.layout_root {
         return Some([x, y, w, h]);
     }

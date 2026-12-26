@@ -2782,6 +2782,9 @@ impl<'a> Placing<'a> {
                     self.whole_at(c, rect, own, rect[1], self.course().shift(rect[1]));
                 }
             } else if n.spans() {
+                // (…moved by its own offsets, and by none of a relative box it is in, inline or not: Chrome and Firefox)
+                self.whole(c, [-rel[0] - n.chain_shift[0], -rel[1] - n.chain_shift[1]]);
+                let own = [n.rel_x - n.chain_shift[0], n.rel_y - n.chain_shift[1]];
                 let k = self.used.spanners.iter().position(|s| s.0 == c - self.of);
                 let across = k.map_or(0.0, |k| self.used.left + self.used.spanners[k].1 - rect[0]);
                 if self.used.lane(outside(c - self.of)).is_some() {
