@@ -152,6 +152,8 @@ pub(crate) struct Memo {
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
     // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
     escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    // …and those deeper in each than its children that are its own content, where it has any (`contained`).
+    contained: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     // …and the box an SVG `<use>`'s instance, or a `<text>`, may take a point in (svg_geometry.rs `kept_box`).
     graphics: rustc_hash::FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and the offset transform of a box with an `offset-path` (`offset_transform`).
@@ -200,6 +202,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.boxes_epoch = boxes_epoch;
         memo.extents.clear();
         memo.escaping.clear();
+        memo.contained.clear();
         memo.graphics.clear();
         memo.offsets.clear();
     }
@@ -1739,16 +1742,13 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         let [t, r, bottom, l] = sides;
         union(&mut e.inflow, [l, t, r, bottom]);
     }
-    escaping.retain(|&c| {
-        let further = Some(id) != arena.layout_root && !held(c);
-        if !further {
-            if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))).filter(|&r| !unreachable(r)) {
-                union(&mut e.outer, reach);
-                union(&mut e.kids, reach);
-            }
+    let (escaping, contained): (Vec<NodeId>, Vec<NodeId>) = escaping.into_iter().partition(|&c| Some(id) != arena.layout_root && !held(c));
+    for &c in &contained {
+        if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))).filter(|&r| !unreachable(r)) {
+            union(&mut e.outer, reach);
+            union(&mut e.kids, reach);
         }
-        further
-    });
+    }
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
     if Some(id) == arena.layout_root {
@@ -1771,6 +1771,9 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     memo.extents.insert(id, e);
     if !escaping.is_empty() {
         memo.escaping.insert(id, escaping);
+    }
+    if !contained.is_empty() {
+        memo.contained.insert(id, contained);
     }
     Some(e)
 }
@@ -1799,20 +1802,15 @@ fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>)
     // `left: 200px`, a menu collapsed to `height: 0; overflow: hidden`, a `scale(0)` one)
     (reach[0] < reach[2] && reach[1] < reach[3]).then_some(reach)
 }
-// How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
-// with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`), and with that of the
-// positioned boxes in it that are content of a box further out ("any space occupied by the element's positioned
-// descendants", WPT css-scroll-anchoring/abspos-contributes-to-static-parent-bounds) — measured from its deepest box up, so
-// on a deep stack of the caller's (deep_stack.rs).
+// How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates (`Extent::outer`): its
+// border box unioned with its content's reach, a clipping box's taken at its box in the axes it clips — measured from its
+// deepest box up, so on a deep stack of the caller's (deep_stack.rs), as is `contained`.
 pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let mut all = extent(arena, id)?.outer;
-    let escaping = memo(arena).escaping.get(&id).cloned().unwrap_or_default();
-    for c in escaping {
-        if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))) {
-            union(&mut all, reach);
-        }
-    }
-    Some(all)
+    extent(arena, id).map(|e| e.outer)
+}
+// …the positioned boxes box `id` is the containing block of that are deeper in it than its children, in tree order.
+pub(crate) fn contained(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
+    extent(arena, id).and_then(|_| memo(arena).contained.get(&id).cloned()).unwrap_or_default()
 }
 // The boxes an element's box holds: its `::marker`, its `::before`, its flat-tree children — a box-less one replaced by
 // its own, and a container inside an `<svg>` by the `<foreignObject>`s it holds — and its `::after`, each one the current

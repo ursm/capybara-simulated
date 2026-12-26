@@ -236,6 +236,8 @@
 - **Scroll snapping** (`scroll-snap-type`, `-align`, `-stop`): a carousel scrolled by a script, or by a scroll into view,
   comes to rest at a slide, and stays at it as the layout around it moves. `scroll-padding` keeps what is scrolled into
   view, by a click too, out from under a sticky header.
+- **Scroll anchoring** keeps the page in place under a fixed or an absolutely positioned header too, and where what it shows
+  is taken out and put back.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
 - **A `line-height` keeps its fraction**: lines of `15px` at `1.5` are 22.5px apart, not 23, so what is below them moves up,

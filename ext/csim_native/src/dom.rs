@@ -2957,6 +2957,7 @@ impl RealmArena {
         // (…and the scroll offsets its subtree held go with its boxes: one put back in the tree starts at 0, Chrome's
         // answer for a scroller removed and inserted again — where one only `display: none` keeps its offset)
         if !self.scrolled_nodes.is_empty() {
+            self.scroll_anchors.detached(run);
             let run: rustc_hash::FxHashSet<NodeId> = run.iter().copied().collect();
             let (gone, kept): (Vec<NodeId>, Vec<NodeId>) =
                 std::mem::take(&mut self.scrolled_nodes).into_iter().partition(|&n| run.contains(&self.shadow_including_root(n)));

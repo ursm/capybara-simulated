@@ -128,4 +128,53 @@ RSpec.describe 'scroll anchoring' do
       expect(s.evaluate_script('s.scrollTop')).to eq(offset), content
     end
   end
+
+  # A box that left the tree and came back is a new one, no anchor of what the page showed before (Chrome 159 and Firefox
+  # 162, each figure): prepending the row the page is in the middle of scrolls it nowhere, and one put back where it was
+  # leaves the next in view the anchor.
+  it 'anchors to no box taken out and put back' do
+    rows = (0..29).map {|i| "<div id=\"r#{i}\" class=\"row\"></div>" }.join
+    {
+      'document.body.prepend(r2)'                                                       => 250,
+      "const row = r2; row.remove(); r1.after(row); r0.style.height = '130px'"          => 280,
+      'const all = [...document.body.children]; document.body.replaceChildren(...all)' => 250,
+      'document.body.append(r2)'                                                        => 150
+    }.each do |change, offset|
+      s = simulated_session(page_app(rows))
+      s.visit '/'
+      s.execute_script('scrollTo(0, 250)')
+      s.execute_script(change)
+      expect(s.evaluate_script('scrollY')).to eq(offset), change
+    end
+  end
+
+  # An absolutely positioned or a fixed box is content of its containing block, not of the box around it, which is as tall
+  # as its flow: out of view above, it is no anchor for one that hangs down from it, a header pinned to the viewport say
+  # (Chrome 159, Firefox 162: 61, and 145).
+  it 'takes a box for no taller for what is positioned in it' do
+    {
+      '<header><div style="position:fixed;top:0;height:500px;width:50px"></div></header>'                                     => [60, 1, 61],
+      '<div class="row"></div><div style="height:10px"><div style="position:absolute;height:900px;width:50px"></div></div>' => [120, 25, 145]
+    }.each do |content, (from, grown, offset)|
+      s = simulated_session(page_app("#{content}<div id=\"g\"></div><div style=\"height:3000px\"></div>"))
+      s.visit '/'
+      s.execute_script("scrollTo(0, #{from})")
+      s.execute_script("g.style.height = '#{grown}px'")
+      expect(s.evaluate_script('scrollY')).to eq(offset), content
+    end
+  end
+
+  # …and an anchor all the same where nothing in the flow is one: examined as its containing block's content (Chrome 159,
+  # Firefox 162: 130).
+  it 'anchors to a positioned box in a box out of view' do
+    s = simulated_session(page_app(<<~HTML))
+      <style>body { height: 0 }</style>
+      <div style="height:0"><div style="position:absolute;top:0;height:3000px;width:50px"><div id="g"></div><div class="row"></div><div class="row"></div></div></div>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 120)')
+    s.execute_script("g.style.height = '10px'")
+
+    expect(s.evaluate_script('scrollY')).to eq(130)
+  end
 end
