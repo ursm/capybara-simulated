@@ -30867,6 +30867,569 @@ css/css-animations/event-dispatch.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-box/margin-trim/computed-margin-values/flexbox-column-block-end.html:
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-block-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-inline-end.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-inline-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block-end.html:
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-block.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-inline-end.html:
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-column-multi-line-inline-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-block-end.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-block-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-block.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-inline-end.html:
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-inline-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block-end.html:
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-block.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-inline-end.html:
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/flexbox-row-multi-line-inline-start.html:
+- name: flexbox > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+- name: flexbox > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.2 "For flex containers specifically,
+    margin-trim discards the corresponding margin of each flex item on the closest
+    flex line when trimming an edge parallel to the main axis"; the Editor''s Draft
+    of 6 August 2026 has neither section, and "Applies to: block containers, multi-column
+    containers".'
+css/css-box/margin-trim/computed-margin-values/grid-block-end-column-auto-flow.html:
+- name: grid > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 5
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-block-end-item-spans-multiple-rows.html:
+- name: grid > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-block-end.html:
+- name: grid > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-block-start.html:
+- name: grid > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-inline-end-items-in-last-column-trimmed.html:
+- name: grid > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-inline-start-item-negative-span.html:
+- name: grid > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 2
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+css/css-box/margin-trim/computed-margin-values/grid-inline-start.html:
+- name: grid > item 1
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 3
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 4
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
+- name: grid > item 5
+  reason: 'Withdrawn text (CLAUDE.md rule 1, case 3). The Working Draft of css-box-4
+    of 4 August 2024 had margin-trim apply to "block containers, multi-column containers,
+    flex containers, grid containers", and §3.3.3 "For grid containers specifically,
+    margin-trim discards the corresponding margin of each grid item in the grid track
+    adjacent to the relevant box edge"; the Editor''s Draft of 6 August 2026 has neither
+    section, and "Applies to: block containers, multi-column containers".'
 css/css-break/break-inside-avoid-multicol-001-print.html:
 - name: "== css/css-break/break-inside-avoid-multicol-001-print-ref.html"
   reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
