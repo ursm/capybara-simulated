@@ -68,6 +68,8 @@
 - The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
 - `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
   width space.
+- `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
+  option's in a closed drop-down is its text as written.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is

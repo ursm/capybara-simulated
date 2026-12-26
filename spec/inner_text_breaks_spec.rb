@@ -235,6 +235,57 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text('<button> </button> <div><img></div>')).to eq('')
   end
 
+  # A box out of the flow is on no line: the white space round it is one stretch of the line it is written in, which goes on past
+  # it, and renders nothing only where that line ends. (Chrome 159 and Firefox 162; 2026-12-27.)
+  it 'keeps the white space of the line a float or a positioned box is written in' do
+    ['float:left', 'position:absolute'].each do |style|
+      box = "<b style='#{style}'>b</b>"
+      expect(inner_text("a #{box} c")).to                 eq("a \nb\nc")
+      expect(inner_text("a#{box} c")).to                  eq("a\nb\n c")
+      expect(inner_text("a#{box} #{box} c")).to           eq("a\nb\n \nb\nc")
+      expect(inner_text("a <i>#{box}</i> c")).to          eq("a \nb\nc")
+      expect(inner_text("<i>a#{box} </i>c")).to           eq("a\nb\n c")
+      expect(inner_text("a #{box} <p>c</p>")).to          eq("a\nb\n\nc")
+      expect(inner_text("a #{box} <br>c")).to             eq("a\nb\n\nc")
+      expect(inner_text("a <div>#{box} c</div>")).to      eq("a\nb\nc")
+      expect(inner_text("a <b style='#{style}'></b> c")).to eq("a \nc")
+      expect(inner_text("a <div><b style='#{style}'></b> c</div>")).to eq("a\nc")
+    end
+  end
+
+  # …but the box's own white space, which it shows before a control or where it is preserved.
+  it 'keeps the space a float or a positioned box ends in' do
+    expect(inner_text('b<br><b style="float:left">a <input></b>')).to                                 eq("b\n\na ")
+    expect(inner_text('<div>b<br><b style="float:left">a <button></button></b></div>c')).to           eq("b\n\na \nc")
+    expect(inner_text('b <b style="position:absolute;white-space:pre">a </b> c')).to                  eq("b \na \nc")
+  end
+
+  # (…where Firefox has one line feed)
+  it 'leaves the selection the break before a block with a control alone in it' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>b<div><div><input></div>two</div>']] })
+    session.visit '/'
+    expect(session.evaluate_script('(getSelection().selectAllChildren(document.body), getSelection().toString())')).to eq("b\n\ntwo")
+    expect(inner_text('b<div><div><input></div>two</div>')).to eq("b\ntwo")
+  end
+
+  # …and a `<select>` is a box on its line, whatever lines its options are. (Chrome 159; Firefox reads no option.)
+  it 'keeps the white space beside a select' do
+    select = '<select><option>one</option></select>'
+    expect(inner_text("a #{select} c")).to           eq("a \none\n c")
+    expect(inner_text("#{select} #{select}")).to     eq("one\n \none")
+    expect(inner_text("a #{select}<p>c</p>")).to     eq("a \none\n\nc")
+    expect(inner_text("<label>N #{select}</label> <label>M #{select}</label>")).to eq("N \none\n M \none")
+  end
+
+  # What a closed drop-down has in it is not rendered: its text as written, as of any element that is not. (Chrome 159 and
+  # Firefox 162.)
+  it 'is the text of an option as written where its drop-down is closed' do
+    options = '<optgroup label="G"><option style="text-transform:uppercase"> one  two </option></optgroup>'
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><select>#{options}</select><select size=3>#{options}</select>"]] })
+    session.visit '/'
+    expect(session.evaluate_script("[...document.querySelectorAll('option, optgroup')].map((o) => o.innerText)")).to eq([' one  two ', ' one  two ', 'ONE TWO', 'ONE TWO'])
+  end
+
   # …and a required break SEPARATES: with nothing left before it — the input renders but
   # contributes no text, and the space it kept apart is stripped — there is nothing to separate.
   it 'writes no break when nothing precedes it' do
