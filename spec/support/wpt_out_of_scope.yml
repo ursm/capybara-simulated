@@ -55889,6 +55889,726 @@ css/css-transitions/properties-value-inherit-003.html:
     will run" — the descendant transitions to its after-change value, which inherits
     from the parent''s after-change style. Firefox follows it; Chrome keeps the 2013
     rule.'
+css/css-typed-om/stylevalue-normalization/normalize-image.html:
+- name: Normalizing a <gradient> returns a CSSImageValue
+  reason: 'CSS Typed OM 1 (ED) §5.2: "Otherwise, reify an image from the value and
+    return the result". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a gradient (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/stylevalue-normalization/normalize-tokens.tentative.html:
+- name: Normalizing "calc(42px + var(--foo, 15em) + var(--bar, var(--far) + 15px))"
+    on a shorthand returns correct CSSUnparsedValue
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Normalizing "var(--A)" on a shorthand returns correct CSSUnparsedValue
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Normalizing "var(--A, 1em)" on a shorthand returns correct CSSUnparsedValue
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Normalizing "var(--A, var(--B))" on a shorthand returns correct CSSUnparsedValue
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-typed-om/stylevalue-serialization/cssTransformValue.tentative.html:
+- name: CSSTransformValue containing CSSMathValues serializes correctly
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-typed-om/the-stylepropertymap/properties/background-position.html:
+- name: 'Can set ''background-position'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background-position'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background-position'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background-position'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background-position'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/the-stylepropertymap/properties/background.html:
+- name: 'Can set ''background'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''background'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/the-stylepropertymap/properties/color.html:
+- name: 'Can set ''color'' to the ''currentcolor'' keyword: currentcolor'
+  reason: 'CSS Typed OM 1 (ED) §5.2 for color: "If the value is currentcolor, reify
+    an identifier from the value and return the result", which its computed value
+    never is. Chrome 159 and Firefox 162 both answer the CSSStyleValue of the colour
+    it computes to (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/the-stylepropertymap/properties/logical.html:
+- name: 'Can set ''border-block'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-color'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-color'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-color'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-color'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-color'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end-width'' to the ''medium'' keyword: medium'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end-width'' to the ''thick'' keyword: thick'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-end-width'' to the ''thin'' keyword: thin'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start-width'' to the ''medium'' keyword: medium'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start-width'' to the ''thick'' keyword: thick'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-start-width'' to the ''thin'' keyword: thin'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-style'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-style'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-style'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-style'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-style'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-width'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-width'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-width'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-width'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-block-width'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-color'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-color'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-color'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-color'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-color'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end-width'' to the ''medium'' keyword: medium'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end-width'' to the ''thick'' keyword: thick'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-end-width'' to the ''thin'' keyword: thin'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start-width'' to the ''medium'' keyword: medium'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start-width'' to the ''thick'' keyword: thick'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-start-width'' to the ''thin'' keyword: thin'
+  reason: 'CSS Typed OM 1 (ED) §5.2: "If the value is a <length>, reify a numeric
+    value from the value and return the result", as the computed value of thin, medium
+    and thick is; the test wants the keyword. Chrome 159 and Firefox 162 both answer
+    the CSSUnitValue of the length (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-style'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-style'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-style'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-style'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-style'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-width'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-width'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-width'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-width'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''border-inline-width'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-block'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-block'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-block'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-block'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-block'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-inline'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-inline'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-inline'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-inline'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''inset-inline'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-block'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-block'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-block'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-block'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-block'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-inline'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-inline'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-inline'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-inline'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin-inline'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-block'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-block'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-block'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-block'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-block'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-inline'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-inline'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-inline'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-inline'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''padding-inline'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/the-stylepropertymap/properties/margin.html:
+- name: 'Can set ''margin'' to CSS-wide keywords: inherit'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin'' to CSS-wide keywords: initial'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin'' to CSS-wide keywords: revert'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin'' to CSS-wide keywords: unset'
+  reason: 'CSS Typed OM 1 (ED) §5.2 says of the shorthands it has a rule for (margin,
+    background, border-block): "For both specified and computed values, reify as a
+    CSSStyleValue and return the result"; the test wants the CSSKeywordValue of a
+    CSS-wide keyword. Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    (measured 2026-12-26), and so does the driver.'
+- name: 'Can set ''margin'' to var() references:  var(--A)'
+  reason: 'CSS Typed OM 1 (ED) §5.1: "If an internal representation contains a var()
+    reference, then it is reified by reifying a list of component values, regardless
+    of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
+    for a shorthand (measured 2026-12-26), and so does the driver.'
+css/css-typed-om/the-stylepropertymap/properties/paint-order.html:
+- name: 'Can set ''paint-order'' to the ''fill'' keyword: fill'
+  reason: CSS Typed OM 1 (ED) §5.2 leaves the rule for paint-order blank. Chrome 159
+    and Firefox 162 both answer the base CSSStyleValue for any value but normal (measured
+    2026-12-26), and so does the driver.
+- name: 'Can set ''paint-order'' to the ''markers'' keyword: markers'
+  reason: CSS Typed OM 1 (ED) §5.2 leaves the rule for paint-order blank. Chrome 159
+    and Firefox 162 both answer the base CSSStyleValue for any value but normal (measured
+    2026-12-26), and so does the driver.
+- name: 'Can set ''paint-order'' to the ''stroke'' keyword: stroke'
+  reason: CSS Typed OM 1 (ED) §5.2 leaves the rule for paint-order blank. Chrome 159
+    and Firefox 162 both answer the base CSSStyleValue for any value but normal (measured
+    2026-12-26), and so does the driver.
 css/cssom/adoptedstylesheets-adopt-link.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
