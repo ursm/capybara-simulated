@@ -550,6 +550,7 @@
   where the same image, loaded already, is selected again meanwhile.
 - An `<img>` with no `src` fires no `error` where its `<picture>` or `srcset` gives it no source (`<source data-srcset>`), and one
   whose `<picture>` or `srcset` selects an image already loaded shows it with one `load` and no request.
+- `moveBefore()` of an `<img>` or a `<source>` into, out of or within a `<picture>` has the source selected again.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.

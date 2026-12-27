@@ -586,6 +586,12 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
         return None;
     }
     let arena = realm(scope, cid);
+    // (…a move of an `<img>` or a `<source>`, into a `<picture>`, out of one or within it, as its removal and its insertion:
+    // Chrome 159 and Firefox 162, HTML's moving steps those of an `<img>` or a `<source>` moved out alone)
+    if let Some(old) = old {
+        arena.owe_images_of_change(old, &[], &[node], next);
+    }
+    arena.owe_images_of_change(parent, &[node], &[], None);
     arena.parser_form_owners_removed(node);
     let carried = |id: Option<NodeId>| id.is_some_and(|f| arena.shadow_including_ancestor(node, f));
     if old != Some(parent) && (carried(arena.focus) || carried(arena.hover) || carried(arena.active)) {

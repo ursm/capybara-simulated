@@ -429,6 +429,33 @@ RSpec.describe 'update the image data' do
     expect(s.evaluate_script('log')).to eq([true, true, false])
   end
 
+  # Chrome 159 and Firefox 162, where HTML's moving steps are those of an `<img>` or a `<source>` moved out alone (2026-12-28).
+  it 'selects the source of an image again as moveBefore() moves it, or a <source> of its <picture>' do
+    {
+      'document.body.moveBefore(i, null)'      => %w[/a.png /b.png],
+      'document.body.moveBefore(source, null)' => %w[/a.png /b.png],
+      'p.moveBefore(i, source)'                => %w[/a.png /b.png],
+      'p.moveBefore(source, null)'             => %w[/a.png /b.png],
+      'o.moveBefore(i, null)'                  => %w[/a.png /slow.png],
+      'document.body.moveBefore(p, null)'      => %w[/a.png]
+    }.each do |move, sources|
+      s = image_session(png, small)
+      s.execute_script(<<~'JS')
+        window.log = [];
+        document.body.innerHTML = `<picture id=p><source srcset="/a.png"><img src="/b.png"></picture>
+          <picture id=o><source srcset="/slow.png"></picture>`;
+        window.i = document.querySelector('img');
+        window.source = document.querySelector('source');
+        i.onload = () => log.push(new URL(i.currentSrc).pathname);
+      JS
+      poll_page s, 'log.length === 1'
+      s.execute_script(move)
+      s.evaluate_async_script('setTimeout(arguments[0], 300)')
+      poll_page s, "log.length === #{sources.size}"
+      expect(s.evaluate_script('log')).to eq(sources), move
+    end
+  end
+
   # (…where HTML puts off each load of a lazy image: Chrome 159 and Firefox 162)
   it 'puts off no load of an image whose load put off was resumed' do
     s = image_session(png, small)
