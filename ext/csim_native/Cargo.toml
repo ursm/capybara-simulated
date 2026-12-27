@@ -69,12 +69,15 @@ idna = "1"
 encoding_rs = "0.8"
 # Fetch's "data: URL processor", forgiving-base64 included (data_url.rs).
 data-url = "0.3"
-# A response body's content codings undone (content_coding.rs): gzip and deflate, and Brotli — the crates resvg and wuff
+# A response body's content codings undone (content_coding.rs): gzip and deflate (zlib as Rust, zlib-rs: miniz_oxide's
+# streaming decoder reads zeros where a reference goes before the output's start), and Brotli — the crates resvg and wuff
 # link in already — and Zstandard by libzstd, Chrome's and Firefox's decoder, which (unlike ruzstd) hands out a
 # frame's content block by block (zstd-sys builds its bundled C with cc, so nothing is needed at run time; without the
 # formats before RFC 8878's, its `legacy` feature, nor the dictionary builder).
-flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 brotli-decompressor = { version = "5", default-features = false }
+# …and its compressor, of the same authors and on the same decompressor: a `CompressionStream`'s (compression_streams.rs).
+brotli = { version = "8", default-features = false }
 zstd-safe = { version = "7", default-features = false, features = ["std"] }
 # The URL Standard's percent-decode (url_ops.rs: a `javascript:` URL's script).
 percent-encoding = "2"

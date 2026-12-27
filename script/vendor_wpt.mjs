@@ -336,6 +336,9 @@ const TREES = [
                                        // and worker of an origin contends for, held across their event loops
                                        // (the engine's lock managers, web_locks.rs) — the coordination tabs of
                                        // one app (a sync engine, a leader election) rely on. No layout.
+  'compression',                       // CompressionStream / DecompressionStream: the formats, corrupt, cut short and
+                                       // trailing input, the chunks they take (compression_streams.rs). `.any.js`
+                                       // throughout, no layout.
   'css/geometry',                      // DOMMatrix / DOMPoint / DOMRect / DOMQuad — the geometry interfaces
                                        // canvas transforms, Path2D.addPath and app code build on, and the
                                        // CSS transform list `new DOMMatrix(string)` parses.
@@ -555,7 +558,8 @@ const SUPPORT_FILES = [
   'media/test.webm',
   'media/foo-no-cors.vtt',
   'media/foo.vtt',
-  'media/foo.vtt.headers'
+  'media/foo.vtt.headers',
+  'media/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm'   // (what compression/compression-output-length compresses)
   // NOTE: service-workers/service-worker (vendored above) ships the FULL upstream
   // test-helpers.sub.js — `service_worker_test` and friends run against the real SW runtime.
   // The hand-written minimal helper that used to live at that path (with_iframe only, while SW

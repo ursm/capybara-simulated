@@ -3,8 +3,8 @@
 // loads, never once a page runs; and
 // nothing of the bindings' — a function, a list, a typed array, a WeakRef — handed to a method of Array.prototype's, of
 // %TypedArray%.prototype's or of %ArrayIteratorPrototype%'s, to an ArrayBufferView's or an ArrayBuffer's accessor or to
-// WeakRef's `deref`: no such method called, nor accessor read, by name, and no for…of, spread or array destructuring,
-// which walk an array by `Array.prototype[Symbol.iterator]` and the iterator's `next`.
+// WeakRef's `deref` or FinalizationRegistry's methods: no such method called, nor accessor read, by name, and no for…of,
+// spread or array destructuring, which walk an array by `Array.prototype[Symbol.iterator]` and the iterator's `next`.
 
 // (…`Date` is none of them: a bare `Date` in the bindings is the platform's own, the virtual clock's that timers.js
 // installs, meant to be read as the global; `Intl`'s one constructor the bindings use, `DateTimeFormat`, is taken by
@@ -78,9 +78,12 @@ for (const entry of sources) {
   // (…a module's other names for a namespace — `const R = Reflect`, `IntrinsicPromise = Promise` — whose members a read
   // through one reads at call time as well)
   const aliases = new Set();
+  // (…and its FinalizationRegistries)
+  const registries = new Set();
   const collect = (node) => {
     if (!node || typeof node.type !== 'string') return;
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init?.type === 'Identifier' && NAMESPACES.has(node.init.name)) aliases.add(node.id.name);
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init?.type === 'NewExpression' && node.init.callee.name === 'FinalizationRegistry') registries.add(node.id.name);
     for (const key in node) {
       if (key === 'loc') continue;
       const value = node[key];
@@ -126,6 +129,11 @@ for (const entry of sources) {
     if (inFunction && node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed
         && node.callee.property.name === 'deref') {
       console.error(`${at}: \`.deref()\` — call intrinsics.js's \`weakRefDeref\``);
+      failures++;
+    }
+    if (inFunction && node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed
+        && node.callee.object.type === 'Identifier' && registries.has(node.callee.object.name)) {
+      console.error(`${at}: \`.${node.callee.property.name}(…)\` on a FinalizationRegistry — call intrinsics.js's \`watchCollection\` / \`unwatchCollection\``);
       failures++;
     }
     if (inFunction && node.type === 'CallExpression' && node.callee.type === 'Identifier' && ITERATING_CALLS.has(node.callee.name)) {

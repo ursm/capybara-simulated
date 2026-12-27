@@ -47,7 +47,7 @@ fn resizable_view(view: v8::Local<'_, v8::ArrayBufferView>) -> bool {
 // The bytes of an `[AllowShared] BufferSource` argument (a copy: the page may change the buffer after the call), or
 // None — after throwing the TypeError WebIDL's conversion throws — for anything else, a resizable buffer included.
 // `undefined` is no bytes (an omitted argument).
-fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
+pub(crate) fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
     if value.is_undefined() {
         return Some(Vec::new());
     }

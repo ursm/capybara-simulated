@@ -44,6 +44,7 @@ mod range_contents;
 mod element_references;
 mod clone;
 mod close_watchers;
+mod compression_streams;
 mod connection_steps;
 mod content_coding;
 mod content_images;

@@ -31,6 +31,13 @@
 - A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.
 - An error of an inline script is reported at the URL its document had as the script ran, whatever `pushState` made of it.
 
+### Compression
+
+- **`CompressionStream` and `DecompressionStream`**, in windows and workers, for `gzip`, `deflate`, `deflate-raw` and
+  `brotli` (Firefox's, not Chrome's), with the bytes the browsers make of a small text and their errors for corrupt, cut
+  short and trailing input. A `gzip` or `deflate` response that refers to bytes before its start fails to load too, where it
+  had zeros for them.
+
 ### Content Security Policy
 
 - **A page's Content Security Policy is enforced**, its headers' and its `<meta>`'s: scripts, `eval` and event handler

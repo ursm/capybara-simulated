@@ -778,6 +778,8 @@ const INTERFACES = [
   ['encoding', 'TextDecoder', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
   ['encoding', 'TextDecoderStream', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
   ['encoding', 'TextEncoderStream', { shell: true }],
+  ['compression', 'CompressionStream', { shell: true }],
+  ['compression', 'DecompressionStream', { shell: true }],
   ['FileAPI', 'Blob', { shell: true, slots: ['size', 'type'] }],
   ['FileAPI', 'File', { shell: true, slots: ['name', 'lastModified'] }],
   // (…made natively: a FileList is [Serializable], and V8's serializer takes no Proxy)
