@@ -17,7 +17,7 @@ use crate::sheets::SheetSource;
 use crate::style::{Screen, StyleEngine};
 use crate::svg_geometry as geometry;
 use crate::svg_lengths::Lengths;
-use crate::svg_paint::{Document, Picture, Shown};
+use crate::svg_paint::{rendered, Document, Picture, Shown};
 
 // An SVG image's document, and the picture last drawn of it: at which size, in px, and in how many pixels.
 pub(crate) struct Vector {
@@ -74,11 +74,8 @@ impl Vector {
         contained(|| self.tree(size, size, Some(fit)))
     }
     fn raster(&self, size: [f64; 2], [w, h]: [u32; 2]) -> Option<Vec<u8>> {
-        let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
-        if let Some(tree) = self.tree(size, [w, h].map(f64::from), None) {
-            resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-        }
-        Some(unpremultiplied(&pixmap))
+        let drawn = self.tree(size, [w, h].map(f64::from), None).map_or_else(|| tiny_skia::Pixmap::new(w, h), |tree| rendered(&tree, [0.0; 2], [w, h]));
+        drawn.as_ref().map(unpremultiplied)
     }
     // What it draws at `size` px, as a tree of `pixels`: `size` is the root's viewport, whatever `width` and `height` the document
     // gives it, so its `viewBox` and its `preserveAspectRatio` — `fit`, where one is given — place the drawing in it, and a

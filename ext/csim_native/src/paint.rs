@@ -882,7 +882,7 @@ impl Painter<'_> {
         }
         // (…clipped by its document where its content box is not what `limit` is)
         let inside = clips && (map[1] != 0.0 || map[2] != 0.0);
-        let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, self.view.canvas, inside, &at) else { return };
+        let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, self.view.canvas, limit, inside, &at) else { return };
         // (…its pixels the canvas's: no matrix of its own — nor its overflow's clip, but for its corners, where `limit` is
         // the clip's on whole pixels)
         let rounded = !upright || crate::clip_path::rounded_edges(arena, el).is_some();
@@ -1365,7 +1365,7 @@ fn singular(m: &[f64; 6]) -> bool {
     m[0] * m[3] - m[1] * m[2] == 0.0
 }
 // The axis-aligned bounds a transformed box lands in — only to decide whether it is worth drawing.
-fn transformed_bounds(m: &[f64; 6], r: [f64; 4]) -> [f64; 4] {
+pub(crate) fn transformed_bounds(m: &[f64; 6], r: [f64; 4]) -> [f64; 4] {
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for (px, py) in [(r[0], r[1]), (r[0] + r[2], r[1]), (r[0], r[1] + r[3]), (r[0] + r[2], r[1] + r[3])] {
         let tx = m[0] * px + m[2] * py + m[4];

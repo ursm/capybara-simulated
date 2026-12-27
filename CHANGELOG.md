@@ -74,6 +74,9 @@
   and is hit.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
+- Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —
+  and one of a turned element is turned with it.
+- What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.
 - A canvas is tainted by a `<feImage>` of another origin that failed to load, or has a `crossorigin`, too.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
   do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).

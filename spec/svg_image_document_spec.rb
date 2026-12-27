@@ -250,4 +250,56 @@ RSpec.describe 'an SVG image as a document' do
     JS
     read.zip(seen) {|alpha, (content, (_, expected))| expect(alpha).to be_within(1).of(expected), content }
   end
+
+  it "fills a filter's region to the picture's edges where the `viewBox` scales it from a corner of its own" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    session.visit '/'
+    expect(session.evaluate_async_script(<<~JS)).to eq([255, 255, 255, 255])
+      const done = arguments[0], image = new Image();
+      image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="10 10 40 30">
+        <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="50" height="50"><feFlood/></filter>
+        <rect x="19" y="23" width="8" height="8" filter="url(#f)"/></svg>`);
+      image.decode().then(() => {
+        const context = Object.assign(document.createElement('canvas'), {width: 60, height: 60}).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return [[1, 1], [58, 1], [1, 58], [58, 58]].map(([x, y]) => context.getImageData(x, y, 1, 1).data[3]);
+      }).then(done, (error) => done(String(error)));
+    JS
+  end
+
+  # (Figures of Firefox, and of Chrome where nothing round the filtered box reaches into the picture itself: it draws nothing of a
+  # group whose content, unfiltered, is all out of it.)
+  it 'draws what a filter brings in from past its edges in a group that is drawn apart' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    session.visit '/'
+    wide     = '<filter id="f" filterUnits="userSpaceOnUse" x="-2000" y="-20" width="4000" height="120" color-interpolation-filters="sRGB">'
+    filtered = {
+      "#{wide}<feGaussianBlur stdDeviation='10'/></filter><rect x='81' y='20' width='40' height='40' filter='url(#f)'/>"    => [75, 72],
+      "#{wide}<feOffset dx='-300'/></filter><rect x='310' y='20' width='60' height='40' filter='url(#f)'/>"                  => [40, 255],
+      "#{wide}<feOffset dx='300'/></filter><rect x='-290' y='20' width='60' height='40' filter='url(#f)'/>"                  => [40, 255],
+      "#{wide}<feFlood/></filter><rect x='1' y='20' width='60' height='40' filter='url(#f)'/>"                              => [75, 255],
+      "<rect x='390' y='20' width='40' height='40' style='filter:drop-shadow(-360px 0 0 black)'/>"                           => [50, 255],
+      "<rect x='1' y='20' width='60' height='40'/>"                                                                          => [30, 255]
+    }
+    apart    = ->(content) { "<g opacity='.999'><rect x='-400' width='1000' height='3'/>#{content}</g>" }
+    groups   = {
+      'none'     => ->(content) { content },
+      'opacity'  => apart,
+      'opacity³' => ->(content) { apart.(apart.(apart.(content))) },
+      'clip'     => ->(content) { "<clipPath id='c'><rect x='-500' y='-500' width='1000' height='1000'/></clipPath><g clip-path='url(#c)'><rect x='-400' width='1000' height='3'/>#{content}</g>" }
+    }
+    cases = groups.flat_map {|name, group| filtered.map {|content, (x, alpha)| [name, group.(content), x, alpha] } }
+    read  = session.evaluate_async_script(<<~JS, cases.map {|_, content, x, _| [content, x] })
+      const [cases, done] = arguments;
+      Promise.all(cases.map(async ([content, x]) => {
+        const image = new Image();
+        image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">${content}</svg>`);
+        await image.decode();
+        const context = Object.assign(document.createElement('canvas'), {width: 80, height: 80}).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return context.getImageData(x, 40, 1, 1).data[3];
+      })).then(done, error => done(String(error)));
+    JS
+    read.zip(cases) {|alpha, (name, content, _, expected)| expect(alpha).to be_within(1).of(expected), "#{name}: #{content}: #{alpha}" }
+  end
 end
