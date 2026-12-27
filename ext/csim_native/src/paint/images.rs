@@ -27,6 +27,10 @@ impl Pictures {
     pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>) {
         self.0.insert(url, Picture { bytes, decoded: None, shrunk: None });
     }
+    // Whether it obtained anything.
+    pub(crate) fn has(&self, url: &str) -> bool {
+        self.0.contains_key(url)
+    }
     fn held(&mut self, url: &str) -> Option<&mut Picture> {
         if !self.0.contains_key(url) {
             let (_, bytes) = url.starts_with("data:").then(|| crate::data_url::process(url)).flatten()?;
@@ -89,6 +93,16 @@ pub(super) fn source(image: &CssImage) -> Option<(Source<'_>, f64)> {
         }
         _ => None,
     }
+}
+// The natural size of `image`: None for one that draws nothing, or has not come.
+pub(crate) fn natural_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
+    let (source, density) = source(image)?;
+    source.natural(arena, density)
+}
+// …as a box that shows it is sized by it (content_images.rs): None for a gradient too.
+pub(crate) fn content_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
+    let (source, density) = source(image)?;
+    matches!(source, Source::Url(_)).then(|| source.natural(arena, density)).flatten()
 }
 impl Source<'_> {
     // Its natural size: none for a gradient or a colour, which have none; None for a URL that obtained no image.

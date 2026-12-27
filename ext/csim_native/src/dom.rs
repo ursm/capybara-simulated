@@ -192,7 +192,9 @@ pub(crate) const PICKER_ICON: usize = 4;
 pub(crate) const PICKER: usize = 5;
 // …and `::first-letter`, whose box is made of the text of the element it is linked to (`RealmArena::first_letters`).
 pub(crate) const FIRST_LETTER: usize = 6;
-pub(crate) const GENERATED_NAMES: [&str; 7] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter"];
+// …and an image in the `content` of a generated box, linked to that box (content_images.rs).
+pub(crate) const IMAGE: usize = 7;
+pub(crate) const GENERATED_NAMES: [&str; 8] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image"];
 // A `::first-letter`'s box as the walk made it: the block whose pseudo-element it is, the text node its characters are in and
 // which of its data they are, and its style — what it inherits, from the element that holds the text, included.
 pub(crate) struct LetterBox {
@@ -314,6 +316,8 @@ pub(crate) struct NodeData {
     pub(crate) pseudo_boxes: Option<Box<[Option<NodeId>; GENERATED_NAMES.len()]>>,
     // …and such a box's element and which of them it is: its parent in the flat tree, and whose style it has.
     pub(crate) generated_of: Option<(NodeId, u8)>,
+    // Whether the style the engine gave an element has an image in place of its contents (`content_images::replaces`).
+    pub(crate) shows_image: std::cell::Cell<bool>,
     // What the style engine keeps on a node (an element's id atom, parsed `style` attribute and computed style; a
     // parent's selector flags): made the first time the engine asks, so a realm with no style engine pays a pointer.
     pub(crate) style: std::cell::OnceCell<Box<crate::style::StyleSlot>>,
@@ -472,6 +476,7 @@ impl NodeData {
             natural_size: None,
             pseudo_boxes: None,
             generated_of: None,
+            shows_image: std::cell::Cell::new(false),
             style: std::cell::OnceCell::new(),
             written_style: None,
             stamp: std::cell::Cell::new(0),
@@ -542,11 +547,15 @@ impl NodeData {
     // The tag HTML's rendering rules know an element by: its local name in the HTML namespace, `svg` for an SVG root (a
     // replaced element to the HTML around it), and none — "" — for every other element, which CSS lays out by its style
     // alone (an element of an unknown namespace is no `<img>` and no `<br>`, whatever its local name) — a customizable
-    // `<select>` too, whose rules are all in the style sheet (pickers.rs).
+    // `<select>` too, whose rules are all in the style sheet (pickers.rs). One its `content` makes an image is that, whatever
+    // else it is (content_images.rs).
     pub(crate) fn rendering_tag(&self) -> &str {
         let svg_root = self.ns == ns!(svg) && &*self.local_name == "svg";
         if self.pseudo_boxes.as_ref().is_some_and(|boxes| boxes[PICKER].is_some()) {
             return "";
+        }
+        if self.shows_image.get() {
+            return crate::content_images::TAG;
         }
         if self.kind == NodeKind::Element && (self.ns == ns!(html) || svg_root) { &self.local_name } else { "" }
     }
@@ -1579,6 +1588,8 @@ pub(crate) struct RealmState {
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
     // Each `::first-letter`'s, by its box — one the last layout has no more too, until its slot is freed.
     pub(crate) first_letters: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, LetterBox>>,
+    // …and that of each image in one.
+    pub(crate) content_images: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, crate::content_images::ImageBox>>,
     // …and how much of each text the first lines a `::first-line` styles have, by the layout pass it was asked of, and whether
     // the text read last goes by those and by the letters (rendered.rs `place_firsts`).
     pub(crate) first_line_ends: (u64, rustc_hash::FxHashMap<NodeId, usize>),
@@ -1919,7 +1930,10 @@ impl RealmArena {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
         let generated = self.get(id).into_iter().flat_map(NodeData::generated_boxes);
-        generated.filter_map(|b| self.get(b)).for_each(|b| b.stamp.set(epoch));
+        for held in generated.filter_map(|b| self.get(b)) {
+            held.stamp.set(epoch);
+            held.image_boxes(self).filter_map(|image| self.get(image)).for_each(|image| image.stamp.set(epoch));
+        }
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
@@ -2288,6 +2302,9 @@ impl RealmArena {
                 self.part_styles.get_mut().remove(&(id, which));
             }
         }
+        if !self.content_images.get_mut().is_empty() {
+            self.content_images.get_mut().remove(&id);
+        }
         if !self.first_letters.get_mut().is_empty() {
             self.first_letters.get_mut().remove(&id);
         }
@@ -2495,9 +2512,32 @@ impl RealmArena {
         if let Some(at) = self.get(el).and_then(|n| n.pseudo_box(which)).filter(|&b| self.get(b).is_some()) {
             return at;
         }
+        let at = self.generated_slot(el, which);
+        if let Some(node) = self.get_mut_quietly(el) {
+            node.pseudo_boxes.get_or_insert_default()[which] = Some(at);
+        }
+        at
+    }
+    // …and the slots of the `count` images in it, each linked to the one before it (`NodeData::image_boxes`).
+    pub(crate) fn link_images(&mut self, holder: NodeId, count: usize) {
+        let mut last = holder;
+        for _ in 0..count {
+            last = match self.get(last).and_then(|n| n.pseudo_box(IMAGE)).filter(|&at| self.get(at).is_some()) {
+                Some(at) => at,
+                None => {
+                    let at = self.generated_slot(holder, IMAGE);
+                    if let Some(node) = self.get_mut_quietly(last) {
+                        node.pseudo_boxes.get_or_insert_default()[IMAGE] = Some(at);
+                    }
+                    at
+                }
+            };
+        }
+    }
+    fn generated_slot(&mut self, el: NodeId, which: usize) -> NodeId {
         let name = format!("::{}", GENERATED_NAMES[which]);
         let realm = self.get(el).map_or(self.cur, |n| n.realm);
-        let at = self.alloc(NodeData {
+        self.alloc(NodeData {
             local_name: LocalName::from(name.as_str()),
             ns: ns!(html),
             realm,
@@ -2505,11 +2545,7 @@ impl RealmArena {
             parent: (which == PICKER).then_some(el),
             generated_of: Some((el, which as u8)),
             ..NodeData::of_kind(NodeKind::Element, Vec::new())
-        });
-        if let Some(node) = self.get_mut_quietly(el) {
-            node.pseudo_boxes.get_or_insert_default()[which] = Some(at);
-        }
-        at
+        })
     }
     // …and let go of, one the element has no more.
     pub(crate) fn unlink_generated(&mut self, el: NodeId, which: usize) {

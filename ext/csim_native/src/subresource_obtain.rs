@@ -321,7 +321,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
         }
     };
     if let Some(body) = body.filter(|b| !b.is_empty()) {
-        realm(scope, cid).css_images.get_mut().pictures.obtained(r.url, body);
+        realm(scope, cid).css_image_obtained(r.url, body);
     }
     Ok(())
 }

@@ -53,14 +53,14 @@ pub(crate) mod text;
 mod widgets;
 pub(crate) use widgets::{part_at, ControlPart};
 
-pub(crate) use images::Pictures;
+pub(crate) use images::{content_size, natural_size, Pictures};
 
 use effects::isolated_by;
 
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
-use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
+use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 use crate::walk::WalkDisplay;
@@ -450,8 +450,8 @@ impl Painter<'_> {
     // The style an element, or its pseudo-element, paints with — or a generated box, its pseudo-element's.
     fn style(&mut self, el: NodeId, pseudo: Option<&str>) -> Option<style::servo_arc::Arc<ComputedValues>> {
         if let Some((origin, which)) = self.arena.get(el).and_then(|n| n.generated_of) {
-            if usize::from(which) == FIRST_LETTER {
-                return crate::style::letter_style(self.arena, el);
+            if matches!(usize::from(which), FIRST_LETTER | IMAGE) {
+                return crate::geometry::box_style(self.arena, el);
             }
             return self.engine.computed_style(self.arena, origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)]), self.now);
         }
@@ -756,13 +756,28 @@ impl Painter<'_> {
                 let overflows = dx < 0.0 || dy < 0.0 || dx + dw > cw || dy + dh > ch;
                 let rounded = crate::clip_path::rounded_content(p.arena, el).map(Region::rounded);
                 let clip = rounded.or_else(|| overflows.then(|| Region::rect([x + left, y + top, cw, ch])));
-                let image = Cmd::Image(el, [x + left + dx, y + top + dy, dw, dh]);
+                let at = [x + left + dx, y + top + dy];
+                let image = if p.arena.get(el).is_some_and(|n| n.rendering_tag() == crate::content_images::TAG) {
+                    let Some(tile) = p.content_tile(el, at, [dw, dh], m) else { return };
+                    tile
+                } else {
+                    Cmd::Image(el, [at[0], at[1], dw, dh])
+                };
                 match clip {
                     Some(clip) => p.list.cmds.extend([Cmd::Save, Cmd::Clip(clip), image, Cmd::Restore]),
                     None => p.list.cmds.push(image),
                 }
             }
         });
+    }
+    // The image its `content` shows (content_images.rs) drawn at `at`, of `size`, under `m`: None for one that draws nothing.
+    fn content_tile(&mut self, el: NodeId, at: [f64; 2], size: [f64; 2], m: Option<[f64; 6]>) -> Option<Cmd> {
+        let (arena, s) = (self.arena, self.style(el, None)?);
+        let scale = crate::canvas::axes_scale(&m.map_or(self.view.map, |m| affine_product(&self.view.map, &m)));
+        let brush = arena.content_image(el, |image| images::source(image)?.0.brush(arena, &s, size, scale))?;
+        let rings = edges::Rounded::square([at[0], at[1], size[0], size[1]]).rings();
+        self.list.tiles.push(images::Tile { brush, from: [0.0; 2], scale: [1.0; 2], at, size, step: [None; 2] });
+        Some(Cmd::Tile(self.list.tiles.len() - 1, rings, false))
     }
     // Where a replaced element's content is drawn in its `cw` x `ch` content box (CSS Images 3 §5.5, §5.6), `[x, y, w,
     // h]` from the box's corner: its natural size fitted as `object-fit` says — `fill` the box, `contain` and `cover`
@@ -771,6 +786,7 @@ impl Painter<'_> {
     fn object_rect(&mut self, el: NodeId, cw: f64, ch: f64) -> [f64; 4] {
         let Some(node) = self.arena.get(el) else { return [0.0, 0.0, cw, ch] };
         let natural = match node.rendering_tag() {
+            crate::content_images::TAG => self.arena.content_image_size(el),
             "img" | "input" | "object" | "embed" => node.natural_size,
             "video" => match self.arena.poster_frame(el).filter(|_| self.arena.video_shows_poster(el)) {
                 Some(poster) => Some([poster.width, poster.height]),
@@ -1361,6 +1377,9 @@ enum Replaced {
 }
 fn replaced(arena: &RealmArena, id: NodeId) -> Option<Replaced> {
     let n = arena.get(id)?;
+    if n.rendering_tag() == crate::content_images::TAG {
+        return Some(Replaced::Bitmap);
+    }
     if crate::svg_geometry::is_viewport(n) {
         return Some(Replaced::Svg);
     }
@@ -1537,6 +1556,11 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             stack.extend(children.into_iter().rev());
             stack.extend(shadow.into_iter().rev());
             stack.extend([FIRST_LETTER, BEFORE, CHECKMARK].into_iter().filter_map(generated));
+            // (…the images in one, and in its `::marker`)
+            if !arena.content_images.borrow().is_empty() {
+                let holders = [node, generated(MARKER).and_then(|marker| arena.get(marker))];
+                stack.extend(holders.into_iter().flatten().flat_map(|holder| holder.image_boxes(arena)));
+            }
         }
     }
     let mut isolated = FxHashSet::default();

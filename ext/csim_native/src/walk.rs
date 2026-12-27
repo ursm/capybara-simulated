@@ -111,14 +111,15 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
     matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, FIRST_LETTER, MARKER, PICKER};
+use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER};
+use crate::content_images::{Contents, ImageBox, Item};
 use crate::anchors::Toward;
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
 use crate::rendered::Skips;
 use crate::layout::{BLOCK_CENTER, BLOCK_END, BLOCK_UNSAFE};
 use crate::layout::{MATH_LINE, MATH_MAX, MATH_MIN, MATH_NEG, MATH_SCALE, MATH_SUM};
-use crate::layout::{InlineBox, Input, Run, RunText, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
+use crate::layout::{InlineBox, Input, Run, RunText, NO_MARKER, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
 
 // A face the walk measures a run in, as the JS side resolves it for the family and the weight, slant and stretch: the
 // layout's font handle and the metrics the model rules read off it (per em — ascent, descent, line gap, and the
@@ -684,7 +685,7 @@ pub(crate) enum Outcome {
     NeedsFaces,
     // …and the generated boxes that render with no slot made for them yet — each as its element's nid and 0 for
     // `::before`, 1 for `::after` — for the op to make (`RealmArena::link_generated`) and walk again.
-    NeedsBoxes(Vec<(NodeId, usize)>),
+    NeedsBoxes(Vec<Unlinked>),
 }
 
 // The programs a pass's records name (`[length, op, a, b, …]` at each one's offset), each once — the REALM's, kept
@@ -853,19 +854,22 @@ struct Generated<'a> {
     texts: &'a typed_arena::Arena<crate::dom::NodeData>,
     state: std::cell::RefCell<GeneratedState<'a>>,
 }
+pub(crate) type Unlinked = (NodeId, usize, usize);
 #[derive(Default)]
 struct GeneratedState<'a> {
     // Each element resolved so far, with its rendering boxes, by which each is (`dom::BEFORE`…)…
     of: FxHashMap<NodeId, [Option<NodeId>; PICKER]>,
-    // …and each box's element, which of them it is, and its text (none for an empty one).
+    // …and each box's element, which of them it is, and its text (none for an empty one) — or the first of what it holds, one
+    // with images in it, `more` the rest.
     boxes: FxHashMap<NodeId, (NodeId, usize, Option<NodeId>)>,
+    more: FxHashMap<NodeId, Vec<NodeId>>,
     texts: Vec<&'a crate::dom::NodeData>,
     // …and the markers placed OUTSIDE their item's box (`list-style-position: outside`), which no line holds: a record of
     // their own beside the item's content (`Walk::marker_record`).
     outside: rustc_hash::FxHashSet<NodeId>,
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
-    // (`dom::BEFORE`…).
-    unlinked: Vec<(NodeId, usize)>,
+    // (`dom::BEFORE`…), and how many images are in it.
+    unlinked: Vec<Unlinked>,
     // Each `<img>`, image button and `<option>` resolved so far, with the node of the text it renders instead of an image
     // (`fallback_text`) or of its content (`option_label`) — its one child, as no tree says — or none where it renders no
     // such text.
@@ -899,9 +903,9 @@ pub(crate) fn contents_is_none(arena: &RealmArena, id: NodeId) -> bool {
 // The elements that generate no content whatever they declare (`NO_GENERATED_CONTENT`): the replaced ones, the
 // controls, and the breaks — and a `<progress>` / `<meter>`, which the walk lays out as a leaf of its own size, so no
 // box it could generate is ever there (Chrome draws none either).
-const NO_GENERATED_CONTENT: [&str; 16] = [
+const NO_GENERATED_CONTENT: [&str; 17] = [
     "img", "input", "textarea", "select", "iframe", "video", "audio", "canvas", "object", "embed", "svg", "br", "wbr", "frame",
-    "progress", "meter",
+    "progress", "meter", crate::content_images::TAG,
 ];
 
 impl<'a> Generated<'a> {
@@ -916,21 +920,25 @@ impl<'a> Generated<'a> {
         let kinds = if self.arena.part_styles.borrow().is_empty() { CHECKMARK } else { PICKER };
         if let Some(node) = self.arena.get(id) {
             for which in 0..kinds {
-                let text = if which == MARKER { self.marker_text(id) } else { self.pseudo_text(id, which) };
-                let Some(text) = text else { continue };
+                let contents = if which == MARKER { self.marker_contents(id) } else { self.pseudo_contents(id, which) };
+                let Some(Contents { text, images }) = contents else { continue };
                 let outside = which == MARKER && crate::style::primary_style(self.arena, id).is_some_and(|item| marker_outside(&item));
-                let mut st = self.state.borrow_mut();
-                let Some(at) = node.pseudo_box(which).filter(|&b| self.arena.get(b).is_some()) else {
-                    st.unlinked.push((id, which));
+                let slot = node.pseudo_box(which).filter(|&b| self.arena.get(b).is_some());
+                let Some(at) = slot.filter(|&at| images.is_empty() || self.arena.get(at).is_some_and(|n| n.image_boxes(self.arena).count() >= images.len())) else {
+                    self.state.borrow_mut().unlinked.push((id, which, images.len()));
                     continue;
                 };
-                let text = (!text.is_empty()).then(|| {
-                    let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
-                    st.texts.push(self.texts.alloc(crate::dom::NodeData { parent: Some(at), ..crate::dom::NodeData::of_kind(NodeKind::Text, text) }));
-                    tid
-                });
                 boxes[which] = Some(at);
-                st.boxes.insert(at, (id, which, text));
+                let first = if images.is_empty() {
+                    (!text.is_empty()).then(|| self.add_text(at, text))
+                } else {
+                    let mut held = self.with_images(at, which, id, &text, &images).into_iter();
+                    let first = held.next();
+                    self.state.borrow_mut().more.insert(at, held.collect());
+                    first
+                };
+                let mut st = self.state.borrow_mut();
+                st.boxes.insert(at, (id, which, first));
                 if outside {
                     st.outside.insert(at);
                 }
@@ -939,17 +947,55 @@ impl<'a> Generated<'a> {
         self.state.borrow_mut().of.insert(id, boxes);
         boxes
     }
-    // What `id`'s generated box `which` renders (`generated_text_of`), but a marker, a counter's or a quote's from the tree.
-    fn pseudo_text(&self, id: NodeId, which: usize) -> Option<Vec<u16>> {
+    // A text node of `parent`'s.
+    fn add_text(&self, parent: NodeId, text: Vec<u16>) -> NodeId {
+        let mut st = self.state.borrow_mut();
+        let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
+        st.texts.push(self.texts.alloc(crate::dom::NodeData { parent: Some(parent), ..crate::dom::NodeData::of_kind(NodeKind::Text, text) }));
+        tid
+    }
+    // What `holder`, the generated box `which` of `id`, holds, one with images: each in the slot linked for it, between the
+    // texts around it.
+    fn with_images(&self, holder: NodeId, which: usize, id: NodeId, text: &[u16], images: &[(usize, Item)]) -> Vec<NodeId> {
+        let (mut held, mut from) = (Vec::new(), 0);
+        let around = if which == MARKER { self.marker_style(id) } else { crate::style::generated_style(self.arena, id, which) };
+        let (Some(around), Some(engine)) = (around, self.engine) else { return held };
+        let slots = self.arena.get(holder).into_iter().flat_map(|n| n.image_boxes(self.arena));
+        for (slot, &(at, item)) in slots.zip(images) {
+            if at > from {
+                held.push(self.add_text(holder, text[from..at].to_vec()));
+                from = at;
+            }
+            let of = match item {
+                Item::Content(_) => Some(around.clone()),
+                Item::ListStyle => crate::style::primary_style(self.arena, id),
+            };
+            let Some(of) = of else { continue };
+            let mut boxes = self.arena.content_images.borrow_mut();
+            let style = match boxes.get(&slot).filter(|made| Arc::ptr_eq(&made.around, &around)) {
+                Some(made) => made.style.clone(),
+                None => engine.anonymous_style(self.arena, &around),
+            };
+            boxes.insert(slot, ImageBox { item, of, around: around.clone(), style });
+            self.state.borrow_mut().boxes.insert(slot, (holder, IMAGE, None));
+            held.push(slot);
+        }
+        if from < text.len() {
+            held.push(self.add_text(holder, text[from..].to_vec()));
+        }
+        held
+    }
+    // What `id`'s generated box `which` renders (`generated_contents`), but a marker, a counter's or a quote's from the tree.
+    fn pseudo_contents(&self, id: NodeId, which: usize) -> Option<Contents> {
         let style = pseudo_rendered(self.arena, id, which)?;
         if crate::counters::reads_tree(&style.get_counters().content) {
-            return Some(self.counted_text(id, which));
+            return Some(self.counted_contents(id, which));
         }
-        generated_text(&style, self.arena.get(id)?)
+        generated_contents(&style, self.arena.get(id)?)
     }
     // …and what a list item's `::marker` renders (`counters::marker_of`): its `content`, else its `list-style-type`'s
     // representation of the item's `list-item` counter — or nothing, where it generates no box.
-    fn marker_text(&self, id: NodeId) -> Option<Vec<u16>> {
+    fn marker_contents(&self, id: NodeId) -> Option<Contents> {
         use crate::counters::Marker;
         let item = crate::style::primary_style(self.arena, id)?;
         if !is_list_item(self.arena, id, &item) || !generates_content(self.arena, id) {
@@ -959,18 +1005,19 @@ impl<'a> Generated<'a> {
         let names = crate::counters::names(self.arena, self.engine, id, &item, style::properties::LonghandId::ListStyleType);
         match marker {
             Marker::None => None,
-            _ if marker.reads_tree(&names) => Some(self.counted_text(id, MARKER)),
-            Marker::Content(m) => generated_text(&m, self.arena.get(id)?),
-            Marker::Type(style) => Some(crate::counters::type_text(style, &item, 0, &names)),
+            Marker::Image => Some(Contents::list_image()),
+            _ if marker.reads_tree(&names) => Some(self.counted_contents(id, MARKER)),
+            Marker::Content(m) => generated_contents(&m, self.arena.get(id)?),
+            Marker::Type(style) => Some(Contents::text(crate::counters::type_text(style, &item, 0, &names))),
         }
     }
     // …and its `::marker` style (`counters::marker_style`).
     fn marker_style(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
         crate::counters::marker_style(self.arena, self.engine, id, self.walked)
     }
-    // The tree-order text of `id`'s generated box `which` — the pass over the tree made the first time a walk asks, or
+    // The tree-order contents of `id`'s generated box `which` — the pass over the tree made the first time a walk asks, or
     // the one made before it, where nothing in the tree has been stamped since (`Counted::walked`).
-    fn counted_text(&self, id: NodeId, which: usize) -> Vec<u16> {
+    fn counted_contents(&self, id: NodeId, which: usize) -> Contents {
         self.counted().texts.get(&(id, which)).cloned().unwrap_or_default()
     }
     fn counted(&self) -> Rc<crate::counters::Counted> {
@@ -995,20 +1042,15 @@ impl<'a> Generated<'a> {
             "select" => button_text(self.arena, id, node),
             _ => fallback_text(self.arena, id, node),
         };
-        let mut st = self.state.borrow_mut();
-        let text = alt.map(|t| {
-            let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
-            st.texts.push(self.texts.alloc(crate::dom::NodeData { parent: Some(id), ..crate::dom::NodeData::of_kind(NodeKind::Text, t) }));
-            tid
-        });
-        st.alts.insert(id, text);
+        let text = alt.map(|t| self.add_text(id, t));
+        self.state.borrow_mut().alts.insert(id, text);
         text
     }
     // The box of the `::first-letter` in the text `holder` holds, noted where it has no slot yet.
     fn letter_box(&self, holder: NodeId) -> Option<NodeId> {
         let at = self.arena.get(holder)?.pseudo_box(FIRST_LETTER).filter(|&b| self.arena.get(b).is_some());
         if at.is_none() {
-            self.state.borrow_mut().unlinked.push((holder, FIRST_LETTER));
+            self.state.borrow_mut().unlinked.push((holder, FIRST_LETTER, 0));
         }
         at
     }
@@ -1016,10 +1058,8 @@ impl<'a> Generated<'a> {
     fn add_part(&self, parent: NodeId, of: NodeId, range: std::ops::Range<u32>) -> NodeId {
         let node = if of.generation == GENERATED_TEXT { self.text(of) } else { self.arena.get(of) };
         let data = node.map_or(Vec::new(), |n| n.data[range.start as usize..range.end as usize].to_vec());
-        let mut st = self.state.borrow_mut();
-        let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
-        st.texts.push(self.texts.alloc(crate::dom::NodeData { parent: Some(parent), ..crate::dom::NodeData::of_kind(NodeKind::Text, data) }));
-        st.parts.insert(tid, Source { start: range.start, end: range.end, ..Source::whole(of, 0) });
+        let tid = self.add_text(parent, data);
+        self.state.borrow_mut().parts.insert(tid, Source { start: range.start, end: range.end, ..Source::whole(of, 0) });
         tid
     }
     fn part(&self, id: NodeId) -> Option<Source> {
@@ -1035,23 +1075,20 @@ impl<'a> Generated<'a> {
         self.state.borrow().texts.get(id.idx as usize).copied()
     }
 }
-// What `id`'s `::before` (0) or `::after` (1) renders as the style engine styled it: its text (empty for a box that
-// holds none), or None where it generates no box. (A text that reads the tree is the walk's to resolve — `Generated`:
-// empty here.)
+// Whether `id`'s `::before` (0) or `::after` (1) renders as the style engine styled it.
 // (…an `<img>` rendering its alt text, a non-replaced element, among those that do: Chrome draws both, Firefox `::after`;
 // an image button rendering its is a control still, and neither draws one)
-pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) -> Option<Vec<u16>> {
-    let style = pseudo_rendered(arena, id, which)?;
-    generated_text(&style, arena.get(id)?)
+pub(crate) fn generates(arena: &RealmArena, id: NodeId, which: usize) -> bool {
+    pseudo_rendered(arena, id, which).is_some()
 }
-// …a counter's or a quote's from the tree, whether or not a walk has met it.
+// …and its text, a counter's or a quote's from the tree, whether or not a walk has met it.
 pub(crate) fn rendered_generated_text(arena: &RealmArena, engine: &StyleEngine, id: NodeId, which: usize) -> Option<Vec<u16>> {
     let style = pseudo_rendered(arena, id, which)?;
     if !crate::counters::reads_tree(&style.get_counters().content) {
-        return generated_text(&style, arena.get(id)?);
+        return Some(generated_contents(&style, arena.get(id)?)?.text);
     }
     let root = std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n).filter(|&p| arena.is_element(p))).last()?;
-    crate::counters::counted(arena, Some(engine), root, || arena.begin_layout_walk()).texts.get(&(id, which)).cloned()
+    crate::counters::counted(arena, Some(engine), root, || arena.begin_layout_walk()).texts.get(&(id, which)).map(|contents| contents.text.clone())
 }
 // Whether a list item's marker goes OUTSIDE its box: `list-style-position: outside` on a block-level item — on an inline one it
 // is `inside` (CSS Lists 3 §3.5).
@@ -1106,22 +1143,16 @@ pub(crate) fn generates_content(arena: &RealmArena, id: NodeId) -> bool {
     })
 }
 // What a generated box's `content` renders where it reads nothing of the tree, or None for none: its strings and an
-// `attr()` of its element (its fallback where the element has none) — and nothing for an image, nor for the alternative
-// text past `/`.
-fn generated_text(style: &ComputedValues, element: &crate::dom::NodeData) -> Option<Vec<u16>> {
+// `attr()` of its element (its fallback where the element has none), and its images — and nothing for the alternative text
+// past `/`.
+fn generated_contents(style: &ComputedValues, element: &crate::dom::NodeData) -> Option<Contents> {
     use style::values::generics::counters::GenericContent;
     let GenericContent::Items(items) = &style.get_counters().content else { return None };
-    let mut out = String::new();
-    for item in &items.items[..items.alt_start.min(items.items.len())] {
-        crate::counters::plain_text(item, Some(element), &mut out);
+    let mut out = Contents::default();
+    for (at, item) in items.items[..items.alt_start.min(items.items.len())].iter().enumerate() {
+        crate::counters::plain_contents(at, item, Some(element), &mut out);
     }
-    Some(out.encode_utf16().collect())
-}
-
-// …and whether it is an image first.
-fn starts_with_image(style: &ComputedValues) -> bool {
-    use style::values::generics::counters::{GenericContent, GenericContentItem};
-    matches!(&style.get_counters().content, GenericContent::Items(content) if matches!(content.items.first(), Some(GenericContentItem::Image(_))))
+    Some(out)
 }
 
 struct Walk<'a> {
@@ -2337,7 +2368,7 @@ pub(crate) const WS_BREAK_SPACES: u8 = 5;
 // elements.
 const OWN_CONTEXT_TAGS: &[&str] = &[
     "button", "input", "select", "textarea", "fieldset", "meter", "progress", "marquee", "img", "canvas", "video", "audio",
-    "object", "embed", "iframe", "frame", "svg",
+    "object", "embed", "iframe", "frame", "svg", crate::content_images::TAG,
 ];
 // Whether an element has an INTRINSIC size — a replaced element or a control, sized from data or UA rules — which is
 // what makes a box replaced: by its tag, but an `<object>` showing its fallback content is no replaced element at all.
@@ -2347,7 +2378,7 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
         "img" | "input" => fallback_text(arena, id, node).is_none() && !plain_toggle(arena, id, node),
         tag => matches!(
             tag,
-            "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg"
+            "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg" | crate::content_images::TAG
         ),
     }
 }
@@ -2590,6 +2621,7 @@ impl<'a> Walk<'a> {
         match self.generated.box_info(id) {
             Some((origin, MARKER, _)) => self.generated.marker_style(origin).ok_or("unstyled"),
             Some((_, FIRST_LETTER, _)) => crate::style::letter_style(self.arena, id).ok_or("unstyled"),
+            Some((_, IMAGE, _)) => crate::style::image_style(self.arena, id).ok_or("unstyled"),
             Some((origin, which, _)) => crate::style::generated_style(self.arena, origin, which).ok_or("unstyled"),
             None => crate::style::primary_style(self.arena, id).ok_or("unstyled"),
         }
@@ -2668,7 +2700,13 @@ impl<'a> Walk<'a> {
     }
     fn push_children(&self, id: NodeId, out: &mut Vec<NodeId>) {
         let (first, kids, last) = match self.generated.box_info(id) {
-            Some((.., text)) => ([text, None, None], &[][..], [None; 2]),
+            Some((.., text)) => {
+                let st = self.generated.state.borrow();
+                if let Some(more) = st.more.get(&id) {
+                    return out.extend(text.iter().chain(more));
+                }
+                ([text, None, None], &[][..], [None; 2])
+            }
             None => {
                 let [before, after, marker, checkmark, picker_icon] = self.generated.boxes_of(id);
                 // (…an INSIDE marker first, an inline box at the start of the item's content: CSS Lists 3 §3.5)
@@ -2869,6 +2907,10 @@ impl<'a> Walk<'a> {
             return Display::FlowRoot;
         }
         let d = b.walk_display(node.rendering_tag());
+        // (…an image in a generated box that is a flex or grid container is an item of it)
+        if self.is_item_image(id) {
+            return Display::Block;
+        }
         // (…a table display included: no anonymous table takes a rendered legend in)
         if matches!(d.outside(), DisplayOutside::Inline | DisplayOutside::InternalTable | DisplayOutside::TableCaption)
             && node.is_html_named("legend")
@@ -2885,6 +2927,13 @@ impl<'a> Walk<'a> {
             }
         }
         d
+    }
+
+    fn is_item_image(&self, id: NodeId) -> bool {
+        match self.generated.box_info(id) {
+            Some((holder, IMAGE, _)) => self.raw_style(holder).is_ok_and(|s| s.get_box().clone_display().is_item_container()),
+            _ => false,
+        }
     }
 
     // An item's OUTSIDE marker (`marker_outside`): a record of its own under the item's, out of its flow, which
@@ -2906,7 +2955,20 @@ impl<'a> Walk<'a> {
         r.cb_index = idx;
         r.block_level = false;
         r.item_auto_height = false;
+        self.inputs[idx as usize].marker_line = self.marker_line(item, marker, idx)?;
         Ok(())
+    }
+    // How far over and under its baseline the line of an item's outside marker reaches, where that can be further than the
+    // item's own: the item's first line is as tall — Chrome and Firefox, CSS Lists 3 §3.5 leaving it to the UA — where it is
+    // the item's (a block child's first line is Chrome's alone, and stays as it is: Firefox).
+    fn marker_line(&mut self, item: NodeId, marker: NodeId, idx: i32) -> Result<[f64; 2], &'static str> {
+        let (of, style) = (self.style(item)?, self.style(marker)?);
+        let tallest = self.children(marker).map(|child| self.arena.marker_image_height(child)).fold(0.0, f64::max);
+        if tallest == 0.0 && same_type(&style, &of) {
+            return Ok(NO_MARKER);
+        }
+        let font = self.line_font(&style, &style, self.central_baseline(idx, &of), None)?;
+        Ok([font.asc.max(tallest), font.lh - font.asc])
     }
 
     // One element's record, and its subtree's — an in-flow box's, or an out-of-flow one's that `oof`
@@ -3549,7 +3611,7 @@ impl<'a> Walk<'a> {
             let mut moved = rustc_hash::FxHashSet::default();
             let now = self.generated.counted();
             if let Some(was) = prior.counted.as_ref().filter(|was| !Rc::ptr_eq(was, &now)) {
-                let differs = |(k, v): (&(NodeId, usize), &Vec<u16>), other: &crate::counters::Counted| other.texts.get(k) != Some(v);
+                let differs = |(k, v): (&(NodeId, usize), &Contents), other: &crate::counters::Counted| other.texts.get(k) != Some(v);
                 let changed = now.texts.iter().filter(|e| differs(*e, was)).chain(was.texts.iter().filter(|e| differs(*e, &now)));
                 for (&(el, _), _) in changed {
                     let mut at = Some(el);
@@ -3768,6 +3830,10 @@ impl<'a> Walk<'a> {
         r.indent_math = math;
         r.indent_hanging = bits & 256 != 0;
         r.indent_each_line = bits & 512 != 0;
+        // (…the first of them beside the item's marker)
+        if *unspent {
+            r.marker_line = parent.marker_line;
+        }
         // (…a block with no indent writes none of it, the `spent` bit included)
         r.indent_spent = !*unspent && (bites || bits != 0);
         *unspent = false;
@@ -3816,7 +3882,11 @@ impl<'a> Walk<'a> {
             return Ok(Some(content));
         }
         // (…an axis an image or an `<svg>` gives no size has the default object size's, its view box giving it none)
-        let natural = if self.node(id).rendering_tag() == "svg" { Some(self.svg_natural(id)?) } else { self.node(id).natural_size };
+        let natural = match self.node(id).rendering_tag() {
+            "svg" => Some(self.svg_natural(id)?),
+            crate::content_images::TAG => self.arena.content_image_size(id),
+            _ => self.node(id).natural_size,
+        };
         let natural = match natural {
             Some(n) => self.physical_in_frame(id, NaturalSize { view_box: None, ..n }.concrete().into()),
             None => [content.w, content.h],
@@ -3951,6 +4021,11 @@ impl<'a> Walk<'a> {
             Ok(sized(w * zoom, h * zoom))
         };
         Ok(Some(match node.rendering_tag() {
+            // (…one that has not come of no size, nor a gradient, which has none: Firefox, and Chrome's of an element)
+            crate::content_images::TAG => match self.arena.list_image_size(id) {
+                Some([w, h]) => Intrinsic { ratio: true, ..sized(w, h) },
+                None => self.arena.content_image(id, |image| crate::paint::content_size(self.arena, image)).map_or(sized(0.0, 0.0), Intrinsic::of),
+            },
             "iframe" => sized(300.0, 150.0),
             // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
             "frame" => sized(0.0, 0.0),
@@ -6270,7 +6345,6 @@ impl<'a> Walk<'a> {
                 || matches!(node.rendering_tag(), "br" | "wbr")
                 || node.ns == web_atoms::ns!(mathml)
                 || replaced_or_control(self.arena, c, node)
-                || self.generated.box_info(c).is_some() && starts_with_image(&cs)
             {
                 return Ok(false);
             }
@@ -7019,6 +7093,7 @@ pub(crate) fn fresh_record() -> Input {
         text_align: 0,
         unicode_bidi: crate::bidi::BIDI_NORMAL,
         keeps_line: false,
+        marker_line: NO_MARKER,
         contained: false,
         line_clamp: 0,
         ws_mode: 0,

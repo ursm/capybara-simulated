@@ -312,8 +312,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         let whole = (check && prior.is_some()).then(|| on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None)));
         // (…the generated boxes it met that render with no slot to name them by: made, and the pass walked again)
         let Outcome::NeedsBoxes(boxes) = &built else { break (built, whole) };
-        for &(el, which) in boxes {
-            arena.link_generated(el, which);
+        for &(el, which, images) in boxes {
+            let at = arena.link_generated(el, which);
+            arena.link_images(at, images);
         }
     };
     // (…a whole walk that could not build what the spliced one built — it asked for a face, a box, or declined — is a

@@ -369,6 +369,8 @@ pub(crate) struct StyleEngine {
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
+    // …and the list items it has where a rule styles a `::marker`, whose images are owed a fetch (`note_marker_images`).
+    markers_restyled: RefCell<Vec<NodeId>>,
     // The selects and options it has styled since that a customizable select's `::picker-icon` and `::checkmark` are of, or
     // were (`style_select_parts`).
     with_parts: RefCell<Vec<NodeId>>,
@@ -807,6 +809,7 @@ impl StyleEngine {
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
+            markers_restyled: Default::default(),
             with_parts: Default::default(),
             walked_pruned: Default::default(),
             redisplayed: Default::default(),
@@ -898,6 +901,7 @@ impl StyleEngine {
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
         self.walked_restyled.borrow_mut().clear();
+        self.markers_restyled.borrow_mut().clear();
         self.with_parts.borrow_mut().clear();
         self.redisplayed.borrow_mut().clear();
         self.in_unrendered_frame = false;
@@ -1339,6 +1343,7 @@ impl StyleEngine {
         self.style_lazy_pseudos(arena, false);
         self.lang_written = false;
         self.stamp_walked_lazily(arena);
+        self.note_marker_images(arena);
         self.style_select_parts(arena);
         crate::anchors::restyled(self, arena);
         self.forget_snapshots(arena);
@@ -2988,6 +2993,7 @@ impl StyleEngine {
         }
         self.style_lazy_pseudos(arena, true);
         self.stamp_walked_lazily(arena);
+        self.note_marker_images(arena);
         self.style_select_parts(arena);
         crate::anchors::restyled(self, arena);
     }
@@ -3530,6 +3536,14 @@ impl StyleEngine {
         let _state = LayoutThreadState::enter();
         in_arena(arena, self, || self.stylist.resolve_position_try(style, &StylesheetGuards::same(&guard), level, StyleNode::new(arena, id), block, item))
     }
+    // The images the `::marker`s of the list items the traversal restyled show, noted as an element's are.
+    fn note_marker_images(&self, arena: &RealmArena) {
+        for item in self.markers_restyled.take() {
+            if let Some(style) = self.marker_style(arena, item) {
+                crate::rendered::note_css_images(arena, item, &style, true);
+            }
+        }
+    }
     // The elements the traversal restyled that a layout walk read a lazy pseudo-element's style of: stamped where that is
     // another now, for the layout — which its rules, its container or what it inherits can make it with the element's own
     // left as it was (`Recalc::process_preorder` stamps for that one).
@@ -3761,6 +3775,13 @@ impl StyleEngine {
                 &mut RuleCacheConditions::default(),
                 &mut TreeCountingCaches::default(),
             )
+        })
+    }
+    // The style of an anonymous box in one of the style `around`: what it inherits.
+    pub(crate) fn anonymous_style(&self, arena: &RealmArena, around: &ComputedValues) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            self.stylist.style_for_anonymous::<StyleNode>(&StylesheetGuards::same(&guard), &PseudoElement::ServoAnonymousBox, around)
         })
     }
     // …and a file `<input>`'s `::file-selector-button`.
@@ -4615,6 +4636,7 @@ pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Comput
 pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
         Some((_, which)) if usize::from(which) == crate::dom::FIRST_LETTER => letter_style(arena, id),
+        Some((_, which)) if usize::from(which) == crate::dom::IMAGE => image_style(arena, id),
         Some((origin, which)) if usize::from(which) != crate::dom::PICKER => cascaded_generated_style(arena, origin, usize::from(which)),
         _ => element_styles(arena, id)?.styles.get_primary().cloned(),
     }
@@ -4631,6 +4653,10 @@ pub(crate) fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> boo
 // The style of the `::first-letter` box `id`, as the walk made it.
 pub(crate) fn letter_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     arena.first_letters.borrow().get(&id).map(|letter| letter.style.clone())
+}
+// …and that of the box of an image in a generated box.
+pub(crate) fn image_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    arena.content_images.borrow().get(&id).map(|image| image.style.clone())
 }
 // Whether an element of `style` generates no box but its contents do: `display: contents`.
 pub(crate) fn boxless(style: &ComputedValues) -> bool {
@@ -4920,6 +4946,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 engine.walked_restyled.borrow_mut().push(el.id);
             }
             if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
+                if let Some(style) = &after[0] {
+                    el.node().shows_image.set(crate::content_images::replaces(el.node(), style));
+                }
                 // (…and a change that suppresses a scroll anchoring adjustment, the element's or a pseudo-element's of it,
                 // where some box holds an offset to adjust)
                 if !el.arena().scrolled_nodes.is_empty() {
@@ -4949,6 +4978,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         if let Some(style) = data.styles.pseudos.get(pseudo) {
                             crate::rendered::note_css_images(el.arena(), el.id, style, true);
                         }
+                    }
+                    if engine.marker_ruled() && style.get_box().clone_display().is_list_item() {
+                        engine.markers_restyled.borrow_mut().push(el.id);
                     }
                 }
             }

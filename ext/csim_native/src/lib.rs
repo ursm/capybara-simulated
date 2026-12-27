@@ -45,6 +45,7 @@ mod clone;
 mod close_watchers;
 mod connection_steps;
 mod content_coding;
+mod content_images;
 mod collections;
 mod combobox;
 mod command_state;
