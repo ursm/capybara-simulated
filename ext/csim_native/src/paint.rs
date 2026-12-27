@@ -1471,16 +1471,16 @@ impl Page<'_> {
     // Whether layer `i` is painted in its own turn, some of it at least: what of it is on a faded first line is its line's.
     fn in_own_turn(&mut self, arena: &RealmArena, i: usize) -> bool {
         let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = self.layers[i] else { return true };
-        // (…the outermost box around it, itself included, that is no inline one — an image is none — and whether that is on a
-        // line whole)
+        // (…the outermost box around it, itself included, that is no inline one — an image is none — and whether that is part of a
+        // line, whole: an atomic one on it, or a float or an out-of-flow one written on it, wherever it is)
         let mut holder: Option<(NodeId, bool)> = None;
         let mut at = el;
         loop {
             let Some(style) = crate::geometry::box_style(arena, at) else { return true };
             if !crate::style::in_line(arena, at, &style) || arena.get(at).and_then(|n| crate::geometry::laid(arena, n)).is_some() {
                 let display = arena.get(at).map(|n| style.get_box().walk_display(n.rendering_tag()));
-                let in_flow = style.get_box().clone_float() == Float::None && !style.get_box().clone_position().is_absolutely_positioned();
-                holder = Some((at, in_flow && display.is_some_and(|d| d.outside() == DisplayOutside::Inline)));
+                let out_of_flow = style.get_box().clone_float() != Float::None || style.get_box().clone_position().is_absolutely_positioned();
+                holder = Some((at, out_of_flow || display.is_some_and(|d| d.outside() == DisplayOutside::Inline)));
             }
             let Some(parent) = crate::geometry::render_parent(arena, at) else { return true };
             at = parent;

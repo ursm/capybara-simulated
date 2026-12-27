@@ -1836,7 +1836,8 @@ pub(crate) struct Box {
     pub(crate) static_at: [f64; 4],
     // Which of its block's lines an atomic inline is on, the first 1: 0 for any other box, which is on none.
     pub(crate) line: u32,
-    // …and whether that is a first line a `::first-line` styles.
+    // …and whether that is a first line a `::first-line` styles — or, of a float or an out-of-flow box, whether it is written
+    // on one.
     pub(crate) on_first_line: bool,
     // Whether it is a fieldset's RENDERED LEGEND (HTML §15.3.12, `OOF_LEGEND`) — a box of the fieldset's border, which the
     // fieldset neither clips nor scrolls — and, of a fieldset, how much of its block-start border in `edges` is the room
@@ -3374,6 +3375,11 @@ fn line_layout(
     let mut pending_oofs: Vec<PendingMarker> = Vec::new();
     // Where each inline FLOAT landed: (record index, border-box x, border-box y), in the float context's frame.
     let mut placed_floats: Vec<(usize, f64, f64)> = Vec::new();
+    // The floats and the out-of-flow boxes written on a first line a `::first-line` styles, by record index — an out-of-flow one
+    // after a space not before something else is on the line, how far across that goes until then: where the line wraps at the
+    // space, the box is with what the next one starts with (Firefox).
+    let mut on_first: Vec<usize> = Vec::new();
+    let mut after_space: Vec<(usize, f64)> = Vec::new();
     let mut next_float = 0usize;
     // …and the floats that did not fit beside what their line holds, which go down under it once it closes (§9.5.1
     // rules 5 and 6), by record index and box — every float after one of them too, as none may be placed higher.
@@ -3503,6 +3509,7 @@ fn line_layout(
                 hang_pre = 0.0;
             }
             let end = line_x - hang - if $wrap { hang_pre } else { 0.0 };
+            on_first.extend(after_space.drain(..).filter(|&(_, at)| !$wrap || end > at + 0.01).map(|(ci, _)| ci));
             // (…and what a box that takes its edges on every fragment has where the line's reordering parts it)
             let boxes: Vec<(usize, usize, usize)> = if bidi.is_some() {
                 let mut boxes: Vec<_> = line_frags.iter().map(|&fi| (fi, frags[fi].segs[0].min(line_segs.len()), frags[fi].segs[1].min(line_segs.len()))).collect();
@@ -5095,6 +5102,9 @@ fn line_layout(
                 // with its fractions in `metric` / `asc` and its indefinite-height figure in `line_height`, resolved as
                 // the boxes' are (`InlineBox::resolved`).
                 let ci = run.font as usize;
+                if styles_line(line_no) {
+                    if pending_space.is_some() { after_space.push((ci, line_x - hang)) } else { on_first.push(ci) }
+                }
                 // (…and its programs in `tab_px` / `tab_min`, which an out-of-flow run leaves unread otherwise.)
                 let rx = run.size + run.metric * content_w + bounded(0.0, math_ref(run.tab_px), content_w);
                 let ry = if is_auto(pct_h) {
@@ -5130,6 +5140,9 @@ fn line_layout(
                 // under the line, when it closes, and the rest of the line goes on beside the floats it had.
                 let f = inline_floats.get(next_float)?;
                 next_float += 1;
+                if styles_line(line_no) {
+                    on_first.push(run.font as usize);
+                }
                 let used = if line_placed { line_x - hang } else { 0.0 };
                 if !floats_under_line.is_empty() || line_placed && exceeds(units_up(used) + outer_units(f.w, f.ml, f.mr), band_w!(total)) {
                     floats_under_line.push((run.font as usize, f));
@@ -5207,6 +5220,7 @@ fn line_layout(
         place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
     }
+    on_first.extend(after_space.into_iter().map(|(ci, _)| ci));
     // (…and a float the last line had no room for, where no line closed after it, goes down where the flow ends)
     for (ci, f) in floats_under_line.drain(..) {
         let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
@@ -5289,7 +5303,7 @@ fn line_layout(
         }
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
-    Some(LineLayout { height: total, counted_lines, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
+    Some(LineLayout { height: total, counted_lines, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, on_first_line: on_first, frags: inline_frags, texts })
 }
 // How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
@@ -5674,6 +5688,8 @@ struct LineLayout {
     oofs: Vec<(usize, f64, f64, f64, bool)>,
     // Where each inline FLOAT landed: (record index, border-box x, border-box y) in the float context's frame.
     floats: Vec<(usize, f64, f64)>,
+    // …and those of either kind written on a first line a `::first-line` styles: a part of its content, wherever they are.
+    on_first_line: Vec<usize>,
     // Each inline box's fragments, from the content box's origin.
     frags: Vec<FragRow>,
     // …and the text pieces, where the pass records them (`TextRow`, its run the index in the stream `line_layout` was
@@ -7994,6 +8010,9 @@ fn measure_contents(
                         boxes[ci].y = y - bfc_y;
                         // (…a float of a later line suppressed with it, as one placed below the point is taken for)
                         boxes[ci].suppressed = entered || clamp.is_some_and(|(_, bottom)| y - bfc_top >= bottom);
+                    }
+                    for ci in ll.on_first_line {
+                        boxes[ci].on_first_line = true;
                     }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
