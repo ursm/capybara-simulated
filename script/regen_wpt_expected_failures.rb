@@ -69,6 +69,9 @@ PRINT_REASON = 'Needs a PAGED medium: the test is printed and its pages compared
   'renders to the screen alone, with no page boxes, and nothing a script or a session can ask reads a printed page. ' \
   'Fragmentation itself is in scope, over the columns of a multi-column container.'
 
+STORAGE_BUCKETS = "#{WptRunner::WICG_REASON_TAG} Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that only " \
+                  'Chromium ships): `navigator.storageBuckets` and its per-bucket storage are not implemented.'
+
 # WICG / pre-standard files that are morally `.tentative` (an idea-stage proposal no
 # browser ships and no app depends on) but DON'T carry a `tentative` path. Listed
 # explicitly — NOT auto-routed by "links to WICG", because a WICG-linked feature we DO
@@ -76,12 +79,11 @@ PRINT_REASON = 'Needs a PAGED medium: the test is printed and its pages compared
 # The reason carries WptRunner::WICG_REASON_TAG (the SAME constant the wpt_spec drift
 # check scans for, so the writer and reader can't drift) — that check re-surfaces the
 # entry when the test's <link rel=help> stops referencing WICG, i.e. it standardized,
-# the signal a missing `.tentative` suffix can't give. Map: rel => reason.
+# the signal a missing `.tentative` suffix can't give. (An `.any.js` has no <link>, so nothing re-surfaces it: a
+# re-audit is manual, as for PROPOSAL_OUT below.) Map: rel => reason.
 WICG_OUT = {
-  'IndexedDB/storage-buckets.https.any.js' =>
-    "#{WptRunner::WICG_REASON_TAG} Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that only " \
-    'Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB` are not implemented, and the ' \
-    "test's /storage/buckets/ helpers are not vendored."
+  'IndexedDB/storage-buckets.https.any.js'                           => STORAGE_BUCKETS,
+  'service-workers/cache-storage/cache-storage-buckets.https.any.js' => STORAGE_BUCKETS
 }.freeze
 
 # Unratified proposals that are morally `.tentative` (an in-flux spec no browser ships and

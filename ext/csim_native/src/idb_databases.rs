@@ -535,6 +535,13 @@ pub(crate) fn clear(partition: u64) {
     lock().clear(partition);
 }
 
+// The bytes a storage key's databases hold, their names' and their stores' (storage_manager.rs).
+pub(crate) fn usage(partition: u64, storage: &str) -> usize {
+    let reg = lock();
+    let databases = reg.databases.iter().filter(|(key, _)| key.partition == partition && key.storage == storage);
+    databases.map(|(key, db)| 2 * key.name.len() + db.stores.values().filter_map(|id| reg.stores.get(id)).map(Store::usage).sum::<usize>()).sum()
+}
+
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "idbOpen", open);
     register(scope, ns, "idbDeleteDatabase", delete_database);

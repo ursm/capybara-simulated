@@ -4281,6 +4281,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::font_face_set::install(scope, ns);
     crate::service_worker::install(scope, ns);
     crate::storage_areas::install(scope, ns);
+    crate::storage_manager::install(scope, ns);
     crate::paint::install(scope, ns);
     crate::keys::install(scope, ns);
     crate::cache_storage::install(scope, ns);
@@ -4348,6 +4349,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::url_ops::install(scope, ns);
     crate::language::install(scope, ns);
     crate::text_codec::install(scope, ns);
+    crate::compression_streams::install(scope, ns);
     crate::values::install(scope, ns);
     crate::clone::install(scope, ns);
     crate::legacy::install(scope, ns);
@@ -6896,6 +6898,7 @@ fn reset_arena(
     }
     dom(scope).arena.forget_reactions_of(cid);
     crate::text_codec::drop_realm(scope, cid);   // (…a page's stream decoders die with it)
+    crate::compression_streams::drop_realm(scope, cid);   // (…and its compression contexts)
     crate::html_parse::drop_realm(scope, cid, false);   // (…and its parses, a script-created one never closed among them)
     crate::agents::drop_realm(scope, cid);   // (…and the agent it was: its IndexedDB connections closed, its locks let go)
     dom(scope).walk_reuse.remove(&cid);
@@ -6977,6 +6980,7 @@ fn drop_realm(
         d.forget_realm_objects(id);         // (…and its ports and channels, and its signals)
         d.abort_signals.drop_realm(id);
         crate::text_codec::drop_realm(scope, id);   // (…and the stream decoders it left open)
+        crate::compression_streams::drop_realm(scope, id);   // (…and its compression contexts)
         crate::html_parse::drop_realm(scope, id, true);   // (…and its parses, aborted)
         crate::agents::drop_realm(scope, id);   // (…and the agent it was)
     }

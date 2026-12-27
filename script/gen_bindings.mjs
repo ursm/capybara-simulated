@@ -670,6 +670,7 @@ const INTERFACES = [
   ['service-workers', 'CacheStorage', { shell: true }],
   ['requestidlecallback', 'IdleDeadline', { shell: true, platform: 1, slots: ['didTimeout'] }],
   ['web-locks', 'LockManager', { shell: true }],
+  ['storage', 'StorageManager', { shell: true, omit: { fs: 'getDirectory: the origin private file system is not implemented' } }],
   ['web-locks', 'Lock', { shell: true, platform: 2, slots: ['name', 'mode'] }],
   ['service-workers', 'ServiceWorker', { shell: true, platform: 3, slots: ['scriptURL', 'state'] }],
   ['service-workers', 'ServiceWorkerRegistration', {
@@ -778,6 +779,8 @@ const INTERFACES = [
   ['encoding', 'TextDecoder', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
   ['encoding', 'TextDecoderStream', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
   ['encoding', 'TextEncoderStream', { shell: true }],
+  ['compression', 'CompressionStream', { shell: true }],
+  ['compression', 'DecompressionStream', { shell: true }],
   ['FileAPI', 'Blob', { shell: true, slots: ['size', 'type'] }],
   ['FileAPI', 'File', { shell: true, slots: ['name', 'lastModified'] }],
   // (…made natively: a FileList is [Serializable], and V8's serializer takes no Proxy)
@@ -915,7 +918,6 @@ const INTERFACES = [
       'screen-wake-lock': 'wakeLock: the Screen Wake Lock API is not implemented',
       serial: 'serial: Web Serial is not implemented',
       NavigatorStorageBuckets: 'storageBuckets: not implemented',
-      NavigatorStorage: 'storage: the Storage API is not implemented',
       NavigatorUA: 'userAgentData: User-Agent Client Hints are not implemented',
       'virtual-keyboard': 'virtualKeyboard: not implemented',
       bluetooth: 'bluetooth: Web Bluetooth is not implemented',
@@ -954,7 +956,6 @@ const INTERFACES = [
       NavigatorCrossOriginStorage: 'crossOriginStorage: Cross-Origin Storage is not implemented (a WICG proposal)',
       serial: 'serial: Web Serial is not implemented',
       NavigatorStorageBuckets: 'storageBuckets: not implemented',
-      NavigatorStorage: 'storage: the Storage API is not implemented',
       NavigatorUA: 'userAgentData: User-Agent Client Hints are not implemented',
       NavigatorGPU: 'gpu: WebGPU is not implemented',
       hid: 'hid: WebHID is not implemented',

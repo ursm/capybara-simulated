@@ -82,7 +82,7 @@ impl Decoder {
         Some(data)
     }
     // …and what is left at the body's end: none, but where a stage that still awaits its first two bytes has one — a
-    // body too short to be a gzip member, a failure; a single byte of DEFLATE decoded as raw.
+    // body too short to be a gzip member, a failure; a single byte of DEFLATE, nothing (Chrome, Firefox).
     pub(crate) fn end(&mut self) -> Option<Vec<u8>> {
         let mut data = Vec::new();
         for stage in &mut self.stages {
@@ -119,7 +119,10 @@ impl Stage {
             Stage::Gzip(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Zlib(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Deflate(d) => written(d, bytes, |d| d.get_mut()),
-            Stage::Brotli(b) => b.feed(bytes),
+            Stage::Brotli(b) => {
+                let mut out = Vec::new();
+                b.feed(bytes, |more| out.extend_from_slice(more)).map(|left| (out, left.is_some()))
+            }
             Stage::Zstd(z) => return z.feed(bytes),
             Stage::Sniff(..) | Stage::Ended => return Some(Vec::new()),
         };
@@ -132,10 +135,6 @@ impl Stage {
     fn end(&mut self) -> Option<Vec<u8>> {
         match std::mem::replace(self, Stage::Ended) {
             Stage::Sniff(Sniffed::Gzip, head) if !head.is_empty() => None,
-            Stage::Sniff(Sniffed::Deflate, head) => {
-                *self = Stage::Deflate(flate2::write::DeflateDecoder::new(Vec::new()));
-                self.feed(&head)
-            }
             _ => Some(Vec::new()),
         }
     }
@@ -158,35 +157,34 @@ fn written<W: std::io::Write>(decoder: &mut W, mut bytes: &[u8], inner: impl Fn(
     Some((std::mem::take(inner(decoder)), ended))
 }
 
-// A Brotli stream decoded as it comes: its decoder's state kept from chunk to chunk, its output grown as the decoder asks
-// for more; None where it is no stream.
-struct Brotli {
+// A Brotli stream decoded as it comes: its decoder's state kept from chunk to chunk. (A DecompressionStream's too:
+// compression_streams.rs.)
+pub(crate) struct Brotli {
     state: brotli_decompressor::BrotliState<HeapAlloc, HeapAlloc, HeapAlloc>,
     total_out: usize,
+    // (…what a call decodes to before it is handed on)
+    buf: Box<[u8]>,
 }
 impl Default for Brotli {
     fn default() -> Self {
-        Brotli { state: brotli_decompressor::BrotliState::new(HeapAlloc, HeapAlloc, HeapAlloc), total_out: 0 }
+        Brotli { state: brotli_decompressor::BrotliState::new(HeapAlloc, HeapAlloc, HeapAlloc), total_out: 0, buf: vec![0; 16 * 1024].into_boxed_slice() }
     }
 }
 impl Brotli {
-    fn feed(&mut self, input: &[u8]) -> Option<(Vec<u8>, bool)> {
+    // What `input` decodes to, handed to `sink` as it does — and, where the stream ended in it, how many bytes of it are
+    // left after that; None where it is no stream.
+    pub(crate) fn feed(&mut self, input: &[u8], mut sink: impl FnMut(&[u8])) -> Option<Option<usize>> {
         use brotli_decompressor::{BrotliDecompressStream, BrotliResult};
         let (mut available_in, mut input_offset) = (input.len(), 0);
-        let mut out = vec![0u8; (input.len() * 4).max(1024)];
-        let mut output_offset = 0;
         loop {
-            let mut available_out = out.len() - output_offset;
-            match BrotliDecompressStream(&mut available_in, &mut input_offset, input, &mut available_out, &mut output_offset, &mut out, &mut self.total_out, &mut self.state) {
-                BrotliResult::ResultSuccess => {
-                    out.truncate(output_offset);
-                    return Some((out, true));
-                }
-                BrotliResult::NeedsMoreOutput => out.resize(out.len() * 2, 0),
-                BrotliResult::NeedsMoreInput => {
-                    out.truncate(output_offset);
-                    return Some((out, false));
-                }
+            let (mut available_out, mut given) = (self.buf.len(), 0);
+            let result = BrotliDecompressStream(&mut available_in, &mut input_offset, input, &mut available_out, &mut given, &mut self.buf, &mut self.total_out, &mut self.state);
+            sink(&self.buf[..given]);
+            match result {
+                BrotliResult::ResultSuccess => return Some(Some(available_in)),
+                BrotliResult::NeedsMoreInput if available_out > 0 => return Some(None),
+                // (…more to give, or it may be: it asks for input with its output full, too)
+                BrotliResult::NeedsMoreInput | BrotliResult::NeedsMoreOutput => {}
                 BrotliResult::ResultFailure => return None,
             }
         }
@@ -234,7 +232,7 @@ impl Zstd {
 
 // (…the decoder's memory from the global allocator: brotli-decompressor's `std` allocator is behind a feature no other
 // user of the crate here turns on — wuff decodes WOFF2's Brotli the same way)
-struct Cell<T>(Box<[T]>);
+pub(crate) struct Cell<T>(Box<[T]>);
 impl<T> Default for Cell<T> {
     fn default() -> Self {
         Cell(Vec::new().into_boxed_slice())
@@ -250,7 +248,7 @@ impl<T> brotli_decompressor::SliceWrapperMut<T> for Cell<T> {
         &mut self.0
     }
 }
-struct HeapAlloc;
+pub(crate) struct HeapAlloc;
 impl<T: Clone + Default> brotli_decompressor::Allocator<T> for HeapAlloc {
     type AllocatedMemory = Cell<T>;
     fn alloc_cell(&mut self, len: usize) -> Cell<T> {
@@ -332,6 +330,11 @@ mod tests {
         assert!(matches!(decode("gzip, ", b"x"), Some(Cow::Borrowed(b"x"))));
         assert!(decode("gzip", b"not gzip").is_none());
         assert!(decode("br", b"\xff\xff").is_none());
+        // (…a copy of what came before the output's start; a single byte, though, of whatever block type, nothing)
+        for (header, before) in [("deflate", &[][..]), ("deflate", &[0x78, 0x9c]), ("gzip", &gzip(b"")[..10])] {
+            assert!(decode(header, &[before, &[0x4b, 0x04, 0xa2, 0, 0]].concat()).is_none());
+        }
+        assert!(decode("deflate", &[7]).unwrap().is_empty());
     }
 
     fn zstd(bytes: &[u8]) -> Vec<u8> {

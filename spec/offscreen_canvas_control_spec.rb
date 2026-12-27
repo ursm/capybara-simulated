@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require 'tmpdir'
 require_relative 'support/raster'
+require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 
 # A `<canvas>` that gave the control of its bitmap to an OffscreenCanvas (HTML §4.12.5 `transferControlToOffscreen()`), which

@@ -1,4 +1,5 @@
 require 'capybara/simulated'
+require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/engine_global'

@@ -105,6 +105,12 @@ fn of(id: u64) -> Option<Arc<Mail>> {
     windows().of.get(&id).and_then(Weak::upgrade)
 }
 
+// The shed of session `session`'s localStorage, as any of its windows names it — the one a worker's isolate, which has no
+// mailbox, asks for (storage_manager.rs). None for a session of no window.
+pub(crate) fn local_storage(session: u64) -> Option<u64> {
+    windows().of.values().filter_map(Weak::upgrade).find(|m| m.session == session).map(|m| m.local_storage)
+}
+
 // The isolate's window's mailbox the one of number `id`, the host's `WindowMailbox#id` (navigables.rs `setHostWindow`).
 pub(crate) fn attach(arena: &mut crate::dom::RealmArena, id: u64) {
     if arena.mail.as_ref().is_none_or(|m| m.id != id) {
@@ -253,6 +259,14 @@ mod tests {
         assert_eq!(a.0.others().iter().map(|m| m.id).collect::<Vec<_>>(), [b.id()]);
         b.close();
         assert!(a.0.others().is_empty());
+    }
+
+    #[test]
+    fn a_session_s_local_storage_is_what_its_windows_name() {
+        let window = WindowMailbox::new(u64::MAX - 5, 7);
+        assert_eq!(local_storage(u64::MAX - 5), Some(7));
+        window.close();
+        assert_eq!(local_storage(u64::MAX - 5), None);
     }
 
     #[test]

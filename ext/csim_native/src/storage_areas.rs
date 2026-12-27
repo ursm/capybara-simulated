@@ -77,6 +77,11 @@ pub(crate) fn copy(from: u64, to: u64) {
     reg.areas.extend(copies);
 }
 
+// The bytes an area holds, its keys' and its values' (storage_manager.rs).
+pub(crate) fn usage(partition: u64, (site, origin): (String, String)) -> usize {
+    lock().areas.get(&(partition, site, origin)).map_or(0, |area| 2 * area.units)
+}
+
 // ── For the bindings ─────────────────────────────────────────────────────────────────────────────────────────────────
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "storageGet", get_op);
