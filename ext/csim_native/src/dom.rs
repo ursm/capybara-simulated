@@ -1157,6 +1157,8 @@ pub(crate) struct RealmArena {
     pub(crate) pending_scroll_events: crate::scroll_events::PendingScrollEvents,
     // Each top-level document's autofocus candidates (autofocus.rs).
     pub(crate) autofocus: crate::autofocus::Autofocus,
+    // What the Navigation API keeps of the agent (session_history/navigation_api.rs).
+    pub(crate) navigation_api: crate::session_history::navigation_api::Agent,
     // How many changes of the tree gave a sheet owner a new sheet (sheet_owners.rs), which a change's record asks of
     // (mutation.rs `record_child_list`)…
     pub(crate) sheet_renewals: u32,
@@ -1499,6 +1501,13 @@ pub(crate) struct RealmState {
     // window never activated — and whether it has history-action activation…
     pub(crate) last_activation: Option<f64>,
     pub(crate) history_action: bool,
+    // …and whether its `navigation` was read, which its navigations tell from then on (session_history/navigation_api.rs).
+    pub(crate) navigation_made: bool,
+    // …and the URL its document was at as each inline script of it ran, by the name that ran as: what its errors are reported
+    // at, whatever URL a pushState gave the document since (script.rs `exceptionSite`).
+    pub(crate) inline_scripts: rustc_hash::FxHashMap<String, std::rc::Rc<str>>,
+    // …with whether its document's focused area changed since that was asked last ("focus changed during ongoing navigation").
+    pub(crate) focus_moved: bool,
     // …and its close watcher manager (close_watchers.rs).
     pub(crate) close_watchers: crate::close_watchers::Manager,
     // Its ResizeObservers that observe anything, and their observations (resize_observers.rs).

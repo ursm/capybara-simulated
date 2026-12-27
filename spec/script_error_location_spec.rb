@@ -192,6 +192,20 @@ null.d</script>
     expect(s.evaluate_script('seen')).to eq([['Uncaught Error: x', 2, 11, true]])
   end
 
+  # …at its document's URL as it ran, not that of another whose inline script has the same text.
+  it 'reports an inline script’s exception at the URL its own document had as it ran' do
+    page = lambda {|env|
+      body = env['PATH_INFO'] == '/' ? '<script>seen = []</script><iframe src="/f1"></iframe><iframe src="/f2"></iframe>' : <<~HTML
+        <script>setTimeout(() => { throw new Error('late') }, 50); onerror = (m, file) => { top.seen.push(new URL(file).pathname) }; history.replaceState(null, '', '/after')</script>
+      HTML
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html>#{body}"]]
+    }
+    s = simulated_session(page)
+    s.visit '/'
+    s.evaluate_async_script('setTimeout(arguments[0], 200)')
+    expect(s.evaluate_script('seen')).to eq(['/f1', '/f2'])
+  end
+
   it 'raises a script timeout where an asynchronous script never calls back' do
     s = simulated_session(app)
     s.visit '/'

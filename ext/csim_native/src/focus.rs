@@ -671,6 +671,9 @@ pub(crate) fn press_target_of(scope: &mut v8::PinScope<'_, '_>, n: NodeId) -> Op
 pub(crate) fn dialog_focus_control_of(scope: &mut v8::PinScope<'_, '_>, dialog: NodeId) -> Option<NodeId> {
     Some(ask_engine(scope, dialog, |engine, arena, now| dialog_focus_control(engine, arena, dialog, now))?.unwrap_or(dialog))
 }
+pub(crate) fn autofocus_delegate_of(scope: &mut v8::PinScope<'_, '_>, doc: NodeId) -> Option<Option<NodeId>> {
+    Some(ask_engine(scope, doc, |engine, arena, now| autofocus_delegate(engine, arena, doc, now))?.flatten())
+}
 pub(crate) fn popover_focus_control(scope: &mut v8::PinScope<'_, '_>, popover: NodeId) -> Option<Option<NodeId>> {
     Some(ask_engine(scope, popover, |engine, arena, now| popover_control(engine, arena, popover, now))?.flatten())
 }

@@ -1413,6 +1413,13 @@ impl RealmArena {
         let javascript = url.get(..11).is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"));
         if javascript && !self.realms_same_origin_domain(source, target) { "ignored" } else { "navigate" }
     }
+    // Whether `url` is a local file's, which a document of realm `source` that is none navigates nowhere: Chrome 159 and Firefox
+    // 162, with no event told of it, where HTML makes it a network error's document. (…an about:blank or about:srcdoc document
+    // one where its creator's is: its fallback base URL's)
+    pub(crate) fn local_file_refused(&mut self, source: i32, url: &str) -> bool {
+        let of_file = |arena: &mut Self| arena.realm_document(source).is_some_and(|doc| arena.document_url(doc, true).starts_with("file:"));
+        url.starts_with("file:") && !self.enter_known(source).is_some_and(of_file)
+    }
     // Whether a navigation of realm `target`'s navigable to `url` (absolute) with history handling "auto" replaces its active
     // session history entry, made by realm `source`'s document — none the user's (HTML "navigate": "If url equals navigable's
     // active document's URL, and either userInvolvement is "browser UI" or initiatorOriginSnapshot is same origin with
@@ -1451,7 +1458,7 @@ impl RealmArena {
     // its own or a descendant's always; its own top-level traversable as `top_navigation_allowed` lets it; any other one
     // where its sandboxing has no sandboxed navigation browsing context flag — a top-level one it opened itself, whose one
     // permitted sandboxed navigator it is, all the same.
-    fn navigation_allowed(&self, source: i32, target: i32) -> bool {
+    pub(crate) fn navigation_allowed(&self, source: i32, target: i32) -> bool {
         if source == target || self.ancestor_realms(target).contains(&source) {
             return true;
         }
@@ -2183,6 +2190,10 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let realm = arena.get(id).map_or(cid, |n| n.realm);
         if !arena.sandboxed(realm, crate::sandbox::DOWNLOADS) {
             let policy = policy.to_owned();
+            let firing = crate::session_history::navigation_api::Firing { kind: "push", url: url.href(), same_document: false, initiator: cid, download: Some(&download) };
+            if crate::session_history::navigation_api::fire(scope, cid, firing) != Some(true) {
+                return;
+            }
             let blob = crate::blob_urls::navigation_blob(scope, url.href());
             crate::dom::realm(scope, cid).navigation_plan.plan_download(url.href().to_owned(), download, policy, blob);
         }

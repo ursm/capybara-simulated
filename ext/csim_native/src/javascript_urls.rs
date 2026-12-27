@@ -181,6 +181,7 @@ fn frame_document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     if !take_javascript_document_of(arena, target, navigation) {
         return;
     }
+    crate::session_history::navigation_api::document_replaced(arena, target);
     let policies = crate::referrer::policy_container(arena, target);
     let url = arena.enter(target).location.href().to_owned();
     crate::frame_navigation::carry_document(arena, container, &url, markup, policies);

@@ -22,7 +22,10 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 use magnus::{value::ReprValue, RArray, RHash, RString, Symbol, TryConvert};
 
+use crate::location_navigation::Handling;
 use crate::navigation_plan::Traversal;
+
+pub(crate) mod navigation_api;
 
 #[derive(Clone)]
 struct Entry {
@@ -30,6 +33,10 @@ struct Entry {
     step: i64,
     url: String,
     doc: u64,
+    // Its navigation API key, which an entry in place of it takes, and ID, its own (HTML session history entry): numbers a
+    // page reads as UUIDs (navigation_api.rs `uuid`).
+    key: u64,
+    api_id: u64,
     // (…shared with the copies a saved history keeps: a change to it makes a new one, theirs left as it was)
     data: Arc<Data>,
 }
@@ -72,6 +79,11 @@ pub(crate) struct Data {
     scroll_manual: bool,
     // Its scroll position data: where its document's viewport was as the document last left it (document_scroll.rs).
     scroll: Option<[f64; 2]>,
+    // Its navigation API state, serialized — none for undefined.
+    api_state: Option<Arc<[u8]>>,
+    // Whether the document that left it had a referrer policy that hides its URL from those after it
+    // (`NavigationHistoryEntry.url`: navigation_api.rs `leaves`).
+    hides_url: bool,
 }
 
 impl Data {
@@ -350,10 +362,13 @@ enum Phase {
     Plan,
     Flushed,
     Prompted,
+    Asked,
     Replayed(u64),
     Frames,
     Unloading,
-    Moving,
+    Applied,
+    // (…whether the next to move was told)
+    Moving(bool),
     Making(usize),
     Done,
 }
@@ -368,7 +383,10 @@ enum Phase {
 //   where a handler removed it;
 // - `SameDocument(move)`: move a navigable within its document to another entry of it ("update document for history step
 //   application": its location, `popstate`, its scroll position, `hashchange`);
-// - `MakeFrame(navigable, entry)`: make frame `navigable`'s document of `entry` again.
+// - `MakeFrame(navigable, entry)`: make frame `navigable`'s document of `entry` again;
+// - `Navigate([(navigable, entry)])`: fire each of them, of a traversable some document of which has a Navigation API, its
+//   `navigate` event for a traversal to `entry` ("fire a traverse navigate event"), which nothing there can cancel;
+// - `Declined([(navigable, entry)])`: …or tell each that its user declined to unload a document, so it goes nowhere.
 pub(crate) enum Command {
     Flush,
     PromptPage,
@@ -377,6 +395,8 @@ pub(crate) enum Command {
     UnloadFrames(Vec<u32>),
     SameDocument(Move),
     MakeFrame(u32, u64),
+    Navigate(Vec<(u32, u64)>),
+    Declined(Vec<(u32, u64)>),
 }
 // A navigable moved within its document by a step: its number, the entry it leaves and the one it goes to, that one's URL
 // and classic history API state, and whether its fragment changed.
@@ -524,6 +544,8 @@ struct Traversable {
     opening: bool,
     // What was asked of it that its own event loop takes as tasks (`Asked`).
     asked: Asked,
+    // What the Navigation API of its documents reads and leaves here (navigation_api.rs).
+    api: navigation_api::Record,
     // Its session storage shed (storage_areas.rs, HTML "session storage map" of the top-level traversable): the page's
     // its Browser's, which it is told (`#session_storage=`); a window's `window.open` made in an isolate its own, a copy
     // of its opener's made with it (`SessionHistory::copying`), which goes with it (`owns_storage`).
@@ -697,6 +719,11 @@ struct Queued {
     // is judged after, from the step that one goes to: what the document made anew keeps (`#clear_queued`) — the first
     // of a document's that makes the page's document again winning, as for any (`take_due`).
     behind: bool,
+    // …the entry of an API traversal (`navigation.traverseTo()`), which it goes to from wherever those before it lead, with the
+    // realm that asked — or the step an intercepted one goes on to — and whether its `navigate` events were fired already
+    // (navigation_api.rs).
+    to: Option<navigation_api::Target>,
+    asked: bool,
     // Whether the user asked for it (the driver's `go_back` / `go_forward`: HTML's "browser UI" user involvement), its
     // documents made by no document's request then — Sec-Fetch-Site `none` — a script's by the active document's.
     by_user: bool,
@@ -1000,7 +1027,7 @@ impl Traversable {
         let parent_list = self.state.list(parent, build)?;
         let step = parent_list.iter().filter(|e| e.doc == doc).map(|e| e.step).min()?;
         let (id, entry_doc) = (self.mint(), self.mint());
-        let entry = Entry { id, step, url: url.to_owned(), doc: entry_doc, data: Default::default() };
+        let entry = Entry { id, step, url: url.to_owned(), doc: entry_doc, key: id, api_id: id, data: Default::default() };
         self.state.docs.entry(doc).or_default().push(Nested { navigable: nav, build, place: None, entries: vec![entry] });
         Some(id)
     }
@@ -1061,7 +1088,16 @@ impl Traversable {
     // every other navigable's, cleared first: HTML "finalize a cross-document navigation") — or, `replace`, in place of
     // its active entry, of that one's step — what a replay of it sends and restores `data`. `same_document` keeps the
     // entry's document state (a pushState / a fragment's / a replaceState).
+    // (…another document's how that one was come to: `navigation.activation`)
     fn commit(&mut self, nav: u32, parent: u32, url: &str, same_document: bool, replace: bool, data: Data) -> Option<u64> {
+        let left = if same_document { None } else { self.state.current_entry(nav, self.build).cloned() };
+        let id = self.commit_entry(nav, parent, url, same_document, replace, data)?;
+        if !same_document {
+            self.api.activated(nav, if replace { "replace" } else { "push" }, left, self.state.entry(id).cloned());
+        }
+        Some(id)
+    }
+    fn commit_entry(&mut self, nav: u32, parent: u32, url: &str, same_document: bool, replace: bool, data: Data) -> Option<u64> {
         if nav != TOP && self.state.list(nav, self.build).is_none() {
             self.ensure(nav, parent, "about:blank")?;
         }
@@ -1073,6 +1109,7 @@ impl Traversable {
         self.state.held.remove(&nav);
         if !replace {
             self.state.clear_forward(build);
+            self.api.pruned = self.api.made;
         }
         let initial_name = self.state.initial_name.clone();
         let list = self.state.list_mut(nav, build)?;
@@ -1094,13 +1131,17 @@ impl Traversable {
                 }
                 let list = self.state.list_mut(nav, build)?;
                 let at = list.iter().position(|e| e.id == old.id)?;
-                list[at] = Entry { id, step: old.step, url: url.to_owned(), doc, data: Arc::new(data) };
+                // (…its key the entry's it takes the place of, where it is of that one's origin: HTML "finalize a
+                // cross-document navigation")
+                let origin = |data: &Data| data.text("document_origin").filter(|&o| o != "null").map(str::to_owned);
+                let kept = old.doc == doc || origin(&data).is_some_and(|o| origin(&old.data) == Some(o));
+                list[at] = Entry { id, step: old.step, url: url.to_owned(), doc, key: if kept { old.key } else { id }, api_id: id, data: Arc::new(data) };
                 self.state.collect_docs();
                 return Some(id);
             }
         }
         let step = current + 1;
-        list.push(Entry { id, step, url: url.to_owned(), doc, data: Arc::new(data) });
+        list.push(Entry { id, step, url: url.to_owned(), doc, key: id, api_id: id, data: Arc::new(data) });
         self.state.current = step;
         self.state.drop_stale_holds(build);
         self.state.trim();
@@ -1214,13 +1255,17 @@ impl Traversable {
     fn queue(&mut self, delta: i64, by_user: bool) -> (u64, u32) {
         self.tokens += 1;
         let token = self.tokens;
-        let ahead: i64 = self.queued.iter().map(|q| q.delta).sum();
+        let ahead = self.queued_delta();
         let changes = self.traversal(ahead + delta).map(|(_, changes)| changes).unwrap_or_default();
         let documents = changes.iter().any(|&(_, _, same)| !same);
         let replaces = changes.iter().any(|&(nav, _, same)| nav == TOP && !same);
         let source = self.state.current_entry(TOP, self.build).map_or(0, |e| e.doc);
-        self.queued.push(Queued { token, delta, documents, source, replaces, behind: self.page_traversal.is_some(), by_user });
+        self.queued.push(Queued { token, delta, documents, source, replaces, behind: self.page_traversal.is_some(), to: None, asked: false, by_user });
         (token, if documents { 0 } else { 1 })
+    }
+    // …how far those queued go together.
+    fn queued_delta(&self) -> i64 {
+        self.queued.iter().map(|q| q.delta).sum()
     }
     // …those queued up to and with the one of `token`, taken off the queue to be applied in order: none where it is not
     // queued (the host applied it already).
@@ -1349,6 +1394,10 @@ impl Traversable {
             .filter(|c| c.2)
             .filter_map(|&(nav, id, _)| Some(Move::between(nav, self.state.current_entry(nav, build)?, self.state.entry(id)?)))
             .collect();
+        for &(nav, id, _) in changes.iter().filter(|c| !c.2) {
+            let from = self.state.current_entry(nav, build).cloned();
+            self.api.activated(nav, "traverse", from, self.state.entry(id).cloned());
+        }
         let within = changes.iter().any(|c| c.2);
         self.steps_applied += 1;
         let stepping = Stepping { held: self.state.held.clone(), at, before: self.state.current, within, applied: self.steps_applied };
@@ -1480,6 +1529,7 @@ impl Traversable {
             panic!("a step that fails");
         }
         let makes_page = |changes: &[Change]| changes.iter().find(|c| c.0 == TOP && !c.2).map(|c| c.1);
+        let entries = |changes: &[Change]| changes.iter().map(|c| (c.0, c.1)).collect::<Vec<_>>();
         loop {
             match a.phase {
                 Phase::Plan => {
@@ -1499,8 +1549,19 @@ impl Traversable {
                     return Some(Command::PromptPage);
                 }
                 // (…none where the user declined to unload the page: "if the user did not choose to unload, abort")
-                Phase::Prompted if matches!(answer, Answer::Bool(false)) => a.phase = Phase::Done,
-                Phase::Prompted => match makes_page(&a.changes) {
+                Phase::Prompted if matches!(answer, Answer::Bool(false)) => {
+                    a.phase = Phase::Done;
+                    if self.api.made {
+                        return Some(Command::Declined(entries(&a.changes)));
+                    }
+                }
+                Phase::Prompted => {
+                    a.phase = Phase::Asked;
+                    if let Some(id) = makes_page(&a.changes).filter(|_| self.api.made) {
+                        return Some(Command::Navigate(vec![(TOP, id)]));
+                    }
+                }
+                Phase::Asked => match makes_page(&a.changes) {
                     Some(id) => {
                         a.phase = Phase::Replayed(id);
                         return Some(Command::Replay(id, a.step));
@@ -1524,6 +1585,9 @@ impl Traversable {
                 Phase::Unloading if matches!(answer, Answer::Bool(false)) => {
                     a.frames.clear();
                     a.phase = Phase::Done;
+                    if self.api.made {
+                        return Some(Command::Declined(entries(&a.changes)));
+                    }
                 }
                 Phase::Unloading => {
                     if let Answer::Unloaded(asked) = &answer {
@@ -1534,13 +1598,30 @@ impl Traversable {
                             None => true,
                         });
                     }
+                    a.phase = Phase::Applied;
+                    // (…the top-level document's own fired already, as the traversal was taken off the queue: `traversalDue`)
+                    // (…of a frame that moves within its document as that one's turn comes, the one before it done: Chrome 159 and
+                    // Firefox 162)
+                    let made: Vec<_> = a.changes.iter().filter(|c| c.0 != TOP && !c.2).map(|c| (c.0, c.1)).collect();
+                    if self.api.made && !made.is_empty() {
+                        return Some(Command::Navigate(made));
+                    }
+                }
+                Phase::Applied => {
                     let (moves, stepping) = self.begin_step(a.step, &a.changes);
                     a.moves = moves.into();
                     a.stepping = Some(stepping);
-                    a.phase = Phase::Moving;
+                    a.phase = Phase::Moving(false);
                 }
-                Phase::Moving => match a.moves.pop_front() {
-                    Some(m) => return Some(Command::SameDocument(m)),
+                Phase::Moving(false) if self.api.made && a.moves.front().is_some_and(|m| m.nav != TOP) => {
+                    a.phase = Phase::Moving(true);
+                    return Some(Command::Navigate(a.moves.front().map(|m| (m.nav, m.to)).into_iter().collect()));
+                }
+                Phase::Moving(_) => match a.moves.pop_front() {
+                    Some(m) => {
+                        a.phase = Phase::Moving(false);
+                        return Some(Command::SameDocument(m));
+                    }
                     None => a.phase = Phase::Making(0),
                 },
                 Phase::Making(i) => {
@@ -1634,14 +1715,21 @@ impl Traversable {
     // document's after the current one (`push`: `pushState`, a fragment navigation), or its active entry's URL and
     // classic history API state made `url` and `state` (`replaceState`, a fragment navigation to the URL it is at) —
     // none for a navigable of no entry yet (a top-level one at its initial about:blank, whose document has none).
-    fn update(&mut self, nav: u32, parent: u32, url: &str, state: Option<Arc<[u8]>>, push: bool) {
+    // (…its navigation API state `api_state`)
+    fn update(&mut self, nav: u32, parent: u32, url: &str, state: Option<Arc<[u8]>>, api_state: Option<Arc<[u8]>>, push: bool) {
         let Some(id) = self.state.current_entry(nav, self.build).map(|e| e.id) else { return };
         self.same_document += 1;
         if push {
-            self.commit(nav, parent, url, true, false, Data { state, ..Data::default() });
-        } else if let Some(entry) = self.state.entry_mut(id) {
+            self.commit(nav, parent, url, true, false, Data { state, api_state, ..Data::default() });
+            return;
+        }
+        // (…another entry to the navigation API, of the key it had)
+        let api_id = self.mint();
+        if let Some(entry) = self.state.entry_mut(id) {
             entry.url = url.to_owned();
-            Arc::make_mut(&mut entry.data).state = state;
+            entry.api_id = api_id;
+            let data = Arc::make_mut(&mut entry.data);
+            (data.state, data.api_state) = (state, api_state);
         }
     }
     // Its top-level navigable's document's URL made `url` by those steps — the one it was at noted, while the host notes
@@ -1923,7 +2011,7 @@ impl SessionHistory {
     // A replaceState of the page's document (`Traversable::update`), which the tests make.
     #[cfg(test)]
     pub(crate) fn replace_state_for_test(&self, url: &str) {
-        self.lock().update(TOP, TOP, url, None, false);
+        self.lock().update(TOP, TOP, url, None, None, false);
     }
     // …and frame `nav` of the page, at `url` (`seed`), and a navigation of it begun to `url` (`begin_frame_entry`).
     #[cfg(test)]
@@ -1998,6 +2086,16 @@ impl SessionHistory {
                 out.push(m.hashchange)?;
                 out.push(m.from)?;
                 out.push(m.to)?;
+                out
+            }
+            Command::Navigate(entries) => {
+                let out = row("navigate_events")?;
+                out.push(entries)?;
+                out
+            }
+            Command::Declined(entries) => {
+                let out = row("traversal_declined")?;
+                out.push(entries)?;
                 out
             }
             Command::MakeFrame(nav, id) => {
@@ -2082,8 +2180,21 @@ impl SessionHistory {
         self.lock().restores = on;
     }
     // …its entry, of the step after the current one or, `replace`, in place of the active one (`#push`, `#replace`).
-    pub(crate) fn record_page_entry(&self, url: String, replace: bool, data: Data) -> Option<u64> {
+    pub(crate) fn record_page_entry(&self, url: String, replace: bool, mut data: Data) -> Option<u64> {
+        data.api_state = self.lock().api.take_state(TOP);
         if replace { self.replace(TOP, TOP, url, false, data) } else { self.push(TOP, TOP, url, false, data) }
+    }
+    // Navigable `nav`'s document made again of entry `id`, from the one `from`, by a traversal or (`traversed` false) a reload.
+    pub(crate) fn note_made_again(&self, nav: u32, traversed: bool, from: Option<u64>, id: u64) {
+        let mut t = self.lock();
+        let of = |id: u64| t.state.entry(id).cloned();
+        let (from, to) = (from.and_then(of), of(id));
+        t.api.activated(nav, if traversed { "traverse" } else { "reload" }, from, to);
+    }
+    // …the document navigable `nav` has come to made by redirects that crossed origins (HTML "was created via cross-origin
+    // redirects").
+    pub(crate) fn note_crossed(&self, nav: u32) {
+        self.lock().api.crossed(nav);
     }
     // …the request entry `id`'s document is reached by now a redirect's (Fetch "HTTP-redirect fetch"): its URL the
     // redirect's, and — `get`, a redirect that makes the request a GET, or one that was — none of what a re-post sends
@@ -2203,6 +2314,7 @@ impl SessionHistory {
         t.queued.clear();
         t.flush_mark = None;
         (t.holding, t.planned_for_host, t.page_traversal) = (false, false, None);
+        t.api = Default::default();
         asking(&mut t, |t| t.asked = Asked::default());
     }
     // #session_storage = shed: its session storage's (`session_storage`), its Browser's.
@@ -3070,7 +3182,7 @@ mod tests {
         let token = h.apply_by(-1);
         let mut t = h.lock();
         assert!(matches!(t.next_command(token, Answer::Nothing), Some(Command::Flush)));
-        t.update(TOP, TOP, "/b#x", None, true);
+        t.update(TOP, TOP, "/b#x", None, None, true);
         assert!(matches!(t.next_command(token, Answer::Bool(true)), Some(Command::PromptPage)));
         let Some(Command::SameDocument(m)) = t.next_command(token, Answer::Nothing) else { panic!() };
         assert_eq!((m.nav, m.url.as_str(), m.hashchange), (TOP, "/b", true));
@@ -3358,6 +3470,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "frameEntry", frame_entry_op);
     crate::dom::register(scope, ns, "leftFrameEntry", left_frame_entry_op);
     crate::dom::register(scope, ns, "beginFrameEntry", begin_frame_entry_op);
+    navigation_api::install(scope, ns);
 }
 
 // Whether top-level traversable `id` — the isolate's page's — is closing or closed (HTML's `closed` getter: its "is
@@ -3544,10 +3657,28 @@ fn history_traverse_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let delta = args.get(0).integer_value(scope).unwrap_or(0);
     let by_user = args.get(1).is_true();
     let cid = crate::dom::realm_id(scope);
-    let queued = traversable_of(crate::dom::realm(scope, cid), cid).filter(|_| delta != 0).map(|(t, window)| (lock(&t).queue(delta, by_user), window.unwrap_or(0)));
+    let arena = crate::dom::realm(scope, cid);
+    let queued = traversable_of(arena, cid).filter(|_| delta != 0).and_then(|(t, window)| {
+        let mut t = lock(&t);
+        let ahead = t.queued_delta();
+        (by_user || !traversal_disallowed(arena, cid, &t, ahead + delta)).then(|| (t.queue(delta, by_user), window.unwrap_or(0)))
+    });
     let ((token, delay), top) = queued.unwrap_or(((0, 0), -1));
     let items = [v8::Number::new(scope, token as f64).into(), v8::Integer::new_from_unsigned(scope, delay).into(), v8::Integer::new(scope, top).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+
+// Whether the sandboxing of realm `cid`'s document keeps it from the traversal of `t` by `delta`: one that moves a navigable it
+// may not navigate (HTML "apply the history step", "initiator-disallowed"; Chrome 159, where Firefox 162 lets a
+// `history.back()` through but not a `navigation.back()`).
+fn traversal_disallowed(arena: &crate::dom::RealmArena, cid: i32, t: &Traversable, delta: i64) -> bool {
+    arena.sandboxed(cid, crate::sandbox::NAVIGATION)
+        && t.traversal(delta).is_some_and(|(_, changes)| {
+            changes.iter().any(|&(nav, ..)| {
+                let realm = if nav == TOP { Some(arena.top_level_realm(cid)) } else { arena.navigable_realms(nav).last().copied() };
+                realm.is_some_and(|realm| !arena.navigation_allowed(cid, realm))
+            })
+        })
 }
 
 // The number of the top-level traversable the document of realm `realm` is of — its page's, or a window's
@@ -3627,11 +3758,12 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         };
         let mut due = due.into_iter();
         while let Some(q) = due.next() {
-            let Some((step, changes)) = t.traversal(q.delta) else { continue };
+            let Some(delta) = t.delta_of(&q) else { continue };
+            let Some((step, changes)) = t.traversal(delta) else { continue };
             let from = t.state.current_entry(TOP, t.build).cloned();
             let top_change = changes.iter().find(|c| c.0 == TOP).and_then(|c| t.state.entry(c.1).map(|e| (e.clone(), c.2)));
             if let Some((entry, false)) = top_change {
-                planned = Some(Traversal { step, delta: q.delta, entry: entry.id, by_user: q.by_user });
+                planned = Some(Traversal { step, delta, entry: entry.id, by_user: q.by_user });
                 t.begin_traversal(TOP);
                 asking(&mut t, |t| t.asked.planned = None);
                 t.planned_for_host = true;
@@ -3904,7 +4036,7 @@ fn begin_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     } else {
         seeds.pop();
     }
-    let data = Data { srcdoc: srcdoc.map(Into::into), ..Data::default() };
+    let data = Data { srcdoc: srcdoc.map(Into::into), api_state: t.api.take_state(frame.nav), ..Data::default() };
     let token = t.begin_frame_entry(frame.nav, frame.parent_nav, url, replace, data, seeds);
     drop(t);
     let Some(handling) = v8::String::new(scope, if replace { "replace" } else { "push" }) else { return };
@@ -3923,9 +4055,16 @@ fn history_update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let state = state_arg(args.get(1));
     let push = args.get(2).is_true();
     let cid = crate::dom::realm_id(scope);
-    history_update(crate::dom::realm(scope, cid), cid, &url, state, push);
+    let arena = crate::dom::realm(scope, cid);
+    history_update(arena, cid, &url, state, None, push);
 }
-fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state: Option<Arc<[u8]>>, push: bool) {
+// What `read` finds in the data of the active entry of realm `cid`'s navigable, none of a navigable of no entry.
+fn of_active<R>(arena: &crate::dom::RealmArena, cid: i32, read: impl FnOnce(&Data) -> Option<R>) -> Option<R> {
+    let (traversable, id) = active_entry(arena, cid, false)?;
+    let t = lock(&traversable);
+    read(&t.state.entry(id)?.data)
+}
+fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state: Option<Arc<[u8]>>, api_state: Option<Arc<[u8]>>, push: bool) {
     if !arena.session_history_takes(cid) {
         return;
     }
@@ -3944,9 +4083,9 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
         if window.is_none() {
             t.move_url(url);
         }
-        t.update(TOP, TOP, url, state, push);
+        t.update(TOP, TOP, url, state, api_state, push);
     } else if let Some((frame, _)) = frame_entry(arena, cid, true) {
-        lock(&frame.traversable).update(frame.nav, frame.parent_nav, url, state, push);
+        lock(&frame.traversable).update(frame.nav, frame.parent_nav, url, state, api_state, push);
     }
 }
 // The active entry of realm `cid`'s navigable, with the traversable it is of — the page's, a window's, a frame's
@@ -3972,11 +4111,11 @@ pub(crate) fn keep_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: u64, 
     }
 }
 // What entry `id` of realm `cid`'s traversable — none given, its navigable's active one — has for a document that comes to
-// it: the position to restore, or `Manual`, one its scroll restoration mode leaves to the page; none for an entry no
+// it: the position it was left at, and whether its scroll restoration mode leaves that to the page; none for an entry no
 // document has left, a new navigation's.
-pub(crate) enum KeptScroll {
-    At([f64; 2]),
-    Manual,
+pub(crate) struct KeptScroll {
+    pub(crate) at: [f64; 2],
+    pub(crate) manual: bool,
 }
 pub(crate) fn kept_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: Option<u64>) -> Option<KeptScroll> {
     let (traversable, id) = match id {
@@ -3985,7 +4124,7 @@ pub(crate) fn kept_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: Optio
     };
     let t = lock(&traversable);
     let data = &t.state.entry(id)?.data;
-    data.scroll.map(|at| if data.scroll_manual { KeptScroll::Manual } else { KeptScroll::At(at) })
+    data.scroll.map(|at| KeptScroll { at, manual: data.scroll_manual })
 }
 // Realm `cid`'s document navigated to a fragment of its own — HTML "navigate to a fragment" — as `(oldURL, newURL)`, or none
 // where `url` (resolved against the document's URL) is none of its fragments (HTML "navigate": a URL with a fragment, `#`
@@ -3996,17 +4135,23 @@ pub(crate) fn kept_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: Optio
 // `frame_entry`); then the document's URL the new one. The rest of "update document for history step application" — the
 // state restored, `popstate`, `hashchange` queued — and the scroll to the fragment are the bindings' (location.js
 // `navigatedToFragment`).
-pub(crate) fn navigate_to_fragment(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, replace: bool) -> Option<(String, String)> {
+// (…`fragment_navigation` which it is, `(oldURL, newURL, whether its entry is pushed)`; its entry's navigation API state the one
+// of the entry it leaves)
+pub(crate) fn fragment_navigation(arena: &crate::dom::RealmArena, url: &str, handling: Handling) -> Option<(String, String, bool)> {
     let old = arena.location.href().to_owned();
     let new = ada_url::Url::parse(url, Some(&old)).ok()?.href().to_owned();
     if !crate::url_ops::is_fragment_navigation(&old, &new) {
         return None;
     }
-    history_update(arena, cid, &new, None, !replace && new != old);
-    arena.location.set_url(&new);
+    let push = handling == Handling::Push || handling == Handling::Auto && new != old;
+    Some((old, new, push))
+}
+pub(crate) fn navigate_to_fragment(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, push: bool) {
+    let api_state = of_active(arena, cid, |data| data.api_state.clone());
+    history_update(arena, cid, url, None, api_state, push);
+    arena.location.set_url(url);
     // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation, as `setLocationURL`)
     arena.note_state_changed();
-    Some((old, new))
 }
 // __dom.historyScrollRestoration(manual) -> the scroll restoration mode of the active session history entry of the calling
 // realm's navigable — 'manual' or 'auto' — or, `manual` given, that one made it (HTML's History `scrollRestoration`: the

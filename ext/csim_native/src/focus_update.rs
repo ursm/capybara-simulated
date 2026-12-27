@@ -111,6 +111,7 @@ impl RealmArena {
         if prev == area {
             return;
         }
+        arena.focus_moved = true;
         if let Some(p) = prev {
             let bits = arena.get(p).map_or(0, |n| n.state);
             arena.set_state(p, bits & !STATE_FOCUSED);
@@ -419,11 +420,39 @@ pub(crate) fn focus_fixup(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Optio
     }
     let arena = &mut crate::dom::dom(scope).arena;
     if arena.focus_chain().contains(&realm) {
-        focusing_steps(scope, Target::Viewport(realm), By::Script).map(drop)
+        focusing_steps(scope, Target::Viewport(realm), By::Script)?;
     } else {
         arena.designate(realm, None);
-        Some(())
     }
+    // (…no change of the focus an intercepted navigation leaves be: the same step of HTML's)
+    crate::dom::dom(scope).arena.enter(realm).focus_moved = false;
+    Some(())
+}
+
+// HTML "potentially reset the focus" of realm `cid`'s document, as a navigation of it a listener intercepted ends: its autofocus
+// delegate focused, else its body — its viewport where that takes no focus — and Tab going on from there.
+// (…nothing for one not allowed the focus: `allow_focus_steps`)
+pub(crate) fn reset_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
+    let arena = &mut crate::dom::dom(scope).arena;
+    if !crate::focus::allow_focus_steps(arena, cid) {
+        return Some(());
+    }
+    let doc = arena.realm_document(cid)?;
+    let target = match crate::focus::autofocus_delegate_of(scope, doc)? {
+        Some(delegate) => Some(delegate),
+        None => {
+            let arena = &crate::dom::dom(scope).arena;
+            arena.body_element(doc).or_else(|| crate::scroll_boxes::document_element(arena, doc))
+        }
+    };
+    let focusable = match target {
+        Some(el) => crate::focus::focus_target_of(scope, el)?.is_some(),
+        None => false,
+    };
+    let to = target.filter(|_| focusable).map_or(Target::Viewport(cid), Target::Element);
+    focusing_steps(scope, to, By::Script)?;
+    crate::dom::dom(scope).arena.enter(cid).focus_start = target.map(crate::focus::StartingPoint::Node);
+    Some(())
 }
 
 // HTML "flush autofocus candidates" for realm `realm`'s document, a top-level one owed it: its next candidate whose

@@ -10,6 +10,7 @@
 use crate::clone::throw_named;
 use crate::dom::{call_host_step, dom, node_value, realm, realm_id, register};
 use crate::navigables::realm_arg;
+use crate::session_history::navigation_api::{fire, Firing};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "locationNavigation", location_navigation_op);
@@ -19,6 +20,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "navigateToFragment", navigate_to_fragment_op);
     register(scope, ns, "reloadDocument", reload_document_op);
     register(scope, ns, "navigatesInPlace", navigates_in_place_op);
+    register(scope, ns, "navigationNavigate", navigation_navigate_op);
 }
 
 // The document of the entry settings object — that of the script that called a Location's member, whichever window's it
@@ -110,14 +112,28 @@ fn location_part_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Funct
     }
 }
 
-// A navigation as it begins: to `url`, an absolute one, the session history entry replaced where `replace` — or where the
-// document is at that URL already (navigables.rs `navigates_in_place`); the realm of
+// A navigation's history handling (HTML "navigate", `historyHandling`): `Auto` replaces the entry of a document at that URL
+// already (navigables.rs `navigates_in_place`) and pushes one after any other, `Push` a script's asked for by name
+// (`navigation.navigate(url, {history: 'push'})`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Handling {
+    Auto,
+    Push,
+    Replace,
+}
+impl Handling {
+    fn replacing(replace: bool) -> Self {
+        if replace { Handling::Replace } else { Handling::Auto }
+    }
+}
+
+// A navigation as it begins: to `url`, an absolute one, its history handling; the realm of
 // the document that begins it; the referrer policy a link's `rel` / `referrerpolicy` sets, '' its document's; and whether
 // that document's window had transient activation as it began — HTML's source snapshot params', which its request's
 // user-activation (`Sec-Fetch-User`) is of.
 struct Begun {
     url: String,
-    replace: bool,
+    handling: Handling,
     // (…none for the document's own script, a declarative refresh's: its Referer and policy container the document's own,
     // its referrer policy the one it has as the request is made)
     initiator: Option<i32>,
@@ -136,16 +152,31 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
         return Some(());
     }
     if arena.unloading(cid) {
-        crate::navigation_plan::plan_hidden(scope, cid, begun.initiator.unwrap_or(cid), begun.url, begun.replace, &begun.policy, begun.activated);
+        crate::navigation_plan::plan_hidden(scope, cid, begun.initiator.unwrap_or(cid), begun.url, begun.handling == Handling::Replace, &begun.policy, begun.activated);
         return Some(());
     }
     if begun.url.starts_with("javascript:") {
         return crate::javascript_urls::run(scope, cid, &begun.url, Some(begun.initiator.unwrap_or(cid)));
     }
-    if fragment(scope, cid, &begun.url, begun.replace)? {
+    let initiator = begun.initiator.unwrap_or(cid);
+    if realm(scope, cid).local_file_refused(initiator, &begun.url) {
         return Some(());
     }
-    let replace = begun.replace || realm(scope, cid).navigates_in_place(Some(begun.initiator.unwrap_or(cid)), cid, &begun.url);
+    if fragment(scope, cid, &begun.url, begun.handling, initiator)? {
+        return Some(());
+    }
+    let replace = match begun.handling {
+        Handling::Auto => realm(scope, cid).navigates_in_place(Some(initiator), cid, &begun.url),
+        handling => handling == Handling::Replace,
+    };
+    // (…its `navigation` told, but by a navigable traversing, which ignores it)
+    // (…a declarative refresh to the document's own URL a reload to it: Chrome 159 and Firefox 162, HTML's a `replace`)
+    let refreshed = begun.initiator.is_none() && replace && realm(scope, cid).location.href() == begun.url;
+    let kind = if refreshed { "reload" } else if replace { "replace" } else { "push" };
+    let traversing = crate::session_history::traversing_of(realm(scope, cid), cid);
+    if !traversing && !fire(scope, cid, Firing { kind, url: &begun.url, same_document: false, initiator, download: None })? {
+        return Some(());
+    }
     // A frame's is its container's to plan, so the child realm is never disposed while its own Location's setter is on the
     // stack…
     let arena = realm(scope, cid);
@@ -178,10 +209,17 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
 
 // Realm `cid`'s document navigated to the fragment `url` is of its own (session_history.rs `navigate_to_fragment`) and updated
 // for the entry that made, by its bindings (location.js `navigatedToFragment`) — whether it is one.
-fn fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, replace: bool) -> Option<bool> {
-    let Some((old, new)) = crate::session_history::navigate_to_fragment(realm(scope, cid), cid, url, replace) else { return Some(false) };
+// (…by the document of realm `initiator`, once its `navigate` event let it)
+fn fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, handling: Handling, initiator: i32) -> Option<bool> {
+    let Some((old, new, push)) = crate::session_history::fragment_navigation(realm(scope, cid), url, handling) else { return Some(false) };
+    let kind = if push { "push" } else { "replace" };
+    if !fire(scope, cid, Firing { kind, url: &new, same_document: true, initiator, download: None })? {
+        return Some(true);
+    }
+    crate::session_history::navigate_to_fragment(realm(scope, cid), cid, &new, push);
     let (old, new) = (v8::String::new(scope, &old)?.into(), v8::String::new(scope, &new)?.into());
-    call_host_step(scope, "navigatedToFragment", &[old, new])?;
+    let kind = v8::String::new(scope, kind)?.into();
+    call_host_step(scope, "navigatedToFragment", &[old, new, kind])?;
     Some(true)
 }
 
@@ -196,8 +234,8 @@ fn navigate_location_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let arena = realm(scope, cid);
     let activated = arena.transiently_activated(initiator.unwrap_or(cid));
     let loaded = arena.realm_document(cid).is_some_and(|doc| arena.document_states.lifecycle(doc).completely_loaded);
-    let replace = args.get(1).is_true() || !loaded && !activated;
-    navigate(scope, cid, Begun { url, replace, initiator, policy: String::new(), activated });
+    let handling = Handling::replacing(args.get(1).is_true() || !loaded && !activated);
+    navigate(scope, cid, Begun { url, handling, initiator, policy: String::new(), activated });
 }
 // __dom.navigateFrom(url, initiatorRealm, policy, activated, replace): the calling realm's document navigated to `url` with
 // history handling "auto" — a new entry, even as it loads, but to the URL it is at — by the document of realm `initiatorRealm`: `open()`'s of a
@@ -216,14 +254,27 @@ fn navigate_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         return;
     }
     let activated = if args.get(3).is_boolean() { args.get(3).is_true() } else { arena.transiently_activated(initiator.unwrap_or(cid)) };
-    navigate(scope, cid, Begun { url, replace: args.get(4).is_true(), initiator, policy, activated });
+    navigate(scope, cid, Begun { url, handling: Handling::replacing(args.get(4).is_true()), initiator, policy, activated });
+}
+// __dom.navigationNavigate(url, history): the calling realm's document navigated by its own `navigation.navigate()`, its history
+// handling `history`: "auto", "push" or "replace".
+fn navigation_navigate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let url = args.get(0).to_rust_string_lossy(scope);
+    let handling = match args.get(1).to_rust_string_lossy(scope).as_str() {
+        "push" => Handling::Push,
+        "replace" => Handling::Replace,
+        _ => Handling::Auto,
+    };
+    let activated = realm(scope, cid).transiently_activated(cid);
+    navigate(scope, cid, Begun { url, handling, initiator: Some(cid), policy: String::new(), activated });
 }
 // __dom.navigateToFragment(url, replace) -> whether `url` is a fragment of the calling realm's document's own, navigated to at
 // once (`fragment`): an anchor's or an area's click, a frame's attributes', the host's.
 fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
-    rv.set_bool(fragment(scope, cid, &url, args.get(1).is_true()).unwrap_or(false));
+    rv.set_bool(fragment(scope, cid, &url, Handling::replacing(args.get(1).is_true()), cid).unwrap_or(false));
 }
 
 // __dom.navigatesInPlace(source, target, url) -> navigables.rs `navigates_in_place`, of a navigation the host makes: a form's,
@@ -244,6 +295,10 @@ fn navigates_in_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // where one `open()` made at no URL reloads as a new about:blank.
 fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
+    let here = realm(scope, cid).location.href().to_owned();
+    if fire(scope, cid, Firing { kind: "reload", url: &here, same_document: false, initiator: cid, download: None }) != Some(true) {
+        return;
+    }
     let arena = realm(scope, cid);
     let initial = arena.realm_document(cid).and_then(|doc| arena.get(doc)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
     if arena.top_level_realm(cid) != cid {
