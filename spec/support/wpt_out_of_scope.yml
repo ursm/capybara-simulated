@@ -84544,6 +84544,15 @@ html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy.html:
     so; Firefox 162 puts the about:blank off (measured 2026-12-28). The blob: URL set
     later is put off, as the test has it. The engines differ, so the text decides
     (CLAUDE.md, "When the spec and the engines disagree", 2).
+html/semantics/embedded-content/the-img-element/image-loading-lazy-multiple-times.html:
+- name: Images with loading='lazy' can be lazy loaded multiple times
+  reason: >-
+    The test has the new `src` of a lazy image that has loaded once put off again, as HTML
+    does each time its data are updated: "If the will lazy load element steps given the
+    img return true: Set the img's lazy load resumption steps to the rest of this
+    algorithm". Chrome 159 and Firefox 162 both load it at once, wherever it is, and
+    fail the subtest (measured 2026-12-28; wpt.fyi too), as in the driver. CLAUDE.md
+    rule 1, case 4.
 html/semantics/embedded-content/the-img-element/relevant-mutations-lazy.html:
 - name: width attribute changes
   reason: >-

@@ -31,6 +31,14 @@ RSpec.describe 'update the image data' do
     simulated_session(app).tap {|s| s.visit '/' }
   end
 
+  # …until `js` holds, the page's clock stepped: a lazy image is looked at as the page is rendered, which no read of a script's is.
+  def poll_page(session, js)
+    poll_until {
+      session.evaluate_async_script('setTimeout(arguments[0], 20)')
+      session.evaluate_script(js)
+    }
+  end
+
   # Chrome and Firefox both: `A:t0` before `A load` — a `data:` image's `load`, and a missing one's `error`, are tasks
   # queued behind a timer set before the source was.
   it 'fires load and error from element tasks, after a timer queued before them' do
@@ -139,6 +147,99 @@ RSpec.describe 'update the image data' do
     expect(s.evaluate_script('log')).to eq(['rejected EncodingError', 'error'])
   end
 
+  # …and one of the image an update selects again waits on where the image is at hand, not where it is still to be fetched:
+  # Chrome 159 and Firefox 162 both (2026-12-28).
+  it 'keeps a decode of an image selected again from the list of available images alone' do
+    {
+      "i.src = '/b.png'; decode(); i.src = '/b.png'"              => %w[EncodingError decoded],
+      "i.src = '/b.png'; decode(); p.append(i)"                   => %w[EncodingError decoded],
+      "i.src = '/b.png'; decode(); i.srcset = '/b.png'"           => %w[EncodingError decoded],
+      "i.srcset = '/missing.png'; decode(); i.srcset = '/b.png'"  => %w[EncodingError EncodingError],
+      "i.src = '/b.png'; decode()"                                => %w[decoded decoded]
+    }.each do |change, outcomes|
+      outcomes.zip([false, true]).each do |outcome, available|
+        s = image_session(png, small)
+        if available
+          s.execute_script "document.body.innerHTML = '<img src=/b.png onload=\"window.loaded = true\">'"
+          poll_page s, 'window.loaded'
+        end
+        s.execute_script(<<~JS)
+          window.log = [];
+          const p = document.createElement('picture'), i = new Image();
+          const decode = () => i.decode().then(() => log.push('decoded'), (e) => log.push(e.name));
+          #{change};
+        JS
+        poll_page s, 'log.length === 1'
+        expect(s.evaluate_script('log')).to eq([outcome]), "#{change}, available: #{available}"
+      end
+    end
+  end
+
+  it 'keeps a decode of a loaded image moved into a <picture> that selects it' do
+    s = image_session(png, small)
+    s.execute_script "document.body.innerHTML = '<picture id=p></picture><img src=/b.png onload=\"window.loaded = true\">'"
+    poll_page s, 'window.loaded'
+    s.execute_script(<<~'JS')
+      window.log = [];
+      const i = document.querySelector('img');
+      i.decode().then(() => log.push('decoded'), (e) => log.push(e.name));
+      p.append(i);
+    JS
+    poll_page s, 'log.length === 1'
+    expect(s.evaluate_script('log')).to eq(%w[decoded])
+  end
+
+  # A request dropped delays the page's `load` no more, whatever its image is left with — and fires no `error` for it.
+  it 'fires the load of the page as an image being fetched loses its source' do
+    slow = '/slow.png'
+    {
+      %(<img id=i srcset="#{slow}">)                                          => 'i.srcset = ""',
+      %(<img id=i srcset="#{slow}" class=bad>)                                => 'i.srcset = "/b.png 1q"',
+      %(<img id=i srcset="#{slow}" class=none>)                               => 'i.removeAttribute("srcset")',
+      %(<img id=i src="#{slow}">)                                             => 'i.removeAttribute("src")',
+      %(<picture><source id=o srcset="#{slow}"><img id=i></picture>)          => 'o.remove()',
+      %(<picture><source id=o srcset="#{slow}"><img id=i alt=""></picture>)   => 'o.media = "print"',
+      %(<picture id=p><source srcset="#{slow}"><img id=i></picture>)          => 'p.before(i)',
+      %(<picture id=p><source srcset="#{slow}"><img id=i alt=""></picture>)   => 'i.remove()'
+    }.each do |html, change|
+      app = lambda {|env|
+        if env['PATH_INFO'] == slow
+          sleep 0.6
+          next [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+        end
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><meta charset=utf-8><script>window.log = []; onload = () => log.push('load');</script>
+          <body>#{html}<script>
+            i.onerror = () => log.push('error');
+            setTimeout(() => { #{change}; }, 50);
+          </script>
+        HTML
+      }
+      s = simulated_session(app)
+      s.visit '/'
+      poll_page s, 'log.length > 0'
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(s.evaluate_script('log')).to eq(%w[load]), "#{html} #{change}"
+    end
+  end
+
+  it 'loads an image again as its crossorigin changes state, not as it is spelled another way' do
+    s = image_session(png, small)
+    s.execute_script(<<~'JS')
+      window.loads = 0;
+      window.i = new Image();
+      i.onload = () => { loads += 1; };
+      i.crossOrigin = 'anonymous';
+      i.src = '/b.png';
+    JS
+    poll_page s, 'loads === 1'
+    s.execute_script "i.setAttribute('crossorigin', '')"
+    s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    expect(s.evaluate_script('loads')).to eq(1)
+    s.execute_script "i.removeAttribute('crossorigin')"
+    poll_page s, 'loads === 2'
+  end
+
   # The time its server took (an app's `sleep`) lands a response that far after its fetch began, on the event loop's
   # clock: before a later timer, its `load` holding the document's.
   it 'lands a response as far after its fetch began as its server took' do
@@ -167,7 +268,7 @@ RSpec.describe 'update the image data' do
     s.evaluate_async_script('setTimeout(arguments[0], 200)')
     expect([s.evaluate_script('[log.join(), lazy.complete]'), requests]).to eq([['', false], []])
     s.execute_script('lazy.scrollIntoView()')
-    poll_until { s.evaluate_script('log.length') >= 1 }
+    poll_page s, 'log.length >= 1'
     expect(requests).to eq(['/b.png'])
   end
 
@@ -181,7 +282,7 @@ RSpec.describe 'update the image data' do
     s.evaluate_async_script('setTimeout(arguments[0], 100)')
     expect(requests).to eq([])
     s.execute_script('window.landed = 0; lazy.onload = () => { landed += 1; }; inert.contentDocument.body.append(lazy)')
-    poll_until { s.evaluate_script('landed') == 1 }
+    poll_page s, 'landed === 1'
     expect(requests).to eq(['/b.png'])
   end
 
@@ -195,9 +296,158 @@ RSpec.describe 'update the image data' do
       JS
       s.evaluate_async_script('setTimeout(arguments[0], 100)')
       s.execute_script(change)
-      poll_until { s.evaluate_script('landed') == 1 }
+      poll_page s, 'landed === 1'
       expect(requests).to eq(%w[/b.png]), change
     end
+  end
+
+  # (…a viewport resized since is Chrome 159's and Firefox 162's reaction: HTML keeps the source of an image put off)
+  it 'fetches the source a put-off image selects as it is loaded' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      window.landed = 0;
+      document.body.innerHTML = `<div style="height: 9000px"></div>
+        <picture><source media="(min-width: 700px)" srcset="/a.png"><img id=lazy loading=lazy src="/b.png" onload="landed += 1"></picture>`;
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    s.current_window.resize_to(500, 600)
+    s.execute_script('lazy.scrollIntoView()')
+    poll_page s, 'landed === 1'
+    expect(requests).to eq(%w[/b.png])
+  end
+
+  it 'gives a put-off image the density its source has since' do
+    s = image_session(png, small)
+    s.execute_script(<<~'JS')
+      window.landed = 0;
+      document.body.innerHTML = '<div style="height: 5000px"></div><img id=lazy loading=lazy src="/a.png" onload="landed += 1">';
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    s.execute_script("lazy.srcset = '/a.png 2x'; lazy.removeAttribute('src'); setTimeout(() => { lazy.loading = 'eager'; }, 50)")
+    poll_page s, 'landed === 1'
+    expect(s.evaluate_script('lazy.naturalWidth')).to eq(50)
+  end
+
+  # HTML's relevant mutations: an `<img>`'s insertion and removing steps where its parent is, or was, a `<picture>`.
+  it 'selects the source of an image again as it goes into or out of a <picture>' do
+    {
+      'p.before(i)'                           => '/b.png',
+      'i.remove()'                            => '/b.png',
+      'p.replaceChildren()'                   => '/b.png',
+      'p.replaceWith(i)'                      => '/b.png',
+      'document.body.append(i); p.prepend(i)' => '/b.png',
+      'document.body.append(i); p.append(i)'  => '/a.png'
+    }.each do |change, source|
+      s = image_session(png, small)
+      s.execute_script(<<~'JS')
+        window.log = [];
+        document.body.innerHTML = '<picture id=p><source srcset="/a.png"><img id=i src="/b.png"></picture>';
+        window.i = document.getElementById('i');
+        window.p = document.getElementById('p');
+        i.onload = () => log.push(new URL(i.currentSrc).pathname);
+      JS
+      poll_page s, 'log.length === 1'
+      expect(s.evaluate_script('log')).to eq(['/a.png'])
+      s.execute_script(change)
+      poll_page s, 'log.length === 2'
+      expect(s.evaluate_script('log[1]')).to eq(source), change
+    end
+  end
+
+  # HTML fires an `error` where nothing is selected and "element has a src attribute or it uses srcset or picture"; Chrome 159 and
+  # Firefox 162 ask for the `src` alone (2026-12-28), which a library that loads images later relies on.
+  it 'fires no error at an image with no src, in a <picture> or with a srcset that names nothing' do
+    s = image_session(png, small)
+    s.execute_script(<<~'JS')
+      window.log = [];
+      document.body.innerHTML = `
+        <picture><source data-srcset="/a.png"><img data-src="/b.png"></picture>
+        <picture><source media="print" srcset="/a.png"><img></picture>
+        <picture id=p></picture><img srcset=""><img srcset=" , ">`;
+      p.append(new Image());
+      document.body.append(p.parentNode.querySelector('picture').cloneNode(true));
+      for (const i of document.images) i.onload = i.onerror = (e) => log.push(e.type);
+      const empty = new Image();
+      empty.onerror = () => log.push('empty');
+      empty.src = '';
+      p.append(empty);
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    expect(s.evaluate_script('log')).to eq(%w[empty])
+    s.execute_script('document.body.append(p.lastChild)')
+    poll_page s, 'log.length === 2'
+    expect(s.evaluate_script('log')).to eq(%w[empty empty])
+  end
+
+  # …the list of available images asked for the source selected, whichever names it: one load, and no request.
+  it 'takes a source its <picture> or srcset selects from the list of available images' do
+    {
+      "i.src = '/b.png'; p.append(source, i)"                          => '/a.png',
+      "i.src = '/b.png'; p.append(i)"                                  => '/b.png',
+      "i.src = '/b.png'; i.srcset = '/a.png'"                          => '/a.png',
+      "p.append(source, i); i.src = '/b.png'"                          => '/a.png',
+      "p.innerHTML = '<source srcset=/a.png><img src=/b.png>'; take()" => '/a.png'
+    }.each do |change, source|
+      requests = []
+      s = image_session(png, small, requests)
+      s.execute_script(<<~'JS')
+        window.loaded = 0;
+        document.body.innerHTML = '<img src=/a.png onload="loaded += 1"><img src=/b.png onload="loaded += 1"><picture id=p></picture>';
+      JS
+      poll_page s, 'loaded === 2'
+      s.execute_script(<<~JS)
+        window.log = [];
+        const p = document.getElementById('p'), source = Object.assign(document.createElement('source'), {srcset: '/a.png'});
+        let i = new Image();
+        const take = () => { i = p.querySelector('img'); };
+        #{change};
+        i.onload = () => log.push(new URL(i.currentSrc).pathname);
+      JS
+      s.evaluate_async_script('setTimeout(arguments[0], 100)')
+      expect(s.evaluate_script('log')).to eq([source]), change
+      expect(requests.sort).to eq(%w[/a.png /b.png]), change
+    end
+  end
+
+  # HTML's `complete` asks whether the current request is completely available, not about an update to come; Chrome 159 has it so,
+  # Firefox 162 for innerHTML alone — and both false where another source is selected.
+  it 'is complete as it is moved into a <picture> that selects the image it shows' do
+    s = image_session(png, small)
+    s.execute_script "document.body.innerHTML = '<picture id=p></picture><img src=/b.png onload=\"window.loaded = true\">'"
+    poll_page s, 'window.loaded'
+    s.execute_script(<<~'JS')
+      const i = document.querySelector('img'), other = document.createElement('source');
+      p.innerHTML = '<img src=/b.png>';
+      window.log = [p.firstChild.complete];
+      p.append(i);
+      log.push(i.complete);
+      other.srcset = '/c.png';
+      p.prepend(other);
+      log.push(i.complete);
+    JS
+    expect(s.evaluate_script('log')).to eq([true, true, false])
+  end
+
+  # (…where HTML puts off each load of a lazy image: Chrome 159 and Firefox 162)
+  it 'puts off no load of an image whose load put off was resumed' do
+    s = image_session(png, small)
+    s.execute_script(<<~'JS')
+      window.landed = 0;
+      document.body.innerHTML = '<img id=lazy loading=lazy src="/a.png" onload="landed += 1"><div style="height: 5000px"></div>';
+    JS
+    poll_page s, 'landed === 1'
+    s.execute_script('scrollTo(0, 5000)')
+    s.evaluate_async_script('setTimeout(arguments[0], 50)')
+    s.execute_script("lazy.src = '/b.png'")
+    poll_page s, 'landed === 2'
+    expect(s.evaluate_script('lazy.currentSrc')).to end_with('/b.png')
+    s.execute_script("window.copy = lazy.cloneNode(); copy.id = 'copy'; lazy.after(copy); setTimeout(() => { copy.src = '/slow.png'; }, 50)")
+    poll_page s, 'copy.complete && copy.currentSrc.endsWith("/slow.png")'
+    # (…but HTML's for one that had no source since, where Chrome puts it off and Firefox does not)
+    s.execute_script("lazy.removeAttribute('src'); lazy.src = '/slow.png?again'")
+    s.evaluate_async_script('setTimeout(arguments[0], 300)')
+    expect(s.evaluate_script('lazy.complete')).to be(false)
   end
 
   # `loading` is none of HTML's relevant mutations of an <img>.
@@ -208,12 +458,12 @@ RSpec.describe 'update the image data' do
       window.log = [];
       document.body.innerHTML = '<img id=lazy loading=lazy srcset="/a.png 100w" sizes="auto" style="width: 20px" onload="log.push(1)">';
     JS
-    poll_until { s.evaluate_script('log.length') == 1 }
+    poll_page s, 'log.length === 1'
     ["lazy.setAttribute('loading', 'LAZY')", "lazy.loading = 'eager'", "document.body.append(Object.assign(new Image(), {src: '/b.png', onload: () => log.push(2)}))"].each do |change|
       s.execute_script(change)
       s.evaluate_async_script('setTimeout(arguments[0], 100)')
     end
-    poll_until { s.evaluate_script('log.at(-1)') == 2 }
+    poll_page s, 'log.at(-1) === 2'
     expect(requests).to eq(%w[/a.png /b.png])
   end
 

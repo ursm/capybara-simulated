@@ -544,6 +544,12 @@
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
   One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
+- **An `<img>` moved into or out of a `<picture>` shows the source it has there.** A lazy image that has loaded once loads a new
+  `src` at once wherever it is, and one put off loads the source that fits the window as it comes into view.
+- The page's `load` fires where an image still being fetched loses its `src`, `srcset` or `<source>`, and an `img.decode()` resolves
+  where the same image, loaded already, is selected again meanwhile.
+- An `<img>` with no `src` fires no `error` where its `<picture>` or `srcset` gives it no source (`<source data-srcset>`), and one
+  whose `<picture>` or `srcset` selects an image already loaded shows it with one `load` and no request.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.

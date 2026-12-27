@@ -664,10 +664,11 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     let mut steps = 0;
     // (…of an HTML `<img>` or `<input>`, an SVG `<image>` or `<feImage>` — by its qualified name: its XLink `xlink:href` sources it too —
     // and an `<img>`'s `src` set to the value it had as well, HTML's relevant mutation that restarts its animation: its
-    // `load` fired again, Chrome and Firefox, csim-bench img13 `i4`)
+    // `load` fired again, Chrome and Firefox, csim-bench img13 `i4`; its `crossorigin` of another STATE)
     let svg = n.ns == web_atoms::ns!(svg);
+    let cors = |v: Option<&[u16]>| crate::image_requests::cors_state(v.map(String::from_utf16_lossy).as_deref());
     let image = match tag {
-        "img" if n.is_html() => key == "src" && value.is_some() || changed && matches!(key, "src" | "srcset" | "sizes" | "crossorigin" | "referrerpolicy"),
+        "img" if n.is_html() => key == "src" && value.is_some() || changed && (matches!(key, "src" | "srcset" | "sizes" | "referrerpolicy") || key == "crossorigin" && cors(old) != cors(value)),
         "image" | "feImage" if svg => changed && matches!(qualified(key), "href" | "xlink:href" | "crossorigin"),
         "input" if n.is_html() => changed && matches!(key, "src" | "type" | "crossorigin"),
         _ => false,

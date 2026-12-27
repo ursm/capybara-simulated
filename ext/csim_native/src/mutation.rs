@@ -435,11 +435,7 @@ fn change_children(
     }
     let arena = realm(scope, cid);
     let asks = arena.affects_selectedness(parent, added);
-    // (…a `<source>` inserted, and the sibling after one removed: where the images it is or was a previous sibling of begin)
-    let source = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("source"));
-    let inserted = added.iter().copied().find(|&n| source(n));
-    let after_removed = siblings.and_then(|(_, next)| next).filter(|_| removed.first().is_some_and(|&r| source(r)));
-    arena.owe_picture_images(parent, &[inserted, after_removed]);
+    arena.owe_images_of_change(parent, added, &removed, siblings.and_then(|(_, next)| next));
     let flags = (if connected { CHANGE_CONNECTED } else { 0 })
         | (if refused { CHANGE_REFUSED } else { 0 })
         | (if asks { CHANGE_ASKS_RESET } else { 0 })
