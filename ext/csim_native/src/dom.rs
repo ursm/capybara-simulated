@@ -4281,6 +4281,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::font_face_set::install(scope, ns);
     crate::service_worker::install(scope, ns);
     crate::storage_areas::install(scope, ns);
+    crate::storage_manager::install(scope, ns);
     crate::paint::install(scope, ns);
     crate::keys::install(scope, ns);
     crate::cache_storage::install(scope, ns);

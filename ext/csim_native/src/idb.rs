@@ -41,6 +41,16 @@ impl Key {
             Key::Max => 6,
         }
     }
+    // The bytes it holds.
+    fn usage(&self) -> usize {
+        match self {
+            Key::Min | Key::Max => 0,
+            Key::Number(_) | Key::Date(_) => 8,
+            Key::String(units) => 2 * units.len(),
+            Key::Binary(bytes) => bytes.len(),
+            Key::Array(keys) => keys.iter().map(Key::usage).sum(),
+        }
+    }
 }
 impl Ord for Key {
     fn cmp(&self, other: &Key) -> Ordering {
@@ -171,6 +181,12 @@ impl Store {
             index_names: BTreeMap::new(),
             journal: None,
         }
+    }
+    // The bytes it holds, its name's and its indexes' among them (storage_manager.rs).
+    pub(crate) fn usage(&self) -> usize {
+        let records: usize = self.records.iter().map(|(key, record)| key.usage() + record.value.len()).sum();
+        let indexes: usize = self.indexes.values().flat_map(|index| &index.entries).map(|(key, primary)| key.usage() + primary.usage()).sum();
+        2 * self.name.len() + records + indexes
     }
 }
 

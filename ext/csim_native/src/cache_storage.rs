@@ -25,6 +25,8 @@ struct Stored {
     request: Entry,
     meta: String,
     response: String,
+    // (…the bytes the response takes, its body's its own and not its wire form's)
+    size: usize,
 }
 impl AsRef<Entry> for Stored {
     fn as_ref(&self) -> &Entry {
@@ -56,6 +58,18 @@ fn lock() -> MutexGuard<'static, HashMap<(u64, String), StorageKeyCaches>> {
 // A session's caches deleted (its storage cleared).
 pub(crate) fn clear(partition: u64) {
     lock().retain(|(p, _), _| *p != partition);
+}
+
+// The bytes the caches of a storage key's hold, their names' and their entries' (storage_manager.rs) — a cache unmapped, whose
+// name is gone, none of them.
+pub(crate) fn usage(partition: u64, storage: &str) -> usize {
+    let reg = lock();
+    let Some(caches) = reg.get(&(partition, storage.to_owned())) else { return 0 };
+    caches
+        .names
+        .iter()
+        .map(|(name, id)| 2 * name.len() + caches.caches.get(id).map_or(0, |c| c.entries.iter().map(|e| e.meta.len() + e.size).sum()))
+        .sum()
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -193,10 +207,10 @@ fn selected_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 
 // __dom.cachePutAll(partition, origin, cache, items, op): Batch Cache Operations' "put" of every item — each `[url,
-// headers, vary, meta, response]`, the request of `url` and `headers` (a flat list, names lowercased) whose response's
-// `Vary` is `vary`, stored as `meta` and `response` — each in place of every entry its request matches, all at once (no
-// other realm sees half of it); none where two of them are one request (`has_duplicate`): an InvalidStateError thrown,
-// the method `op`'s.
+// headers, vary, meta, response, size]`, the request of `url` and `headers` (a flat list, names lowercased) whose response's
+// `Vary` is `vary`, stored as `meta` and `response`, which takes `size` bytes — each in place of every entry its request
+// matches, all at once (no other realm sees half of it); none where two of them are one request (`has_duplicate`): an
+// InvalidStateError thrown, the method `op`'s.
 fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let key = key(scope, &args);
     let id = u32_arg(scope, &args, 2);
@@ -206,8 +220,9 @@ fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             let Some(item) = list.get_index(scope, i).and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) else { continue };
             let field = |k: u32| item.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
             let (url, vary, meta, response) = (field(0), field(2), field(3), field(4));
+            let size = item.get_index(scope, 5).and_then(|v| v.uint32_value(scope)).unwrap_or(0) as usize;
             let headers = item.get_index(scope, 1).map(|h| crate::cache_matching::headers(scope, h)).unwrap_or_default();
-            batch.push(Stored { id: 0, request: Entry::new(url, headers, vary), meta, response });
+            batch.push(Stored { id: 0, request: Entry::new(url, headers, vary), meta, response, size });
         }
     }
     if has_duplicate(&batch) {

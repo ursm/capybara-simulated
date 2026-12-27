@@ -172,6 +172,7 @@ mod ws_handshake;
 mod ws_state;
 mod url_pattern;
 mod storage_areas;
+mod storage_manager;
 mod xhr_state;
 mod keys;
 mod cache_matching;

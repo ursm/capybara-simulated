@@ -339,6 +339,8 @@ const TREES = [
   'compression',                       // CompressionStream / DecompressionStream: the formats, corrupt, cut short and
                                        // trailing input, the chunks they take (compression_streams.rs). `.any.js`
                                        // throughout, no layout.
+  'storage',                           // The Storage Standard's StorageManager: `navigator.storage.estimate()`,
+                                       // `persist()` and `persisted()`, in windows and workers. No layout.
   'css/geometry',                      // DOMMatrix / DOMPoint / DOMRect / DOMQuad — the geometry interfaces
                                        // canvas transforms, Path2D.addPath and app code build on, and the
                                        // CSS transform list `new DOMMatrix(string)` parses.
@@ -460,6 +462,7 @@ const SUPPORT_TREES = [
 // FileAPI/BlobURL/cross-partition* tests pull in by absolute path on top of
 // the vendored common/dispatcher framework; neither tree is in TREES.
 const SUPPORT_FILES = [
+  'storage/buckets/resources/util.js', // the bucket tests' helper (left out below), which storage/estimate-indexeddb loads
   'wasm/incrementer.wasm',            // the module wasm/webapi fetches
   'html/resources/common.js',
   'html/semantics/interfaces.js',     // the element interfaces by name: html/editing/dnd's `draggable` reflection
@@ -628,9 +631,11 @@ const SELECTED_FILES = {
 // Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is
 // backlog: HTML's "Queue a violation report" is normative, and the Reporting API it reports through is not built.
 // css/css-anchor-position/container-queries/ holds the tests of css-anchor-position-2, a draft of `container-type: anchored`
-// that Chrome alone ships (measured 2026-12-26): once a second engine has it.
+// that Chrome alone ships (measured 2026-12-26): once a second engine has it. storage/buckets/ holds the Storage Buckets
+// API's, a WICG proposal Chrome alone ships: once it is a standard.
 const EXCLUDED_PREFIXES = [
   'html/cross-origin-opener-policy/reporting/',
+  'storage/buckets/',
   'css/css-anchor-position/container-queries/'
 ];
 

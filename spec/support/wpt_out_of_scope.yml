@@ -61,28 +61,28 @@ IndexedDB/back-forward-cache-open-transaction.window.js:
 IndexedDB/storage-buckets.https.any.js:
 - name: Basic test that buckets create independent databases.
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
 - name: Tests trying to use indexedDB in a deleted bucket.
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
-- name: "[dedicatedworker] [harness] ERROR"
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[dedicatedworker] Basic test that buckets create independent databases."
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
-- name: "[dedicatedworker] [harness] no subtests"
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[dedicatedworker] Tests trying to use indexedDB in a deleted bucket."
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
-- name: "[serviceworker] [harness] ERROR"
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[serviceworker] Basic test that buckets create independent databases."
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
-- name: "[serviceworker] [harness] no subtests"
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[serviceworker] Tests trying to use indexedDB in a deleted bucket."
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
-    only Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB`
-    are not implemented, and the test's /storage/buckets/ helpers are not vendored."
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
 WebCryptoAPI/derive_bits_keys/argon2.tentative.https.any.js:
 - name: setup - define tests
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -89605,18 +89605,30 @@ selection/stringifier_editable_element.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 service-workers/cache-storage/cache-storage-buckets.https.any.js:
+- name: "[dedicatedworker] cache.open promise is rejected when bucket is gone"
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[dedicatedworker] caches from different buckets have different contents"
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[serviceworker] cache.open promise is rejected when bucket is gone"
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
+- name: "[serviceworker] caches from different buckets have different contents"
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
 - name: cache.open promise is rejected when bucket is gone
-  reason: "[WICG] Storage Buckets API (navigator.storageBuckets, https://wicg.github.io/storage-buckets/)
-    — an unratified WICG Community Group draft shipped only in Chromium (no Firefox/Safari).
-    Buildable in-process (a bucket dimension on the origin-partitioned cache store),
-    but unratified specs default out per CLAUDE.md rule 1 (chasing an in-flux spec
-    bakes in churn). Re-audit if it advances to a ratified standard."
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
 - name: caches from different buckets have different contents
-  reason: "[WICG] Storage Buckets API (navigator.storageBuckets, https://wicg.github.io/storage-buckets/)
-    — an unratified WICG Community Group draft shipped only in Chromium (no Firefox/Safari).
-    Buildable in-process (a bucket dimension on the origin-partitioned cache store),
-    but unratified specs default out per CLAUDE.md rule 1 (chasing an in-flux spec
-    bakes in churn). Re-audit if it advances to a ratified standard."
+  reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
+    only Chromium ships): `navigator.storageBuckets` and its per-bucket storage are
+    not implemented."
 service-workers/service-worker/client-navigate.https.html:
 - name: Navigating to mixed-content iframe should reject with TypeError
   reason: 'The frame is navigated nowhere (no request, its document kept: its sibling
@@ -90979,6 +90991,58 @@ shadow-dom/reference-target/tentative/reference-target-basics.html:
   reason: 'Tentative shadowrootreferencetarget feature: cross-shadow-boundary ID/label/ARIA
     reference resolution the driver does not model; the property-reflection/label
     tests also depend on the unvendored testdriver automation harness.'
+storage/estimate-usage-details-caches.https.tentative.any.js:
+- name: estimate() shows usage increase after large value is stored
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/estimate-usage-details-indexeddb.https.tentative.any.js:
+- name: estimate() resolves to dictionary with usageDetails member
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: estimate() usage details reflects increase in indexedDB after large value
+    is stored
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/estimate-usage-details-service-workers.https.tentative.window.js:
+- name: estimate() shows usage increase after large value is stored
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/estimate-usage-details.https.tentative.any.js:
+- name: estimate() resolves to dictionary with members, including usageDetails
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/partitioned-estimate-usage-details-caches.tentative.https.sub.html:
+- name: Partitioned estimate() usage details for caches test.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/partitioned-estimate-usage-details-indexeddb.tentative.https.sub.html:
+- name: Partitioned estimate() usage details for indexeddb test.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+storage/partitioned-estimate-usage-details-service-workers.tentative.https.sub.html:
+- name: Partitioned estimate() usage details for service workers test.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 streams/readable-streams/from.any.js:
 - name: ReadableStream.from accepts a string
   reason: Holds the withdrawn `from(any asyncIterable)` signature, under which a string

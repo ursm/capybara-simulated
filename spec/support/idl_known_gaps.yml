@@ -108,7 +108,6 @@ Navigator:
   - serial
   - setAppBadge
   - share
-  - storage
   - storageBuckets
   # (…NavigatorID's Gecko compatibility mode too, as `oscpu` is: HTML §8.9.1.1)
   - taintEnabled

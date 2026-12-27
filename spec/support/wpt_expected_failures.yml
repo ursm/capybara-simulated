@@ -9854,11 +9854,6 @@ selection/script-and-style-elements.html:
   if they are display!=none'
 selection/toString-user-select-none.html:
 - 'Selection.toString() excludes nested user-select: none content'
-service-workers/cache-storage/cache-storage-buckets.https.any.js:
-- "[dedicatedworker] [harness] ERROR"
-- "[dedicatedworker] [harness] no subtests"
-- "[serviceworker] [harness] ERROR"
-- "[serviceworker] [harness] no subtests"
 # IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took
 # has been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body's
 # stream. Set body's stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError.
