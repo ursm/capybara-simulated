@@ -358,6 +358,10 @@
 - **Pseudo-elements** are styled as elements are: a container query and `@starting-style` reach `::before` and `::after`,
   `::slotted(…)::before` matches, and a container style query follows an animated custom property. A `::before` whose
   `content` becomes `none` ends its animations.
+- **An inline element with a block in it, or a `table-cell`, right in a `display: -webkit-box`** is laid out: the page had no
+  box at all.
+- A block in a horizontal `display: -webkit-box` wraps its text where the box is narrower, and a `<br>` of a table's `display`
+  breaks the line.
 - The contents of a `<details>` that is a flex or grid container itself are laid out in its contents' box, not as its
   items.
 - An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.

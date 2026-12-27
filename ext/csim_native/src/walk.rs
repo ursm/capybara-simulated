@@ -104,11 +104,12 @@ pub(crate) fn legacy_box(style: &ComputedValues) -> bool {
     matches!(style.get_box().clone_display().inside(), DisplayInside::WebkitBox)
 }
 
-// …and whether a child of one, of this style, is inline content of an anonymous item rather than an item: inline-level
-// and in flow.
+// …and whether a child of one, of this style, is content of an anonymous item rather than an item: one of any
+// box but a block-level one, a part of a table or of a ruby too, in flow.
 pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
     let b = own.get_box();
-    matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
+    !matches!(b.clone_display().outside(), DisplayOutside::Block | DisplayOutside::None)
+        && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
 use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER};
@@ -1665,6 +1666,9 @@ struct FlexBasisSpec {
 }
 impl FlexBasisSpec {
     const AUTO: FlexBasisSpec = FlexBasisSpec { px: f64::NAN, frac: f64::NAN, prog: None, keyword: 0 };
+    // …`fit-content`, which an item of a horizontal legacy box is as wide as, whatever else is in the box, where it declares no
+    // width: it wraps in a box narrower than its text (Chrome and Firefox).
+    const FIT: FlexBasisSpec = FlexBasisSpec { keyword: 4, ..FlexBasisSpec::AUTO };
     fn of(style: &ComputedValues) -> Result<FlexBasisSpec, &'static str> {
         use style::values::generics::flex::GenericFlexBasis as FlexBasis;
         use style::values::generics::length::GenericSize as Size;
@@ -3643,6 +3647,8 @@ impl<'a> Walk<'a> {
                 let cd = self.laid_display(c, cb);
                 Ok(if cd.is_none() {
                     FlowPart::Nothing
+                } else if self.breaks_line(c, cd) {
+                    FlowPart::Inline
                 } else if matches!(cb.clone_position(), Position::Absolute | Position::Fixed) {
                     FlowPart::Kid(Kid::OutOfFlow)
                 } else if cb.clone_float() != Float::None {
@@ -4683,6 +4689,24 @@ impl<'a> Walk<'a> {
         Ok(false)
     }
 
+    // Whether `id` is a line break, or a place for one, whatever box its display would make it: a `<br>` or a `<wbr>` in a flex or
+    // grid container's run of bare text, though the style engine blockifies it as the container's child; and a `<br>` that is a
+    // part of a table, wherever it is (Chrome and Firefox).
+    fn breaks_line(&self, id: NodeId, display: Display) -> bool {
+        let of_items = || {
+            // (…an inline one is a break wherever it is)
+            if matches!((display.outside(), display.inside()), (DisplayOutside::Inline, DisplayInside::Flow)) {
+                return false;
+            }
+            let container = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element);
+            container.and_then(|p| Some(self.laid_display(p, self.style(p).ok()?.get_box()))).is_some_and(|d| d.is_item_container())
+        };
+        match self.node(id).rendering_tag() {
+            "br" => matches!(display.outside(), DisplayOutside::InternalTable | DisplayOutside::TableCaption) || of_items(),
+            "wbr" => of_items(),
+            _ => false,
+        }
+    }
     // The style of the flex or grid container whose item `id` is, where it is one's: a child of that box itself, not of the
     // one a `<details>`'s contents are in of their own (`details_content`).
     fn item_container(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -4840,12 +4864,22 @@ impl<'a> Walk<'a> {
                     // (…its sizes its own frame's, the other way round from the container's for an orthogonal item)
                     let cross_is_width = plan.main_is_x == self.inputs[at as usize].orthogonal;
                     let cross = CrossSize::of(if cross_is_width { &cpos.width } else { &cpos.height });
-                    let (own_align, basis) = if legacy { (Kw::Auto, FlexBasisSpec::AUTO) } else { (align_kw(cpos.align_self.0), FlexBasisSpec::of(&cs)?) };
+                    let (own_align, basis) = if legacy {
+                        let r = &self.inputs[at as usize];
+                        let fits = plan.main_is_x && !r.orthogonal && !r.replaced && CrossSize::of(&cpos.width) == CrossSize::Auto;
+                        (Kw::Auto, if fits { FlexBasisSpec::FIT } else { FlexBasisSpec::AUTO })
+                    } else {
+                        (align_kw(cpos.align_self.0), FlexBasisSpec::of(&cs)?)
+                    };
                     (own_align, self.own_sides(c), basis, cross, auto)
                 }
                 item => {
                     self.anonymous_item(id, idx, style, &item)?;
-                    (Kw::Auto, flow_sides(style), FlexBasisSpec::AUTO, CrossSize::Auto, 0)
+                    let fits = legacy && plan.main_is_x;
+                    if fits {
+                        self.inputs[at as usize].flex_shrink = 0.0;
+                    }
+                    (Kw::Auto, flow_sides(style), if fits { FlexBasisSpec::FIT } else { FlexBasisSpec::AUTO }, CrossSize::Auto, 0)
                 }
             };
             let cross_auto_margin = if plan.main_is_x { auto & (4 | 8) != 0 } else { auto & (1 | 2) != 0 };
@@ -4909,6 +4943,10 @@ impl<'a> Walk<'a> {
         rec.wm = self.wm(container);
         rec.legacy_align = legacy_align(style);
         rec
+    }
+    // …and of one in its container's own flow, its margins and height adjoining what is in it.
+    fn anonymous_flow(&self, container: NodeId, parent: i32, style: &ComputedValues) -> Input {
+        Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) }
     }
     // A `<details>` whose contents are in a block of their own (`details_apart`): its summary — a line for the one its UA
     // shadow tree holds, where it has none — and its generated boxes around HTML's `::details-content`.
@@ -5672,27 +5710,12 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    // …the one around a run of the container's bare text: its record (nid −1), and its lines.
+    // …the one around a run of the container's bare text, and of a legacy box's inline-level children: its record (nid −1), and
+    // what is in it.
     fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId]) -> Step {
         let at = self.inputs.len() as i32;
-        self.push_record(Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) });
-        let ws_mode = ws_mode_of(style)?;
-        let mut inline = false;
-        for &k in run {
-            let n = self.node(k);
-            if n.kind == NodeKind::Element || has_content(&n.data) || white_space_only_is_content(&n.data, self.text_ws_mode(k, ws_mode)?) {
-                inline = true;
-                break;
-            }
-        }
-        if !inline {
-            let r = &mut self.inputs[at as usize];
-            r.display = DISPLAY_BLOCK;
-            r.ws_mode = ws_mode;
-            r.lines_kept = lines_kept(style);
-            return Ok(());
-        }
-        self.text_block(run, at, style, ws_mode)
+        self.push_record(Input { starts_bfc: true, ..self.anonymous_flow(container, parent, style) });
+        self.block_contents(run, at, style)
     }
 
     // Where the streams stand, to take an attempt back to.
@@ -6402,16 +6425,14 @@ impl<'a> Walk<'a> {
         // has, so a MathML element is the inline its style makes it, a `display=block` `<math>` a block (ua.css), as
         // MathML Core's math boxes are on the line or a line of their own)
         let d = self.laid_display(c, cs.get_box());
-        // (…a `<br>` or a `<wbr>` a flex or grid container's run of bare text holds is still a line break, or a place for
-        // one, in the anonymous item, though the style engine blockifies it as the container's child)
-        let blockified_break = matches!(tag, "br" | "wbr") && self.item_container(c).is_some();
-        if !matches!(d.outside(), DisplayOutside::Inline) && !blockified_break {
+        let breaks = self.breaks_line(c, d);
+        if !matches!(d.outside(), DisplayOutside::Inline) && !breaks {
             return Err("block-level-box-in-inline-content");
         }
         // An ATOMIC inline — an `inline-block` — is one box on the line: its own record subtree under the block of
         // lines, laid out and hung from its baseline by the layout; an inline-LEVEL `<br>` still breaks the
         // line whatever its inside display (`isLineBreak`).
-        if (!matches!(d.inside(), DisplayInside::Flow) && tag != "br") || replaced_or_control(self.arena, c, node) {
+        if (!matches!(d.inside(), DisplayInside::Flow) && tag != "br" && !breaks) || replaced_or_control(self.arena, c, node) {
             // (…`top` / `bottom` hang it from the LINE, with no ascent of its own; the others move its ascent: a SHIFT
             // by itself, an alignment against the parent's font by the figure the layout reads when the box is laid out)
             let parent = self.line_parent(c)?;
@@ -6462,7 +6483,7 @@ impl<'a> Walk<'a> {
         let line_mode = va.map_or(0, Va::line_mode);
         // A `<br>` breaks the line, clearing the floats on the side it names; a `<wbr>` is a place it may. Each is an
         // inline box of its own with NO edges, whatever it declares.
-        if tag == "br" || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
+        if tag == "br" || breaks || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
             // (…a `<wbr>`'s of no height: Chrome and Firefox)
             let font = if tag == "br" { cf } else { cf.of_no_height() };
             let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift, &font)?;
