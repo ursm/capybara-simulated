@@ -14,6 +14,7 @@ use crate::dom::{NaturalSize, NodeData, NodeId, NodeKind, RealmArena};
 use crate::image_decode::{decode, fits, svg_natural_size, unpremultiplied, Bitmap, Decoded};
 use crate::sheet_owners::{associates_sheet, pi_attributes, style_is_css};
 use crate::sheets::SheetSource;
+use crate::sprites::Held;
 use crate::style::{Screen, StyleEngine};
 use crate::svg_geometry as geometry;
 use crate::svg_lengths::Lengths;
@@ -106,7 +107,7 @@ impl Vector {
         }
         let mut styled = Styled::of(&document, &given, size);
         let Document { text, images } = styled.with_faces(|arena, engine, root| crate::svg_paint::image_document(arena, engine, root, size, pixels))?;
-        let images: Vec<Option<Picture>> = images.iter().map(|image| held(&styled.arena, image)).collect();
+        let images: Vec<Option<Picture>> = images.iter().map(Shown::held_picture).collect();
         crate::svg_paint::tree(&text, &images, &[])
     }
 }
@@ -124,13 +125,17 @@ pub(crate) fn natural_size(doc: &roxmltree::Document<'_>) -> NaturalSize {
 
 // An SVG image's document made, with the engine of its styles, shown in a viewport of its own.
 pub(crate) struct Styled {
-    arena: RealmArena,
+    pub(crate) arena: RealmArena,
     engine: StyleEngine,
-    root: NodeId,
+    pub(crate) root: NodeId,
 }
 impl Styled {
     // …the attributes `given` in place of its root's own of those names.
     pub(crate) fn of(parsed: &roxmltree::Document<'_>, given: &[(&str, String)], viewport: [f64; 2]) -> Styled {
+        Styled::showing(parsed, given, viewport, |_| None)
+    }
+    // …and the images `held` has by their `href`s, beside those that hold themselves (a `data:` URL's).
+    pub(crate) fn showing(parsed: &roxmltree::Document<'_>, given: &[(&str, String)], viewport: [f64; 2], held: impl Fn(&str) -> Option<Held>) -> Styled {
         let mut arena = RealmArena::default();
         arena.style_lock = crate::style::StyleLock::of_images();
         let doc = arena.create(NodeData::of_kind(NodeKind::Document, Vec::new()), None);
@@ -142,7 +147,16 @@ impl Styled {
             let id = arena.create(n, Some(doc));
             sheets.extend(linked_sheet(&arena, id));
         }
-        let root = build(&mut arena, doc, parsed.root_element(), given, &mut sheets);
+        let mut images = Vec::new();
+        let root = build(&mut arena, doc, parsed.root_element(), given, &mut sheets, &mut images);
+        let mut shown = rustc_hash::FxHashMap::default();
+        for id in images {
+            let Some(n) = arena.get(id) else { continue };
+            let Some(image) = n.svg_href().and_then(|href| holding(href).or_else(|| held(href).filter(|_| &*n.local_name == "image"))) else { continue };
+            arena.set_natural_size(id, Some(image.bitmap.natural));
+            shown.insert(id, image);
+        }
+        arena.sprites.held = Some(shown);
         let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), touch: false };
         let mut engine = StyleEngine::for_document(None, &arena, URL, false, false, screen);
         let lock = arena.style_lock.0.clone();
@@ -192,14 +206,20 @@ fn contained<R>(draw: impl FnOnce() -> Option<R>) -> Option<R> {
     crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw))).ok().flatten()
 }
 
-// The picture of an `<image>` of it, whose URL holds it.
-fn held(arena: &RealmArena, image: &Shown) -> Option<Picture> {
-    let href = arena.get(image.el)?.svg_href()?.trim();
-    let Decoded::Bitmap(bitmap) = decode(&crate::data_url::process(href)?.1, None) else { return None };
-    match &bitmap.vector {
-        Some(vector) => vector.shown(image.size, image.fit.as_deref().unwrap_or_default()).map(Picture::Document),
-        None if bitmap.rgba.is_empty() => None,
-        None => crate::svg_paint::png([bitmap.width, bitmap.height], &bitmap.rgba),
+// The image a URL holds itself.
+fn holding(href: &str) -> Option<Held> {
+    let Decoded::Bitmap(bitmap) = decode(&crate::data_url::process(href.trim())?.1, None) else { return None };
+    Some(Held { bitmap: bitmap.into(), tainted: false })
+}
+impl Held {
+    // The picture of it in a rectangle of `size`, fitted as `fit` says.
+    pub(crate) fn picture(&self, size: [f64; 2], fit: Option<&str>) -> Option<Picture> {
+        let bitmap = &self.bitmap;
+        match &bitmap.vector {
+            Some(vector) => vector.shown(size, fit.unwrap_or_default()).map(Picture::Document),
+            None if bitmap.rgba.is_empty() => None,
+            None => crate::svg_paint::png([bitmap.width, bitmap.height], &bitmap.rgba),
+        }
     }
 }
 
@@ -209,8 +229,8 @@ pub(crate) fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
     roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().has_tag_name((&*ns!(svg), "svg")))
 }
 // `element` and all it holds, made in `arena` as a child of `parent`, the attributes `given` in place of its own of those names;
-// and the style sheets among them.
-fn build(arena: &mut RealmArena, parent: NodeId, element: roxmltree::Node<'_, '_>, given: &[(&str, String)], sheets: &mut Vec<SheetSource>) -> NodeId {
+// and the style sheets among them, and the elements that show an image.
+fn build(arena: &mut RealmArena, parent: NodeId, element: roxmltree::Node<'_, '_>, given: &[(&str, String)], sheets: &mut Vec<SheetSource>, images: &mut Vec<NodeId>) -> NodeId {
     let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
     n.local_name = element.tag_name().name().into();
     n.ns = element.tag_name().namespace().unwrap_or_default().into();
@@ -228,10 +248,14 @@ fn build(arena: &mut RealmArena, parent: NodeId, element: roxmltree::Node<'_, '_
         let css = element.children().filter_map(|c| c.text().filter(|_| c.is_text())).collect();
         sheets.push(sheet(css, n.plain_attr("media")));
     }
+    let shows = n.ns == ns!(svg) && matches!(&*n.local_name, "image" | "feImage");
     let id = arena.create(n, Some(parent));
+    if shows {
+        images.push(id);
+    }
     for child in element.children() {
         if child.is_element() {
-            crate::deep_stack::on_deep_stack(|| build(arena, id, child, &[], sheets));
+            crate::deep_stack::on_deep_stack(|| build(arena, id, child, &[], sheets, images));
         } else if let Some(text) = child.text().filter(|_| child.is_text()) {
             arena.create(NodeData::of_kind(NodeKind::Text, text.encode_utf16().collect()), Some(id));
         }

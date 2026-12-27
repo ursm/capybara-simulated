@@ -1,62 +1,221 @@
 // The external documents of the page's `<use>`s (SVG 2 §5.6, §3.1: `sprite.svg#icon`), each by the URL it was fetched from
 // (subresources.rs `use_reference`: the page's own origin's alone) — a document in an arena and with a style engine of its own
 // (svg_image.rs `Styled`), so that its style sheets apply to what is in it and the page's do not (§5.6.1; Chrome, where
-// Firefox has the page's do). It loads nothing: an `<image>` in it draws nothing, a `<use>` in it of a third document
-// neither, and its text is set in the system's faces.
+// Firefox has the page's do). What an instance of it holds is the page's to fetch (`sprite_wants`): its `<image>`s, and the
+// documents its own `<use>`s reference. Its text is set in the system's faces.
 
 use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dom::{NodeData, NodeId, RealmArena};
+use crate::image_decode::Bitmap;
 use crate::style::StyleEngine;
+use crate::svg_geometry as geometry;
 use crate::svg_image::{parsed, Styled};
 
+// The image an `<image>` of a document shown apart from any page shows, and whether it taints a canvas.
+#[derive(Clone)]
+pub(crate) struct Held {
+    pub(crate) bitmap: Arc<Bitmap>,
+    pub(crate) tainted: bool,
+}
+
+// What a document knows of others: a page's, every one its `<use>`s lead to (`own`); one of those, the page's (`of`) — and one
+// shown apart, its own images (`held`).
 #[derive(Default)]
-pub(crate) struct Sprites(rustc_hash::FxHashMap<String, Sprite>);
+pub(crate) struct Sprites {
+    own: Rc<Shelf>,
+    of: Option<Weak<Shelf>>,
+    pub(crate) held: Option<FxHashMap<NodeId, Held>>,
+}
+#[derive(Default)]
+struct Shelf {
+    documents: RefCell<FxHashMap<String, Rc<Sprite>>>,
+    images: RefCell<FxHashMap<String, Held>>,
+    // The page's `<use>`s of a document not obtained yet, or that leads on to others.
+    users: RefCell<FxHashSet<NodeId>>,
+    // The references being followed, none of which is in itself.
+    followed: RefCell<Vec<Reference>>,
+}
+// A document's URL, and the fragment that names a piece of it.
+type Reference = (String, Option<String>);
 struct Sprite {
     source: String,
-    // …made as it is first asked of, for a viewport of the page's: none for one that is no SVG document.
-    made: RefCell<Option<([f64; 2], Option<Styled>)>>,
+    // Whether anything in it may be fetched.
+    leads_on: bool,
+    // …made as it is asked of, for a viewport of the page's, one for each place it is asked of at once — in the instance of
+    // another it leads to: None for one that is no SVG document.
+    made: RefCell<Vec<([f64; 2], Option<Styled>)>>,
+}
+impl Sprites {
+    fn shelf(&self) -> Option<Rc<Shelf>> {
+        match &self.of {
+            Some(of) => of.upgrade(),
+            None => Some(self.own.clone()),
+        }
+    }
+}
+struct Following<'a>(&'a Shelf);
+impl Following<'_> {
+    fn of(shelf: &Shelf, reference: Reference) -> Following<'_> {
+        shelf.followed.borrow_mut().push(reference);
+        Following(shelf)
+    }
+}
+impl Drop for Following<'_> {
+    fn drop(&mut self) {
+        self.0.followed.borrow_mut().pop();
+    }
+}
+impl Shelf {
+    fn make(self: &Rc<Shelf>, sprite: &Sprite, url: &str, viewport: [f64; 2]) -> Option<Styled> {
+        let images = self.images.borrow();
+        let held = |href: &str| images.get(ada_url::Url::parse(href.trim(), Some(url)).ok()?.href()).cloned();
+        let mut styled = Styled::showing(&parsed(&sprite.source)?, &[], viewport, held);
+        styled.arena.location.set_url(url);
+        styled.arena.sprites.of = Some(Rc::downgrade(self));
+        Some(styled)
+    }
+}
+
+// What an instance leads to: a document, or an image with its `crossorigin`.
+pub(crate) enum Wanted {
+    Document(String),
+    Image(String, Option<String>),
+}
+#[derive(Default)]
+struct Wants {
+    all: Vec<Wanted>,
+    // …of these pieces of documents.
+    of: FxHashSet<Reference>,
 }
 
 impl RealmArena {
-    // The external document `url`, which `el` fetched, obtained `bytes`: what is drawn of it drawn anew.
-    pub(crate) fn sprite_obtained(&mut self, el: Option<NodeId>, url: String, bytes: &[u8]) {
+    // The external document `url` obtained `bytes`: what is drawn of it drawn anew.
+    pub(crate) fn sprite_obtained(&mut self, url: String, bytes: &[u8]) {
         let source = String::from_utf8_lossy(bytes).trim_start_matches('\u{feff}').to_owned();
-        self.sprites.0.insert(url, Sprite { source, made: RefCell::default() });
-        if let Some(el) = el {
-            self.replaced_resized(el);
+        let leads_on = source.contains("image") || source.contains("use");
+        self.sprites.own.documents.borrow_mut().insert(url, Rc::new(Sprite { source, leads_on, made: RefCell::default() }));
+        self.sprites_changed();
+    }
+    // …and an `<image>` in one, `url`.
+    pub(crate) fn sprite_image_obtained(&mut self, url: String, bytes: &[u8]) {
+        let crate::image_decode::Decoded::Bitmap(bitmap) = crate::image_decode::decode(bytes, None) else { return };
+        let tainted = ada_url::Url::parse(&url, None).is_ok_and(|url| url.protocol().starts_with("http") && url.origin() != self.location.origin());
+        self.sprites.own.images.borrow_mut().insert(url, Held { bitmap: bitmap.into(), tainted });
+        for sprite in self.sprites.own.documents.borrow().values().filter(|sprite| sprite.leads_on) {
+            sprite.made.borrow_mut().clear();
         }
+        self.sprites_changed();
+    }
+    fn sprites_changed(&mut self) {
+        for id in self.sprite_users() {
+            self.replaced_resized(id);
+        }
+    }
+    // The page's `<use>`s that what is obtained may change, or lead on.
+    pub(crate) fn sprite_users(&self) -> Vec<NodeId> {
+        let mut users = self.sprites.own.users.borrow_mut();
+        users.retain(|&id| self.get(id).is_some());
+        let mut users: Vec<NodeId> = users.iter().copied().collect();
+        users.sort_by_key(|id| id.to_f64() as u64);
+        users
+    }
+    // What the instance of the page's `<use>` `id` needs: the document it references, the
+    // `<image>`s in it, whatever they are hidden by, and what the `<use>`s in it need alike (Chrome; Firefox fetches the
+    // documents of every `<use>` in a document it obtained). Not those of a pattern's or a mask's, nor a `<feImage>`'s (Firefox;
+    // Chrome fetches them, and draws nothing of them).
+    pub(crate) fn sprite_wants(&self, id: NodeId) -> Vec<Wanted> {
+        let mut wants = Wants::default();
+        self.gather_wants(id, &mut wants, &mut FxHashSet::default());
+        let mut users = self.sprites.own.users.borrow_mut();
+        let settled = |url: &String| self.sprites.own.documents.borrow().get(url).is_some_and(|sprite| !sprite.leads_on);
+        match &wants.all[..] {
+            [] => users.remove(&id),
+            [Wanted::Document(url)] if settled(url) => users.remove(&id),
+            _ => users.insert(id),
+        };
+        wants.all
+    }
+    // …those of `id` and all it holds, `seen` the elements of its document referenced already.
+    fn gather_wants(&self, id: NodeId, wants: &mut Wants, seen: &mut FxHashSet<NodeId>) {
+        let Some(n) = self.get(id).filter(|n| geometry::is_svg(n)) else { return };
+        match &*n.local_name {
+            "image" => {
+                if let Some(url) = self.reference_url(id, n).filter(|url| url.protocol() != "data:") {
+                    wants.all.push(Wanted::Image(url.href().to_owned(), n.plain_attr("crossorigin").map(str::to_owned)));
+                }
+            }
+            "use" => match geometry::use_target(self, id, n) {
+                Some(target) => {
+                    if self.sprites.of.is_some() && seen.insert(target) {
+                        self.gather_wants(target, wants, seen);
+                    }
+                }
+                None => {
+                    let Some(reference) = self.sprite_reference(id, n).filter(|reference| !wants.of.contains(reference)) else { return };
+                    wants.all.push(Wanted::Document(reference.0.clone()));
+                    wants.of.insert(reference);
+                    self.in_sprite_styled(id, n, true, |styled, target| styled.arena.gather_wants(target, wants, &mut FxHashSet::default()));
+                }
+            },
+            _ => {}
+        }
+        for &child in n.children.iter() {
+            crate::deep_stack::on_deep_stack(|| self.gather_wants(child, wants, seen));
+        }
+    }
+    // The URL the `href` of `id` is, None where it is empty or a fragment alone.
+    fn reference_url(&self, id: NodeId, n: &NodeData) -> Option<ada_url::Url> {
+        let href = n.svg_href().map(str::trim).filter(|href| !href.is_empty() && !href.starts_with('#'))?;
+        let doc = self.shadow_including_root(id);
+        let own = self.document_url(doc, false);
+        let base = crate::url_ops::base_element_url(self, doc, &own, None).and_then(|(_, base)| base);
+        ada_url::Url::parse(href, Some(base.as_deref().unwrap_or(&own))).ok()
+    }
+    // …the piece of a document the `<use>` `id` references.
+    fn sprite_reference(&self, id: NodeId, n: &NodeData) -> Option<Reference> {
+        let mut url = self.reference_url(id, n)?;
+        let fragment = url.has_hash().then(|| url.hash().trim_start_matches('#').to_owned());
+        url.set_hash(None);
+        Some((url.href().to_owned(), fragment))
     }
     // What `ask` answers of the element the `<use>` `id` references in another document — its root, for a URL of no fragment
     // (SVG 2 §5.6; Chrome, where Firefox draws nothing) — with that document's arena and engine: None for a reference to
     // nothing, or to a document not obtained.
     pub(crate) fn in_sprite<R>(&self, id: NodeId, n: &NodeData, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> Option<R>) -> Option<R> {
-        let sprites = &self.realm_state(n.realm)?.sprites.0;
-        if sprites.is_empty() {
+        self.in_sprite_styled(id, n, false, |styled, target| styled.with_faces(|arena, engine, _| ask(arena, engine, target)))?
+    }
+    // …of the document itself, where it `leads_on` if that is asked.
+    fn in_sprite_styled<R>(&self, id: NodeId, n: &NodeData, leads_on: bool, ask: impl FnOnce(&mut Styled, NodeId) -> R) -> Option<R> {
+        let shelf = self.realm_state(n.realm)?.sprites.shelf()?;
+        if shelf.documents.borrow().is_empty() {
             return None;
         }
-        let href = n.svg_href()?.trim();
-        let (document, fragment) = href.split_once('#').map_or((href, None), |(document, fragment)| (document, Some(fragment)));
-        if document.is_empty() {
+        let reference = self.sprite_reference(id, n)?;
+        let sprite = shelf.documents.borrow().get(&reference.0).filter(|sprite| sprite.leads_on || !leads_on)?.clone();
+        if shelf.followed.borrow().contains(&reference) {
             return None;
         }
-        let doc = self.shadow_including_root(id);
-        let own = self.document_url(doc, false);
-        let base = crate::url_ops::base_element_url(self, doc, &own, None).and_then(|(_, base)| base);
-        let url = ada_url::Url::parse(document, Some(base.as_deref().unwrap_or(&own))).ok()?;
-        let sprite = sprites.get(url.href())?;
         let viewport = self.window_viewport.size();
-        let mut made = sprite.made.borrow_mut();
-        let (_, styled) = match &mut *made {
-            Some(made) if made.0 == viewport => made,
-            made => made.insert((viewport, parsed(&sprite.source).map(|document| Styled::of(&document, &[], viewport)))),
+        let spare = {
+            let mut made = sprite.made.borrow_mut();
+            made.retain(|(of, _)| *of == viewport);
+            made.pop()
         };
-        styled.as_mut()?.with_faces(|arena, engine, root| {
-            let target = match fragment {
-                Some(fragment) => crate::svg_geometry::referenced(arena, root, &format!("#{fragment}"))?,
-                None => root,
-            };
-            ask(arena, engine, target)
-        })
+        let mut styled = spare.map_or_else(|| shelf.make(&sprite, &reference.0, viewport), |(_, styled)| styled);
+        let target = styled.as_ref().and_then(|styled| match &reference.1 {
+            Some(fragment) => geometry::referenced(&styled.arena, styled.root, &format!("#{fragment}")),
+            None => Some(styled.root),
+        });
+        let answer = styled.as_mut().zip(target).map(|(styled, target)| {
+            let _following = Following::of(&shelf, reference);
+            ask(styled, target)
+        });
+        sprite.made.borrow_mut().push((viewport, styled));
+        answer
     }
 }

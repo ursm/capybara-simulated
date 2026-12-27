@@ -72,6 +72,9 @@
   filter's `<feImage>`, of an image or of an element, in it and on the page.
 - **A `<use>` of another document** of the page's origin, `<use href="/icons.svg#name">`, draws what it names, which has a box
   and is hit.
+- What a `<use>`d element of another document holds is shown too: its `<image>`s, and what the `<use>`s in it name in a third.
+- A background and a video's `poster` of another origin are painted, and an `<image>` in an SVG image at its own size where it
+  gives none.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
 - Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —

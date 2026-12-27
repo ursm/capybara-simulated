@@ -4097,14 +4097,14 @@ module Capybara
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
         client = client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer)
         # (…and an image's — a poster's, a background's — or a track's its body, whatever type it is served as, which no
-        # browser goes by; its bytes as they came, which a text body would mangle)
+        # browser goes by; its bytes as they came, which a text body would mangle — an opaque response's too, which it shows)
         body  = %w[image track].include?(dest.to_s)
         fetch = -> {
           result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                               credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                               initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
           meta = result && Native.resource_timing_meta(result)
-          meta['body'] = document_payload(result['body_raw']) if meta && body
+          meta['body'] = document_payload(result['body_raw'] || result['opaque_render']) if meta && body
           meta
         }
         # (…a track's landing as long after its fetch began as its server took)

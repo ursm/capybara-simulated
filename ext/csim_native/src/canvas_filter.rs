@@ -9,7 +9,7 @@ use style::values::computed::effects::Filter;
 use crate::canvas::{filter_reach, Edges, Oom};
 use crate::dom::NodeId;
 use crate::paint::effects::{filtered, function_step, Step};
-use crate::svg_paint::Applied;
+use crate::svg_paint::{Applied, Source};
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
@@ -56,7 +56,10 @@ impl CanvasFilter {
         }).collect();
         filtered(scope, rgba, size[0], &steps, Edges::Held)?;
         let arena = &crate::dom::dom(scope).arena;
-        Ok(steps.iter().any(|step| step.images().iter().any(|image| arena.fe_image_taints(image.el))))
+        Ok(steps.iter().any(|step| step.images().iter().any(|image| match &image.of {
+            Source::Element(el) => arena.fe_image_taints(*el),
+            Source::Held(held) => held.as_ref().is_some_and(|held| held.tainted),
+        })))
     }
     // …through the `<filter>` one of its functions names, the bounding box it is of the canvas's: None for none, or
     // for one of no primitives (Chrome and Firefox).

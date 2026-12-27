@@ -140,6 +140,10 @@ RSpec.describe 'an SVG image as a document' do
       'RB--/RB--/----/----',
       "<svg><image xlink:href=\"#{halves}\" width=\"20\" height=\"20\"/></svg>"
     ],
+    '…of its own size' => [
+      '-GG-/-GG-/----/----',
+      "<svg><image href=\"#{url['<svg width="20" height="20"><rect width="20" height="20" fill="lime"/></svg>', '0 0 20 20']}\" x=\"10\"/></svg>"
+    ],
     'a <feImage> in it' => [
       'RRBB/RRBB/RRBB/RRBB',
       "<svg><filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feImage href=\"#{halves}\"/></filter><rect width=\"40\" height=\"40\" filter=\"url(#f)\"/></svg>"

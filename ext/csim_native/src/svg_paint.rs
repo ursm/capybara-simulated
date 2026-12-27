@@ -29,6 +29,7 @@ use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
 use crate::paint::effects::{function_step, Step};
+use crate::sprites::Held;
 use crate::svg_geometry::{self as geometry, Affine, Placed, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
 use crate::svg_text_layout::{text_layout, Fragment};
@@ -40,11 +41,33 @@ pub(crate) struct Document {
     pub(crate) images: Vec<Shown>,
 }
 // An `<image>` as it is drawn: in a rectangle of this size, fitted as its `preserveAspectRatio` says.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Shown {
-    pub(crate) el: NodeId,
+    pub(crate) of: Source,
     pub(crate) size: [f64; 2],
     pub(crate) fit: Option<String>,
+}
+// …the image a page's element shows, or the one an element of a document apart from any page holds, if it does.
+#[derive(Clone)]
+pub(crate) enum Source {
+    Element(NodeId),
+    Held(Option<Held>),
+}
+impl PartialEq for Source {
+    fn eq(&self, other: &Source) -> bool {
+        match (self, other) {
+            (Source::Element(a), Source::Element(b)) => a == b,
+            (Source::Held(a), Source::Held(b)) => a.as_ref().map(|a| std::sync::Arc::as_ptr(&a.bitmap)) == b.as_ref().map(|b| std::sync::Arc::as_ptr(&b.bitmap)),
+            _ => false,
+        }
+    }
+}
+impl Shown {
+    // The picture of one an element holds.
+    pub(crate) fn held_picture(&self) -> Option<Picture> {
+        let Source::Held(held) = &self.of else { return None };
+        held.as_ref()?.picture(self.size, self.fit.as_deref())
+    }
 }
 // …and what is drawn there: pixels, as a PNG, or an SVG image's own document, made for that rectangle.
 #[derive(Clone)]
@@ -302,13 +325,11 @@ struct Writer<'a> {
     in_resource: bool,
     // Whether a filter's primitives are all of sRGB, whatever they say.
     srgb: bool,
-    // Whether the arena is an external document's (sprites.rs), whose `<image>`s have no picture.
-    external: bool,
 }
 
 impl<'a> Writer<'a> {
     fn new(arena: &'a RealmArena, svg: NodeId, objects: &'a Objects, page: Affine, limit: [f64; 4]) -> Self {
-        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, limit, images: Vec::new(), in_resource: false, srgb: false, external: false }
+        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, limit, images: Vec::new(), in_resource: false, srgb: false }
     }
     // `content` written in a group of the transform `m` and the attributes `effects`.
     fn group(&mut self, m: &Affine, effects: &str, content: impl FnOnce(&mut Self)) {
@@ -442,11 +463,12 @@ impl<'a> Writer<'a> {
         let (page, ids, limit, srgb, in_resource) = (self.page, self.ids, self.limit, self.srgb, self.in_resource);
         let written = geometry::expand_external(self.arena, id, n, Some(s), |arena, target, tn| {
             let objects = Objects::default();
-            let mut writer = Writer { ids, srgb, in_resource, external: true, ..Writer::new(arena, target, &objects, page, limit) };
+            let mut writer = Writer { ids, srgb, in_resource, images: self.images.clone(), ..Writer::new(arena, target, &objects, page, limit) };
             write(&mut writer, target, tn);
-            (writer.out, writer.defs, writer.ids)
+            (writer.out, writer.defs, writer.ids, writer.images)
         });
-        if let Some((out, defs, ids)) = written {
+        if let Some((out, defs, ids, images)) = written {
+            self.images = images;
             self.out.push_str(&out);
             self.defs.push_str(&defs);
             self.ids = ids;
@@ -510,7 +532,7 @@ impl<'a> Writer<'a> {
         let rendering = if matches!(s.get_inherited_box().image_rendering, Rendering::Auto) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let (w, h) = (x1 - x0, y1 - y0);
         let fit = n.plain_attr("preserveAspectRatio");
-        let image = self.shown(Shown { el: id, size: [w, h], fit: fit.map(str::to_owned) });
+        let image = self.shown(id, [w, h], fit.map(str::to_owned));
         let fit = fit.map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{image}"/>"#);
     }
@@ -1095,15 +1117,14 @@ impl<'a> Writer<'a> {
             }
             return;
         }
-        let image = self.shown(Shown { el: id, size, fit: n.plain_attr("preserveAspectRatio").map(str::to_owned) });
+        let image = self.shown(id, size, n.plain_attr("preserveAspectRatio").map(str::to_owned));
         let rendering = if s.is_none_or(|s| matches!(s.get_inherited_box().image_rendering, Rendering::Auto)) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let _ = write!(self.out, r#"{rendering} href="image:{image}""#);
     }
-    // The place of `shown` among the images the document draws.
-    fn shown(&mut self, shown: Shown) -> usize {
-        if self.external {
-            return usize::MAX;
-        }
+    // The place among the images the document draws of what the element `el` shows, in a rectangle of `size`, fitted as `fit` says.
+    fn shown(&mut self, el: NodeId, size: [f64; 2], fit: Option<String>) -> usize {
+        let of = self.arena.sprites.held.as_ref().map_or(Source::Element(el), |held| Source::Held(held.get(&el).cloned()));
+        let shown = Shown { of, size, fit };
         self.images.iter().position(|image| *image == shown).unwrap_or_else(|| {
             self.images.push(shown);
             self.images.len() - 1

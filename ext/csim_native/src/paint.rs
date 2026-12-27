@@ -63,6 +63,7 @@ use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
+use crate::svg_paint::Source;
 use crate::walk::WalkDisplay;
 
 // The text pieces the last pass that paints placed (pieces.rs): `[x, y, baseline, width, justify, owner,
@@ -134,7 +135,11 @@ struct Svg {
 
 // The pictures of the images such a document draws (`Document::images`).
 fn pictures(scope: &mut v8::PinScope<'_, '_>, document: &crate::svg_paint::Document) -> Vec<Option<crate::svg_paint::Picture>> {
-    document.images.iter().map(|image| crate::canvas_image::ImageSource::element(scope, image.el).picture(scope, image)).collect()
+    let picture = |image: &crate::svg_paint::Shown| match image.of {
+        Source::Element(el) => crate::canvas_image::ImageSource::element(scope, el).picture(scope, image),
+        Source::Held(_) => image.held_picture(),
+    };
+    document.images.iter().map(picture).collect()
 }
 
 // A group of layers drawn as one at its opacity (CSS Color 4 §4: "the element (including its content) is rendered into an
