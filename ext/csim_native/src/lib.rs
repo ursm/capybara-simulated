@@ -171,6 +171,7 @@ mod ws_frame;
 mod ws_handshake;
 mod ws_state;
 mod url_pattern;
+mod view_transitions;
 mod storage_areas;
 mod storage_manager;
 mod xhr_state;

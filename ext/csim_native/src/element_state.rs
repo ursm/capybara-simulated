@@ -8,7 +8,7 @@
 use web_atoms::local_name;
 use crate::dom::{
     NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_CUSTOM, STATE_FILTERED,
-    STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_FULLSCREEN, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER,
+    STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_FULLSCREEN, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER, STATE_VIEW_TRANSITION,
     STATE_SELECTED,
 };
 use crate::reflect_keywords::{BUTTON_TYPE, TABLES};
@@ -752,10 +752,14 @@ impl RealmArena {
     // it or stacks it, whatever it sits in. Its state bits alone: what `:modal` and `:popover-open` match besides — being
     // connected — they hold too, as an element's removing steps close it or hide it.
     pub(crate) fn in_top_layer(&self, id: NodeId) -> bool {
-        self.has_state(id, STATE_TOP_LAYER)
+        self.has_state(id, STATE_TOP_LAYER | STATE_VIEW_TRANSITION)
     }
-    // …its place there, the bottom one 0 — None for one not in it.
+    // …its place there, the bottom one 0 — None for one not in it. (A view transition's tree over them all: CSS View
+    // Transitions 1 §3.2.1.)
     pub(crate) fn top_layer_place(&self, id: NodeId) -> Option<usize> {
+        if self.view_transition.is_some() && self.has_state(id, STATE_VIEW_TRANSITION) {
+            return Some(self.top_layer.len());
+        }
         self.top_layer.iter().position(|&e| e == id)
     }
     // …and the topmost modal dialog or fullscreen element of its top layers, which blocks its document (`is_inert`).

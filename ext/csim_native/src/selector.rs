@@ -129,7 +129,11 @@ impl ToCss for PseudoEl {
 impl PseudoElement for PseudoEl {
     type Impl = CsimImpl;
     fn accepts_state_pseudo_classes(&self) -> bool {
-        self.0.starts_with("-webkit-") || self.0 == "picker(select)"
+        self.0.starts_with("-webkit-") || self.0 == "picker(select)" || self.is_in_pseudo_element_tree()
+    }
+    // …`:only-child` alone after one of a view transition's named ones (CSS View Transitions 1 §3.1).
+    fn is_in_pseudo_element_tree(&self) -> bool {
+        self.0.starts_with("view-transition-")
     }
     // A tree-abiding pseudo-element may follow `::slotted()` (CSS Scoping): `::slotted(p)::before`.
     fn valid_after_slotted(&self) -> bool {
@@ -247,6 +251,19 @@ impl<'i> Parser<'i> for CsimParser<'_> {
                 return Ok(PseudoClass { name, arg: Some(ident) });
             }
         }
+        // `:active-view-transition-type(<custom-ident>#)`, its types kept joined by what no identifier holds.
+        if name == "active-view-transition-type" {
+            let types = arguments.try_parse(|p| {
+                let types = p.parse_comma_separated(|p| Ok::<_, cssparser::ParseError<'i, ()>>(p.expect_ident()?.as_ref().to_owned()))?;
+                p.expect_exhausted()?;
+                Ok::<_, cssparser::ParseError<'i, ()>>(types)
+            });
+            if let Ok(types) = types
+                && !types.iter().any(|ty| ["inherit", "initial", "unset", "revert", "revert-layer", "default"].iter().any(|word| ty.eq_ignore_ascii_case(word)))
+            {
+                return Ok(PseudoClass { name, arg: Some(types.join("\0")) });
+            }
+        }
         Err(arguments.new_custom_error(SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name.into())))
     }
 
@@ -292,22 +309,23 @@ impl<'i> Parser<'i> for CsimParser<'_> {
             }
             "view-transition-group" | "view-transition-image-pair" | "view-transition-old" | "view-transition-new" => {
                 // `<pt-name-and-class-selector>`: `*` or a name, then `.class`es — or the classes alone — each a
-                // `<custom-ident>` (no CSS-wide keyword, no `default`), a class's dot directly before it.
+                // `<custom-ident>` (no CSS-wide keyword, no `default`), and no white space between any two of them.
                 let custom_ident = |ident: &str| {
                     !["initial", "inherit", "unset", "revert", "revert-layer", "default"].iter().any(|k| ident.eq_ignore_ascii_case(k))
                 };
                 let named = arguments.try_parse(|p| p.expect_delim('*')).is_ok()
                     || arguments.try_parse(|p| p.expect_ident().map(|i| custom_ident(i)).ok().filter(|&ok| ok).ok_or(())).is_ok();
                 let mut classes = 0;
+                if !named {
+                    arguments.skip_whitespace();
+                }
                 while !arguments.is_exhausted() {
-                    arguments.expect_delim('.')?;
                     let location = arguments.current_source_location();
-                    match arguments.next_including_whitespace()? {
-                        cssparser::Token::Ident(class) if custom_ident(class) => classes += 1,
-                        token => {
-                            let token = token.clone();
-                            return Err(location.new_unexpected_token_error(token));
-                        }
+                    let dot = arguments.next_including_whitespace()?.clone();
+                    let class = arguments.next_including_whitespace().cloned();
+                    match (dot, class) {
+                        (cssparser::Token::Delim('.'), Ok(cssparser::Token::Ident(class))) if custom_ident(&class) => classes += 1,
+                        (token, _) => return Err(location.new_unexpected_token_error(token)),
                     }
                 }
                 if !named && classes == 0 {
@@ -490,6 +508,7 @@ impl<'a> Element for NodeRef<'a> {
             return match pc.name.as_str() {
                 "state" => arena.has_custom_state(id, arg),
                 "lang" => arena.matches_lang(id, arg),
+                "active-view-transition-type" => arena.in_view_transition(id).is_some_and(|t| arg.split('\0').any(|ty| t.types.iter().any(|own| own == ty))),
                 "dir" => match arg.as_str() {
                     "rtl" => arena.is_rtl(id),
                     "ltr" => !arena.is_rtl(id),
@@ -505,6 +524,7 @@ impl<'a> Element for NodeRef<'a> {
             "focus-within" => arena.has_focus_within(id),
             "hover" => arena.is_hovered(id),
             "active" => arena.is_active(id),
+            "active-view-transition" => arena.in_view_transition(id).is_some(),
             "checked" => arena.is_checked(id),
             "indeterminate" => arena.is_indeterminate(id),
             "disabled" => arena.is_actually_disabled(id),
@@ -604,6 +624,7 @@ fn is_native_pseudo_class(name: &str) -> bool {
             | "-webkit-any-link"
             | "visited"
             | "active"
+            | "active-view-transition"
             | "autofill"
             | "-webkit-autofill"
             | "focus"
@@ -644,13 +665,22 @@ fn parse(text: &str, namespaces: Option<&Namespaces>) -> Option<SelectorList<Csi
 }
 
 // CSSOM getComputedStyle's pseudo-element argument "parsed as a <pseudo-element-selector>": the pseudo-element's name
-// (lowercase, a functional one's alone) where `text` is one — `::before`, a legacy `:before`, `::highlight(x)`,
-// nothing before or after it, white space included (inside a function its end closes, it is the function's) — and None
-// where it is not: `::slotted()` and `::part()`, and a view transition pseudo-element of anything but one name (`*`, a
+// (lowercase, a functional one's alone, but in a view transition's tree) where `text` is one — `::before`, a legacy
+// `:before`, `::highlight(x)`, nothing before or after it, white space included (inside a function its end closes, it is the
+// function's) — and None where it is not: `::slotted()` and `::part()`, and a view transition pseudo-element of anything but one name (`*`, a
 // class), which names no one pseudo-element (the WPT's getComputedStyle-pseudo-with-argument, Chrome and Firefox alike);
 // nor one of a `::-webkit-…`, a name no pseudo-element here has (getComputedStyle-pseudo, Firefox).
 pub fn pseudo_element_selector(text: &str) -> Option<String> {
-    lone_pseudo_element(text).filter(|name| !name.starts_with("-webkit-"))
+    let name = lone_pseudo_element(text).filter(|name| !name.starts_with("-webkit-"))?;
+    // (…one of a view transition's tree by the name it is of)
+    match crate::view_transitions::pseudo_named(&format!("{name}{}", argument(text, &name))) {
+        Some(named) => Some(named.to_css_string().trim_start_matches(':').to_owned()),
+        None => Some(name),
+    }
+}
+// What follows `name` in `text`, a functional pseudo-element's argument as written.
+fn argument<'a>(text: &'a str, name: &str) -> &'a str {
+    text.trim_start_matches(':').get(name.len()..).filter(|rest| rest.starts_with('(')).unwrap_or("")
 }
 // …and the name of whatever pseudo-element that parses `text` is alone.
 fn lone_pseudo_element(text: &str) -> Option<String> {
@@ -670,9 +700,7 @@ fn lone_pseudo_element(text: &str) -> Option<String> {
 // Pseudo-Elements 4) that no selector here matches, which an effect names all the same (Chrome 159 takes each).
 pub fn effect_pseudo_element(text: &str) -> Option<String> {
     if let Some(name) = lone_pseudo_element(text) {
-        // (…a functional one's argument as written)
-        let argument = text.trim_start_matches(':').get(name.len()..).filter(|rest| rest.starts_with('('));
-        return Some(format!("::{name}{}", argument.unwrap_or("")));
+        return Some(format!("::{name}{}", argument(text, &name)));
     }
     let lower = text.to_ascii_lowercase();
     let known = match lower.strip_prefix("::")?.split_once('(') {
@@ -920,7 +948,9 @@ mod pseudo_argument_tests {
             ("::before /*(*/", None),
             ("::highlight(x/*)*/ ", Some("highlight")),
             ("::highlight(name\t", Some("highlight")),
-            ("::view-transition-new(name)", Some("view-transition-new")),
+            ("::view-transition-new(name)", Some("view-transition-new(name)")),
+            ("::view-transition-group( \\66oo )", Some("view-transition-group(foo)")),
+            ("::view-transition", Some("view-transition")),
             ("::view-transition-new(*)", None),
             ("::view-transition-new(/**/*)", None),
             ("::view-transition-new(a.b)", None),

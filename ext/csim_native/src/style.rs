@@ -606,7 +606,7 @@ static NO_CUSTOM_MEDIA: std::sync::LazyLock<style::stylesheets::CustomMediaMap> 
 // Every property stylo can parse, whichever of Servo's layout switches it waits behind — this engine's layout is
 // its own, so a switch Servo keeps off for its own layout's sake says nothing about ours — and every feature the
 // browsers ship that stylo keeps behind a switch of its own. (What stays off is what no browser ships yet: `alpha()`,
-// `progress()`, custom media, elliptical corners, cross-document view transitions.)
+// `progress()`, custom media, elliptical corners.)
 pub(crate) fn enable_properties() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -640,6 +640,7 @@ pub(crate) fn enable_properties() {
         set_pref!("layout.css.fit-content-function.enabled", false);
         set_pref!("layout.css.appearance-base.enabled", true);
         set_pref!("dom.select.customizable_select.enabled", true);
+        set_pref!("dom.viewTransitions.cross-document.enabled", true);
     });
 }
 
@@ -2200,6 +2201,22 @@ impl StyleEngine {
         }
     }
 
+    // What the dynamic view transition style sheet says of `id`, a box of its tree, changed.
+    pub(crate) fn transition_rules_changed(&mut self, arena: &RealmArena, id: NodeId) {
+        self.guarded(|engine| in_arena(arena, engine, || hint_element(StyleNode::new(arena, id), RestyleHint::RESTYLE_SELF)));
+    }
+    // CSS View Transitions 2 "resolve the @view-transition rule": the types the last one of the document gives its
+    // cross-document transitions — None where there is none, or it has `navigation: none` — as of the last flush.
+    pub(crate) fn view_transition_rule(&self) -> Option<Vec<String>> {
+        let rule = self.stylist.last_view_transition_rule()?;
+        let auto = rule.descriptors.navigation.as_ref().is_some_and(|n| *n == style::stylesheets::view_transition_rule::NavigationType::Auto);
+        auto.then(|| rule.descriptors.types.iter().flat_map(|types| types.iter()).map(|ty| ty.0.to_string()).collect())
+    }
+    // The declarations `css` of that sheet's.
+    fn dynamic_rules(&self, css: &str) -> Arc<Locked<PropertyDeclarationBlock>> {
+        Arc::new(self.lock.wrap(parse_style_attribute(css, &self.url, None, self.quirks, CssRuleType::Style)))
+    }
+
     // `id` gained or lost a custom state (`:state()`), which no snapshot records: it and everything a combinator can
     // reach from it — its parent's children — are styled again.
     pub(crate) fn custom_states_changed(&mut self, arena: &RealmArena, id: NodeId) {
@@ -2383,8 +2400,10 @@ impl StyleEngine {
             }
             false
         };
+        // (…none of a pseudo-element gone with the view transition whose tree it was in: Chrome and Firefox)
+        let gone = |t: &waapi::Target| t.pseudo.as_ref().is_some_and(|pseudo| in_view_transition(pseudo) && backing_box(arena, t.node, pseudo).is_none());
         if subtree {
-            self.web_animations.relevant_animations(|t| within(node, t.node), &order)
+            self.web_animations.relevant_animations(|t| within(node, t.node) && !gone(t), &order)
         } else {
             self.web_animations.relevant_animations(|t| t.node == node && t.pseudo.is_none(), &order)
         }
@@ -2473,9 +2492,7 @@ impl StyleEngine {
 
     // The effects played by an animation that target `element` itself.
     fn effects_on(&self, element: NodeId) -> impl Iterator<Item = &waapi::Effect> {
-        self.web_animations.effects_targeting(element).filter(move |e| {
-            e.animation.is_some() && e.target.as_ref().is_some_and(|t| t.pseudo.is_none())
-        })
+        self.web_animations.effects_targeting(&waapi::Target { node: element, pseudo: None }).filter(|e| e.animation.is_some())
     }
 
     // An effect's keyframes as `getKeyframes()` reports them: each one's offset, easing and composite (None: the
@@ -3007,10 +3024,13 @@ impl StyleEngine {
     }
 
     // The style an effect's target inherits from: its parent's in the flat tree — a pseudo-element's, its originating
-    // element's.
+    // element's, or that of the one it is in in a view transition's tree.
     fn target_parent_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
-        match target.pseudo {
-            Some(_) => primary_style(arena, target.node),
+        match &target.pseudo {
+            Some(pseudo) => {
+                let around = crate::view_transitions::pseudo_around(pseudo);
+                target_style(arena, &self.lazy_styles, &waapi::Target { node: target.node, pseudo: around })
+            },
             None => in_arena(arena, self, || {
                 StyleNode::new(arena, target.node).inheritance_parent().and_then(|p| primary_style(arena, p.id))
             }),
@@ -3064,6 +3084,9 @@ impl StyleEngine {
             (effect.computed, effect.computed_from) = computed.unzip();
             effect.restyled = false;
         }
+        // (…each element once, however many effects it has moved)
+        restyle.sort_unstable_by_key(|n| (n.idx, n.generation));
+        restyle.dedup();
         let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return false };
         self.traverse_animated(arena, doc, &restyle);
         true
@@ -3079,7 +3102,7 @@ impl StyleEngine {
         let moved_before = self.root_font_moved.take();
         in_arena(arena, self, || {
             // (…an element-backed pseudo-element's in the box it is, an element of its own)
-            let backed = |node: NodeId| arena.get(node).into_iter().flat_map(|n| n.element_backed_boxes());
+            let backed = |node: NodeId| arena.get(node).into_iter().flat_map(|n| n.element_backed_boxes()).chain(arena.transition_nodes(node));
             let targets = restyle.iter().flat_map(|&node| std::iter::once(node).chain(backed(node)));
             for node in targets.filter(|&node| arena.existing_style_slot(node).is_some()) {
                 let animated = RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
@@ -3184,14 +3207,20 @@ impl StyleEngine {
         // (…a style given anew, an element's moved in the document, compared with none before it: what an animation of it no
         // rule names there goes by, which no task of the traversal's tells)
         let unlisted = |owner: &waapi::Target| target_style(arena, &self.lazy_styles, owner).is_some_and(|style| !style.get_ui().specifies_animations());
-        let unstyled: Vec<waapi::AnimationId> = model
-            .css_owners()
-            .flat_map(|node| model.css_by_owner[&node].iter().copied())
+        let mut unstyled: Vec<waapi::AnimationId> = model
+            .css_by_owner
+            .iter()
             .filter(|id| {
                 let Some((css, owner)) = model.animations[id].css.as_ref().and_then(|css| Some((css, css.owner.as_ref()?))) else { return false };
                 !self.rendered_unanimated(arena, owner) || css.animation().is_some() && unlisted(owner)
             })
             .collect();
+        // (…target by target, their promises rejected in that order: Chrome and Firefox)
+        let owner = |id: &waapi::AnimationId| model.animations[id].css.as_ref().and_then(|css| css.owner.as_ref());
+        unstyled.sort_by(|x, y| {
+            let place = |id| owner(id).map(|owner| (tree_path(arena, owner.node), model.pseudo_rank(&owner.pseudo)));
+            place(x).cmp(&place(y)).then_with(|| model.composite_order(*x, *y, &|a, b| tree_order(arena, a, b)))
+        });
         for id in unstyled {
             self.web_animations.unrendered(id);
         }
@@ -3215,12 +3244,21 @@ impl StyleEngine {
                 .enumerate()
                 .filter_map(|(i, name)| {
                     let name = name.as_atom()?;
-                    let rule = self.stylist.lookup_keyframes(name, element, style.rules(), &guards)?;
+                    let rule = self.stylist.lookup_keyframes(name, element, style.rules(), &guards);
                     let easing = ui.animation_timing_function_mod(i);
                     let composite = composite_of(ui.animation_composition_mod(i));
+                    // (…or the one a view transition's group starts from, which is in no sheet)
+                    let dynamic = if rule.is_none() { Some(arena.in_view_transition(target.node)?.group_keyframe(name)?) } else { None };
+                    let dynamic = dynamic.map(|css| waapi::Keyframe {
+                        offset: 0.0,
+                        easing: Some(easing.clone()),
+                        composite: None,
+                        block: self.dynamic_rules(&css),
+                        written: None,
+                    });
                     let keyframes = rule
-                        .steps
                         .iter()
+                        .flat_map(|rule| &rule.steps)
                         .filter_map(|step| {
                             let KeyframesStepValue::Declarations { block } = &step.value else { return None };
                             let declared_easing = step.get_animation_timing_function(&guard);
@@ -3233,6 +3271,7 @@ impl StyleEngine {
                                 written: None,
                             })
                         })
+                        .chain(dynamic)
                         .collect();
                     let timing = waapi::EffectTiming {
                         delay: to_milliseconds(ui.animation_delay_mod(i).seconds()),
@@ -3274,8 +3313,8 @@ impl StyleEngine {
     // `animation-name` — which places an animation the engine no longer has (a completed transition nothing holds).
     pub(crate) fn take_animation_events(&mut self, arena: &RealmArena) -> Vec<AnimationEvent> {
         let mut css = self.web_animations.take_css_events();
-        // (…none of an element-backed pseudo-element, whose animations and transitions no page hears of: Chrome, Firefox)
-        css.retain(|e| !e.owner.pseudo.as_ref().is_some_and(is_backed));
+        // (…none of a picker or a `<details>`'s content, whose animations and transitions no page hears of: Chrome, Firefox)
+        css.retain(|e| !e.owner.pseudo.as_ref().is_some_and(is_unheard));
         // (…the CSS animations and transitions a cancel event was generated for, each with the owning element it was of:
         // sorted as owned by it still, before those of it not cancelled — css-animations-2 §2.2, "for the purpose of
         // sorting events", which a released one would otherwise sort after as an animation of no class)
@@ -3295,10 +3334,10 @@ impl StyleEngine {
             let key = |e: &crate::css::CssEvent| to_microseconds(e.scheduled / 1000.0);
             css.sort_by(|a, b| {
                 key(a).total_cmp(&key(b)).then_with(|| {
-                    (!a.transition, &paths[&a.owner.node], waapi::pseudo_rank(&a.owner.pseudo), live(a), a.order, &a.name).cmp(&(
+                    (!a.transition, &paths[&a.owner.node], self.web_animations.pseudo_rank(&a.owner.pseudo), live(a), a.order, &a.name).cmp(&(
                         !b.transition,
                         &paths[&b.owner.node],
-                        waapi::pseudo_rank(&b.owner.pseudo),
+                        self.web_animations.pseudo_rank(&b.owner.pseudo),
                         live(b),
                         b.order,
                         &b.name,
@@ -3354,13 +3393,13 @@ impl StyleEngine {
                     crate::css::CssKind::Transition(t) => (t.generation, css.name()),
                     crate::css::CssKind::Animation(a) => (a.position as u64, String::new()),
                 };
-                Some((css.transition().is_some(), (tree_path(arena, owner.node), waapi::pseudo_rank(&owner.pseudo), order, name)))
+                Some((css.transition().is_some(), (tree_path(arena, owner.node), self.web_animations.pseudo_rank(&owner.pseudo), order, name)))
             };
             let mut placing: Vec<_> = cancelled
                 .iter()
                 .map(|(id, owner, transition, order, name)| {
                     let key = arena.is_connected(owner.node).then(|| {
-                        (tree_path(arena, owner.node), waapi::pseudo_rank(&owner.pseudo), *order, if *transition { name.clone() } else { String::new() })
+                        (tree_path(arena, owner.node), self.web_animations.pseudo_rank(&owner.pseudo), *order, if *transition { name.clone() } else { String::new() })
                     });
                     (*id, *transition, key)
                 })
@@ -3443,11 +3482,18 @@ impl StyleEngine {
         originating: &ComputedValues,
         origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
     ) -> Option<Arc<ComputedValues>> {
+        // (…one of a view transition's tree, asked about with none under way, inherits from the one it would be in: Chrome and
+        // the WPT, where Firefox has the originating element's)
+        let around = crate::view_transitions::pseudo_around(pseudo).and_then(|around| self.lazy_pseudo_style_with(arena, id, &around, originating, origins));
+        let originating = around.as_deref().unwrap_or(originating);
         in_arena(arena, self, || {
             let guard = self.lock.read();
             let guards = StylesheetGuards::same(&guard);
             let element = StyleNode::new(arena, id);
-            let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
+            // (…one of a view transition's tree by its name: the rest their rules are kept by)
+            let selects = |selected: &PseudoElement| selected.selects(pseudo);
+            let matching: Option<&dyn Fn(&PseudoElement) -> bool> = if pseudo.pt_name_and_classes().is_some() { Some(&selects) } else { None };
+            let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, matching)?;
             let style = crate::anchors::unplaced(self, &style).unwrap_or(style);
             // (…which it computes as laid out in the originating element's own box)
             if !boxless(originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
@@ -3555,7 +3601,7 @@ impl StyleEngine {
                     continue;
                 }
                 let target = waapi::Target { node, pseudo: Some(pseudo.clone()) };
-                let targeted = self.web_animations.effects_targeting(node).any(|e| e.target.as_ref() == Some(&target));
+                let targeted = self.web_animations.effects_targeting(&target).next().is_some();
                 // (…the one it has where no animated value reaches it: none of its own, now or before, and none its element hands
                 // it, inherited or by a declared `inherit`)
                 let reached = |old: &ComputedValues| {
@@ -4061,6 +4107,7 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::FOCUS_WITHIN, arena.has_focus_within(id));
     set(ElementState::HOVER, arena.is_hovered(id));
     set(ElementState::ACTIVE, arena.is_active(id));
+    set(ElementState::ACTIVE_VIEW_TRANSITION, arena.in_view_transition(id).is_some());
     let read_write = arena.is_read_write(id);
     set(ElementState::READWRITE, read_write);
     set(ElementState::READONLY, !read_write);
@@ -4134,7 +4181,7 @@ pub(crate) struct AnimationEvent {
     pub(crate) kind: &'static str,
     // (…the element a CSS event is fired at, its owner — none for a playback event, which goes to its animation)
     pub(crate) node: Option<NodeId>,
-    pub(crate) pseudo: Option<&'static str>,
+    pub(crate) pseudo: Option<String>,
     pub(crate) name: String,
     // (…a CSS event's `elapsedTime`, a playback event's `currentTime` and `timelineTime`)
     pub(crate) time: Option<f64>,
@@ -4434,7 +4481,7 @@ fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, orig
 }
 
 // The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`spelling-error`,
-// `view-transition`, `column`, `-webkit-…`), one no rule matches, which inherits what it can.
+// `column`, `-webkit-…`), one no rule matches, which inherits what it can.
 pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
     match name {
         "before" => PseudoElement::Before,
@@ -4450,7 +4497,7 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "checkmark" => PseudoElement::Checkmark,
         "picker-icon" => PseudoElement::PickerIcon,
         "picker(select)" => PseudoElement::Picker,
-        _ => PseudoElement::UnknownWebkit(Atom::from(name)),
+        _ => crate::view_transitions::pseudo_named(name).unwrap_or_else(|| PseudoElement::UnknownWebkit(Atom::from(name))),
     }
 }
 
@@ -4481,20 +4528,32 @@ fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -
 }
 
 // The pseudo-elements that are elements of their own here, each with the box it is: a customizable select's picker, a
-// `<details>`'s content.
+// `<details>`'s content — and those of a view transition's tree, which knows its boxes (view_transitions.rs).
 const BACKED: [(PseudoElement, usize); 2] = [(PseudoElement::Picker, PICKER), (PseudoElement::DetailsContent, DETAILS_CONTENT)];
-pub(crate) fn is_backed(pseudo: &PseudoElement) -> bool {
+fn is_backed(pseudo: &PseudoElement) -> bool {
+    is_unheard(pseudo) || in_view_transition(pseudo)
+}
+pub(crate) fn in_view_transition(pseudo: &PseudoElement) -> bool {
+    *pseudo == PseudoElement::ViewTransition || pseudo.pt_name_and_classes().is_some()
+}
+// …those whose CSS animations and transitions no page sees or hears of (Chrome and Firefox).
+pub(crate) fn is_unheard(pseudo: &PseudoElement) -> bool {
     BACKED.iter().any(|(backed, _)| backed == pseudo)
 }
 // …the box `pseudo` of `id` is, where it has one.
 fn backing_box(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement) -> Option<NodeId> {
-    let (_, which) = BACKED.iter().find(|(backed, _)| backed == pseudo)?;
-    arena.get(id)?.pseudo_box(*which)
+    match BACKED.iter().find(|(backed, _)| backed == pseudo) {
+        Some(&(_, which)) => arena.get(id)?.pseudo_box(which),
+        None => arena.transition_box(id, pseudo),
+    }
 }
-// …and the pseudo-element that the box `node` is.
-fn backed_pseudo(node: &crate::dom::NodeData) -> Option<PseudoElement> {
-    let (_, which) = node.generated_of?;
-    BACKED.iter().find(|&&(_, backed)| backed == usize::from(which)).map(|(pseudo, _)| pseudo.clone())
+// …and the pseudo-element the box `id` is: as a selector matches it, or — `targeted` — as an effect names it.
+fn backed_pseudo(arena: &RealmArena, id: NodeId, targeted: bool) -> Option<PseudoElement> {
+    let (_, which) = arena.get(id)?.generated_of?;
+    match BACKED.iter().find(|&&(_, backed)| backed == usize::from(which)) {
+        Some((pseudo, _)) => Some(pseudo.clone()),
+        None => arena.transition_pseudo(id, targeted).cloned(),
+    }
 }
 
 // The style an element's data holds for its pseudo-element `pseudo` — one the traversal styles with it, an EAGER one
@@ -4539,17 +4598,18 @@ fn composite_of(composition: AnimationComposition) -> waapi::CompositeOperation 
 }
 
 // A pseudo-element's name in an event, and as `KeyframeEffect.pseudoElement` names it (`::before`), for the ones a style's
-// animations can run on.
-pub(crate) fn pseudo_name(pseudo: &PseudoElement) -> Option<&'static str> {
-    match pseudo {
-        PseudoElement::Before => Some("::before"),
-        PseudoElement::After => Some("::after"),
-        PseudoElement::Marker => Some("::marker"),
-        PseudoElement::Backdrop => Some("::backdrop"),
-        PseudoElement::FileSelectorButton => Some("::file-selector-button"),
-        PseudoElement::DetailsContent => Some("::details-content"),
-        _ => None,
-    }
+// animations can run on — one of a view transition's tree by its name as it is, no identifier's escapes in it (Chrome and
+// Firefox).
+pub(crate) fn pseudo_name(pseudo: &PseudoElement) -> Option<String> {
+    use PseudoElement::*;
+    let animated = matches!(pseudo, Before | After | Marker | Backdrop | FileSelectorButton | DetailsContent) || in_view_transition(pseudo);
+    animated.then(|| match pseudo.pt_name_and_classes() {
+        Some(style::servo::selector_parser::PtNameAndClassSelector { name: Some(name), .. }) => {
+            let function = cssparser::ToCss::to_css_string(pseudo);
+            format!("{}({name})", function.split('(').next().unwrap_or_default())
+        },
+        _ => cssparser::ToCss::to_css_string(pseudo),
+    })
 }
 
 // The node an `OpaqueNode` stands for (`opaque_bits`).
@@ -5244,7 +5304,7 @@ impl<'a> StyleNode<'a> {
     // What an effect names as its target to animate this element, or its `pseudo`: an element-backed pseudo-element, by the
     // element it is of.
     fn animated_as(&self, pseudo: Option<PseudoElement>) -> waapi::Target {
-        match (&pseudo, self.node().generated_of, backed_pseudo(self.node())) {
+        match (&pseudo, self.node().generated_of, backed_pseudo(self.arena(), self.id, true)) {
             (None, Some((node, _)), Some(backed)) => waapi::Target { node, pseudo: Some(backed) },
             _ => waapi::Target { node: self.id, pseudo },
         }
@@ -5504,6 +5564,10 @@ impl<'a> selectors::Element for StyleNode<'a> {
         let (arena, id) = (self.arena(), self.id);
         match pc {
             NonTSPseudoClass::Active => arena.is_active(id),
+            NonTSPseudoClass::ActiveViewTransition => arena.in_view_transition(id).is_some(),
+            NonTSPseudoClass::ActiveViewTransitionType(types) => {
+                arena.in_view_transition(id).is_some_and(|t| t.types.iter().any(|own| types.iter().any(|ty| **ty == **own)))
+            }
             NonTSPseudoClass::AnyLink | NonTSPseudoClass::Link => self.is_link(),
             NonTSPseudoClass::Visited => false,
             NonTSPseudoClass::Autofill => false,
@@ -5546,7 +5610,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         }
     }
     fn match_pseudo_element(&self, pe: &PseudoElement, _context: &mut MatchingContext<SelectorImpl>) -> bool {
-        backed_pseudo(self.node()).as_ref() == Some(pe)
+        backed_pseudo(self.arena(), self.id, false).is_some_and(|pseudo| pe.selects(&pseudo))
     }
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
         let own = flags.for_self();
@@ -5680,7 +5744,7 @@ impl<'a> TElement for StyleNode<'a> {
     }
     // A customizable select's picker, which has the style of its `::picker(select)`, and a `<details>`'s content.
     fn implemented_pseudo_element(&self) -> Option<PseudoElement> {
-        backed_pseudo(self.node())
+        backed_pseudo(self.arena(), self.id, false)
     }
     fn each_anonymous_content_child<F: FnMut(Self)>(&self, f: F) {
         self.node().element_backed_boxes().map(|b| self.at(b)).for_each(f);
@@ -5710,6 +5774,12 @@ impl<'a> TElement for StyleNode<'a> {
             Some(Arc::new(engine.lock.wrap(block)))
         });
         parsed.as_ref().map(|a| a.borrow_arc())
+    }
+    fn synthesize_view_transition_dynamic_rules<V: selectors::sink::Push<ApplicableDeclarationBlock>>(&self, rules: &mut V) {
+        if let Some(css) = self.arena().transition_rules(self.id) {
+            let block = self.engine().dynamic_rules(css);
+            rules.push(ApplicableDeclarationBlock::from_declarations(block, CascadeLevel::new(CascadeOrigin::UA), LayerOrder::root()));
+        }
     }
     fn state(&self) -> ElementState {
         let arena = self.arena();

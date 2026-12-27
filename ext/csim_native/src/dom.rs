@@ -196,12 +196,16 @@ pub(crate) const FIRST_LETTER: usize = 6;
 pub(crate) const IMAGE: usize = 7;
 // …and a `<details>`'s `::details-content`, the box of all it holds but its summary (details.rs).
 pub(crate) const DETAILS_CONTENT: usize = 8;
-pub(crate) const GENERATED_NAMES: [&str; 9] =
-    ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image", "details-content"];
+// …and the document element's `::view-transition`, the root of a view transition's tree (view_transitions.rs) — whose other
+// boxes are what that one holds, and linked to no element as its own.
+pub(crate) const VIEW_TRANSITION: usize = 9;
+pub(crate) const IN_VIEW_TRANSITION: usize = 10;
+pub(crate) const GENERATED_NAMES: [&str; 10] =
+    ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image", "details-content", "view-transition"];
 // Whether the box `which` is ELEMENT-BACKED (CSS Pseudo-Elements 4 §2.2): an element to the style engine and to the layout, its
 // element's child in the flat tree, with nodes assigned to it as to a slot.
 pub(crate) const fn is_element_backed(which: usize) -> bool {
-    matches!(which, PICKER | DETAILS_CONTENT)
+    matches!(which, PICKER | DETAILS_CONTENT | VIEW_TRANSITION | IN_VIEW_TRANSITION)
 }
 // A `::first-letter`'s box as the walk made it: the block whose pseudo-element it is, the text node its characters are in and
 // which of its data they are, and its style — what it inherits, from the element that holds the text, included.
@@ -362,6 +366,8 @@ pub(crate) const STATE_FULLSCREEN: u32 = 1 << 27;
 // …and what puts an element in its document's TOP LAYER (CSS Position 4 §3): a modal dialog, a showing popover, an
 // element made fullscreen — each rendered as the root's sibling, over everything (`RealmState::top_layer`).
 pub(crate) const STATE_TOP_LAYER: u32 = STATE_POPOVER_OPEN | STATE_MODAL | STATE_FULLSCREEN;
+// …and a view transition's tree, by its root: rendered over that too, and in no list of it.
+pub(crate) const STATE_VIEW_TRANSITION: u32 = 1 << 28;
 pub(crate) const STATE_FILTERED: u32 = 1 << 8;
 pub(crate) const STATE_FORM_ASSOCIATED: u32 = 1 << 9;
 pub(crate) const STATE_CUSTOM: u32 = 1 << 10;
@@ -512,7 +518,7 @@ impl NodeData {
     }
     // …and each such box it has.
     pub(crate) fn element_backed_boxes(&self) -> impl Iterator<Item = NodeId> + '_ {
-        [PICKER, DETAILS_CONTENT].into_iter().filter_map(|which| self.pseudo_box(which))
+        [PICKER, DETAILS_CONTENT, VIEW_TRANSITION].into_iter().filter_map(|which| self.pseudo_box(which))
     }
     // A shadow root's init bit `bit` (`SHADOW_*`).
     pub(crate) fn shadow_is(&self, bit: u8) -> bool {
@@ -1042,7 +1048,7 @@ pub(crate) struct RealmArena {
     free: Vec<u32>,
     // The realm whose state is `state`; the others' states; and the realms `dropRealm` freed, whose state an op a script
     // of one still runs gets afresh and leaves behind (context ids are never reused, so each would stay an entry).
-    cur: i32,
+    pub(crate) cur: i32,
     state: RealmState,
     parked: rustc_hash::FxHashMap<i32, RealmState>,
     dropped: rustc_hash::FxHashSet<i32>,
@@ -1487,6 +1493,8 @@ pub(crate) struct RealmState {
     // Its documents' TOP LAYER: the modal dialogs, showing popovers and fullscreen elements, in the order they went in
     // — the last rendered over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
     pub(crate) top_layer: Vec<NodeId>,
+    // Its document's active view transition.
+    pub(crate) view_transition: Option<Box<crate::view_transitions::ViewTransition>>,
     // Its document's list of pending fullscreen events: a `fullscreenchange` (true) or a `fullscreenerror`, and its
     // element.
     pub(crate) fullscreen_events: Vec<(bool, NodeId)>,
@@ -2068,7 +2076,7 @@ impl RealmArena {
     // (`note_restyled`), so a class no rule names lays nothing out again. But an element with a generated box
     // (no element-backed one) is stamped as any: that one's text may read the attribute (`attr()`), and its `::marker`
     // style is kept by the stamp (`counters::marker_style`).
-    fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
+    pub(crate) fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
         let boxes = self.get(id)?.pseudo_boxes.as_ref();
         if boxes.is_some_and(|boxes| boxes.iter().enumerate().any(|(which, b)| b.is_some() && !is_element_backed(which))) {
             return self.get_mut(id);
@@ -2117,7 +2125,7 @@ impl RealmArena {
 
     // Put `data` in a free slot (reusing a recycled index when one is listed, else growing), returning
     // its NodeId at the slot's CURRENT generation. A recycled slot's gen was already bumped at free.
-    fn alloc(&mut self, mut data: NodeData) -> NodeId {
+    pub(crate) fn alloc(&mut self, mut data: NodeData) -> NodeId {
         self.mutations += 1;
         if data.is_html_named("base") {
             self.base_elements += 1;
@@ -2457,7 +2465,7 @@ impl RealmArena {
     // Append `child` at the end of `parent`'s children, recording its position so prev/next-sibling
     // nav is O(1). The one place children are linked (create / import), so a position can never drift
     // from the list.
-    fn link_child(&mut self, parent: NodeId, child: NodeId) {
+    pub(crate) fn link_child(&mut self, parent: NodeId, child: NodeId) {
         let (pos, first) = match self.get(parent) {
             Some(p) => (p.children.len(), p.first_position),
             None => return,
@@ -2470,6 +2478,7 @@ impl RealmArena {
         }
         self.relink(parent, pos.saturating_sub(1), usize::MAX);
         self.details_child_inserted(parent, child);
+        self.keep_transition_tree(parent);
     }
 
     // The handles' tree edges for `parent`'s children from `from` on (`node_handle::relink`).
@@ -2719,6 +2728,15 @@ impl RealmArena {
         if focus_moved {
             self.refresh_focus_hidden();
         }
+    }
+
+    // What a dynamic pseudo-class reads of `id` moved, kept elsewhere than in its state bits: a view transition its document has.
+    pub(crate) fn note_state_of(&mut self, id: NodeId) {
+        self.state_epoch += 1;
+        let epoch = self.state.state_epoch;
+        self.state.pointer_marks.note(epoch, id);
+        self.get_mut_styled(id);
+        self.generations.bump(GEN_STYLE_STATE);
     }
 
     // A form control's live value written — `units`, or none back to its default — and whether it changed (the state
@@ -3054,6 +3072,7 @@ impl RealmArena {
         if listed > 0 {
             self.shift_children(old, at, 0, |children| children.remove(at, listed));
             self.details_children_left(old, run);
+            self.keep_transition_tree(old);
         }
         for &child in run {
             if let Some(c) = self.get_mut(child) {
@@ -3168,6 +3187,7 @@ impl RealmArena {
             Some(at) => {
                 self.shift_children(parent, at, 1, |children| children.insert(at, &[child]));
                 self.details_child_inserted(parent, child);
+                self.keep_transition_tree(parent);
             }
             None => self.link_child(parent, child),
         }
@@ -3196,6 +3216,7 @@ impl RealmArena {
         if !nodes.is_empty() {
             self.shift_children(parent, at, nodes.len(), |children| children.insert(at, &nodes));
             self.assign_details(parent);
+            self.keep_transition_tree(parent);
         }
         nodes
     }
@@ -3717,7 +3738,7 @@ pub(crate) fn factory_threw(scope: &mut v8::PinScope<'_, '_>) -> bool {
 
 // The arena for realm `cid` and its style engine, for a change the engine has to hear of — the engine's change hooks
 // (`attributes_will_change`, `children_changed`, `node_left`, …) are Firefox's restyle manager, called where the DOM changes.
-fn arena_and_engine<'s>(
+pub(crate) fn arena_and_engine<'s>(
     scope: &'s mut v8::PinScope<'_, '_>,
     cid: i32,
 ) -> (&'s mut RealmArena, Option<&'s mut crate::style::StyleEngine>) {
@@ -4350,6 +4371,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::language::install(scope, ns);
     crate::text_codec::install(scope, ns);
     crate::compression_streams::install(scope, ns);
+    crate::view_transitions::install(scope, ns);
     crate::values::install(scope, ns);
     crate::clone::install(scope, ns);
     crate::legacy::install(scope, ns);
@@ -5228,6 +5250,12 @@ fn set_container_margins(
     }
 }
 
+// The strings of an array argument, none for anything else.
+pub(crate) fn string_list_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Vec<String> {
+    let Ok(list) = v8::Local::<v8::Array>::try_from(value) else { return Vec::new() };
+    (0..list.length()).filter_map(|i| list.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope))).collect()
+}
+
 // __dom.pseudoBox(nid, which) -> the slot of the box an element's `::before` (0) or `::after` (1) generates — -1 for one
 // that never rendered.
 fn pseudo_box(
@@ -5252,14 +5280,7 @@ fn set_custom_states(
     let Some(id) = nid_arg(scope, &args, 0) else {
         return;
     };
-    let mut states = Vec::new();
-    if let Ok(arr) = v8::Local::<v8::Array>::try_from(args.get(1)) {
-        for i in 0..arr.length() {
-            if let Some(v) = arr.get_index(scope, i) {
-                states.push(v.to_rust_string_lossy(scope));
-            }
-        }
-    }
+    let states = string_list_arg(scope, args.get(1));
     let cid = realm_id(scope);
     let (arena, engine) = arena_and_engine(scope, cid);
     arena.set_custom_states(id, states);
@@ -6869,7 +6890,7 @@ fn style_take_animation_events(
         }
         items.push(v8::String::new(scope, e.kind).map_or_else(|| v8::undefined(scope).into(), Into::into));
         items.push(target);
-        items.push(match e.pseudo.and_then(|p| v8::String::new(scope, p)) {
+        items.push(match e.pseudo.as_deref().and_then(|p| v8::String::new(scope, p)) {
             Some(p) => p.into(),
             None => v8::null(scope).into(),
         });

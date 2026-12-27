@@ -629,3 +629,18 @@ svg|foreignObject { display: block; }
 svg|a:any-link { cursor: pointer; }
 /* (…an SVG element's transform origin its user space's, an outer `<svg>`'s its box's centre as any CSS box's) */
 svg|*:not(svg|svg), svg|*:not(svg|foreignObject) > svg|svg { transform-origin: 0 0; }
+
+/* CSS View Transitions 1, §5: a document element's name, and the tree of a transition's pseudo-elements — the keyframes of
+   its default animations with it. */
+:root { view-transition-name: root; }
+:root::view-transition { position: absolute; inset: 0; }
+:root::view-transition-group(*) { position: absolute; top: 0; left: 0; animation-duration: 0.25s; animation-fill-mode: both; }
+:root::view-transition-image-pair(*) { position: absolute; inset: 0; }
+:root::view-transition-old(*), :root::view-transition-new(*) { position: absolute; inset-block-start: 0; inline-size: 100%; block-size: auto; }
+:root::view-transition-image-pair(*), :root::view-transition-old(*), :root::view-transition-new(*) {
+  animation-duration: inherit; animation-fill-mode: inherit; animation-delay: inherit; animation-timing-function: inherit;
+  animation-iteration-count: inherit; animation-direction: inherit; animation-play-state: inherit;
+}
+@keyframes -ua-view-transition-fade-out { to { opacity: 0; } }
+@keyframes -ua-view-transition-fade-in { from { opacity: 0; } }
+@keyframes -ua-mix-blend-mode-plus-lighter { from { mix-blend-mode: plus-lighter; } to { mix-blend-mode: plus-lighter; } }

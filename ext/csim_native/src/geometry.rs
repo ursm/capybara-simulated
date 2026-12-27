@@ -26,7 +26,8 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let node = arena.get(id)?;
     if let Some((origin, _)) = node.generated_of {
-        return Some(origin);
+        // (…an element-backed one's the one it is in: its element, but in a view transition's tree)
+        return if node.is_element_backed() { node.parent } else { Some(origin) };
     }
     let p = node.parent?;
     let pn = arena.get(p)?;
@@ -1018,7 +1019,7 @@ pub(crate) fn multiply(a: &M4, b: &M4) -> M4 {
     }
     out
 }
-fn translate([x, y, z]: [f64; 3]) -> M4 {
+pub(crate) fn translate([x, y, z]: [f64; 3]) -> M4 {
     [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0]
 }
 // `m` taken about `origin`: `translate(origin) · m · translate(-origin)`.

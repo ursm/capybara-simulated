@@ -237,6 +237,44 @@ pub(crate) struct Target {
     pub(crate) pseudo: Option<PseudoElement>,
 }
 
+// Lists by target — the effects of each, or the animations its style owns — an element's own and its pseudo-elements' apart: a
+// view transition's tree makes thousands of its document's element.
+pub(crate) struct ByTarget<T>(FxHashMap<NodeId, FxHashMap<Option<PseudoElement>, Vec<T>>>);
+impl<T> Default for ByTarget<T> {
+    fn default() -> Self {
+        Self(FxHashMap::default())
+    }
+}
+impl<T: Copy + PartialEq> ByTarget<T> {
+    pub(crate) fn add(&mut self, target: &Target, item: T) {
+        self.0.entry(target.node).or_default().entry(target.pseudo.clone()).or_default().push(item);
+    }
+    pub(crate) fn remove(&mut self, target: &Target, item: T) {
+        let Some(of_node) = self.0.get_mut(&target.node) else { return };
+        let Some(list) = of_node.get_mut(&target.pseudo) else { return };
+        list.retain(|&other| other != item);
+        if list.is_empty() {
+            of_node.remove(&target.pseudo);
+        }
+        if of_node.is_empty() {
+            self.0.remove(&target.node);
+        }
+    }
+    pub(crate) fn of<'a>(&'a self, target: &Target) -> impl Iterator<Item = T> + use<'a, T> {
+        self.0.get(&target.node).and_then(|of_node| of_node.get(&target.pseudo)).into_iter().flatten().copied()
+    }
+    // …of `node` and its pseudo-elements.
+    pub(crate) fn of_node(&self, node: NodeId) -> impl Iterator<Item = T> + '_ {
+        self.0.get(&node).into_iter().flat_map(|of_node| of_node.values().flatten().copied())
+    }
+    pub(crate) fn has_node(&self, node: NodeId) -> bool {
+        self.0.contains_key(&node)
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.0.values().flat_map(|of_node| of_node.values().flatten().copied())
+    }
+}
+
 // A keyframe as the page gave it (§5.3.3): where it sits (its computed offset), the easing to the next one and how
 // its values composite (None: the effect's), and its declarations as parsed — shorthands expanded to longhands.
 #[derive(Clone, Debug)]
@@ -424,8 +462,8 @@ pub(crate) struct Animation {
 pub(crate) struct Animations {
     pub(crate) animations: FxHashMap<AnimationId, Animation>,
     pub(crate) effects: FxHashMap<EffectId, Effect>,
-    // Each element's effects, and the elements an op touched since the last flush.
-    by_target: FxHashMap<NodeId, Vec<EffectId>>,
+    // The effects of each target, and the elements an op touched since the last flush.
+    by_target: ByTarget<EffectId>,
     dirty_targets: Vec<NodeId>,
     // Whether a rendering update has begun and not yet reached its "update animations and send events": a CSS animation
     // or transition its earlier steps' style flush made — the resize steps', which lay out a frame's container — is the
@@ -444,11 +482,13 @@ pub(crate) struct Animations {
     queued: rustc_hash::FxHashSet<AnimationId>,
     // …and the events the CSS animations owe.
     pub(crate) css_events: Vec<CssEvent>,
+    // The place of each pseudo-element of the last view transition's tree in composite order (`ViewTransition::ranks`).
+    pub(crate) transition_order: FxHashMap<PseudoElement, usize>,
     // The elements whose animations' properties changed — an effect came or went, or its keyframes changed — since a
     // flush last took them (`take_retargeted`) to look again at what they set (`StyleEngine::reconcile_animated`).
     retargeted: Vec<NodeId>,
-    // The CSS animations each element owns (its pseudo-elements' included), which style asks about every restyle.
-    pub(crate) css_by_owner: FxHashMap<NodeId, Vec<AnimationId>>,
+    // The CSS animations each target owns, which style asks about every restyle.
+    pub(crate) css_by_owner: ByTarget<AnimationId>,
     // Style change events that started transitions, counted: a transition's place among its owner's.
     pub(crate) style_changes: u64,
     // The transitions that ran to their end with nothing holding them, by owning element (css_transitions.rs).
@@ -513,25 +553,20 @@ impl Animations {
         if let Some(old) = old {
             self.dirty_targets.push(old.node);
             self.retargeted.push(old.node);
-            if let Some(list) = self.by_target.get_mut(&old.node) {
-                list.retain(|&id| id != effect);
-                if list.is_empty() {
-                    self.by_target.remove(&old.node);
-                }
-            }
+            self.by_target.remove(&old, effect);
         }
         if let Some(t) = target {
             self.dirty_targets.push(t.node);
             self.retargeted.push(t.node);
-            self.by_target.entry(t.node).or_default().push(effect);
+            self.by_target.add(&t, effect);
         }
     }
 
     // `node` was restyled: its effects' keyframes are computed again, from the style it has now — where what they were
     // computed from moved.
     pub(crate) fn target_restyled(&mut self, node: NodeId) {
-        for effect in self.by_target.get(&node).into_iter().flatten() {
-            if let Some(e) = self.effects.get_mut(effect) {
+        for effect in self.by_target.of_node(node) {
+            if let Some(e) = self.effects.get_mut(&effect) {
                 e.restyled = true;
             }
         }
@@ -614,12 +649,12 @@ impl Animations {
 
     // Does any effect animate `node`, or one of its pseudo-elements?
     pub(crate) fn animates(&self, node: NodeId) -> bool {
-        self.by_target.contains_key(&node)
+        self.by_target.has_node(node)
     }
 
     // …or is one of its CSS animations and transitions, or of theirs, whatever its effect targets by now?
     pub(crate) fn concerns(&self, node: NodeId) -> bool {
-        self.animates(node) || self.css_by_owner.contains_key(&node)
+        self.animates(node) || self.css_by_owner.has_node(node)
     }
 
     // Whether the clock alone may change which elements are rendered: a running animation of what decides it.
@@ -637,16 +672,28 @@ impl Animations {
         self.effects.values().any(|e| e.computed_from.as_ref().is_some_and(|inputs| inputs.contextual))
     }
 
-    // The effects targeting `node` or one of its pseudo-elements.
-    pub(crate) fn effects_targeting(&self, node: NodeId) -> impl Iterator<Item = &Effect> {
-        self.by_target.get(&node).into_iter().flatten().filter_map(|id| self.effects.get(id))
+    pub(crate) fn effects_targeting<'a>(&'a self, target: &Target) -> impl Iterator<Item = &'a Effect> + use<'a> {
+        self.by_target.of(target).filter_map(|id| self.effects.get(&id))
+    }
+
+    pub(crate) fn pseudo_rank(&self, pseudo: &Option<PseudoElement>) -> (u8, usize) {
+        pseudo_rank(&self.transition_order, pseudo)
+    }
+    // Whether anything is animated in the tree of `html`'s document's view transition (CSS View Transitions 1 §7.8): an
+    // animation of one of its boxes running or paused, or with an event still to be sent.
+    pub(crate) fn animates_transition(&self, html: NodeId) -> bool {
+        let of_tree = |e: &&Effect| e.target.as_ref().and_then(|t| t.pseudo.as_ref()).is_some_and(crate::style::in_view_transition);
+        self.by_target.of_node(html).filter_map(|id| self.effects.get(&id)).filter(of_tree).filter_map(|e| e.animation).any(|id| {
+            matches!(self.play_state(id), PlayState::Running | PlayState::Paused)
+                || self.css_events.iter().any(|e| e.animation == id)
+                || self.playback_events.iter().any(|e| e.animation == id)
+        })
     }
 
     // The effects that show in `target` now, the last in composite order first.
     pub(crate) fn effects_shown(&self, target: &Target, tree_order: &impl Fn(NodeId, NodeId) -> Ordering) -> Vec<&Effect> {
         let mut shown: Vec<(AnimationId, &Effect)> = self
-            .effects_targeting(target.node)
-            .filter(|e| e.target.as_ref() == Some(target))
+            .effects_targeting(target)
             .filter_map(|e| Some((e.animation?, e)))
             .filter(|(id, _)| self.animations[id].replace_state != ReplaceState::Removed)
             .filter(|(_, e)| self.computed_timing_of(e).is_some_and(|timing| timing.progress.is_some()))
@@ -702,7 +749,7 @@ impl Animations {
         let ((class_x, owner_x, place_x, name_x), (class_y, owner_y, place_y, name_y)) = (key(x), key(y));
         class_x.cmp(&class_y).then_with(|| match (owner_x, owner_y) {
             (Some(a), Some(b)) => (if a.node == b.node { Ordering::Equal } else { tree_order(a.node, b.node) })
-                .then_with(|| pseudo_rank(&a.pseudo).cmp(&pseudo_rank(&b.pseudo)))
+                .then_with(|| self.pseudo_rank(&a.pseudo).cmp(&self.pseudo_rank(&b.pseudo)))
                 .then_with(|| place_x.cmp(&place_y))
                 .then_with(|| name_x.cmp(&name_y)),
             _ => place_x.cmp(&place_y),
@@ -748,11 +795,8 @@ impl Animations {
         };
         let mut ordered: Vec<(AnimationId, (EffectId, &Effect))> = self
             .by_target
-            .get(&target.node)
-            .into_iter()
-            .flatten()
-            .filter_map(|&id| Some((id, self.effects.get(&id)?)))
-            .filter(|(_, e)| e.target.as_ref() == Some(target))
+            .of(target)
+            .filter_map(|id| Some((id, self.effects.get(&id)?)))
             .filter_map(|(id, e)| Some((e.animation?, (id, e))))
             // (…a removed animation's none, but the one committing its styles: §6.4 adds its effect to the stack)
             .filter(|&(id, _)| wanted(id) && (self.animations[&id].replace_state != ReplaceState::Removed || Some(id) == last))
@@ -1470,8 +1514,8 @@ impl Animations {
         targets: impl Fn(&Target) -> bool,
         tree_order: &impl Fn(NodeId, NodeId) -> Ordering,
     ) -> Vec<AnimationId> {
-        // (…but a CSS animation or transition of an element-backed pseudo-element, which no page sees: Chrome, Firefox)
-        let unseen = |a: &Animation, target: &Target| a.css.is_some() && target.pseudo.as_ref().is_some_and(crate::style::is_backed);
+        // (…but a CSS animation or transition of a picker or a `<details>`'s content, which no page sees: Chrome, Firefox)
+        let unseen = |a: &Animation, target: &Target| a.css.is_some() && target.pseudo.as_ref().is_some_and(crate::style::is_unheard);
         let mut out: Vec<AnimationId> = self
             .animations
             .iter()
@@ -1603,14 +1647,14 @@ impl Animations {
 }
 
 // A pseudo-element's place after its element in composite and event order (css-animations-2 §3.1): `::marker`,
-// `::before`, any other, `::after`.
-pub(crate) fn pseudo_rank(pseudo: &Option<PseudoElement>) -> u8 {
+// `::before`, any other — those of a view transition's tree in the order `transition` has them — and `::after`.
+fn pseudo_rank(transition: &FxHashMap<PseudoElement, usize>, pseudo: &Option<PseudoElement>) -> (u8, usize) {
     match pseudo {
-        None => 0,
-        Some(PseudoElement::Marker) => 1,
-        Some(PseudoElement::Before) => 2,
-        Some(PseudoElement::After) => 4,
-        Some(_) => 3,
+        None => (0, 0),
+        Some(PseudoElement::Marker) => (1, 0),
+        Some(PseudoElement::Before) => (2, 0),
+        Some(PseudoElement::After) => (4, 0),
+        Some(other) => (3, transition.get(other).copied().unwrap_or(0)),
     }
 }
 

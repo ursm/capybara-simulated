@@ -692,6 +692,26 @@ RSpec.describe 'style engine animations', engine_global: true do
     expect(read).to eq([[[0, '33px'], [0.5, '5px'], [1, '33px']], [[0, nil], [0.5, '5px'], [1, nil]], [[0.5, '5px']]])
   end
 
+  it 'rejects the finished promises of an element taken from the document target by target, in animation-name order' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes k { to { left: 5px } }
+        @keyframes m { to { top: 5px } }
+        #a, #a::before { content: 'x'; animation: k 100s, m 100s }
+      </style>
+      <div id="a"></div>
+    HTML
+    read = s.evaluate_async_script(<<~JS)
+      const log = [], a = document.getElementById('a');
+      a.getAnimations({subtree: true}).forEach((animation) => {
+        animation.finished.catch(() => log.push((animation.effect.pseudoElement ?? '') + animation.animationName));
+      });
+      a.remove();
+      requestAnimationFrame(() => requestAnimationFrame(() => arguments[0](log)));
+    JS
+    expect(read).to eq(%w[k m ::beforek ::beforem])
+  end
+
   # Events are owed for where the phase moved from one frame to the next (css-animations-2 §4.2): a seek into the
   # active interval and back within one task owes none.
   it 'owes no events for a phase left and returned to between frames' do

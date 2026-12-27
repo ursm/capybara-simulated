@@ -139,8 +139,8 @@ pub(crate) fn css_text(store: &SheetStore, lock: &SharedRwLock, handle: u32) -> 
 // `@property`, `@counter-style`, `@position-try`, `@font-palette-values`), `key` (a keyframe's selector), `href` (as
 // written) / `url` (resolved) / `supports` / `layer` (an `@import`'s), `prefix` / `namespace` (an `@namespace`'s),
 // `family` (an `@font-feature-values`'s and an `@font-palette-values`'s), `base-palette` / `override-colors` (an
-// `@font-palette-values`'s), `start` / `end` (an `@scope`'s), `syntax` / `inherits` / `initial` (an `@property`'s) and a
-// counter style's descriptors by name. None where the rule has no such attribute. (Its lists: `items`.)
+// `@font-palette-values`'s), `start` / `end` (an `@scope`'s), `syntax` / `inherits` / `initial` (an `@property`'s), `navigation`
+// (a `@view-transition`'s) and a counter style's descriptors by name. None where the rule has no such attribute. (Its lists: `items`.)
 pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &str) -> Option<String> {
     let r = store.rule(handle)?;
     let guard = lock.read();
@@ -189,6 +189,7 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
         (Rule::Css(CssRule::FontFeatureValues(f)), "family") => f.family_names.iter().map(|n| css(n)).collect::<Vec<_>>().join(", "),
         (Rule::Css(CssRule::Scope(s)), "start") => s.bounds.start.as_ref().map_or_else(String::new, |l| l.to_css_string()),
         (Rule::Css(CssRule::Scope(s)), "end") => s.bounds.end.as_ref().map_or_else(String::new, |l| l.to_css_string()),
+        (Rule::Css(CssRule::ViewTransition(v)), "navigation") => v.descriptors.navigation.as_ref().map_or_else(String::new, |n| css(n)),
         (Rule::Keyframe(k), "key") => css(&k.read_with(&guard).selector),
         (Rule::Css(CssRule::CounterStyle(c)), descriptor) => {
             let mut out = String::new();
@@ -212,7 +213,7 @@ pub(crate) enum Item {
     Numbers(Vec<f64>),
 }
 // One of a rule's list attributes, flat: `conditions` (an `@container`'s, a name and a query each — CSSContainerRule's
-// `conditions`), `names` (an `@layer` statement's), `values` (an `@font-feature-values`'s declarations, each its block's
+// `conditions`), `names` (an `@layer` statement's), `types` (a `@view-transition`'s), `values` (an `@font-feature-values`'s declarations, each its block's
 // at-rule name, the feature name it declares and its integer values). None where the rule has no such list.
 pub(crate) fn items(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &str) -> Option<Vec<Item>> {
     let r = store.rule(handle)?;
@@ -222,6 +223,7 @@ pub(crate) fn items(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: 
             container_conditions(c).into_iter().flat_map(|(name, query)| [Item::Text(name), Item::Text(query)]).collect()
         }
         (Rule::Css(CssRule::LayerStatement(l)), "names") => l.names.iter().map(|n| Item::Text(css(n))).collect(),
+        (Rule::Css(CssRule::ViewTransition(v)), "types") => v.descriptors.types.iter().flat_map(|types| types.iter()).map(|ty| Item::Text(ty.0.to_string())).collect(),
         (Rule::Css(CssRule::FontFeatureValues(f)), "values") => {
             let _guard = lock.read();
             let mut out = Vec::new();

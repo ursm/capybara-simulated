@@ -6,7 +6,6 @@
 use crate::animations::{AnimationId, Animations, Phase, PlayState, Target};
 use crate::css_animations::CssAnimation;
 use crate::css_transitions::CssTransition;
-use crate::dom::NodeId;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Css {
@@ -79,21 +78,14 @@ pub(crate) struct CssEvent {
 
 impl Animations {
     // The animations and transitions `owner`'s style made and still owns.
-    pub(crate) fn owned_by<'a>(&'a self, owner: &'a Target) -> impl Iterator<Item = AnimationId> + 'a {
-        self.css_by_owner.get(&owner.node).into_iter().flatten().copied().filter(move |id| {
-            self.animations[id].css.as_ref().is_some_and(|css| css.owner.as_ref() == Some(owner))
-        })
-    }
-
-    // The owners of CSS animations and transitions (the elements; each pseudo-element's under its element's).
-    pub(crate) fn css_owners(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.css_by_owner.keys().copied()
+    pub(crate) fn owned_by(&self, owner: &Target) -> impl Iterator<Item = AnimationId> + '_ {
+        self.css_by_owner.of(owner)
     }
 
     // Animation `id` is `owner`'s from now on: a new CSS animation or transition, which has no handle until a script
     // asks for one, and whose effect none either.
     pub(crate) fn own(&mut self, id: AnimationId, owner: &Target, kind: CssKind) {
-        self.css_by_owner.entry(owner.node).or_default().push(id);
+        self.css_by_owner.add(owner, id);
         let a = self.animations.get_mut(&id).unwrap();
         a.handled = false;
         let mut css = Css::new(owner, kind);
@@ -130,12 +122,7 @@ impl Animations {
         self.queue_css_events(id, false);
         let a = self.animations.get_mut(&id).unwrap();
         if let Some(owner) = a.css.as_mut().and_then(|css| css.owner.take()) {
-            if let Some(list) = self.css_by_owner.get_mut(&owner.node) {
-                list.retain(|&other| other != id);
-                if list.is_empty() {
-                    self.css_by_owner.remove(&owner.node);
-                }
-            }
+            self.css_by_owner.remove(&owner, id);
         }
         if !self.animations[&id].handled {
             self.drop_animation(id);
