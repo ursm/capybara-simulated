@@ -719,9 +719,10 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     steps |= flag(tag == "option" && local == "selected", STEP_SELECTED);
     steps |= flag(tag == "select" && local == "multiple" && !set, STEP_MULTIPLE);
     steps |= flag(frame && matches!(local, "marginwidth" | "marginheight"), STEP_FRAME_MARGINS);
-    // (…setting `src` navigates even to the same value — where no `srcdoc` takes precedence; removing either reloads)
-    let renavigates = !set || changed || (local == "src" && n.plain_attr("srcdoc").is_none());
-    steps |= flag(frame && matches!(local, "src" | "srcdoc") && renavigates, STEP_FRAME_SRC);
+    // (…an `<iframe>`'s `srcdoc` set, even to the same value, or removed, and a `src` where no `srcdoc` takes precedence)
+    let iframe = html && tag == "iframe";
+    let renavigates = if local == "srcdoc" { iframe } else { local == "src" && !(iframe && n.plain_attr("srcdoc").is_some()) };
+    steps |= flag(frame && renavigates, STEP_FRAME_SRC);
     steps |= flag(frame && local == "loading" && !value.is_some_and(|v| crate::image_requests::lazy_state(&String::from_utf16_lossy(v))), STEP_FRAME_LOADING);
     steps |= flag(local == "src" && (set || (html && tag == "track")), STEP_MEDIA_SRC);
     steps |= flag(html && tag == "video" && local == "poster", STEP_POSTER);

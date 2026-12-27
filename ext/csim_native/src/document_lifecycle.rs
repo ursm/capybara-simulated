@@ -848,12 +848,13 @@ fn loads_left_by_navigations(scope: &mut v8::PinScope<'_, '_>, _args: v8::Functi
     }
 }
 // __dom.letContainerLoad() -> whether the calling realm's document, a frame's, lets its container's document load: the task of the
-// form's submission it made in itself has come (frame_navigation.rs `let_container_load`) — but where the host takes that next, whose
-// steps the load then follows: its `navigate` and `beforeunload` events.
+// form's submission it made in itself has come (frame_navigation.rs `let_container_load`) — but where the host takes that next, or
+// the document's own load waits for something still (an image of its), whose steps the load then follows: its `navigate` and
+// `beforeunload` events (Chrome 159 and Firefox 162).
 fn let_container_load(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    rv.set_bool(!arena.navigation_turn_next() && arena.let_container_load(cid));
+    rv.set_bool(!arena.navigation_turn_next() && !arena.load_delayed_here(cid) && arena.let_container_load(cid));
 }
 // __dom.docParserAborted(docNid) -> whether the document's active parser was aborted: HTML's flag, which the document open
 // and write steps return at, and what the parse leaves off at, "the end" none.

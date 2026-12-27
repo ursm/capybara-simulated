@@ -103,9 +103,10 @@ struct FrameNavigation {
     // Whether the navigation it plans now aborted its document, planned while that one's parser was active
     // (document_state.rs `abort_parsing`): the container's load is then none of that document's (`load_due`).
     aborted_document: bool,
-    // …and whether the one the host has taken is a form's that delays no load of its container's document
-    // (`HostNavigation::Submit`), until it is finalized.
-    taken_undelaying: bool,
+    // …and of the one the host has taken, until it is finalized — or, one that delays it, its container's own `load` is owed
+    // (`frameLoadBegin`, `hostCommitBegins`) — whether it delays its container's document's load: all do but a form's its own document
+    // submits past its parse (`HostNavigation::Submit`).
+    taken: Option<bool>,
     // The realm of the document whose own form's submission let its container's document's load go (`let_container_load`): what it
     // and the container's own load owe is none of that load's, until the navigation is finalized — or none after all.
     let_go: Option<i32>,
@@ -383,7 +384,7 @@ impl FrameNavigations {
     pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, (String, String), bool)> {
         let (&c, nav) = self.0.iter_mut().find(|(_, n)| n.host.as_ref().is_some_and(|&(planned, _)| planned == at))?;
         let Some((_, HostNavigation::Submit { request, source, referrer, held, delays })) = nav.host.take() else { return None };
-        nav.taken_undelaying = !delays;
+        nav.taken = Some(delays);
         Some((c, request, source, referrer, held))
     }
     // Whether a form's submission is planned to navigate container `c`'s navigable.
@@ -981,8 +982,9 @@ fn set_frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // container `container`'s navigable to, replacing what that planned — and, for an interactive submission (a submit button's,
 // an implicit one — not `form.submit()`), the form's last plan on whichever navigable it was for (form-double-submit;
 // form.submit() to several frames navigates them all). Its parser goes on: HTML "plan to navigate" queues the navigation that
-// aborts it (Chrome and Firefox run the rest of a frame's script and its markup after). Whether it is the frame's document's own,
-// past its parse: what lets its container's document load (`let_container_load`).
+// aborts it (Chrome and Firefox run the rest of a frame's script and its markup after). `mails` whether its action is a
+// `mailto:` URL. Whether it is the frame's document's own, past its parse: what lets its container's document load
+// (`let_container_load`).
 pub(crate) fn plan_frame_submission(
     scope: &mut v8::PinScope<'_, '_>,
     source: i32,
@@ -991,14 +993,19 @@ pub(crate) fn plan_frame_submission(
     request: v8::Global<v8::Value>,
     referrer: (String, String),
     interactive: bool,
+    mails: bool,
 ) -> bool {
     let arena = &mut crate::dom::dom(scope).arena;
-    let begun = arena.supersede_attribute_navigation(container);
+    // (…its insertion's request on its way too where another document's script submits: one of the document it is in may yet
+    // come before it, in the turn that inserted it — Chrome 159 and Firefox 162 part there)
+    let requested = arena.frame_realm(container).is_some() || arena.get(container).is_some_and(|n| n.realm != source);
+    let begun = arena.supersede_attribute_navigation(container).filter(|_| requested);
     arena.forget_lazy(container);
     // (…one begun from within the frame, a document nested in its own too, none of its container's document's load once its
-    // document's parse is over: that load first, Chrome and Firefox)
+    // document's parse is over: that load first, Chrome and Firefox — but one of a `mailto:` URL, which leaves the frame's
+    // document its own load)
     let within = arena.frame_realm(container).is_some_and(|frame| arena.encloses(frame, source));
-    let delays = !within || !arena.document_past(container, Lifecycle::is_content_loaded);
+    let delays = !within || mails || !arena.document_past(container, Lifecycle::is_content_loaded);
     let navs = &mut arena.frame_navigations;
     if interactive {
         if let Some(&(at, other)) = navs.1.last.get(&form).filter(|&&(_, other)| other != container) {
@@ -1062,6 +1069,7 @@ fn host_commit_begins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     (nav.src, nav.srcdoc) = (None, None);
     nav.history = None;
     nav.document_srcdoc = None;
+    nav.taken.take_if(|delays| *delays);
     rv.set_bool(pending);
 }
 // __dom.frameSrcdocCommits(containerNid) — the document the container's build loads about to be made: the markup it loaded
@@ -1159,7 +1167,7 @@ impl RealmArena {
         let undelaying = |nav: &FrameNavigation| match &nav.host {
             Some((_, HostNavigation::Submit { source, delays: false, .. })) => *source == cid,
             Some(_) => false,
-            None => nav.taken_undelaying,
+            None => nav.taken == Some(false),
         };
         let Some(nav) = self.frame_navigations.0.get_mut(&container).filter(|nav| undelaying(nav)) else { return false };
         nav.let_go = Some(cid);
@@ -1233,8 +1241,9 @@ fn navigation_turn_ran(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCall
 }
 // __dom.takeFrameNavigations(kind) -> the navigations of the kind `kind` ("navigate", "reload") the host planned of
 // frames and the navigation turn has made due, in the order they were planned, which none plans any more: `[realm, url,
-// replace, initiatorRealm, referrerSource, referrerPolicy, [sandbox], activated, superseded, prompted]` each, a reload's `[realm, url]` — realm
-// the frame's now, sandbox null where the container had no attribute.
+// replace, initiatorRealm, referrerSource, referrerPolicy, [sandbox], activated, superseded, prompted, unbuilt]` each, a reload's `[realm, url]` —
+// realm the frame's now, or its parent's where it has none, its container in `unbuilt` then; sandbox null where the container had
+// no attribute.
 fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let reloads = args.get(0).to_rust_string_lossy(scope) == "reload";
     let first = args.get(1).is_true();
@@ -1251,17 +1260,25 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     if first {
         due.truncate(1);
     }
-    let mut taken: Vec<(u64, i32, HostNavigation, bool)> = Vec::new();
+    let mut taken: Vec<(u64, i32, HostNavigation, bool, Option<NodeId>)> = Vec::new();
     for (_, c, superseded) in due {
         let realm = arena.frame_realm(c);
         let Some(nav) = arena.frame_navigations.0.get_mut(&c) else { continue };
         let Some((at, mut host)) = (if superseded { nav.superseded.take() } else { nav.host.take() }) else { continue };
-        // (…none of a container whose navigable has no document now, nothing to navigate)
-        let Some(realm) = realm else { continue };
+        // (…none of a container whose navigable has no document now, nothing to navigate — but a superseded one's request
+        // is made all the same, of the initial about:blank document the submission after it navigates, which no script had
+        // looked into: made as that is, location.js `takeFrameNavigations`)
+        let Some(realm) = realm else {
+            if let Some(parent) = arena.get(c).map(|n| n.realm).filter(|_| superseded) {
+                taken.push((at, parent, host, superseded, Some(c)));
+            }
+            continue;
+        };
         // (…its navigation begun now, what the document it makes — or a download its response is — takes of the container
         // as it was planned: `frame_target`, `take_frame_target`)
-        if let HostNavigation::Navigate { target, container, .. } = &host {
-            if !superseded {
+        if !superseded {
+            nav.taken = Some(true);
+            if let HostNavigation::Navigate { target, container, .. } = &host {
                 nav.target = Some(target.clone());
                 nav.source = Some(container.clone());
             }
@@ -1271,11 +1288,15 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
             url.clone_from(&entry.1);
             crate::session_history::return_to_reload(arena, realm, entry.clone());
         }
-        taken.push((at, realm, host, superseded));
+        taken.push((at, realm, host, superseded, None));
     }
     taken.sort_by_key(|&(at, ..)| at);
     let mut items = Vec::with_capacity(taken.len());
-    for (_, realm, host, superseded) in taken {
+    for (_, realm, host, superseded, unbuilt) in taken {
+        let unbuilt = match unbuilt {
+            Some(c) => crate::dom::nodes_value(scope, realm, &[c]),
+            None => v8::null(scope).into(),
+        };
         let realm = v8::Integer::new(scope, realm).into();
         let item = match host {
             HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, .. } => {
@@ -1291,6 +1312,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
                     v8::Boolean::new(scope, activated).into(),
                     v8::Boolean::new(scope, superseded).into(),
                     v8::Boolean::new(scope, prompted).into(),
+                    unbuilt,
                 ];
                 v8::Array::new_with_elements(scope, &item).into()
             }
@@ -1569,8 +1591,9 @@ fn sw_deferred_replays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // events" as a navigation of it begins, and "finalize a cross-document navigation" clears it — the document it makes
 // delaying by its own load from then on, a navigation that makes none (a 204, a download) delaying nothing — and an
 // iframe delays its document's load while its content navigable is delaying load events. Here: a navigation planned of
-// it, its location's, its reload's or a form's to it, the host has not taken yet — taking it is finalizing it, the fetch
-// and the document it makes run as it is taken: browser.rb `consume_pending_frame_nav`, frame-nav.js `land` — and one to a
+// it, its location's, its reload's or a form's to it, until the host that took it has finalized it — its response in, the
+// page's tasks running as its server takes its time, and the document it makes built: browser.rb
+// `consume_pending_frame_nav` — and one to a
 // `javascript:` URL whose script is to run still, javascript_urls.rs.)
 fn frame_loads_owed(arena: &RealmArena, cid: i32) -> bool {
     arena.frame_navigations.0.iter().any(|(&container, nav)| {
@@ -1593,7 +1616,7 @@ impl RealmArena {
     // (…the container's load it owed for the document that navigation aborted, and made none in the place of, owed no more)
     fn navigation_finalized(&mut self, container: NodeId) -> Option<i32> {
         if let Some(nav) = self.frame_navigations.0.get_mut(&container) {
-            nav.taken_undelaying = false;
+            nav.taken = None;
             if nav.host.is_none() {
                 nav.let_go = None;
             }
@@ -1612,10 +1635,10 @@ impl RealmArena {
     }
 }
 impl FrameNavigation {
-    // Whether its navigable is delaying load events: a navigation planned of it not taken yet (`frame_loads_owed`), but a form's
-    // that delays none (`HostNavigation::Submit`).
+    // Whether its navigable is delaying load events: a navigation of it planned, or taken and not finalized yet
+    // (`frame_loads_owed`), but a form's that delays none (`HostNavigation::Submit`).
     fn delaying_load_events(&self) -> bool {
-        self.host.as_ref().is_some_and(|(_, planned)| !matches!(planned, HostNavigation::Submit { delays: false, .. }))
+        self.taken == Some(true) || self.host.as_ref().is_some_and(|(_, planned)| !matches!(planned, HostNavigation::Submit { delays: false, .. }))
     }
 }
 
@@ -2316,6 +2339,7 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         nav.src = Some(src);
         nav.srcdoc = Some(srcdoc);
     }
+    nav.taken.take_if(|delays| *delays);
     let generation = nav.generation;
     let delay = if nav.loaded_at.is_some_and(|at| now - at < FRAME_NAV_PACE_MS) { FRAME_NAV_PACE_MS } else { 0.0 };
     if initial && arena.navigates_to_blank(container, doc) {

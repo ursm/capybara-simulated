@@ -178,6 +178,7 @@
 - **`<iframe loading="lazy">` is loaded as it nears the viewport**, as in Chrome and Firefox: one far down the page makes no
   request and is at `about:blank`, to `within_frame` too, until the page is scrolled near it (`scroll_to`, a click on it), its
   `loading` is changed, or a link or a script navigates it. One in a closed `<details>`, or that is `display: none`, waits to be shown.
+- An `<iframe>` with a `srcdoc` is loaded again as its `srcdoc` is set, to the value it had too, and no more as its `src` changes.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
 ### Editing
@@ -452,6 +453,9 @@
   `history.state` (`null`) are the replaced entry's. A form that posts to it adds one, as in both browsers.
 - An `<iframe>` whose `javascript:` URLs are set one after another shows the first one's document, and the page's `load`
   waits for it. Removing the last frame the page's `load` waits for fires it before `remove()` returns.
+- The page's `load` waits for where a frame goes after a form it submitted made no document (a 204, one its `navigate` listener
+  canceled), and comes after the frame's own where that form is to a `mailto:` URL. Where the page waits for something else, such a
+  form's `beforeunload` is asked before that `load`. A frame another frame submits a form to is requested first all the same.
 - A navigation, or an `open(url, '_self')`, a page makes in its `pagehide` or `visibilitychange` as it goes on to another
   of its origin is followed.
 - A pop-up opened at no URL, or at `about:blank`, has a new `window` once it goes to a page: what the opener set on the
