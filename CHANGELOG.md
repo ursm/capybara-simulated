@@ -55,6 +55,8 @@
 - **An SVG image is styled as a document is**: its style sheets in whole (`var()`, `calc()`, media queries, any selector),
   CSS transforms, on gradients and patterns too, `rem` and the root's `font-size`, and the background of its root. And a
   filter's `<feImage>`, of an image or of an element, in it and on the page.
+- **A `<use>` of another document** of the page's origin, `<use href="/icons.svg#name">`, draws what it names, which has a box
+  and is hit.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
   do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).

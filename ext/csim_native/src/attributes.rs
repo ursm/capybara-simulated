@@ -324,6 +324,7 @@ const STEP_POPOVER: u32 = 1 << 20; // a `popover` changed: a showing popover of 
 const STEP_LINK_RESOURCE: u32 = 1 << 21; // a `<link>`'s resource may be another: fetched again, its `load` fired
 const STEP_PICTURE_SOURCE: u32 = 1 << 22; // …its candidates or what selects it: its images after it owed their data's update
 const STEP_PLUGIN: u32 = 1 << 23; // an `<embed>`'s `src` / `type`, an `<object>`'s `data` / `type`: its processing runs
+const STEP_USE: u32 = 1 << 24; // a `<use>`'s `href`, or its `xlink:href`: the document it references fetched
 
 // __dom.attrWrite(element, how, a, b, c, d) -> `[steps, key, oldValue, localName]` of the change made (`how`, above):
 // what the bindings do for it (`STEP_*`), the key of the attribute, the value it had (null for none) and its local
@@ -672,6 +673,9 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     };
     if image {
         steps |= STEP_IMAGE;
+    }
+    if svg && tag == "use" && changed && matches!(qualified(key), "href" | "xlink:href") {
+        steps |= STEP_USE;
     }
     // (…a script's source given it where it had none: HTML "prepare the script element", SVG 2 §15.9)
     if old.is_none() && is_script(n) && crate::script::is_source_attribute(n, ns, local) {

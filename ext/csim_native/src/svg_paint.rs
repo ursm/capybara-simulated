@@ -9,8 +9,8 @@
 // And a `<mask>` or a `<filter>` a CSS box names is a document of its own too (`mask_document`, `filter_document`): what the
 // painter masks the box's group by, and what draws the picture of that group through the filter.
 //
-// Not painted: a bitmap glyph (a colour emoji), a `<use>` of
-// another document, a `mask-image` that is no `<mask>` inside the `<svg>`.
+// Not painted: a bitmap glyph (a colour emoji), an `<image>` of another document's, a `mask-image` that is no `<mask>` inside
+// the `<svg>`.
 
 use std::fmt::Write;
 
@@ -27,7 +27,7 @@ use crate::canvas_path::Ring;
 use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
-use crate::svg_geometry::{self as geometry, Affine, IDENTITY};
+use crate::svg_geometry::{self as geometry, Affine, Placed, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
 use crate::svg_text_layout::{text_layout, Fragment};
 
@@ -100,7 +100,7 @@ fn written(
     size: [f64; 2],
     write: impl FnOnce(&mut Writer) -> Option<()>,
 ) -> Option<Document> {
-    let mut writer = Writer { arena, svg: from, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false };
+    let mut writer = Writer::new(arena, from, objects, page, size);
     geometry::with_instance_styles(engine, || on_deep_stack(|| write(&mut writer)))?;
     let [w, h] = size;
     let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{}</svg>"#, writer.defs, writer.out);
@@ -262,9 +262,14 @@ struct Writer<'a> {
     images: Vec<Shown>,
     // Whether a filter's primitives are all of sRGB, whatever they say.
     srgb: bool,
+    // Whether the arena is an external document's (sprites.rs), whose `<image>`s have no picture.
+    external: bool,
 }
 
 impl<'a> Writer<'a> {
+    fn new(arena: &'a RealmArena, svg: NodeId, objects: &'a Objects, page: Affine, size: [f64; 2]) -> Self {
+        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false, external: false }
+    }
     // `content` written in a group of the transform `m` and the attributes `effects`.
     fn group(&mut self, m: &Affine, effects: &str, content: impl FnOnce(&mut Self)) {
         if *m == IDENTITY && effects.is_empty() {
@@ -370,23 +375,41 @@ impl<'a> Writer<'a> {
     // is of) — at its `x` and `y`, where it has a box of its own.
     fn instance(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, At { m, vp }: At) {
         let arena = self.arena;
-        let Some((target, tn)) = geometry::use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) else { return };
-        let [x, y] = if geometry::boxless(s) { [0.0; 2] } else { geometry::use_origin(arena, n, Some(s), vp) };
-        let step = geometry::translation(x, y);
+        let Placed { at: step, size } = Placed::of(arena, n, Some(s), vp);
         let at = At { m: geometry::then(&m, &step), vp };
-        let size = geometry::viewport_size(arena, n, Some(s), vp);
-        geometry::expand_use(arena, id, Some(s), target, || {
-            self.group(&step, "", |w| {
-                if &*tn.local_name != "symbol" {
-                    return w.element(target, at, size);
-                }
-                let Some(ts) = geometry::style(arena, target) else { return };
-                let (own, vp) = geometry::into(arena, target, tn, Some(&ts), vp);
-                let at = At { m: geometry::then(&at.m, &own), vp };
-                let effects = w.effects(target, &ts, at);
-                w.group(&own, &effects, |w| w.viewport(tn, &ts, size, at));
-            });
+        if let Some((target, tn)) = geometry::use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) {
+            geometry::expand_use(arena, id, Some(s), target, || self.group(&step, "", |w| w.instanced(target, tn, size, at)));
+            return;
+        }
+        self.external(id, n, s, |w, target, tn| w.group(&step, "", |w| w.instanced(target, tn, size, at)));
+    }
+    // …the one a `<use>` makes of an element of another document, written by `write` with a writer of that document's, its
+    // resources' ids following these.
+    fn external(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, write: impl Fn(&mut Writer, NodeId, &NodeData)) {
+        let (page, ids, picture, srgb) = (self.page, self.ids, self.size, self.srgb);
+        let written = geometry::expand_external(self.arena, id, n, Some(s), |arena, target, tn| {
+            let objects = Objects::default();
+            let mut writer = Writer { ids, srgb, external: true, ..Writer::new(arena, target, &objects, page, picture) };
+            write(&mut writer, target, tn);
+            (writer.out, writer.defs, writer.ids)
         });
+        if let Some((out, defs, ids)) = written {
+            self.out.push_str(&out);
+            self.defs.push_str(&defs);
+            self.ids = ids;
+        }
+    }
+    // …of `target`, a `<symbol>` or an `<svg>` in a viewport of the `size` its `<use>` gives it.
+    fn instanced(&mut self, target: NodeId, tn: &NodeData, size: [Option<f64>; 2], at: At) {
+        if &*tn.local_name != "symbol" {
+            return self.element(target, at, size);
+        }
+        let arena = self.arena;
+        let Some(ts) = geometry::style(arena, target) else { return };
+        let (own, vp) = geometry::into(arena, target, tn, Some(&ts), at.vp);
+        let at = At { m: geometry::then(&at.m, &own), vp };
+        let effects = self.effects(target, &ts, at);
+        self.group(&own, &effects, |w| w.viewport(tn, &ts, size, at));
     }
 
     fn shape(&mut self, n: &NodeData, s: &ComputedValues, d: &str, at: At) {
@@ -806,8 +829,14 @@ impl<'a> Writer<'a> {
             "use" => {
                 let [x, y] = geometry::use_origin(arena, n, Some(&s), vp);
                 let step = geometry::then(&m, &geometry::translation(x, y));
-                let target = geometry::use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"));
-                target.and_then(|target| geometry::expand_use(arena, id, Some(&s), target, || self.clip_child(target, &step, vp)));
+                let plain = |t: &NodeData| &*t.local_name != "use";
+                match geometry::use_target(arena, id, n) {
+                    Some(target) if arena.get(target).is_some_and(plain) => {
+                        geometry::expand_use(arena, id, Some(&s), target, || self.clip_child(target, &step, vp));
+                    }
+                    Some(_) => {}
+                    None => self.external(id, n, &s, |w, target, tn| if plain(tn) { w.clip_child(target, &step, vp) }),
+                }
                 return;
             }
             "text" => {
@@ -982,6 +1011,9 @@ impl<'a> Writer<'a> {
     }
     // The place of `shown` among the images the document draws.
     fn shown(&mut self, shown: Shown) -> usize {
+        if self.external {
+            return usize::MAX;
+        }
         self.images.iter().position(|image| *image == shown).unwrap_or_else(|| {
             self.images.push(shown);
             self.images.len() - 1

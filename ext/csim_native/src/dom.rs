@@ -1533,8 +1533,10 @@ pub(crate) struct RealmState {
     pub(crate) faces: crate::walk::SharedFaces,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
     pub(crate) css_images: std::cell::RefCell<crate::rendered::CssImages>,
-    // …and the resources connecting an element fetched for no consumer, by initiator and URL (subresources.rs).
+    // …and the resources connecting an element fetched, by initiator and URL (subresources.rs).
     pub(crate) timed_resources: crate::subresources::TimedResources,
+    // …and the documents its `<use>`s reference pieces of, by their URLs (sprites.rs).
+    pub(crate) sprites: crate::sprites::Sprites,
     // The root element the last layout laid out and the viewport it laid it out against, `[width, height]`: what the
     // geometry (geometry.rs) reads every box of that layout in.
     pub(crate) layout_root: Option<NodeId>,
@@ -2375,6 +2377,7 @@ impl RealmArena {
         self.registered_properties.clear();
         *self.css_images.get_mut() = Default::default();
         self.timed_resources.clear();
+        self.sprites = Default::default();
         self.faces_handed = None;
         // (…in place: the style engine holds the same table, and outlives the page)
         self.faces.with(|faces| *faces = Default::default());

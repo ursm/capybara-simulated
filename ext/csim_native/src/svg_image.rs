@@ -117,14 +117,14 @@ pub(crate) fn natural_size(doc: &roxmltree::Document<'_>) -> NaturalSize {
 }
 
 // An SVG image's document made, with the engine of its styles, shown in a viewport of its own.
-struct Styled {
+pub(crate) struct Styled {
     arena: RealmArena,
     engine: StyleEngine,
     root: NodeId,
 }
 impl Styled {
     // …the attributes `given` in place of its root's own of those names.
-    fn of(parsed: &roxmltree::Document<'_>, given: &[(&str, String)], viewport: [f64; 2]) -> Styled {
+    pub(crate) fn of(parsed: &roxmltree::Document<'_>, given: &[(&str, String)], viewport: [f64; 2]) -> Styled {
         let mut arena = RealmArena::default();
         arena.style_lock = crate::style::StyleLock::of_images();
         let doc = arena.create(NodeData::of_kind(NodeKind::Document, Vec::new()), None);
@@ -146,7 +146,7 @@ impl Styled {
     }
     // What `ask` answers of it as it is styled — and again once a face it went without is told (font_resolve.rs
     // `with_style_faces`, a page's).
-    fn with_faces<R>(&mut self, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> R) -> R {
+    pub(crate) fn with_faces<R>(&mut self, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> R) -> R {
         let Styled { arena, engine, root } = self;
         loop {
             engine.flush(arena, 0.0);

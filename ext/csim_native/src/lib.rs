@@ -253,6 +253,7 @@ mod sheets;
 mod slots;
 // The style engine: stylo over the arena.
 mod structured_field;
+mod sprites;
 mod style;
 mod style_fonts;
 mod style_sheet_object;
