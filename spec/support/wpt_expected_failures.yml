@@ -8650,32 +8650,6 @@ html/dom/idlharness.any.js:
 - Origin must be primary interface of new Origin()
 - Stringification of new Origin()
 html/dom/idlharness.https.html:
-- AudioTrack interface object length
-- AudioTrack interface object name
-- 'AudioTrack interface: attribute enabled'
-- 'AudioTrack interface: attribute id'
-- 'AudioTrack interface: attribute kind'
-- 'AudioTrack interface: attribute label'
-- 'AudioTrack interface: attribute language'
-- 'AudioTrack interface: existence and properties of interface object'
-- 'AudioTrack interface: existence and properties of interface prototype object'
-- 'AudioTrack interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'AudioTrack interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- AudioTrackList interface object length
-- AudioTrackList interface object name
-- 'AudioTrackList interface: attribute length'
-- 'AudioTrackList interface: attribute onaddtrack'
-- 'AudioTrackList interface: attribute onchange'
-- 'AudioTrackList interface: attribute onremovetrack'
-- 'AudioTrackList interface: existence and properties of interface object'
-- 'AudioTrackList interface: existence and properties of interface prototype object'
-- 'AudioTrackList interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'AudioTrackList interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'AudioTrackList interface: operation getTrackById(DOMString)'
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument
   with too few arguments must throw TypeError'
 - 'Element interface: document.createElement("div") must inherit property "innerHTML"
@@ -8697,26 +8671,12 @@ html/dom/idlharness.https.html:
   "headingReset" with the proper type'
 - 'HTMLIFrameElement interface: document.createElement("iframe") must inherit property
   "srcdoc" with the proper type'
-- 'HTMLMediaElement interface: attribute audioTracks'
 - 'HTMLMediaElement interface: attribute srcObject'
-- 'HTMLMediaElement interface: attribute videoTracks'
-- 'HTMLMediaElement interface: document.createElement("audio") must inherit property
-  "audioTracks" with the proper type'
 - 'HTMLMediaElement interface: document.createElement("audio") must inherit property
   "srcObject" with the proper type'
-- 'HTMLMediaElement interface: document.createElement("audio") must inherit property
-  "videoTracks" with the proper type'
-- 'HTMLMediaElement interface: document.createElement("video") must inherit property
-  "audioTracks" with the proper type'
 - 'HTMLMediaElement interface: document.createElement("video") must inherit property
   "srcObject" with the proper type'
-- 'HTMLMediaElement interface: document.createElement("video") must inherit property
-  "videoTracks" with the proper type'
-- 'HTMLMediaElement interface: new Audio() must inherit property "audioTracks" with
-  the proper type'
 - 'HTMLMediaElement interface: new Audio() must inherit property "srcObject" with
-  the proper type'
-- 'HTMLMediaElement interface: new Audio() must inherit property "videoTracks" with
   the proper type'
 - ImageBitmapRenderingContext interface object length
 - ImageBitmapRenderingContext interface object name
@@ -8748,33 +8708,6 @@ html/dom/idlharness.https.html:
 - 'Origin interface: operation from(any)'
 - 'Origin interface: operation isSameOrigin(Origin)'
 - 'Origin interface: operation isSameSite(Origin)'
-- VideoTrack interface object length
-- VideoTrack interface object name
-- 'VideoTrack interface: attribute id'
-- 'VideoTrack interface: attribute kind'
-- 'VideoTrack interface: attribute label'
-- 'VideoTrack interface: attribute language'
-- 'VideoTrack interface: attribute selected'
-- 'VideoTrack interface: existence and properties of interface object'
-- 'VideoTrack interface: existence and properties of interface prototype object'
-- 'VideoTrack interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'VideoTrack interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- VideoTrackList interface object length
-- VideoTrackList interface object name
-- 'VideoTrackList interface: attribute length'
-- 'VideoTrackList interface: attribute onaddtrack'
-- 'VideoTrackList interface: attribute onchange'
-- 'VideoTrackList interface: attribute onremovetrack'
-- 'VideoTrackList interface: attribute selectedIndex'
-- 'VideoTrackList interface: existence and properties of interface object'
-- 'VideoTrackList interface: existence and properties of interface prototype object'
-- 'VideoTrackList interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'VideoTrackList interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'VideoTrackList interface: operation getTrackById(DOMString)'
 - VisibilityStateEntry interface object length
 - VisibilityStateEntry interface object name
 - 'VisibilityStateEntry interface: attribute duration'
@@ -9100,10 +9033,6 @@ html/rendering/widgets/shadow-dom.html:
 - <select multiple=""></select> has a shadow tree with slot
 - <select size="4"></select> has a shadow tree with slot
 - "<select></select> has a shadow tree with slot"
-html/semantics/embedded-content/media-elements/track/track-element/track-remove-track-inband.html:
-- Tests that the 'removetrack' event is NOT fired for inband TextTrack on a failed
-  load.
-- "[harness] TIMEOUT"
 html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
 - "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/embedded-content/the-object-element/object-param-url.html:

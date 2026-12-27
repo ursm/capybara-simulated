@@ -129,8 +129,18 @@ MASK_BORDER_REASON =
   'No engine ships it: `mask-border` and its longhands (CSS Masking 1 §7) are supported by neither Chrome 159 (which has ' \
   'its own `-webkit-mask-box-image` alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both; ' \
   'measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26); re-audit when an engine ships it.'
+MEDIA_TRACKS_REASON =
+  'No engine ships it: `AudioTrack`, `AudioTrackList`, `VideoTrack`, `VideoTrackList` and the `audioTracks` and ' \
+  '`videoTracks` of a media element (HTML §4.8.11.10), `DataCue`, and text tracks out of a media file (HTML §4.8.11.11.2) ' \
+  'are there in neither Chrome 159 nor Firefox 162 (measured 2026-12-27). Ruled out of scope by the user (CLAUDE.md ' \
+  'rule 1, 2026-12-27); re-audit when an engine ships it.'
+MEDIA_TRACKS = /\b(?:AudioTrack|VideoTrack|audioTracks|videoTracks|DataCue)|-inband\.html\b/
 def unshipped_reason(rel, name = '')
-  MASK_BORDER_REASON if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
+  if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
+    MASK_BORDER_REASON
+  elsif rel.start_with?('html/') && "#{rel} #{name}".match?(MEDIA_TRACKS)
+    MEDIA_TRACKS_REASON
+  end
 end
 
 # The note of the transformed-iframe files that hold an edge-on frame's target to be out of sight.

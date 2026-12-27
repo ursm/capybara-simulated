@@ -71,7 +71,9 @@ driver bug) only when one of these holds:
    reason quotes the spec's text and gives both engines' answers and the
    versions they were measured in. A test both fail in different ways, or
    for want of the feature, is in scope as any other, unless the user has ruled
-   that feature out: `mask-border-*`, which neither ships (2026-12-26).
+   that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
+   `VideoTrack(List)` and text tracks out of a media file (2026-12-27), none of
+   which either ships.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
