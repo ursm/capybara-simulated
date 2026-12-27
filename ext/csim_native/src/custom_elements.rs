@@ -61,10 +61,11 @@ const SHADOW_HOSTS: [&str; 18] = [
     "p", "section", "span",
 ];
 pub(crate) fn shadow_host_kind(node: &crate::dom::NodeData) -> u32 {
-    let name = &*node.local_name;
-    if !node.is_html() {
-        0
-    } else if SHADOW_HOSTS.contains(&name) {
+    if node.is_html() { shadow_host_name(&node.local_name) } else { 0 }
+}
+// …of an HTML element's local name.
+pub(crate) fn shadow_host_name(name: &str) -> u32 {
+    if SHADOW_HOSTS.contains(&name) {
         HOST_LISTED
     } else if crate::element_state::is_valid_custom_element_name(name) {
         HOST_CUSTOM

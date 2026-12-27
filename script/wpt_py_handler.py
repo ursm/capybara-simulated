@@ -344,6 +344,9 @@ class Writer:
 
     def write(self, data):
         self._use()
+        # wptserve encodes text and bytes alone: a handler tells a key the stash doesn't have by this one.
+        if data is None:
+            raise ValueError(data)
         self.body += _to_bytes(data)
         if len(self.body) > HORIZON_BYTES:
             raise _PastTheHorizon()

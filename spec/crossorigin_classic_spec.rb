@@ -145,12 +145,12 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
     muted = ['Script error.', '', 0, 0, true]
     reports = session.evaluate_script('reports').map {|r| r[0] == 'Script error.' ? r : [r[0], r[1].sub(/\A.*\//, ''), r[4]] }
     expect(reports.tally).to eq(
-      muted                                                  => 3,
-      ['Error: now', 't.js?allow', false]                    => 1,
-      ['Error: later', 't.js?allow', false]                  => 1,
-      ['Error: now', 't.js', false]                          => 1,
-      ['Error: later', 't.js', false]                        => 1,
-      ["SyntaxError: Unexpected token '='", 'bad.js', false] => 1
+      muted                                                           => 3,
+      ['Uncaught Error: now', 't.js?allow', false]                    => 1,
+      ['Uncaught Error: later', 't.js?allow', false]                  => 1,
+      ['Uncaught Error: now', 't.js', false]                          => 1,
+      ['Uncaught Error: later', 't.js', false]                        => 1,
+      ["Uncaught SyntaxError: Unexpected token '='", 'bad.js', false] => 1
     )
   end
 
@@ -177,7 +177,7 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
     session.visit '/'
     session.execute_script("window.got = []; new Worker('/w.js').onmessage = (e) => got.push(e.data)")
     expect(poll_until { session.evaluate_script('got.length') == 4 && session.evaluate_script('got') }).to contain_exactly(
-      ['i.js', 'NetworkError', false], ['i.js', 'Error', true], ['onerror', 'Script error.'], ['onerror', 'Error: later']
+      ['i.js', 'NetworkError', false], ['i.js', 'Error', true], ['onerror', 'Script error.'], ['onerror', 'Uncaught Error: later']
     )
   end
 

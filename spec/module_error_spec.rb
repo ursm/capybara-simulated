@@ -29,7 +29,7 @@ RSpec.describe 'a module script’s error' do
     })
     s.visit '/'
     # (…a record two scripts run reported for each — Chrome: `RangeError: m` twice)
-    expect(poll_until { (e = s.evaluate_script('errs')).size == 4 && e }).to eq([['Error: boom', 'thrown'], ['RangeError: m', 'RangeError'], ['RangeError: m', 'RangeError'], ['7', 7]])
+    expect(poll_until { (e = s.evaluate_script('errs')).size == 4 && e }).to eq([['Uncaught Error: boom', 'thrown'], ['Uncaught RangeError: m', 'RangeError'], ['Uncaught RangeError: m', 'RangeError'], ['Uncaught 7', 7]])
   end
   # …and a graph's error to rethrow alike (HTML "run a module script"): a module that cannot be parsed, a specifier one
   # of its imports names that resolves to none (a bare one no import map maps: a TypeError, nothing fetched), an export
@@ -63,7 +63,7 @@ RSpec.describe 'a module script’s error' do
     })
     s.visit '/'
     expect(poll_until { (e = s.evaluate_script('errs')).size == 7 && e }).to eq(
-      ['SyntaxError: SyntaxError', 'parse load', 'TypeError: TypeError', 'bare load', 'SyntaxError: SyntaxError', 'link load', 'fetch error']
+      ['SyntaxError: Uncaught SyntaxError', 'parse load', 'TypeError: Uncaught TypeError', 'bare load', 'SyntaxError: Uncaught SyntaxError', 'link load', 'fetch error']
     )
     expect(s.evaluate_async_script('dyn.then(arguments[0])')).to eq('rejected')
     expect(requests).not_to include('/foo')

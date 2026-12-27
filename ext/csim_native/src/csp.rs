@@ -1176,6 +1176,7 @@ impl RealmArena {
         if self.realm_document(realm) == Some(root) {
             // (…a `<base>` before it frozen under the list as it was)
             self.document_base_url(root);
+            self.keep_frame_sources(realm);
             self.csp.add_meta(&content);
         }
     }
@@ -1351,18 +1352,8 @@ fn delivery_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, r: &Report, hr
 // The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
 // its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
 fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<Place> {
-    let trace = v8::StackTrace::current_stack_trace(scope, 32)?;
-    for i in 0..trace.get_frame_count() {
-        let Some(frame) = trace.get_frame(scope, i) else { continue };
-        let Some(name) = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)) else { continue };
-        let (line, column) = (frame.get_line_number() as u32, frame.get_column() as u32);
-        match crate::script::page_script(&name) {
-            Some(false) => return Some((strip_url(&name), line, column)),
-            Some(true) => return Some((strip_url(document), crate::script::document_line(&name, line), column)),
-            None => {}
-        }
-    }
-    None
+    let (of_document, url, line, column) = crate::script::running_place(scope)?;
+    Some((strip_url(if of_document { document } else { &url }), crate::script::document_line(&url, line), column))
 }
 
 // `Place` as the bindings hold it, `[file, line, column]`, undefined for none, and back.

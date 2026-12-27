@@ -244,7 +244,11 @@ impl crate::dom::RealmArena {
         };
         let Some(&policy) = POLICIES.iter().find(|&&p| p == content) else { return };
         let root = self.root_of(id);
-        if self.get(root).is_some_and(|r| r.kind == crate::dom::NodeKind::Document) {
+        let Some(realm) = self.get(root).filter(|r| r.kind == crate::dom::NodeKind::Document).map(|r| r.realm) else { return };
+        if self.document_referrer_policy(root) != policy {
+            if self.realm_document(realm) == Some(root) {
+                self.keep_frame_sources(realm);
+            }
             self.referrer_policies.insert(root, policy);
         }
     }

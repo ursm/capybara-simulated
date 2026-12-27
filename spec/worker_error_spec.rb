@@ -34,8 +34,8 @@ RSpec.describe 'Worker errors' do
       setTimeout(() => done(log), 500);
     JS
     expect(got.sort).to eq([
-      '/boom.js | ErrorEvent | Error: boom | /boom.js | 2',
-      '/boom.js | ErrorEvent | Error: inhandler | /boom.js | 1',
+      '/boom.js | ErrorEvent | Uncaught Error: boom | /boom.js | 2',
+      '/boom.js | ErrorEvent | Uncaught Error: inhandler | /boom.js | 1',
       '/missing.js | Event |  |  | ',
       'echo hi'
     ])
@@ -57,7 +57,7 @@ RSpec.describe 'Worker errors' do
       new Worker('/boom.js').onerror = (e) => { e.preventDefault(); log.push('canceled ' + e.message); };
       setTimeout(() => done(log), 500);
     JS
-    expect(got.sort).to eq(['canceled Error: boom', 'page | Error: boom | /boom.js | 2 | ', 'worker Error: boom'])
+    expect(got.sort).to eq(['canceled Uncaught Error: boom', 'page | Uncaught Error: boom | /boom.js | 2 | ', 'worker Uncaught Error: boom'])
   end
 
   # A module worker (`{type: 'module'}`) runs its script as a module graph: a static import fetched and linked before it

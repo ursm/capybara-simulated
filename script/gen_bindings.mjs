@@ -25,7 +25,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
 // is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
-// svg-values.js, typed-om.js).
+// svg-values.js, typed-om.js, sanitizer.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
@@ -129,9 +129,6 @@ const INTERFACES = [
       Region: 'regionOverset / getRegionFlowRanges: CSS Regions are not implemented',
       GeometryUtils: 'getBoxQuads / convert*FromNode (cssom-view) are not implemented',
       ARIANotifyMixin: 'ariaNotify: no accessibility tree to announce to'
-    },
-    omitMembers: {
-      setHTML: 'the Sanitizer API is not implemented'
     }
   }],
   ['dom', 'Document', {
@@ -150,7 +147,6 @@ const INTERFACES = [
       ARIANotifyMixin: 'ariaNotify: no accessibility tree to announce to'
     },
     omitMembers: {
-      parseHTML: 'the Sanitizer API is not implemented',
       wasDiscarded: 'no discarding is modelled (Page Lifecycle)',
       pictureInPictureEnabled: 'no Picture-in-Picture',
       prerendering: 'no prerendering'
@@ -393,6 +389,7 @@ const INTERFACES = [
     }
   }],
   ['mathml-core', 'MathMLElement', { install: true, omit: NO_TOUCH }],
+  ['html', 'Sanitizer', { shell: true, asAsked: 'sanitizer' }],
   ['html', 'Window', {
     classOnly: true,
     incumbent: ['location'],
@@ -865,7 +862,7 @@ const INTERFACES = [
   ['dom', 'MutationRecord', { shell: true, slots: ['type', 'target', 'previousSibling', 'nextSibling', 'attributeName', 'attributeNamespace', 'oldValue'] }],
   ['dom', 'AbortController', { shell: true, slots: ['signal'] }],
   ['dom', 'AbortSignal', { shell: true, platform: 1 }],
-  ['dom', 'ShadowRoot', { classOnly: true, omitMembers: { setHTML: 'the Sanitizer API is not implemented' } }],
+  ['dom', 'ShadowRoot', { classOnly: true }],
   ['html', 'WorkerGlobalScope', {
     classOnly: true,
     omit: {
@@ -1494,12 +1491,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 // Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
 const ABSENT_INTERFACES = new Set([
   'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
-  'InputDeviceCapabilities', 'Sanitizer', 'MediaSource', 'ViewTransition'
+  'InputDeviceCapabilities', 'MediaSource', 'ViewTransition'
 ]);
-// …and the dictionaries and enums of an API none answers, which a member names beside its interface: the Sanitizer's,
-// and two WICG proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's
-// `targetAddressSpace`.
-const ABSENT_TYPES = new Set(['SanitizerConfig', 'SanitizerPresets', 'PrivateToken', 'IPAddressSpace']);
+// …and the dictionaries and enums of an API none answers, which a member names beside its interface: two WICG
+// proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's `targetAddressSpace`.
+const ABSENT_TYPES = new Set(['PrivateToken', 'IPAddressSpace']);
 
 // The type `t` names `u` as: `u`, with `t`'s extended attributes besides its own and nullable if either is. (Its
 // fields read off it: webidl2's types answer them by getters, which a spread would drop.)
@@ -1623,8 +1619,7 @@ for (const key of Object.keys(OMITTED_DICTIONARY_MEMBERS)) {
 }
 
 // A dictionary's own members: its partials' among them — but one whose type is of an API no implementation here answers,
-// every one of a union's, which is no member here: `{trigger: x}` ignored, as in a browser without Animation Triggers;
-// `{sanitizer: x}`, without the Sanitizer API.
+// every one of a union's, which is no member here: `{trigger: x}` ignored, as in a browser without Animation Triggers.
 function dictionaryMembers(d) {
   const absent = (t) => (t.union ? t.idlType.every(absent) : ABSENT_INTERFACES.has(t.idlType) || ABSENT_TYPES.has(t.idlType));
   return [...d.members, ...(additions.get(d.name) || []).flatMap((a) => a.def.members)]
@@ -2933,6 +2928,8 @@ function defaultValue(d, where) {
     case 'null': return 'null';
     // (…an empty sequence's: an Array of its own each time, the page's — webidl.js `pageList`)
     case 'sequence': return 'pageList()';
+    // (…an empty dictionary's, of a member whose union has one none of whose own has a default: SetHTMLUnsafeOptions')
+    case 'dictionary': return 'EMPTY_DICTIONARY';
     default: throw new Error(`${where}: no binding gives a default of ${d.type} yet`);
   }
 }

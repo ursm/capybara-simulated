@@ -89,6 +89,8 @@
   its scripts, its `contentDocument` and its place in `window.frames`; an image is shown as one, and an `<object>` that
   can show neither shows its fallback content. There is no viewer in them for a PDF or another plugin's type.
 - **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
+- A frame's `srcdoc`, `about:blank` or `blob:` document has the content security and referrer policy its page had as the
+  frame's navigation began: not one of a `<meta>` that came after.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
 ### Editing
@@ -184,7 +186,9 @@
 - **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
   `break-after`, `break-inside`, `orphans`, `widows`): the content is broken into columns, so what is in the second one is
   found, measured and clicked there — the items of a flex or grid row, the cells of a table's and a float each by itself.
-  A container in the columns of another is broken with them.
+  A container in the columns of another is broken with them. A `column-span: all` box is out of what is around it in the
+  container for what is drawn and clicked too: no `opacity`, `clip-path`, `overflow` or `z-index` between the two applies to
+  it.
 - **Sizes of `stretch`** (`-webkit-fill-available`), as a width, a height, a `min-height` or a `max-height`, fill the room
   the box is in.
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
@@ -395,6 +399,9 @@
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
+- **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
+  the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
+  A `Worker`'s `error` event has `null` for its `error`.
 - Streams can be transferred with `postMessage`, and used across frames.
 - A callback, timer or listener of a frame that has been removed no longer runs; an exception in a
   `requestAnimationFrame` callback is reported.
@@ -418,6 +425,8 @@
   are dispatched.
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
   (CVE-2023-49092).
+- **The Sanitizer API**: `Element.setHTML()`, `ShadowRoot.setHTML()` and `Document.parseHTML()`, the `sanitizer` option of
+  the methods named Unsafe, and `Sanitizer`.
 
 ### Customizable selects
 

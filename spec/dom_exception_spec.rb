@@ -27,7 +27,7 @@ RSpec.describe 'DOMException' do
       window.addEventListener('error', (ev) => { ev.preventDefault(); done([shape, ev.message, ev.lineno > 0]); }, { once: true });
       setTimeout(() => frames[0].boom());
     JS
-    expect(got).to eq([[true, true, true, 'AbortError', '[object DOMException]'], 'NotFoundError: fx', true])
+    expect(got).to eq([[true, true, true, 'AbortError', '[object DOMException]'], 'Uncaught NotFoundError: fx', true])
   end
 
   # (…one a binding throws for the page's call reported where the page called it: the driver's own frames are none of
@@ -39,7 +39,7 @@ RSpec.describe 'DOMException' do
       window.addEventListener('error', (ev) => { ev.preventDefault(); done([ev.message.split(':')[0], ev.filename === location.href, ev.lineno > 0]); }, { once: true });
       setTimeout(hostThrow);
     JS
-    expect(got).to eq(['InvalidCharacterError', true, true])
+    expect(got).to eq(['Uncaught InvalidCharacterError', true, true])
   end
 
   it "reports one an event handler content attribute's code threw as the document's" do
@@ -49,6 +49,6 @@ RSpec.describe 'DOMException' do
       window.addEventListener('error', (ev) => { ev.preventDefault(); done([ev.message.split(':')[0], ev.filename === location.href, ev.lineno > 0]); }, { once: true });
       setTimeout(() => document.querySelector('button').click());
     JS
-    expect(got).to eq(['InvalidCharacterError', true, true])
+    expect(got).to eq(['Uncaught InvalidCharacterError', true, true])
   end
 end

@@ -390,7 +390,10 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let kept = |key: &str| entry.as_ref().and_then(|(history, id)| history.text_of(*id, key));
     made.history = kept("container_policy").map(|policy| PolicyContainer { referrer_policy: policy, csp: kept("container_csp").filter(|c| !c.is_empty()) });
     if let Some(parent) = int(scope, "parent_realm") {
-        made.parent = realm_policy_container(scope, parent);
+        // (…an about:srcdoc document's the one its container's document had as the navigation began, where a `<meta>` changed
+        // it since: frame_navigation.rs `keep_frame_sources`)
+        let begun = made.initiator.clone().filter(|_| crate::url_ops::url_matches_about_srcdoc(&url));
+        made.parent = begun.or_else(|| realm_policy_container(scope, parent));
         made.initiator = made.initiator.or_else(|| made.parent.clone());
         let sandbox = member(scope, params, "frame_sandbox").and_then(|v| v.uint32_value(scope)).unwrap_or(0);
         made.frame = Some((parent, sandbox, text(scope, "frame_policy").unwrap_or_default()));

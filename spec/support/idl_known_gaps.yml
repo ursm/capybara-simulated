@@ -50,7 +50,6 @@ Element:
   - pseudo
   - regionOverset
   - requestPointerLock
-  - setHTML
   - spatialNavigationSearch
   - startViewTransition
 EventTarget:

@@ -8801,30 +8801,16 @@ html/dom/idlharness.https.html:
 - 'AudioTrackList interface: existence and properties of interface prototype object''s
   @@unscopables property'
 - 'AudioTrackList interface: operation getTrackById(DOMString)'
-- 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on documentWithHandlers
-  with too few arguments must throw TypeError'
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument
-  with too few arguments must throw TypeError'
-- 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on new
-  Document() with too few arguments must throw TypeError'
-- 'Document interface: operation parseHTML(DOMString, optional SetHTMLOptions)'
-- 'Element interface: calling setHTML(DOMString, optional SetHTMLOptions) on document.createElement("div")
-  with too few arguments must throw TypeError'
-- 'Element interface: calling setHTML(DOMString, optional SetHTMLOptions) on document.createElement("noscript")
   with too few arguments must throw TypeError'
 - 'Element interface: document.createElement("div") must inherit property "innerHTML"
   with the proper type'
 - 'Element interface: document.createElement("div") must inherit property "outerHTML"
   with the proper type'
-- 'Element interface: document.createElement("div") must inherit property "setHTML(DOMString,
-  optional SetHTMLOptions)" with the proper type'
 - 'Element interface: document.createElement("noscript") must inherit property "innerHTML"
   with the proper type'
 - 'Element interface: document.createElement("noscript") must inherit property "outerHTML"
   with the proper type'
-- 'Element interface: document.createElement("noscript") must inherit property "setHTML(DOMString,
-  optional SetHTMLOptions)" with the proper type'
-- 'Element interface: operation setHTML(DOMString, optional SetHTMLOptions)'
 - 'HTMLCanvasElement interface: document.createElement("canvas") must inherit property
   "transferControlToOffscreen()" with the proper type'
 - 'HTMLCanvasElement interface: operation transferControlToOffscreen()'
@@ -9052,26 +9038,6 @@ html/dom/idlharness.https.html:
   "constructor" property'
 - 'PageSwapEvent interface: existence and properties of interface prototype object''s
   @@unscopables property'
-- Sanitizer interface object length
-- Sanitizer interface object name
-- 'Sanitizer interface: existence and properties of interface object'
-- 'Sanitizer interface: existence and properties of interface prototype object'
-- 'Sanitizer interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'Sanitizer interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'Sanitizer interface: operation allowAttribute(SanitizerAttribute)'
-- 'Sanitizer interface: operation allowElement(SanitizerElementWithAttributes)'
-- 'Sanitizer interface: operation allowProcessingInstruction(SanitizerPI)'
-- 'Sanitizer interface: operation get()'
-- 'Sanitizer interface: operation removeAttribute(SanitizerAttribute)'
-- 'Sanitizer interface: operation removeElement(SanitizerElement)'
-- 'Sanitizer interface: operation removeProcessingInstruction(SanitizerPI)'
-- 'Sanitizer interface: operation removeUnsafe()'
-- 'Sanitizer interface: operation replaceElementWithChildren(SanitizerElement)'
-- 'Sanitizer interface: operation setComments(boolean)'
-- 'Sanitizer interface: operation setDataAttributes(boolean)'
-- 'ShadowRoot interface: operation setHTML(DOMString, optional SetHTMLOptions)'
 - Stringification of document.createElement("track").track
 - Stringification of document.createElement("video").addTextTrack("subtitles").cues
 - Stringification of document.createElement("video").textTracks
@@ -9895,7 +9861,6 @@ html/webappapis/dynamic-markup-insertion/document-write/mutation-observer.html:
 html/webappapis/dynamic-markup-insertion/document-write/write-active-document.html:
 - document.write only writes to active documents
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html:
-- 'Element: runScripts is ignored when not "Unsafe" (setHTML).'
 - 'Element: runScripts order of operations with custom element callbacks'
 - 'Element: setHTMLUnsafe script can remove subsequent scripts and prevent them from
   running.'
@@ -9906,7 +9871,6 @@ html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runSc
 - 'Element: setHTMLUnsafe with external script.'
 - 'Element: setHTMLUnsafe with runScripts & no shadowdom.'
 - 'Element: setHTMLUnsafe with script inside declarative shadow DOM.'
-- 'ShadowRoot: runScripts is ignored when not "Unsafe" (setHTML).'
 - 'ShadowRoot: runScripts order of operations with custom element callbacks'
 - 'ShadowRoot: setHTMLUnsafe script can remove subsequent scripts and prevent them
   from running.'
@@ -10443,6 +10407,78 @@ resource-timing/workerStart-tao-protected.https.html:
   is a TAO match
 resource-timing/worklet-rt-entries.https.html:
 - Worklets should generate Resource Timing Entries
+sanitizer-api/sanitizer-processing-instructions.html:
+- ShadowRoot.setHTMLUnsafe testcase agnostic/3, "<?target data?>"
+- ShadowRoot.setHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
+- ShadowRoot.setHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
+- ShadowRoot.setHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
+- parseHTML testcase agnostic/3, "<?target data?>"
+- parseHTMLUnsafe testcase agnostic/3, "<?target data?>"
+- parseHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
+- parseHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
+- parseHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
+- setHTMLUnsafe testcase agnostic/3, "<?target data?>"
+- setHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
+- setHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
+- setHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
+sanitizer-api/sanitizer-svg-animate.html:
+- "[harness] TIMEOUT"
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg
+  ><a href="about:blank"><set attributeName="xlink:href" to="https://example.org/"
+  begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg
+  xmlns:zlink="https://www.w3.org/1999/xlink"><a href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg
+  xmlns:zlink="https://www.w3.org/1999/xlink"><a xlink:href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg><a
+  href="about:blank"><set attributeName="href" to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg><a
+  href="about:blank"><set attributeName="ylink:href" to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg><a
+  xmlns:zlink="https://www.w3.org/1999/xlink" href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should not retain attributeName and should not animate: "<svg><a
+  xmlns:zlink="https://www.w3.org/1999/xlink" xlink:href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should retain attributeName and should not animate: "<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a
+  id="foo"><set attributeName="xlink:href:x" to="javascript:alert()" begin="0s"></set></a></svg>".'
+- 'setHTML testcase should retain attributeName and should not animate: "<svg><a href="about:blank"
+  hreflang="en"><set attributeName="hreflang" to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should retain attributeName and should not animate: "<svg><a href="about:blank"><set
+  attributeName="xlink:href:x" to="https://example.org/" begin="0s">".'
+- 'setHTML testcase should retain attributeName and should not animate: "<svg><a href="about:blank"><set
+  attributeName="xref" to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should animate: "<svg><a
+  href="about:blank"><set attributeName="href" to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg
+  ><a href="about:blank"><set attributeName="xlink:href" to="https://example.org/"
+  begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg
+  xmlns:xlink="http://www.w3.org/1999/xlink"><a id="foo"><set attributeName="xlink:href:x"
+  to="javascript:alert()" begin="0s"></set></a></svg>".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg
+  xmlns:zlink="https://www.w3.org/1999/xlink"><a href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg
+  xmlns:zlink="https://www.w3.org/1999/xlink"><a xlink:href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  href="about:blank" hreflang="en"><set attributeName="hreflang" to="https://example.org/"
+  begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  href="about:blank"><set attributeName="xlink:href:x" to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  href="about:blank"><set attributeName="xref" to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  href="about:blank"><set attributeName="ylink:href" to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  xmlns:zlink="https://www.w3.org/1999/xlink" href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
+- 'setHTMLUnsafe testcase should retain attributeName and should not animate: "<svg><a
+  xmlns:zlink="https://www.w3.org/1999/xlink" xlink:href="about:blank"><set attributeName="zlink:href"
+  to="https://example.org/" begin="0s">".'
 selection/bidi/modify-extend-by-character.html:
 - 'LTR-RTL context in LTR paragraph: extend left 3 chars'
 - 'LTR-RTL context in LTR paragraph: extend right 3 chars'

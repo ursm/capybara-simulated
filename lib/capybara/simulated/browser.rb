@@ -9817,7 +9817,7 @@ module Capybara
             graph_fetch = worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials, @worker_host.worker_module_policy(handle), @worker_host.worker_module_csp_check(handle))
             run_worker_module(rt, body, url.to_s, handle, outbox, graph_fetch)
           else
-            run_worker_script(rt, body, url.to_s)
+            rt.call('runWorkerScript', url.to_s, body)
           end
         end
         rt.drain_microtasks
@@ -10176,25 +10176,7 @@ module Capybara
         @worker_host.worker_activate_done(handle) if settled && phase == 'activate'
       end
 
-      # Bundlers that ship a worker inline as a Blob (Tesseract,
-      # Webpack `?worker` imports, Vite worker chunks) construct
-      # `new Worker(blobURL)`. Rack can't parse `blob:` so short-
-      # circuit to the JS-side blob registry instead. Http(s) URLs
-      # fall through to the regular Rack path.
-      # A worker's script, run as a top-level Script; an exception it throws is the worker's to report (HTML "report an
-      # exception": workers.js reportWorkerScriptError) — its message and the place of its top frame, what the
-      # host's evaluation keeps of it — and the worker runs on.
-      private def run_worker_script(rt, body, url)
-        rt.eval_void("#{body}\n//# sourceURL=#{url.tr("\n", ' ')}", filename: url)
-      rescue RustyRacer::ParseError => e
-        message, line = e.message.match(/\A(.*) at \S+?:(\d+)\z/m)&.captures
-        rt.call('reportWorkerScriptError', message || e.message, url, line.to_i, 0)
-      rescue RustyRacer::RuntimeError => e
-        file, line, col = e.backtrace.to_a.first.to_s.match(/\(?([^\s()]+):(\d+):(\d+)\)?\z/)&.captures
-        rt.call('reportWorkerScriptError', e.message, file || url, line.to_i, col.to_i)
-      end
-
-      # …and a module worker's (`{type: 'module'}`) as a module graph, begun: its imports fetched on the worker's thread as
+      # A module worker's script (`{type: 'module'}`), begun as a module graph: its imports fetched on the worker's thread as
       # a module script's are, each landing as far after it began as its server took, the script run once the last is in
       # (WorkerRuntime#begin_module_graph) — one that cannot be fetched, parsed or linked failing the graph: a plain `error`
       # at the Worker, no exception to report (HTML "run a worker": its script null, or its error to rethrow set). An
