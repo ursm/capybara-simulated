@@ -77,6 +77,9 @@
   gives none.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
+- **An SVG image's `<foreignObject>` is drawn**, as libraries that make an image of an element have it (html-to-image,
+  dom-to-image), and the border, padding, background images, outline and shadow of its root; its text is set in the
+  `@font-face`s whose `data:` URLs it holds.
 - Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —
   and one of a turned element is turned with it.
 - What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.

@@ -968,10 +968,10 @@ fn decodes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // are Display P3 values. An SVG image's are drawn the first time.
 pub(crate) fn source_pixels<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Option<(v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, bool)> {
     let data = crate::dom::dom(scope).arena.image(id)?.current.data.as_ref()?;
-    let b = match (&data.bitmap, &data.vector) {
+    let b = match (&data.bitmap, data.vector.clone()) {
         (Some(bitmap), _) => bitmap.clone(),
         (None, Some(vector)) => {
-            let pixels = vector.whole([1.0; 2])?.rgba.clone();
+            let pixels = vector.whole(scope, [1.0; 2])?.rgba.clone();
             let pixels = crate::dom::u8_clamped_array(scope, pixels);
             let bitmap = Bitmap { srgb: Pixels::of(scope, pixels)?, p3: None, display_p3: false };
             crate::dom::dom(scope).arena.images.get_mut(&id)?.current.data.as_mut()?.bitmap = Some(bitmap.clone());

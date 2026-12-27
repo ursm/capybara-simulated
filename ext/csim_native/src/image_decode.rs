@@ -446,41 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn draws_an_svg_as_an_image() {
-        let whole = |svg: &str| match decode(svg.as_bytes(), None) {
-            Decoded::Bitmap(b) => b.vector.and_then(|v| v.whole([1.0; 2])),
-            Decoded::Broken => panic!("an image"),
-        };
-        let at = |b: &Bitmap, x: u32, y: u32| b.rgba[((y * b.width + x) * 4) as usize..][..4].to_vec();
-        let px = |svg: &str, x: u32, y: u32| at(&whole(svg).expect("a picture"), x, y);
-        let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-        // (…no size, no view box: a percentage against the default object size, the whole of it)
-        assert_eq!(px(&format!("<svg {ns}><rect width='100%' height='100%' fill='blue'/></svg>"), 299, 149), [0, 0, 255, 255]);
-        // (…text in whatever face fontconfig gives its generic family)
-        let text = format!("<svg {ns} width='60' height='40'><text x='0' y='30' font-family='sans-serif'>HH</text></svg>");
-        assert!(whole(&text).is_some_and(|b| b.rgba.chunks_exact(4).any(|p| p[3] > 128)));
-        // (…a file it names draws nothing)
-        let file = format!("<svg {ns} width='4' height='4'><image href='/etc/passwd' width='4' height='4'/></svg>");
-        assert_eq!(px(&file, 1, 1), [0, 0, 0, 0]);
-        // (…one of no width nothing at all)
-        assert!(whole(&format!("<svg {ns} width='0' height='4'/>")).is_none());
-        // (…at a size of its own: its viewport's, or, with no view box, stretched to it on the axis it has a size on)
-        let sized = |attributes: &str| {
-            let svg = format!("<svg {ns} {attributes}><rect width='20' height='10' fill='blue'/></svg>");
-            let Decoded::Bitmap(Bitmap { vector: Some(v), .. }) = decode(svg.as_bytes(), None) else { panic!("an SVG image") };
-            let b = v.drawn([60.0, 40.0], [2.0, 1.0]).expect("a picture");
-            assert_eq!((b.width, b.height), (120, 40));
-            let inked = |x: u32, y: u32| at(&b, x, y)[3] == 255;
-            ((0..120).take_while(|&x| inked(x, 9)).count(), (0..40).take_while(|&y| inked(1, y)).count())
-        };
-        assert_eq!(sized(""), (40, 10));
-        assert_eq!(sized("width='40'"), (60, 10));
-        assert_eq!(sized("width='40' height='20' preserveAspectRatio='xMinYMin'"), (60, 20));
-        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='xMinYMin' width='7'"), (60, 15));
-        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='none'"), (60, 20));
-    }
-
-    #[test]
     fn decodes_an_adobe_ycck_jpeg_through_its_profile() {
         // (…WPT's Generic CMYK cyan: C 100%)
         let bytes = std::fs::read("../../spec/wpt/html/canvas/element/manual/wide-gamut-canvas/resources/Generic-CMYK-FF000000.jpg").unwrap();

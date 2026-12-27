@@ -361,4 +361,49 @@ RSpec.describe 'an SVG image as a document' do
     JS
     expect(read).to eq(['red lime', 'red red', 'red lime', 'red lime', '40x20', 'red lime', '40x20', 'red lime'])
   end
+
+  # Drawn in the viewport it is shown in, whatever its own size: one of no `viewBox` stretched from the size it has, on each axis
+  # it has one — how far a 20 × 10 rectangle in it reaches, in a 60 × 40 `<img>`.
+  it 'fills the viewport it is shown in' do
+    reaches = {
+      ''                                                              => [20, 10],
+      'width="40"'                                                    => [30, 10],
+      'width="40" height="20" preserveAspectRatio="xMinYMin"'         => [30, 20],
+      'viewBox="0 0 40 20" preserveAspectRatio="xMinYMin" width="7"'  => [30, 15],
+      'viewBox="0 0 40 20" preserveAspectRatio="none"'                => [30, 20]
+    }
+    images  = reaches.keys.map {|attributes|
+      svg = %(<svg xmlns="http://www.w3.org/2000/svg" #{attributes}><rect width="20" height="10" fill="blue"/></svg>)
+      %(<img width="60" height="40" src="data:image/svg+xml,#{ERB::Util.url_encode(svg)}">)
+    }
+    page    = %(<!DOCTYPE html><meta charset="utf-8"><style>body { margin: 0 } img { display: block }</style><body>#{images.join})
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    session.visit '/'
+    raster = screenshot(session)
+    inked  = ->(x, y) { raster[x, y].first(3) == [0, 0, 255] }
+    got    = reaches.keys.each_with_index.to_h {|attributes, i|
+      top = i * 40
+      [attributes, [(0...60).take_while {|x| inked.(x, top + 5) }.size, (0...40).take_while {|y| inked.(5, top + y) }.size]]
+    }
+    expect(got).to eq(reaches)
+  end
+
+  # (…a file it names is not read, whatever the URL)
+  it 'draws no file' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>']] })
+    session.visit '/'
+    file = File.join(__dir__, 'wpt/images/green.png')
+    got  = session.evaluate_async_script(<<~JS, file)
+      const [file, done] = arguments;
+      const image = new Image();
+      const images = [file, `file://${file}`].map((href) => `<image href="${href}" width="4" height="4"/>`);
+      image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">${images.join('')}</svg>`);
+      image.decode().then(() => {
+        const context = document.createElement('canvas').getContext('2d');
+        context.drawImage(image, 0, 0);
+        done([...context.getImageData(1, 1, 1, 1).data]);
+      });
+    JS
+    expect(got).to eq([0, 0, 0, 0])
+  end
 end
