@@ -354,6 +354,25 @@ RSpec.describe 'Intersection geometry' do
     end
   end
 
+  # css-contain-2 §4: what skipped contents hold is "as if it was not rendered" to it (Chrome 159 and Firefox 162).
+  it 'has nothing in skipped contents intersect till they are shown' do
+    {
+      '<details id=w><summary>s</summary><p id=t>t</p></details>'                    => 'w.open = true',
+      '<div id=w style="content-visibility: hidden"><div><p id=t>t</p></div></div>' => "w.style.contentVisibility = 'visible'"
+    }.each do |html, show|
+      s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8>#{html}"]] })
+      s.visit '/'
+      s.execute_script(<<~JS)
+        window.log = [];
+        new IntersectionObserver((es) => es.forEach((e) => log.push([e.isIntersecting, e.boundingClientRect.width > 0]))).observe(t);
+      JS
+      poll_until { s.evaluate_script('log.length') == 1 }
+      s.execute_script(show)
+      poll_until { s.evaluate_script('log.length') == 2 }
+      expect(s.evaluate_script('log')).to eq([[false, false], [true, true]]), html
+    end
+  end
+
   # What a container clips its content to is asked once an update, however many targets are in it: its reference box and
   # its region are all of its content's geometry, which each of 1500 circles took anew — a hundred times an unclipped
   # container's update.

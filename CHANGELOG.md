@@ -511,6 +511,7 @@
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
+  What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.

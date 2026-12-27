@@ -90,8 +90,17 @@ fn own_bounds(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 pub(crate) struct Clips {
     boxes: RefCell<FxHashMap<NodeId, Option<[f64; 4]>>>,
     containers: RefCell<FxHashMap<NodeId, Within>>,
+    skipped: RefCell<FxHashMap<NodeId, bool>>,
 }
 impl Clips {
+    // …and whether what is in it is skipped contents, its own or those of a box around it (intersection.rs
+    // `in_skipped_contents`).
+    pub(crate) fn skipped_in(&self, id: NodeId) -> Option<bool> {
+        self.skipped.borrow().get(&id).copied()
+    }
+    pub(crate) fn keep_skipped_in(&self, id: NodeId, skipped: bool) {
+        self.skipped.borrow_mut().insert(id, skipped);
+    }
     pub(crate) fn container(&self, id: NodeId) -> Option<Within> {
         self.containers.borrow().get(&id).copied()
     }
@@ -101,6 +110,7 @@ impl Clips {
     pub(crate) fn forget(&self) {
         self.boxes.borrow_mut().clear();
         self.containers.borrow_mut().clear();
+        self.skipped.borrow_mut().clear();
     }
 }
 // What clips leave, as a rectangle around it.
