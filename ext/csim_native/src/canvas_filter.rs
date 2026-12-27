@@ -56,7 +56,7 @@ impl CanvasFilter {
         }).collect();
         filtered(scope, rgba, size[0], &steps, Edges::Held)?;
         let arena = &crate::dom::dom(scope).arena;
-        Ok(steps.iter().any(|step| step.images().iter().any(|image| arena.image_source_facts(image.el).2)))
+        Ok(steps.iter().any(|step| step.images().iter().any(|image| arena.fe_image_taints(image.el))))
     }
     // …through the `<filter>` one of its functions names, the bounding box it is of the canvas's: None for none, or
     // for one of no primitives (Chrome and Firefox).

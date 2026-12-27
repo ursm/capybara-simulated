@@ -208,6 +208,15 @@ impl RealmArena {
             (r.current.state == State::Broken, data.map_or([0, 0], |d| d.size), data.is_some_and(|d| d.tainted), data.is_some_and(Data::has_pixels))
         })
     }
+    // Whether a canvas is tainted by what is drawn through the `<feImage>` `id`: one that references another origin's
+    // resource, whatever its `crossorigin` says and whatever came of its fetch (Chrome and Firefox: Filter Effects 1 §15.1 has
+    // one fetched without CORS alone).
+    pub(crate) fn fe_image_taints(&self, id: NodeId) -> bool {
+        self.image(id).is_some_and(|r| {
+            let elsewhere = ada_url::Url::parse(&r.current.url, None).is_ok_and(|url| url.protocol().starts_with("http") && url.origin() != self.location.origin());
+            elsewhere || r.current.data.as_ref().is_some_and(|data| data.tainted)
+        })
+    }
     // The document of the SVG image an image element shows, as `image_source_facts` finds it.
     pub(crate) fn image_vector(&self, id: NodeId) -> Option<Arc<Vector>> {
         self.image(id).filter(|r| !r.updating())?.current.data.as_ref()?.vector.clone()
