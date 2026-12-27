@@ -452,7 +452,8 @@ module WptRunner
   def combine_headers(pairs)
     Array(pairs).each_with_object({}) do |(name, value), hdrs|
       key = name.to_s.downcase
-      val = value.to_s.gsub(/\A[\t\n\r ]+|[\t\n\r ]+\z/, '')
+      # (…a value's bytes, whatever they are in the string's encoding)
+      val = value.to_s.b.gsub(/\A[\t\n\r ]+|[\t\n\r ]+\z/, '').force_encoding(value.to_s.encoding)
       hdrs[key] = hdrs.key?(key) || key == 'set-cookie' ? Array(hdrs[key]) + [val] : val
     end
   end
