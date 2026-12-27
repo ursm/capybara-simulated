@@ -5153,11 +5153,10 @@ impl RealmArena {
     }
 }
 
-// __dom.directionality(nid) -> whether the element's directionality is rtl (`element_state::is_rtl`, what `:dir()`
-// matches).
+// __dom.directionality(element) -> whether its directionality is rtl (`element_state::is_rtl`, what `:dir()` matches).
 fn directionality(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_bool(false) };
     rv.set_bool(realm(scope, cid).is_rtl(id));
 }
 

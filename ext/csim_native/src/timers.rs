@@ -70,6 +70,9 @@ pub(crate) struct Timers {
     // Whether the focus fixup is owed a rendering update (`owe_focus_fixup`): a focused element may have stopped being
     // focusable, which the realm keeps stepping for until its next update's `RENDER_FOCUS_FIXUP` has run.
     focus_fixup_owed: bool,
+    // The OffscreenCanvases that drew since a rendering update last pushed their bitmaps to the `<canvas>` elements that show
+    // them (canvas_state.rs `Shown`), which its next one does.
+    canvases_owed: Vec<v8::Global<v8::Object>>,
     // The repeating timer whose task is running now, with when it ran: scheduled again as its task ends (`end_task`),
     // after whatever its handler scheduled.
     repeating: Option<(i64, f64)>,
@@ -495,11 +498,11 @@ impl RealmArena {
         (due || owed).then_some(clock)
     }
     // Whether a rendering update is owed by any document of the event loop's: an animation frame callback requested, the
-    // focus fixup owed, a fullscreen event, or a scroll event pending ("run the scroll steps").
+    // focus fixup owed, a canvas's bitmap to be shown elsewhere, a fullscreen event, or a scroll event pending ("run the scroll steps").
     fn renders_owed(&self) -> bool {
         let mut owed = false;
         self.each_event_loop_realm(|r| {
-            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed || !s.fullscreen_events.is_empty())
+            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed || !s.timers.canvases_owed.is_empty() || !s.fullscreen_events.is_empty())
                 || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc));
         });
         owed
@@ -725,6 +728,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "frameEnd", frame_end);
     register(scope, ns, "frameCount", frame_count);
     register(scope, ns, "idleAdd", idle_add);
+    register(scope, ns, "canvasesOwed", canvases_owed);
     register(scope, ns, "idleTake", idle_take);
     register(scope, ns, "idleBegin", idle_begin);
     register(scope, ns, "idleNext", idle_next);
@@ -798,6 +802,19 @@ fn frame_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
 pub(crate) fn owe_focus_fixup(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     dom(scope).arena.enter(cid).timers.focus_fixup_owed = true;
     wake(scope);
+}
+
+// Realm `cid`'s next rendering update owes the `<canvas>` that shows the OffscreenCanvas `canvas` its bitmap.
+pub(crate) fn owe_canvas(scope: &mut v8::PinScope<'_, '_>, cid: i32, canvas: v8::Global<v8::Object>) {
+    dom(scope).arena.enter(cid).timers.canvases_owed.push(canvas);
+    wake(scope);
+}
+// __dom.canvasesOwed() -> the calling realm's, owed no longer.
+fn canvases_owed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let owed = std::mem::take(&mut dom(scope).arena.enter(cid).timers.canvases_owed);
+    let owed: Vec<v8::Local<'_, v8::Value>> = owed.into_iter().map(|canvas| v8::Local::new(scope, canvas).into()).collect();
+    rv.set(v8::Array::new_with_elements(scope, &owed).into());
 }
 
 // __dom.frameCount() -> how many callbacks the calling realm has requested for a frame to come.
@@ -1268,7 +1285,7 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
 // there (rendered.rs `CssImages::owed`), or an autofocus candidate a flush is owed for.
 fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
     let own = arena.realm_state(realm).is_some_and(|st| {
-        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
+        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.timers.canvases_owed.is_empty() || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
     });
     own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm)
 }
@@ -1603,8 +1620,9 @@ const RENDER_CHECKPOINT: u8 = 13;
 const RENDER_END: u8 = 14;
 const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before the rest of it
 const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the animations'
+const RENDER_CANVASES: u8 = 17; // what an OffscreenCanvas drew pushed to the `<canvas>` that shows it
 const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
-const RENDER_ORDER: [u8; 15] = [
+const RENDER_ORDER: [u8; 16] = [
     RENDER_REVEAL,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
@@ -1617,6 +1635,9 @@ const RENDER_ORDER: [u8; 15] = [
     RENDER_ANIMATIONS,
     RENDER_FULLSCREEN,
     RENDER_FRAMES,
+    // (…what the callbacks drew with it: HTML's "update the rendering … to reflect the current state" comes after them. Chrome
+    // pushes it as late, Firefox as it is drawn)
+    RENDER_CANVASES,
     RENDER_STYLE,
     RENDER_COMMIT,
     RENDER_RESOURCES,
@@ -1669,6 +1690,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         // (…none where a frame is running already: an update begun under one of its callbacks)
         RENDER_FRAMES => arena.realm_state(realm).is_some_and(|s| !s.timers.frames.is_empty() && s.timers.running.is_empty()),
         RENDER_FULLSCREEN => arena.owes_fullscreen_events(realm),
+        RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
         // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
         RENDER_MEDIA => {

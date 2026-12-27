@@ -77,6 +77,8 @@
   gives none.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
+- **`canvas.transferControlToOffscreen()`**: the canvas shows what the OffscreenCanvas draws, on the page or in a worker, as
+  chart libraries that render off the main thread (ECharts, Chart.js in a worker) have it.
 - **An SVG image's `<foreignObject>` is drawn**, as libraries that make an image of an element have it (html-to-image,
   dom-to-image), and the border, padding, background images, outline and shadow of its root; its text is set in the
   `@font-face`s whose `data:` URLs it holds.
