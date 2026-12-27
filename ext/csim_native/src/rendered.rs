@@ -80,9 +80,9 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 }
 
 // What is SKIPPED (CSS Contain 2 §4, "skips its contents"): laid out and measured, but neither painted nor hit nor found —
-// the contents of a box whose `content-visibility` is `hidden` (style.rs `skips_contents`: a `hidden=until-found`'s
-// among them), and those of a closed `<details>` but its summary (HTML's `::details-content`, which its UA style
-// skips). Chrome paints none of either and measures both. Each node's answer kept for as long as one pass asks.
+// the contents of a box whose `content-visibility` is `hidden` (style.rs `skips_contents`: a `hidden=until-found`'s and those
+// of a closed `<details>`'s `::details-content` among them). Chrome paints none of either and measures both. Each node's
+// answer kept for as long as one pass asks.
 #[derive(Default)]
 pub(crate) struct Skipped(FxHashMap<NodeId, bool>, FxHashMap<NodeId, bool>);
 
@@ -92,7 +92,7 @@ impl Skipped {
         if let Some(&skipped) = self.0.get(&id) {
             return skipped;
         }
-        let skipped = arena.anchors.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p, Some(id)) || on_deep_stack(|| self.node(arena, p)));
+        let skipped = arena.anchors.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p) || on_deep_stack(|| self.node(arena, p)));
         self.0.insert(id, skipped);
         skipped
     }
@@ -101,47 +101,18 @@ impl Skipped {
         if let Some(&skipped) = self.1.get(&el) {
             return skipped;
         }
-        let skipped = skips(arena, el, None) || self.node(arena, el);
+        let skipped = skips(arena, el) || self.node(arena, el);
         self.1.insert(el, skipped);
         skipped
     }
 }
-// Whether `el` skips `child` among its contents — any of them for none: one whose `content-visibility` is `hidden`, or a
-// closed `<details>`, every child of which but its summary (and its generated boxes, outside `::details-content`).
-pub(crate) fn skips(arena: &RealmArena, el: NodeId, child: Option<NodeId>) -> bool {
-    let skips = contents_skipped(arena, el);
-    child.map_or(!matches!(skips, Skips::None), |c| skips.skips(arena, c))
-}
-// …what of its contents `el` skips: none, all, or — a closed `<details>` — all but its summary, asked
-// once of an element whose children are asked one by one.
-pub(crate) enum Skips {
-    None,
-    All,
-    Details(NodeId),
-}
-impl Skips {
-    pub(crate) fn skips(&self, arena: &RealmArena, child: NodeId) -> bool {
-        match self {
-            Skips::None => false,
-            Skips::All => true,
-            // (…its summary and its generated boxes, outside `::details-content`, apart)
-            Skips::Details(el) => {
-                let own = |c: &NodeData| c.generated_of.is_some_and(|(origin, _)| origin == *el) || (c.parent == Some(*el) && arena.is_details_summary(child));
-                arena.get(child).is_some_and(|c| !own(c))
-            }
-        }
-    }
-}
-pub(crate) fn contents_skipped(arena: &RealmArena, el: NodeId) -> Skips {
-    contents_skipped_in(arena, el, primary_style(arena, el).as_deref())
+// Whether `el` skips its contents.
+pub(crate) fn skips(arena: &RealmArena, el: NodeId) -> bool {
+    skips_in(arena, el, primary_style(arena, el).as_deref())
 }
 // …its style already read: `style`.
-pub(crate) fn contents_skipped_in(arena: &RealmArena, el: NodeId, style: Option<&ComputedValues>) -> Skips {
-    let Some(n) = arena.get(el).filter(|n| n.kind == NodeKind::Element) else { return Skips::None };
-    if n.is_html_named("details") && n.plain_attr("open").is_none() {
-        return Skips::Details(el);
-    }
-    if style.is_some_and(crate::style::skips_contents) { Skips::All } else { Skips::None }
+pub(crate) fn skips_in(arena: &RealmArena, el: NodeId, style: Option<&ComputedValues>) -> bool {
+    arena.is_element(el) && style.is_some_and(crate::style::skips_contents)
 }
 
 // Is `id` RENDERED — an element of a connected document with a box: in no frame that has none, no `display: none` up its
@@ -164,7 +135,6 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
         return false;
     }
     let mut cur = id;
-    let mut summary_seen = false;
     let connected = loop {
         if Some(cur) == rendered_at {
             return true;
@@ -183,13 +153,9 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
                 {
                     return false;
                 }
-                if honour_skips && cur != id && tag(n) == "details" && n.plain_attr("open").is_none() && !summary_seen {
-                    return false;
-                }
                 if honour_skips && cur != id && primary_style(arena, cur).is_some_and(|s| crate::style::skips_contents(&s)) {
                     return false;
                 }
-                summary_seen |= tag(n) == "summary";
             }
             _ => {}
         }
@@ -644,16 +610,13 @@ impl Walk<'_> {
                 transform = s.get_inherited_text().text_transform;
                 ws = own_ws(s).unwrap_or(ws);
             }
-            if tag(node) == "details" && node.plain_attr("open").is_none() {
-                // (…a closed one renders its `<summary>` alone)
-                let mut out = Vec::new();
-                for &c in &node.children {
-                    if arena.get(c).is_some_and(|c| c.kind == NodeKind::Element && tag(c) == "summary") {
-                        let h = hides_by_visibility(arena, c, hidden);
-                        out.extend(on_deep_stack(|| self.collect(c, transform, ws, h)));
-                    }
-                }
-                return out;
+            if arena.details_content(id).is_some_and(|content| skips(arena, content)) {
+                // (…a closed `<details>` renders its summary alone)
+                let summary = node.assigned.first().copied().filter(|&c| arena.is_details_summary(c));
+                return summary.map_or(Vec::new(), |c| {
+                    let h = hides_by_visibility(arena, c, hidden);
+                    on_deep_stack(|| self.collect(c, transform, ws, h))
+                });
             }
         }
         let inside = inside_of(arena, id);
@@ -1952,7 +1915,8 @@ pub(crate) const ANSWER_KEY: [usize; 6] = [
 // What a realm's reads asked of its own nodes answered — whether each element is rendered, by the four ways of asking,
 // and each node's visible text and `innerText` — for as long as nothing they read can have moved: the realm's
 // generations (`ANSWER_KEY`), which a change to any of empties. Every used-value `getComputedStyle` read and every
-// geometry read asks whether an element is rendered, and Capybara's `has_text?` polls an unchanged node's text. A
+// geometry read asks whether an element is rendered, and Capybara's `has_text?` polls an unchanged node's text. (…none while
+// an animation runs that moves it with the clock: `waapi::Animations::moves_rendering`.) A
 // node another realm's tree holds is not kept: its realm's generations, not these, say when its answer moves.
 #[derive(Default)]
 pub(crate) struct Answered {
@@ -2012,15 +1976,13 @@ pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     }
     // (…`checkVisibility()`'s way of asking, an SVG resource's box too)
     let unseen = ignore_visibility && honour_skips;
-    let r = with_engine_in(scope, cid, |engine, arena, now| {
+    let (r, stands) = with_engine_in(scope, cid, |engine, arena, now| {
         let mut shown = |id| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now);
-        if !unseen {
-            return shown(id);
-        }
         // (…asked once it is styled, which a drop-down select is told by)
-        (shown(id) || (crate::svg_geometry::unseen_box_in(arena, id).is_some_and(shown) && !Skipped::default().node(arena, id))) && !in_boxless_content(arena, id)
+        let r = shown(id) || unseen && crate::svg_geometry::unseen_box_in(arena, id).is_some_and(shown) && !Skipped::default().node(arena, id);
+        (r && !(unseen && in_boxless_content(arena, id)), !engine.web_animations.moves_rendering())
     })?;
-    if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
+    if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id).filter(|_| stands) {
         a.rendered.entry(id).or_default()[way] = Some(r);
     }
     Some(r)
@@ -2051,7 +2013,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         }
     }
     let by_lines = inner && place_firsts(scope, cid, id);
-    let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
+    let (text, stands): (std::rc::Rc<[u16]>, bool) = with_engine_in(scope, cid, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
         // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
         // (empty) rendered text (Avo's date_field_controller reads one inside an inactive tab), up the FLAT tree: a
@@ -2059,9 +2021,10 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
         let reading = if inner { Reading::InnerText } else { Reading::Driver };
-        if not_rendered || inner && in_closed_drop_down(arena, id) { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) }.into()
+        let text = if not_rendered || inner && in_closed_drop_down(arena, id) { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) };
+        (text.into(), !engine.web_animations.moves_rendering())
     })?;
-    if !textarea {
+    if !textarea && stands {
         let arena = crate::dom::realm(scope, cid);
         let pass = by_lines.then_some(arena.layout_pass);
         if let Some(a) = Answered::of(arena, cid, id) {

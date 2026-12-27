@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require 'tmpdir'
 require_relative 'support/engine_global'
+require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
 # The customizable select, `appearance: base-select` (HTML §4.10.7 and §15.5.16; css-forms-1's `::picker()`,
@@ -504,6 +506,16 @@ RSpec.describe 'a customizable select', :engine_global do
       keys :down
       expect([js('s.value'), js('getComputedStyle(s).display')]).to eq(%w[Apple inline-flex])
     end
+  end
+
+  it 'is painted while its picker is open, as it is closed' do
+    session.execute_script("s.style.background = 'rgb(0, 128, 0)'; s.style.outline = 'none'")
+    x, y, width, height = rect('s')
+    point   = [(x + width / 2).round, (y + height - 4).round]
+    painted = -> { Dir.mktmpdir {|dir| Raster.read(session.save_screenshot(File.join(dir, 'page.png')))[*point].first(3) } }
+    closed  = painted.call
+    click 's'
+    expect([open?, closed, painted.call]).to eq([true, [0, 128, 0], [0, 128, 0]])
   end
 
   describe 'to Capybara' do

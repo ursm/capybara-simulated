@@ -183,12 +183,16 @@ impl Pass<'_> {
             self.pseudo(id, BEFORE, depth + 1);
         }
         // (…a replaced element or a control lays out none of its children: a `<video>`'s fallback content counts nothing,
-        // an `<object>`'s it renders does)
+        // an `<object>`'s it renders does, and an `<svg>`'s `<foreignObject>`s)
         if let Some(node) = self.arena.get(id).filter(|n| !crate::walk::replaced_or_control(self.arena, id, n)) {
             for &c in crate::geometry::flat_children(self.arena, node) {
                 if self.arena.get(c).is_some_and(|n| n.kind == NodeKind::Element) {
                     on_deep_stack(|| self.element(c, depth + 1));
                 }
+            }
+        } else if self.arena.get(id).is_some_and(crate::svg_geometry::is_viewport) {
+            for object in crate::svg_geometry::foreign_objects(self.arena, id) {
+                on_deep_stack(|| self.element(object, depth + 1));
             }
         }
         if generates {

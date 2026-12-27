@@ -34,6 +34,21 @@ RSpec.describe 'the legacy -webkit-box' do
     )
   end
 
+  it 'a child that is a part of a table or of a ruby, or an inline one with a block in it, is in an anonymous item too' do
+    expect_boxes(
+      '<div style="display:-webkit-box"><span class="m"><p class="m" style="margin:0">qq</p></span></div>' =>
+        [[0, 0, 19, 22], [0, 0, 19, 22]],
+      '<div style="display:-webkit-box"><b class="m">s</b><span class="m"><p class="m" style="margin:0">qq</p></span></div>' =>
+        [[0, 0, 10, 22], [0, 22, 19, 22], [0, 22, 19, 22]],
+      '<div style="display:-webkit-box"><p class="m" style="margin:0">s</p><span class="m" style="display:table-cell">qq</span></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 22]],
+      '<div style="display:-webkit-box"><span class="m" style="display:table-row">a</span><span class="m" style="display:table-row">b</span><p class="m" style="margin:0">z</p></div>' =>
+        [[0, 0, 10, 22], [0, 22, 10, 22], [10, 0, 10, 44]],
+      '<div style="display:-webkit-box"><p class="m" style="margin:0">s</p><span class="m" style="display:ruby-base">qq</span></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 22]]
+    )
+  end
+
   it 'block children are items; `-webkit-box-flex` is both factors over the automatic basis, and there is no automatic minimum — the flexible item shrinks below its long word' do
     expect_boxes(
       '<div style="display:-webkit-box"><div class="m" style="width:200px">aa</div><div class="m" style="width:200px">bbbb</div></div>' =>
@@ -67,6 +82,43 @@ RSpec.describe 'the legacy -webkit-box' do
         [[145, 0, 10, 22], [140, 22, 19, 78]],
       '<div style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-direction:reverse;height:60px"><div class="m">a</div><div class="m">bb</div></div>' =>
         [[0, 38, 300, 22], [0, 16, 300, 22]]
+    )
+  end
+
+  it "an item of a horizontal box that declares no width is as wide as its content fits in the box, its min-content width at the least, whatever is beside it" do
+    line, wrapped = 'words that go on past the end of the line', '<p class="m" style="margin:0">words that go on past the end of the line</p>'
+    expect_boxes(
+      "<div style='display:-webkit-box'>#{wrapped}</div>" =>
+        [[0, 0, 300, 44]],
+      "<div style='display:-webkit-box'>#{wrapped}#{wrapped}<p class='m' style='margin:0'>ab</p></div>" =>
+        [[0, 0, 300, 44], [300, 0, 300, 44], [600, 0, 19, 44]],
+      "<div style='display:-webkit-box'>#{line}<br>#{line}<p class='m' style='margin:0'>ab</p></div>" =>
+        [[300, 0, 19, 88]],
+      "<div style='display:-webkit-box'><p class='m' style='margin:0 10px;padding:0 5px'>#{line}</p></div>" =>
+        [[10, 0, 280, 44]],
+      "<div style='display:-webkit-box'><p class='m' style='margin:0;-webkit-box-flex:1'>#{line}</p><p class='m' style='margin:0;-webkit-box-flex:2'>#{line}</p></div>" =>
+        [[0, 0, 200, 88], [200, 0, 100, 88]],
+      "<div style='display:-webkit-box'><p class='m' style='margin:0'>#{'w' * 40} ab cd</p><p class='m' style='margin:0'>ab</p></div>" =>
+        [[0, 0, 384, 44], [384, 0, 19, 44]],
+      "<div style='display:-webkit-box;-webkit-box-pack:center'>#{wrapped}</div>" =>
+        [[0, 0, 300, 44]],
+      "<div style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-align:start'>#{wrapped}<p class='m' style='margin:0'>ab</p></div>" =>
+        [[0, 0, 300, 44], [0, 44, 19, 22]]
+    )
+  end
+
+  it 'a `<br>` that is a part of a table breaks the line, in one and in a block' do
+    expect_boxes(
+      '<div style="display:-webkit-box"><br style="display:table-row"><i class="m">a</i></div>' =>
+        [[0, 22, 10, 22]],
+      '<div style="display:-webkit-box"><i class="m">a</i><br style="display:table-cell"><i class="m">b</i></div>' =>
+        [[0, 0, 10, 22], [0, 22, 10, 22]],
+      '<div><br style="display:table-row"><i class="m">a</i></div>' =>
+        [[0, 22, 10, 22]],
+      '<div><i class="m">a</i><br style="display:table-row"><br style="display:table-caption"><i class="m">b</i></div>' =>
+        [[0, 0, 10, 22], [0, 44, 10, 22]],
+      '<div><p style="margin:0">x</p><br style="display:table-cell"><p class="m" style="margin:0">b</p></div>' =>
+        [[0, 44, 300, 22]]
     )
   end
 

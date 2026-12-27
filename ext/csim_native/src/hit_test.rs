@@ -182,14 +182,9 @@ impl<'a> Painting<'a> {
         let plain = self.arena.get(id).and_then(|n| laid(self.arena, n)).is_some_and(|b| b.traits & (TRAIT_SKIPS | TRAIT_ORDERS) == 0);
         let style = if plain { None } else { box_style(self.arena, id) };
         // (…a generated box skips none of its own: its text is no box)
-        let element = self.arena.get(id).is_some_and(|n| n.generated_of.is_none());
-        let skips = match () {
-            _ if skipped => crate::rendered::Skips::All,
-            _ if element && !plain => crate::rendered::contents_skipped_in(self.arena, id, style.as_deref()),
-            _ => crate::rendered::Skips::None,
-        };
+        let element = || self.arena.get(id).is_some_and(|n| n.generated_of.is_none() || n.is_element_backed());
+        let skipped = skipped || !plain && element() && crate::rendered::skips_in(self.arena, id, style.as_deref());
         for c in self.box_children_in(id, style.as_deref()) {
-            let skipped = skips.skips(self.arena, c);
             on_deep_stack(|| self.visit(c, skipped));
         }
         self.ends[at] = self.preorder.len();

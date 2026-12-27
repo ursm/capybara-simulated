@@ -4,7 +4,7 @@
 // lighter tree), its relatedTarget retargeted against it, and whether it is a closed shadow root or a slot in one. The
 // page side fires the listeners.
 
-use crate::dom::{nid_arg, realm_id, NodeId, NodeKind, RealmArena};
+use crate::dom::{nid_arg, realm_id, NodeData, NodeId, NodeKind, RealmArena};
 
 // What an event's relatedTarget is: none, a node, or something else (a Window), which no retargeting moves.
 #[derive(Clone, Copy, PartialEq)]
@@ -362,7 +362,7 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // Chrome fires none at).
 pub(crate) fn hover_chains(arena: &RealmArena, from: Option<NodeId>, to: Option<NodeId>) -> (Vec<NodeId>, Vec<NodeId>) {
     let chain = |start: Option<NodeId>| -> Vec<NodeId> {
-        std::iter::successors(start, |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker())).collect()
+        std::iter::successors(start, |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(NodeData::is_page_element)).collect()
     };
     let (mut leave, mut enter) = (chain(from), chain(to));
     // (…the one they share, and above, in neither)

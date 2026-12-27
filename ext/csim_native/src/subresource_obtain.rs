@@ -363,12 +363,13 @@ fn fetch_timed_resources_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
     let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
     let cid = realm_id(scope);
-    let found = crate::subresources::timed_resources(realm(scope, cid), el, doc);
-    for (initiator, url, code) in found {
-        if fetch_timed(scope, (cid, el, doc), host, initiator, url, code, 0).is_err() {
-            return;
-        }
+    let _ = fetch_timed_of(scope, (cid, el, doc), host);
+}
+fn fetch_timed_of(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, NodeId), host: v8::Local<'_, v8::Function>) -> Result<(), Terminated> {
+    for (initiator, url, code) in crate::subresources::timed_resources(realm(scope, cid), el, doc) {
+        fetch_timed(scope, (cid, el, doc), host, initiator, url, code, 0)?;
     }
+    Ok(())
 }
 
 // …one of them: `code` its request's (`timed_resources`), a preload of it taken first, and a same-origin one of
@@ -382,23 +383,20 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, N
     let client = arena.get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator, started, leg: Cell::default() };
     if blocked(scope, host, &r)? {
-        timed_obtained(scope, &r, None, &Facts::default(), 0.0);
-        return Ok(());
+        return timed_obtained(scope, host, &r, None, &Facts::default(), 0.0);
     }
     if let Some(preload) = preloaded(scope, host, &r)? {
         let facts = preload.as_ref().map(crate::preload_map::Response::facts).unwrap_or_default();
-        timed_obtained(scope, &r, preload.as_ref().map(crate::preload_map::Response::body), &facts, 0.0);
-        return Ok(());
+        return timed_obtained(scope, host, &r, preload.as_ref().map(crate::preload_map::Response::body), &facts, 0.0);
     }
     if code & 15 == crate::subresources::SAME_ORIGIN_REFUSED {
-        timed_obtained(scope, &r, None, &Facts::default(), 0.0);
+        timed_obtained(scope, host, &r, None, &Facts::default(), 0.0)?;
         return file(scope, host, &r, Answered::Network(None));
     }
     // (…a `data:` or `blob:` URL's its scheme's, no request made)
-    if matches!(crate::fetch_rules::fetch_route(&r.url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) && matches!(initiator, "track" | "other") {
+    if matches!(crate::fetch_rules::fetch_route(&r.url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) && matches!(initiator, "track" | "other" | "image") {
         let (body, content_type) = scheme_response(scope, host, &r.url)?.unzip();
-        timed_obtained(scope, &r, body.as_deref(), &scheme_facts(content_type.unwrap_or_default()), 0.0);
-        return Ok(());
+        return timed_obtained(scope, host, &r, body.as_deref(), &scheme_facts(content_type.unwrap_or_default()), 0.0);
     }
     let Some(r) = dispatch(scope, host, r)? else { return Ok(()) };
     timed_from_network(scope, host, &r)
@@ -428,22 +426,31 @@ fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functi
 // …the network's answer to one, and what it obtained (`timed_obtained`).
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
     let (body, facts, took) = network_body(scope, host, r)?;
-    timed_obtained(scope, r, body.as_deref(), &facts, took);
-    Ok(())
+    timed_obtained(scope, host, r, body.as_deref(), &facts, took)
 }
 // …what one of them obtained, `body` its body (none for a network error): a poster's, the poster frame of every video
 // whose `poster` names its URL where it is an image (media.rs `Posters`) — whatever the response's status, as an
 // `<img>`'s is; a `<use>`'s, the document it references a piece of (sprites.rs), where its
-// status is an ok one and its type XML (Chrome and Firefox); a track's, its text track's cues (text_tracks.rs `obtained`), `took` ms after it began.
-fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, r: &Request, body: Option<&[u8]>, facts: &Facts, took: f64) {
+// status is an ok one and its type XML (Chrome and Firefox) — and what that leads to is fetched; an `<image>`'s in one, its
+// image, whatever the status; a track's, its text track's cues (text_tracks.rs `obtained`), `took` ms after it began.
+fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, body: Option<&[u8]>, facts: &Facts, took: f64) -> Result<(), Terminated> {
     if let Some(track) = r.el.filter(|_| r.initiator == "track") {
-        return crate::text_tracks::obtained(scope, track, r.load, body.map(<[u8]>::to_vec), took);
+        crate::text_tracks::obtained(scope, track, r.load, body.map(<[u8]>::to_vec), took);
+        return Ok(());
     }
     if let Some(body) = body.filter(|b| r.initiator == "video" && !b.is_empty()) {
         realm(scope, r.cid).poster_obtained(r.url.clone(), body.to_vec());
     } else if let Some(body) = body.filter(|_| r.initiator == "other" && facts.status.is_some_and(|s| (200..300).contains(&s)) && crate::mime::is_xml(&facts.content_type)) {
-        realm(scope, r.cid).sprite_obtained(r.el, r.url.clone(), body);
+        let arena = realm(scope, r.cid);
+        arena.sprite_obtained(r.url.clone(), body);
+        for user in arena.sprite_users() {
+            let doc = realm(scope, r.cid).shadow_including_root(user);
+            fetch_timed_of(scope, (r.cid, user, doc), host)?;
+        }
+    } else if let Some(body) = body.filter(|_| r.initiator == "image") {
+        realm(scope, r.cid).sprite_image_obtained(r.url.clone(), body);
     }
+    Ok(())
 }
 
 // `request` handed to the controlling service worker's `fetch` event, its answer the engine's later (`obtainResume`) —
@@ -538,7 +545,7 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let facts = crate::subresource_judge::facts_of(scope, Some(answer), r.kind & 0xff, crate::subresource_judge::SRC_SW_EVENT);
     let answer = v8::Global::new(scope, v8::Local::<v8::Value>::from(answer));
     if file(scope, host, &r, Answered::Worker(answer)).is_ok() {
-        timed_obtained(scope, &r, body.as_deref(), &facts, 0.0);
+        let _ = timed_obtained(scope, host, &r, body.as_deref(), &facts, 0.0);
     }
 }
 

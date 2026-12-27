@@ -302,23 +302,40 @@ fn measured<E>(family: &str, face_of: &mut dyn FnMut(&str) -> Result<Resolved, E
     let composite = crate::font::register_fallback(face.0, fallback.0);
     Ok(if measures((composite, face.1)) { (composite, face.1) } else { fallback })
 }
-// …in a document of no `@font-face`s, an SVG image's (svg_image.rs): the system's of each of its families, and the standard font
-// past them.
-pub(crate) fn system_face(family: &str, styling: Styling) -> Resolved {
+// …in a document no realm holds, an SVG image's (svg_image.rs), of the `@font-face`s `faces`, each with the file it is read from
+// where it has one: those of each of its families, or the system's, and the standard font past them.
+pub(crate) fn apart_face(faces: &[crate::font_faces::FaceRecord], files: &[Option<String>], family: &str, styling: Styling) -> Resolved {
     let measured = measured(family, &mut |family| {
+        let installed = installed_before(faces, family, styling);
+        let own = crate::font_faces::first_available(faces, family, styling, |f, quoted| installed.iter().any(|(i, q)| i == f && *q == quoted)).filter(|&k| files[k].is_some());
         let mut candidates: Vec<Candidate> = Vec::new();
-        let named = crate::font_faces::family_list(family).into_iter().map(|(name, quoted)| crate::system_fonts::family(&name, quoted, styling));
-        for path in named.chain([crate::system_fonts::standard(styling)]).flatten().filter(|p| crate::font::register_path(p) >= 0) {
-            if !candidates.iter().any(|(_, c, _)| c.as_ref() == Some(&path)) {
-                candidates.push((None, Some(path), false));
+        let mut add = |k: Option<usize>, path: Option<String>| {
+            if let Some(path) = path.filter(|p| crate::font::register_path(p) >= 0) {
+                let candidate = (k, Some(path), false);
+                if !candidates.contains(&candidate) {
+                    candidates.push(candidate);
+                }
             }
-        }
-        let handle = match &candidates[..] {
-            [] => -1,
-            [(_, path, _)] => path.as_deref().map_or(-1, crate::font::register_path),
-            _ => stack_handle((-1, 0), &[], 0, &candidates),
         };
-        Ok::<_, std::convert::Infallible>((handle, [None; 3]))
+        for (name, quoted) in crate::font_faces::family_list(family) {
+            let picked = crate::font_faces::family_match(faces, &name, styling, own);
+            if picked.is_empty() {
+                add(None, crate::system_fonts::family(&name, quoted, styling));
+            }
+            picked.into_iter().for_each(|k| add(Some(k), files[k].clone()));
+        }
+        add(None, crate::system_fonts::standard(styling));
+        let at = candidates.iter().position(|(k, ..)| if own.is_some() { *k == own } else { k.is_none_or(|k| faces[k].covers(0x20)) });
+        let Some(at) = at else { return Ok((-1, [None; 3])) };
+        let face = candidates[at].0.map(|k| &faces[k]);
+        let handle = match &candidates[..] {
+            [(_, path, _)] => {
+                let handle = path.as_deref().map_or(-1, crate::font::register_path);
+                face.map_or(handle, |face| face.set(handle))
+            }
+            _ => stack_handle((-1, 0), faces, at, &candidates),
+        };
+        Ok::<_, std::convert::Infallible>((handle, face.map_or([None; 3], |face| face.overrides)))
     });
     let Ok(face) = measured;
     face

@@ -82,7 +82,7 @@ pub(crate) struct Data {
 }
 impl Data {
     fn has_pixels(&self) -> bool {
-        self.bitmap.is_some() || (self.vector.is_some() && crate::image_decode::fits(self.size[0], self.size[1]))
+        self.bitmap.is_some() || self.vector.is_some()
     }
 }
 
@@ -206,6 +206,15 @@ impl RealmArena {
         self.image(id).filter(|r| !r.updating()).map_or((false, [0, 0], false, false), |r| {
             let data = r.current.data.as_ref();
             (r.current.state == State::Broken, data.map_or([0, 0], |d| d.size), data.is_some_and(|d| d.tainted), data.is_some_and(Data::has_pixels))
+        })
+    }
+    // Whether a canvas is tainted by what is drawn through the `<feImage>` `id`: one that references another origin's
+    // resource, whatever its `crossorigin` says and whatever came of its fetch (Chrome and Firefox: Filter Effects 1 §15.1 has
+    // one fetched without CORS alone).
+    pub(crate) fn fe_image_taints(&self, id: NodeId) -> bool {
+        self.image(id).is_some_and(|r| {
+            let elsewhere = ada_url::Url::parse(&r.current.url, None).is_ok_and(|url| url.protocol().starts_with("http") && url.origin() != self.location.origin());
+            elsewhere || r.current.data.as_ref().is_some_and(|data| data.tainted)
         })
     }
     // The document of the SVG image an image element shows, as `image_source_facts` finds it.
@@ -959,10 +968,10 @@ fn decodes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // are Display P3 values. An SVG image's are drawn the first time.
 pub(crate) fn source_pixels<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Option<(v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, bool)> {
     let data = crate::dom::dom(scope).arena.image(id)?.current.data.as_ref()?;
-    let b = match (&data.bitmap, &data.vector) {
+    let b = match (&data.bitmap, data.vector.clone()) {
         (Some(bitmap), _) => bitmap.clone(),
         (None, Some(vector)) => {
-            let pixels = vector.whole([1.0; 2])?.rgba.clone();
+            let pixels = vector.whole(scope, [1.0; 2])?.rgba.clone();
             let pixels = crate::dom::u8_clamped_array(scope, pixels);
             let bitmap = Bitmap { srgb: Pixels::of(scope, pixels)?, p3: None, display_p3: false };
             crate::dom::dom(scope).arena.images.get_mut(&id)?.current.data.as_mut()?.bitmap = Some(bitmap.clone());

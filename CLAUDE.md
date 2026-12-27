@@ -641,6 +641,14 @@ Firefox 162, but for those that give a date:
   contents drawn in CSS 2.1's order, all of the box's background first (`column_overflow_spec.rb`; 2026-12-27).
 - `document.caretRangeFromPoint()` is there beside `caretPositionFromPoint()`, which CSSOM View made of it
   (`caret_from_point_spec.rb`; 2026-12-27).
+- A CSS animation or transition of a `::details-content` fires no events and is in no `getAnimations()`, where css-animations-1 and
+  Web Animations have those of any pseudo-element (`details_content_spec.rb`; 2026-12-27).
+- `commitStyles()` adds in no animation below the committing one that is over, where Web Animations §6.4 has the whole stack
+  endpoint-inclusive (`style_engine_spec.rb`; 2026-12-27).
+- A `<feImage>` of another origin taints a canvas when it was fetched with CORS too, where Filter Effects 1 §15.1 has one fetched
+  with No-CORS (`canvas_filter_spec.rb`; 2026-12-27).
+- The `width` and `height` of a `<canvas>` whose control was transferred become those of what it shows, where HTML has its natural
+  size alone follow (`offscreen_canvas_control_spec.rb`; 2026-12-27).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

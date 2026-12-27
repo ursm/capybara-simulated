@@ -11,6 +11,7 @@ use style::values::computed::Image as CssImage;
 use crate::canvas::{Blending, Blurred, Gradient, Image, Paint, Past, Rgb, Stop};
 use crate::dom::{NaturalSize, RealmArena};
 use crate::image_decode::{Bitmap, Decoded};
+use crate::svg_image::Vector;
 
 // Each URL's.
 #[derive(Default)]
@@ -49,27 +50,37 @@ impl Pictures {
             })
             .clone()
     }
-    // …as it is drawn at `size` CSS px, `scale` pixels of the canvas each: an SVG image rendered there, a raster one made as
-    // much smaller — but where its pixels are to show (`crisp`) — and one drawn larger than it is as it is.
-    fn at(&mut self, url: &str, size: [f64; 2], scale: [f64; 2], crisp: bool) -> Option<Arc<Bitmap>> {
+    // …as it is drawn (`Drawn::of`).
+    fn at(&mut self, url: &str, size: [f64; 2], scale: [f64; 2], crisp: bool) -> Option<Drawn> {
         let whole = self.decoded(url)?;
+        let picture = self.0.get_mut(url)?;
+        Drawn::of(&whole, size, scale, crisp, &mut picture.shrunk)
+    }
+}
+
+// An image as it is drawn at a size: its pixels, or an SVG image's document, drawn as they are asked for — in so many pixels a px.
+pub(super) enum Drawn {
+    Pixels(Arc<Bitmap>),
+    Document(Arc<Vector>, [f64; 2]),
+}
+impl Drawn {
+    // `whole` at `size` CSS px, `scale` pixels of the canvas each: a raster one made as much smaller — but where its pixels are to
+    // show (`crisp`) — which `shrunk` keeps, and one drawn larger than it is as it is. None for one of nothing.
+    fn of(whole: &Arc<Bitmap>, size: [f64; 2], scale: [f64; 2], crisp: bool, shrunk: &mut Option<([u32; 2], Arc<Bitmap>)>) -> Option<Drawn> {
         if let Some(vector) = &whole.vector {
-            return vector.drawn(size, scale);
+            return Some(Drawn::Document(vector.clone(), scale));
         }
         if whole.rgba.is_empty() {
             return None;
         }
         let pixels @ [w, h]: [u32; 2] = std::array::from_fn(|k| (size[k] * scale[k]).round().clamp(1.0, f64::from(u32::MAX)) as u32);
         if crisp || (w >= whole.width && h >= whole.height) {
-            return Some(whole);
+            return Some(Drawn::Pixels(whole.clone()));
         }
-        let picture = self.0.get_mut(url)?;
-        if let Some((_, shrunk)) = picture.shrunk.as_ref().filter(|(at, _)| *at == pixels) {
-            return Some(shrunk.clone());
+        if shrunk.as_ref().is_none_or(|(at, _)| *at != pixels) {
+            *shrunk = Some((pixels, Arc::new(whole.shrunk(w, h))));
         }
-        let shrunk = Arc::new(whole.shrunk(w, h));
-        picture.shrunk = Some((pixels, shrunk.clone()));
-        Some(shrunk)
+        shrunk.as_ref().map(|(_, bitmap)| Drawn::Pixels(bitmap.clone()))
     }
 }
 
@@ -119,11 +130,8 @@ impl Source<'_> {
     pub(super) fn brush(&self, arena: &RealmArena, s: &ComputedValues, size: [f64; 2], scale: [f64; 2]) -> Option<Brush> {
         match self {
             Source::Url(url) => {
-                use style::computed_values::image_rendering::T as ImageRendering;
-                let crisp = matches!(s.get_inherited_box().image_rendering, ImageRendering::Pixelated | ImageRendering::CrispEdges);
-                let bitmap = arena.css_images.borrow_mut().pictures.at(url, size, scale, crisp)?;
-                let past = [Past::Held(0, bitmap.width as usize), Past::Held(0, bitmap.height as usize)];
-                Some(Brush::Bitmap { bitmap, size, crisp, past })
+                let crisp = is_crisp(s);
+                Some(Brush::drawn(arena.css_images.borrow_mut().pictures.at(url, size, scale, crisp)?, size, crisp))
             }
             Source::Gradient(gradient) => {
                 let (kind, stops, repeats) = super::gradients::gradient(gradient, s, size)?;
@@ -137,12 +145,18 @@ impl Source<'_> {
     }
 }
 
+// Whether an image in a box of style `s` is to show its pixels.
+fn is_crisp(s: &ComputedValues) -> bool {
+    use style::computed_values::image_rendering::T as ImageRendering;
+    matches!(s.get_inherited_box().image_rendering, ImageRendering::Pixelated | ImageRendering::CrispEdges)
+}
+
 // What a shape is filled with, but a plain colour: an image drawn at a size, or the depth of a blurred box in a colour —
 // or how far it is from it (`inset`).
 pub(super) enum Brush {
     Solid(crate::canvas_state::Color),
     Gradient { kind: Gradient, stops: Vec<Stop>, repeats: bool },
-    Bitmap { bitmap: Arc<Bitmap>, size: [f64; 2], crisp: bool, past: [Past; 2] },
+    Bitmap { drawn: Drawn, pixels: [u32; 2], size: [f64; 2], crisp: bool, past: [Past; 2] },
     Blurred { mask: Blurred, at: [f64; 2], inset: bool, color: crate::canvas_state::Color },
 }
 // …the rectangle `size` of it from its point `from` on, `scale` of its px a px, laid at `at` and every `step` from there on
@@ -161,19 +175,31 @@ fn rgb(c: &crate::canvas_state::Color) -> Rgb {
     Rgb { r, g, b }
 }
 impl Brush {
+    // The image `bitmap`, in a box of style `s`, at `size` on a canvas of `scale` pixels a px each way: None for one of nothing.
+    pub(super) fn image(bitmap: &Arc<Bitmap>, s: &ComputedValues, size: [f64; 2], scale: [f64; 2]) -> Option<Brush> {
+        let crisp = is_crisp(s);
+        Some(Brush::drawn(Drawn::of(bitmap, size, scale, crisp, &mut None)?, size, crisp))
+    }
+    fn drawn(drawn: Drawn, size: [f64; 2], crisp: bool) -> Brush {
+        let pixels = match &drawn {
+            Drawn::Pixels(bitmap) => [bitmap.width, bitmap.height],
+            Drawn::Document(vector, scale) => vector.pixels(size, *scale),
+        };
+        Brush::Bitmap { drawn, pixels, size, crisp, past: pixels.map(|n| Past::Held(0, n as usize)) }
+    }
     // The brush where its image is laid again right beside itself on the axes `again` says, whose two edges then meet; and
     // where only its columns or rows from the first to the second of `part`, in px of its size, are of the picture.
     pub(super) fn meeting(mut self, again: [bool; 2]) -> Brush {
-        if let Brush::Bitmap { bitmap, past, .. } = &mut self {
-            for (k, n) in [bitmap.width, bitmap.height].into_iter().enumerate().filter(|&(k, _)| again[k]) {
+        if let Brush::Bitmap { pixels, past, .. } = &mut self {
+            for (k, n) in pixels.iter().copied().enumerate().filter(|&(k, _)| again[k]) {
                 past[k] = Past::Around(n as usize);
             }
         }
         self
     }
     pub(super) fn parted(mut self, part: [[f64; 2]; 2]) -> Brush {
-        if let Brush::Bitmap { bitmap, past, size, .. } = &mut self {
-            for (k, n) in [bitmap.width, bitmap.height].into_iter().enumerate() {
+        if let Brush::Bitmap { pixels, past, size, .. } = &mut self {
+            for (k, n) in pixels.iter().copied().enumerate() {
                 let at = |v: f64| v / size[k] * f64::from(n);
                 let first = (at(part[k][0]) + 1e-6).floor().min(f64::from(n - 1)) as usize;
                 past[k] = Past::Held(first, ((at(part[k][1]) - 1e-6).ceil() as usize).clamp(first + 1, n as usize));
@@ -181,19 +207,29 @@ impl Brush {
         }
         self
     }
-    pub(super) fn paint(&self) -> Paint<'_> {
+    // The pixels of its image, where it is one.
+    pub(super) fn bitmap(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<Arc<Bitmap>> {
         match self {
+            Brush::Bitmap { drawn: Drawn::Pixels(bitmap), .. } => Some(bitmap.clone()),
+            Brush::Bitmap { drawn: Drawn::Document(vector, scale), size, .. } => vector.drawn(scope, *size, *scale),
+            _ => None,
+        }
+    }
+    // What it paints with, `bitmap` those pixels: None for an image that has none.
+    fn paint<'a>(&'a self, bitmap: Option<&'a Bitmap>) -> Option<Paint<'a>> {
+        Some(match self {
             Brush::Solid(c) => Paint::Solid { col: rgb(c), a: c.a },
             Brush::Gradient { kind, stops, repeats } => Paint::Gradient { kind: *kind, stops: stops.clone(), blending: Blending::Css { repeats: *repeats } },
-            Brush::Bitmap { bitmap, size: [w, h], crisp, past } => {
+            Brush::Bitmap { size: [w, h], crisp, past, .. } => {
+                let bitmap = bitmap?;
                 Paint::Image(Image { smooth: !crisp, past: *past, ..Image::whole(&bitmap.rgba, [bitmap.width, bitmap.height], [0.0, 0.0, *w, *h]) })
             }
             Brush::Blurred { mask, at, inset, color } => Paint::Blurred { mask, at: *at, inset: *inset, col: rgb(color), a: color.a },
-        }
+        })
     }
 }
 impl Tile {
-    pub(super) fn paint(&self) -> Paint<'_> {
-        Paint::Tiled { paint: Box::new(self.brush.paint()), from: self.from, scale: self.scale, at: self.at, size: self.size, step: self.step }
+    pub(super) fn paint<'a>(&'a self, bitmap: Option<&'a Bitmap>) -> Option<Paint<'a>> {
+        Some(Paint::Tiled { paint: Box::new(self.brush.paint(bitmap)?), from: self.from, scale: self.scale, at: self.at, size: self.size, step: self.step })
     }
 }

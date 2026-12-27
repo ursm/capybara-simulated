@@ -3555,10 +3555,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - '"::part(mypart)::view-transition-image-pair(*)" should be a valid selector'
 - '"::part(mypart)::view-transition-new(*)" should be a valid selector'
 - '"::part(mypart)::view-transition-old(*)" should be a valid selector'
-- |-
-  ::part styles with ::part(mypart)::details-content {
-                    height: 371px;
-                  } and <details part='mypart'><summary style="height:47px">summary</summary>details</details>
 - computed style for ::part()::grammar-error
 - computed style for ::part()::highlight(myhighlight)
 - computed style for ::part()::search-text
@@ -7889,8 +7885,47 @@ fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - source[srcset] - Cross-site, no attributes
 fetch/metadata/generated/element-script.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
-fetch/metadata/generated/element-video-poster.https.sub.html: HARNESS_ERROR
-fetch/metadata/generated/element-video-poster.sub.html: HARNESS_ERROR
+# A poster is there as soon as its video is inserted, so the `poll()` of these returns no promise.
+fetch/metadata/generated/element-video-poster.https.sub.html:
+- sec-fetch-dest
+- sec-fetch-mode
+- sec-fetch-site - Cross-Site -> Cross-Site
+- sec-fetch-site - Cross-Site -> Same Origin
+- sec-fetch-site - Cross-Site -> Same-Site
+- sec-fetch-site - Cross-site
+- sec-fetch-site - HTTPS downgrade-upgrade
+- sec-fetch-site - Same origin
+- sec-fetch-site - Same site
+- sec-fetch-site - Same-Origin -> Cross-Site
+- sec-fetch-site - Same-Origin -> Cross-Site -> Same-Origin redirect
+- sec-fetch-site - Same-Origin -> Same Origin
+- sec-fetch-site - Same-Origin -> Same-Site
+- sec-fetch-site - Same-Origin -> Same-Site -> Same-Origin redirect
+- sec-fetch-site - Same-Site -> Cross-Site
+- sec-fetch-site - Same-Site -> Same Origin
+- sec-fetch-site - Same-Site -> Same-Site
+- sec-fetch-storage-access - Cross-site
+- sec-fetch-storage-access - Same site
+- sec-fetch-user
+fetch/metadata/generated/element-video-poster.sub.html:
+- sec-fetch-dest - Not sent to non-trustworthy cross-site destination
+- sec-fetch-dest - Not sent to non-trustworthy same-origin destination
+- sec-fetch-dest - Not sent to non-trustworthy same-site destination
+- sec-fetch-mode - Not sent to non-trustworthy cross-site destination
+- sec-fetch-mode - Not sent to non-trustworthy same-origin destination
+- sec-fetch-mode - Not sent to non-trustworthy same-site destination
+- sec-fetch-site - HTTPS downgrade (header not sent)
+- sec-fetch-site - HTTPS downgrade-upgrade
+- sec-fetch-site - HTTPS upgrade
+- sec-fetch-site - Not sent to non-trustworthy cross-site destination
+- sec-fetch-site - Not sent to non-trustworthy same-origin destination
+- sec-fetch-site - Not sent to non-trustworthy same-site destination
+- sec-fetch-storage-access - Not sent to non-trustworthy cross-site destination
+- sec-fetch-storage-access - Not sent to non-trustworthy same-origin destination
+- sec-fetch-storage-access - Not sent to non-trustworthy same-site destination
+- sec-fetch-user - Not sent to non-trustworthy cross-site destination
+- sec-fetch-user - Not sent to non-trustworthy same-origin destination
+- sec-fetch-user - Not sent to non-trustworthy same-site destination
 fetch/metadata/generated/element-video.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
@@ -8540,9 +8575,6 @@ html/dom/idlharness.https.html:
   with the proper type'
 - 'Element interface: document.createElement("noscript") must inherit property "outerHTML"
   with the proper type'
-- 'HTMLCanvasElement interface: document.createElement("canvas") must inherit property
-  "transferControlToOffscreen()" with the proper type'
-- 'HTMLCanvasElement interface: operation transferControlToOffscreen()'
 - 'HTMLElement interface: attribute headingOffset'
 - 'HTMLElement interface: attribute headingReset'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
@@ -8871,18 +8903,6 @@ html/rendering/replaced-elements/the-option-element/option-with-br.html:
 - "== html/rendering/replaced-elements/the-option-element/option-with-br-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
-html/rendering/the-details-element/details-content-pseudo-attr.html:
-- "== html/rendering/the-details-element/details-content-pseudo-attr-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-001.html:
-- "== html/rendering/the-details-element/details-pseudo-elements-001-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-002.html:
-- "== html/rendering/the-details-element/details-pseudo-elements-002-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-003.html:
-- "== html/rendering/the-details-element/details-pseudo-elements-003-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-004.html:
-- "== html/rendering/the-details-element/details-pseudo-elements-004-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-005.html:
-- "== html/rendering/the-details-element/details-pseudo-elements-005-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-006.html:
 - "::details-content matches :hover when mouse pointer is over it"
 html/rendering/widgets/appearance/appearance-animation-002.html:
@@ -8898,7 +8918,6 @@ html/rendering/widgets/button-layout/propagate-text-decoration.html:
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
 - "!= html/rendering/widgets/placeholder-text-overflow-ellipsis-notref.html"
 html/rendering/widgets/shadow-dom.html:
-- "<details></details> has a shadow tree with slot"
 - <select multiple=""></select> has a shadow tree with slot
 - <select size="4"></select> has a shadow tree with slot
 - "<select></select> has a shadow tree with slot"
@@ -8973,62 +8992,10 @@ html/semantics/forms/the-select-element/customizable-select-listbox/select-listb
 html/semantics/forms/the-select-element/customizable-select-listbox/select-listbox-typeahead.optional.html:
 - "<select multiple>: Typeahead should focus options without checking them."
 - "<select>: Typeahead should focus options without checking them."
-html/semantics/forms/the-select-element/customizable-select/checkmark-animation-002.html:
-- "== html/semantics/forms/the-select-element/customizable-select/checkmark-animation-002-ref.html"
 html/semantics/forms/the-select-element/customizable-select/checkmark-animation.html:
 - "::checkmark pseudo-element animates"
 html/semantics/forms/the-select-element/customizable-select/picker-icon-animation.html:
 - "::picker-icon pseudo-element animates"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-active.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-active-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-option.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-option-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-span.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-span-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-text.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-after-text-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-custom-button.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-dark-mode.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-dark-mode-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-default-button.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-option.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-option-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-scroller-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-scroller-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-scroller-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend-and-label.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-legend-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-rendering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-optgroup-rendering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-option-with-label.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-picker-select-border.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-picker-select-border-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-switching-invalidation.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-switching-invalidation-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-lr.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-lr-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-rl.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-rl-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html:
 - UA styles of base appearance ::picker(select)
 - UA styles of base appearance <select>.
@@ -9048,35 +9015,17 @@ html/semantics/forms/the-select-element/customizable-select/select-events-2.opti
 html/semantics/forms/the-select-element/customizable-select/select-mouse-behavior.html:
 - 'custombutton: Touch input should work the same as mouse input.'
 - 'fallbackbutton: Touch input should work the same as mouse input.'
-html/semantics/forms/the-select-element/customizable-select/select-open-invalidation.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-open-invalidation-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-optgroup-legend-label.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-optgroup-legend-label-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-option-images.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-option-images-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-exit-animation.html:
 - Top layer exit animations should work on ::picker(select) just like a popover.
-html/semantics/forms/the-select-element/customizable-select/select-picker-icon-open-state.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-icon-open-state-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-backdrop.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-backdrop-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-before-after.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-before-after-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-first-letter-first-line.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-first-letter-first-line-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight-ref.html
   (never ready to capture)"
-html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-selection.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-selection-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-pseudo-ordering.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-pseudo-ordering-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-second-child-button.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-second-child-button-ref.html"
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none

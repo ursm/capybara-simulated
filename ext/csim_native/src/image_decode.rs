@@ -86,11 +86,43 @@ fn raster(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     if !fits(width, height) {
         return Ok(Bitmap::undrawable(width, height));
     }
-    // (…its header read and its data not: Chrome loads it, drawing nothing)
-    let Ok(mut img) = DynamicImage::from_decoder(decoder) else { return Ok(Bitmap::undrawable(width, height)) };
+    // (…its header read and its data not: what there is of a PNG's, and of any other nothing drawn, as Chrome loads it)
+    let Some(mut img) = DynamicImage::from_decoder(decoder).ok().or_else(|| png_rows(bytes)) else {
+        return Ok(Bitmap::undrawable(width, height));
+    };
     img.apply_orientation(orientation);
     let b = managed(img.width(), img.height(), img.into_rgba8().into_raw(), icc.as_deref(), false);
     Ok(Bitmap { orientation: orientation.to_exif(), ..b })
+}
+
+// The rows a damaged PNG has — one cut short, or whose data fails its checksum, which Chrome and Firefox draw all the
+// same — over transparent black: none where no row can be read, or where it is no PNG. (…the checksums of what is before
+// its data, its header's and its palette's, held already: `raster`)
+fn png_rows(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.ignore_checksums(true);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let (width, height) = reader.info().size();
+    let samples = reader.output_color_type().0.samples();
+    let stride = width as usize * 4;
+    let mut rgba = vec![0; stride * height as usize];
+    let mut line = 0;
+    while let Ok(Some(row)) = reader.next_interlaced_row() {
+        let pixels = row.data().chunks_exact(samples).flat_map(|p| match *p {
+            [v] => [v, v, v, 255],
+            [v, a] => [v, v, v, a],
+            [r, g, b] => [r, g, b, 255],
+            _ => [p[0], p[1], p[2], p[3]],
+        });
+        let pixels: Vec<u8> = pixels.collect();
+        match row.interlace() {
+            png::InterlaceInfo::Null(_) => rgba[line * stride..][..stride].copy_from_slice(&pixels),
+            png::InterlaceInfo::Adam7(pass) => png::splat_interlaced_row(&mut rgba, stride, &pixels, pass, 32),
+        }
+        line += 1;
+    }
+    (line > 0).then(|| image::RgbaImage::from_raw(width, height, rgba).map(DynamicImage::ImageRgba8))?
 }
 
 // A JPEG (zune-jpeg, straight to RGBA): turned, and colour-managed. One coded as CMYK or YCCK is read as its inks —
@@ -411,41 +443,6 @@ mod tests {
     }
     fn crc32(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0u32, |crc, &b| (0..8).fold(crc ^ u32::from(b), |c, _| if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }))
-    }
-
-    #[test]
-    fn draws_an_svg_as_an_image() {
-        let whole = |svg: &str| match decode(svg.as_bytes(), None) {
-            Decoded::Bitmap(b) => b.vector.and_then(|v| v.whole([1.0; 2])),
-            Decoded::Broken => panic!("an image"),
-        };
-        let at = |b: &Bitmap, x: u32, y: u32| b.rgba[((y * b.width + x) * 4) as usize..][..4].to_vec();
-        let px = |svg: &str, x: u32, y: u32| at(&whole(svg).expect("a picture"), x, y);
-        let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-        // (…no size, no view box: a percentage against the default object size, the whole of it)
-        assert_eq!(px(&format!("<svg {ns}><rect width='100%' height='100%' fill='blue'/></svg>"), 299, 149), [0, 0, 255, 255]);
-        // (…text in whatever face fontconfig gives its generic family)
-        let text = format!("<svg {ns} width='60' height='40'><text x='0' y='30' font-family='sans-serif'>HH</text></svg>");
-        assert!(whole(&text).is_some_and(|b| b.rgba.chunks_exact(4).any(|p| p[3] > 128)));
-        // (…a file it names draws nothing)
-        let file = format!("<svg {ns} width='4' height='4'><image href='/etc/passwd' width='4' height='4'/></svg>");
-        assert_eq!(px(&file, 1, 1), [0, 0, 0, 0]);
-        // (…one of no width nothing at all)
-        assert!(whole(&format!("<svg {ns} width='0' height='4'/>")).is_none());
-        // (…at a size of its own: its viewport's, or, with no view box, stretched to it on the axis it has a size on)
-        let sized = |attributes: &str| {
-            let svg = format!("<svg {ns} {attributes}><rect width='20' height='10' fill='blue'/></svg>");
-            let Decoded::Bitmap(Bitmap { vector: Some(v), .. }) = decode(svg.as_bytes(), None) else { panic!("an SVG image") };
-            let b = v.drawn([60.0, 40.0], [2.0, 1.0]).expect("a picture");
-            assert_eq!((b.width, b.height), (120, 40));
-            let inked = |x: u32, y: u32| at(&b, x, y)[3] == 255;
-            ((0..120).take_while(|&x| inked(x, 9)).count(), (0..40).take_while(|&y| inked(1, y)).count())
-        };
-        assert_eq!(sized(""), (40, 10));
-        assert_eq!(sized("width='40'"), (60, 10));
-        assert_eq!(sized("width='40' height='20' preserveAspectRatio='xMinYMin'"), (60, 20));
-        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='xMinYMin' width='7'"), (60, 15));
-        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='none'"), (60, 20));
     }
 
     #[test]

@@ -2114,8 +2114,9 @@ pub(crate) fn bitmap_pixels(src: &[u8], g: [f64; 10]) -> Option<(Vec<u8>, f64, f
     }
     let (ow, oh) = match (rw.is_nan(), rh.is_nan()) {
         (true, true) => (sw, sh),
-        (false, true) => (rw, (sh * rw / sw).round().max(1.0)),
-        (true, false) => ((sw * rh / sh).round().max(1.0), rh),
+        // (…"rounded up to the nearest integer")
+        (false, true) => (rw, (sh * rw / sw).ceil()),
+        (true, false) => ((sw * rh / sh).ceil(), rh),
         (false, false) => (rw, rh),
     };
     if sw * sh > MAX_BITMAP_AREA || ow * oh > MAX_BITMAP_AREA {

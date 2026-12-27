@@ -72,8 +72,26 @@
   filter's `<feImage>`, of an image or of an element, in it and on the page.
 - **A `<use>` of another document** of the page's origin, `<use href="/icons.svg#name">`, draws what it names, which has a box
   and is hit.
+- What a `<use>`d element of another document holds is shown too: its `<image>`s, and what the `<use>`s in it name in a third.
+- A background and a video's `poster` of another origin are painted, and an `<image>` in an SVG image at its own size where it
+  gives none.
 - **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
+- **`canvas.transferControlToOffscreen()`**: the canvas shows what the OffscreenCanvas draws, on the page or in a worker, as
+  chart libraries that render off the main thread (ECharts, Chart.js in a worker) have it.
+- **An SVG image's `<foreignObject>` is drawn**, as libraries that make an image of an element have it (html-to-image,
+  dom-to-image), and the border, padding, background images, outline, shadow, mask and rounded corners of its root; its text
+  is set in the `@font-face`s whose `data:` URLs it holds.
+- Counters and the numbers of lists count in an `<svg>`'s `<foreignObject>`, a page's or an SVG image's.
+- An SVG image is drawn however deep its elements nest: 20,000 levels were a `SystemStackError`.
+- Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —
+  and one of a turned element is turned with it.
+- What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.
+- An SVG image too large to be drawn whole is drawn on a canvas, in a pattern and in an `ImageBitmap`, and an SVG document whose
+  root has no `xmlns` is a broken image, as in browsers.
+- A PNG whose data fails its checksum, or that is cut short, is drawn as far as it can be read, as in Chrome and Firefox.
+- `createImageBitmap` rounds the dimension its resize leaves out up, and refuses an SVG document's `Blob`.
+- A canvas is tainted by a `<feImage>` of another origin that failed to load, or has a `crossorigin`, too.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
   do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).
   A list item's first line is as tall as a taller marker beside it.
@@ -342,8 +360,16 @@
 - **Pseudo-elements** are styled as elements are: a container query and `@starting-style` reach `::before` and `::after`,
   `::slotted(…)::before` matches, and a container style query follows an animated custom property. A `::before` whose
   `content` becomes `none` ends its animations.
+- **An inline element with a block in it, or a `table-cell`, right in a `display: -webkit-box`** is laid out: the page had no
+  box at all.
+- A block in a horizontal `display: -webkit-box` wraps its text where the box is narrower, and a `<br>` of a table's `display`
+  breaks the line.
 - The contents of a `<details>` that is a flex or grid container itself are laid out in its contents' box, not as its
   items.
+- **A `<details>`'s `::details-content` is a box**: its background, padding, size, `opacity`, `transform`, `position` and
+  `::before` are laid out and painted, its content inherits from it, and one that opens and closes by a transition does.
+- A `<select>` of `appearance: base-select` stays painted while its picker is open.
+- A transition or an animation of `content-visibility` shows the content until it is hidden for good.
 - An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
@@ -498,6 +524,8 @@
 - `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
   own property names leave out its controls'.
 - Keyframes in `em` go by the `font-size` the element is animated to, its own or its parent's.
+- `commitStyles()` writes a length in `em` by the font the animation's own effect stack gives, and adds in no animation below it
+  that is over.
 - A CSS animation ends when its element is moved to where no rule names it.
 - `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and

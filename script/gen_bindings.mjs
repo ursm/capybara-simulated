@@ -249,8 +249,7 @@ const INTERFACES = [
   }],
   ['html', 'HTMLCanvasElement', {
     install: true,
-    omit: { 'mediacapture-fromelement': 'captureStream: media capture from a canvas is not implemented' },
-    omitMembers: { transferControlToOffscreen: 'a canvas whose rendering an OffscreenCanvas controls is not implemented' }
+    omit: { 'mediacapture-fromelement': 'captureStream: media capture from a canvas is not implemented' }
   }],
   ['html', 'HTMLLinkElement', { install: true }],
   ['html', 'HTMLScriptElement', { install: true }],

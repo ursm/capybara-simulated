@@ -9,7 +9,6 @@
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
-use crate::rendered::{contents_skipped, Skips};
 use crate::hit_test::{box_parent, box_parent_or_inline, clipping_parent};
 use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
@@ -119,7 +118,7 @@ pub(crate) fn box_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedVa
         Some((origin, which)) if usize::from(which) == crate::dom::MARKER => arena.marker_styles.borrow().get(&origin).and_then(|(_, style)| style.clone()),
         Some((_, which)) if usize::from(which) == FIRST_LETTER => crate::style::letter_style(arena, id),
         Some((_, which)) if usize::from(which) == IMAGE => crate::style::image_style(arena, id),
-        Some((origin, which)) if usize::from(which) != crate::dom::PICKER => crate::style::generated_style(arena, origin, usize::from(which)),
+        Some((origin, which)) if !crate::dom::is_element_backed(usize::from(which)) => crate::style::generated_style(arena, origin, usize::from(which)),
         _ => crate::style::primary_style(arena, id),
     }
 }
@@ -639,7 +638,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
 pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
     let mut moved = false;
     for id in arena.scrolled_nodes.clone() {
-        if !has_offset(arena, id) || matches!(contents_skipped(arena, id), Skips::All) {
+        if !has_offset(arena, id) || crate::rendered::skips(arena, id) {
             continue;
         }
         let Some(range) = scroll_range(arena, id) else { continue };
@@ -1833,7 +1832,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…an `<svg>`'s graphics, a `<foreignObject>` among them, being none of it, clipped or not: Chrome and Firefox)
     let children = if crate::svg_geometry::is_svg(node) && !crate::svg_geometry::is_foreign_object(node) { Vec::new() } else { box_children(arena, id) };
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
-    let skips = if children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0) { Skips::None } else { contents_skipped(arena, id) };
+    let skips = !(children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0)) && crate::rendered::skips(arena, id);
     // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
     // `left: -9999px; top: 3000px` makes the page no taller)
     let unreachable = |[l, t, r, b]: [f64; 4]| {
@@ -1860,7 +1859,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     let held = |c: NodeId| arena.get(c).is_some_and(|n| n.containing_block == Some(id));
     for c in children {
         let Some(cn) = arena.get(c) else { continue };
-        if skips.skips(arena, c) {
+        if skips {
             continue;
         }
         let b = laid(arena, cn);

@@ -39,7 +39,7 @@ pub(super) fn has_background(s: &ComputedValues) -> bool {
 pub(super) fn is_through_text(s: &ComputedValues) -> bool {
     s.get_background().background_clip.0.contains(&BackgroundClip::Text)
 }
-fn has_images(s: &ComputedValues) -> bool {
+pub(super) fn has_images(s: &ComputedValues) -> bool {
     s.get_background().background_image.0.iter().any(|image| !matches!(image, CssImage::None))
 }
 

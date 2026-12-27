@@ -396,10 +396,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         return Ok(Pass::Mismatch(why));
     }
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(Pass::Declined("native declined".to_owned())) };
-    // (…and what the walk read of each box's style for the geometry)
-    for (b, traits) in laid.boxes.iter_mut().zip(traits) {
-        (b.position, b.traits) = (traits.position, traits.flags);
-    }
+    mark_traits(&mut laid, &traits);
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
         // (…each scroller's anchor and what it is snapped to held on the boxes of the last settled layout: `settle_scrolls`)
         if arena.scroll_rests.is_none() {
@@ -422,10 +419,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
             }
         }
         arena.scroll_snaps = snaps;
-        arena.begin_layout(root, [basis.w, basis.h]);
-        crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
-        // (…and where its text is, with the runs the walk kept: text_geometry.rs)
-        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.whites)));
+        store(arena, root, basis, &mut laid, &inputs, &inline_nids, &tall, walked);
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if paints {
@@ -435,6 +429,58 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         }
     }
     Ok(Pass::Built)
+}
+
+// What the walk read of each box's style, put on it for the geometry.
+fn mark_traits(laid: &mut crate::layout::Laid, traits: &[walk::Traits]) {
+    for (b, traits) in laid.boxes.iter_mut().zip(traits) {
+        (b.position, b.traits) = (traits.position, traits.flags);
+    }
+}
+// The boxes of a pass made the arena's, and where its text is, with the runs the walk kept (text_geometry.rs).
+#[allow(clippy::too_many_arguments)]
+fn store(arena: &mut RealmArena, root: NodeId, basis: Basis, laid: &mut crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64], tall: &[(usize, [f64; 4])], walked: u64) {
+    arena.begin_layout(root, [basis.w, basis.h]);
+    crate::geometry::store_layout(arena, laid, inputs, inline_nids, tall);
+    *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.whites)));
+}
+
+// A document no realm holds — an SVG image's (svg_image.rs) — laid out from its root `root` in a viewport `w` × `h`, its styles
+// flushed: what a painter draws of its text; None where it has no box, or the walk declined it. Or the faces it is to be told
+// first, its styles then flushed again. (…with no box placed by an anchor in it settled, which are a page's.)
+pub(crate) fn lay_out_apart(arena: &mut RealmArena, engine: &crate::style::StyleEngine, root: NodeId, [w, h]: [f64; 2]) -> Result<Option<crate::paint::Painted>, Vec<walk::FaceKey>> {
+    if crate::style::primary_style(arena, root).is_none_or(|s| s.get_box().clone_display().is_none()) {
+        return Ok(None);
+    }
+    let basis = Basis { w, h };
+    let (icb_wm, root_rtl) = (walk::principal_wm(arena, root), walk::principal_rtl(arena, root));
+    let mut reuse = walk_reuse::WalkReuse::default();
+    let built = loop {
+        match on_deep_stack(|| walk::build(arena, Some(engine), root, basis, &arena.faces, reuse.for_walk(0).0, None)) {
+            Outcome::NeedsBoxes(boxes) => {
+                for (el, which, images) in boxes {
+                    let at = arena.link_generated(el, which);
+                    arena.link_images(at, images);
+                }
+            }
+            Outcome::Built(built) if !arena.faces.with(|faces| faces.guessed()) => break built,
+            Outcome::Built(_) | Outcome::NeedsFaces => return Err(arena.faces.with(|faces| faces.missing.clone())),
+            Outcome::Declined(_) => return Ok(None),
+        }
+    };
+    let walk::Built { mut inputs, runs, run_texts, inlines, grids, inline_nids, extents, spliced, walked, paint, counted } = built;
+    let streams = walk_reuse::Streams { inputs: &inputs, runs: &runs, run_texts: &run_texts, grids: &grids, inlines: &inlines, extents: &extents, spliced: &spliced };
+    let walk_reuse::Pass { ends, ids, .. } = reuse.chunks(&streams);
+    let built_inputs = inputs.clone();
+    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &reuse.maths.values, f64::NAN, f64::NAN, w, h, icb_wm, root_rtl, None, true));
+    let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(None) };
+    let tall = tall_glyphs(&laid.texts, &paint, &inputs);
+    let traits: Vec<walk::Traits> = extents.iter().map(|e| e.traits).collect();
+    mark_traits(&mut laid, &traits);
+    store(arena, root, basis, &mut laid, &inputs, &inline_nids, &tall, walked);
+    reuse.keep(walk_reuse::KeptPass { inputs: built_inputs, runs, run_texts, grids, inlines, extents, inline_nids, walked, paint, counted }, ends, ids);
+    let painted = || arena.with_text(reuse.last(), |g| crate::paint::Painted::of(arena, g, &laid.first_lines, &inputs));
+    Ok(crate::svg_geometry::with_instance_styles(engine, painted))
 }
 
 // A face as the layout measures with it: by the metrics its file has (`FontMetrics::face`) or the `@font-face` overrides of

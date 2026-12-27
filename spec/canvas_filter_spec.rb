@@ -175,4 +175,35 @@ RSpec.describe 'the filter of a canvas context' do
       })
     JS
   end
+
+  # Filter Effects 1 §15.1 taints with a <feImage> that "fetches a resource with the fetching mode No-CORS", whatever came of
+  # the fetch: a failed one of another origin taints in both engines (a refused connection in Chrome alone), and so does one with
+  # a `crossorigin`, which the text leaves out. One of the page's own origin doesn't.
+  it 'taints the canvas with a <feImage> of another origin that failed, or was fetched with CORS', :app_answers_every_host do
+    dot     = File.binread(File.expand_path('wpt/images/green-1x1.png', __dir__))
+    session = simulated_session(->(env) {
+      case env['PATH_INFO']
+      when '/dot.png'  then next [200, {'content-type' => 'image/png', 'access-control-allow-origin' => '*'}, [dot]]
+      when '/none.png' then next [404, {'content-type' => 'text/plain'}, ['']]
+      end
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset=utf-8>
+        <svg width=20 height=20>
+          <filter id=missing><feImage href="http://other.test/none.png" /></filter>
+          <filter id=cors><feImage href="http://other.test/dot.png" crossorigin /></filter>
+          <filter id=ours><feImage href="/none.png" /></filter>
+          <filter id=corrupt><feImage href="data:image/png,x" /></filter>
+        </svg>
+      HTML
+    })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq(%w[SecurityError SecurityError read read])
+      ['missing', 'cors', 'ours', 'corrupt'].map(id => {
+        const context = document.createElement('canvas').getContext('2d');
+        context.filter = `url(#${id})`;
+        context.fillRect(0, 0, 40, 40);
+        try { context.getImageData(5, 5, 1, 1); return 'read'; } catch (error) { return error.name; }
+      })
+    JS
+  end
 end

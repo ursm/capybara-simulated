@@ -152,7 +152,7 @@ pub(crate) fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Op
         Some(_) => arena.get(id)?.pseudo_box(generated_index(pseudo)?).filter(|&b| arena.get(b).is_some()),
     }
 }
-// Which generated box a pseudo-element is: `::before`, `::after`, a customizable select's — none for any other.
+// Which generated box a pseudo-element is: `::before`, `::after`, a customizable select's, a `<details>`'s — none for any other.
 fn generated_index(pseudo: Option<&str>) -> Option<usize> {
     match pseudo.map(str::to_ascii_lowercase).as_deref() {
         Some("before") => Some(crate::dom::BEFORE),
@@ -160,6 +160,7 @@ fn generated_index(pseudo: Option<&str>) -> Option<usize> {
         Some("checkmark") => Some(crate::dom::CHECKMARK),
         Some("picker-icon") => Some(crate::dom::PICKER_ICON),
         Some("picker(select)") => Some(crate::dom::PICKER),
+        Some("details-content") => Some(crate::dom::DETAILS_CONTENT),
         _ => None,
     }
 }

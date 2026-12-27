@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require_relative 'support/every_host_local'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 require_relative 'support/engine_global'
@@ -611,6 +612,17 @@ RSpec.describe 'save_screenshot', engine_global: true do
       expect(px.call(51, 38)).to satisfy {|(r, g, b)| r < 60 && g > 100 && b < 60 }
       expect(px.call(20, 77 + 60)).to eq(poster[20, 60].first(3))
       expect(px.call(20, 154 + 60)).to eq(poster[20, 60].first(3))
+    end
+  end
+
+  # (…an image of another origin, whose response no script reads)
+  it "paints a background and a poster frame of another origin's", :every_host_local do
+    s = page_with('<div></div><video></video>', css: 'div,video{display:block;width:102px;height:77px}div{background:url(http://other.test/poster.png)}', media: ['poster.png'])
+    s.execute_script("document.querySelector('video').poster = 'http://other.test/poster.png?video'")
+    poster = Raster.read(File.join(__dir__, 'wpt/media/poster.png'))
+    shot(s) do |_img, px, _path|
+      expect(px.call(20, 60)).to eq(poster[20, 60].first(3))
+      expect(px.call(20, 77 + 60)).to eq(poster[20, 60].first(3))
     end
   end
 

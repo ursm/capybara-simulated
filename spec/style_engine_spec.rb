@@ -740,6 +740,38 @@ RSpec.describe 'style engine invalidation', engine_global: true do
                        'NoModificationAllowedError'])
   end
 
+  # …and in the units of the font the effect stack up to it gives, "partialEffectStack" (§6.4), not of the one the element shows:
+  # Chrome's figures, and Firefox's for the last two (92px for the first, by the font of the animation above). An effect below
+  # that is over adds nothing: the endpoint is inclusive for the animation that commits alone, which the text has "partialEffectStack" be
+  # (40px in both, 60px by the text).
+  it 'commits lengths in em by the font of the effect stack up to the animation' do
+    s = visit('<div style="font-size:10px"></div>', css: '')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const div = document.querySelector('div');
+        const commit = (index, ...effects) => {
+          const animations = effects.map(([keyframes, options, state]) => {
+            const animation = div.animate(keyframes, {duration: 1000, ...options});
+            state === 'over' ? animation.finish() : animation.pause();
+            return animation;
+          });
+          animations[index].commitStyles();
+          const width = div.style.width;
+          animations.forEach(animation => animation.cancel());
+          div.style.width = '';
+          return width;
+        };
+        const font = size => ({fontSize: [size, size]}), width = {width: ['2em', '2em']};
+        return [
+          commit(1, [font('11px'), {}], [width, {}], [font('46px'), {}]),
+          commit(0, [width, {}, 'over'], [font('30px'), {}]),
+          commit(2, [font('20px'), {}], [font('10px'), {composite: 'add'}, 'over'], [width, {}])
+        ];
+      })()
+    JS
+    expect(got).to eq(%w[22px 20px 40px])
+  end
+
   # "Update animations and send events" (web-animations §4.2) takes ONE queue — the playback events and the CSS ones —
   # after its microtask checkpoint, so a `cancel()` in a `ready` reaction fires in the same update, before the frame's
   # animation frame callbacks, its `cancel` before its `transitioncancel`; a listener's promise reactions run after its

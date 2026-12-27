@@ -253,12 +253,14 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
 pub(crate) fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
-    with_engine(scope, cid, |engine, arena| {
-        let moved = engine.containers.moved(arena);
-        engine.containers_moved(arena, &moved);
-        !moved.is_empty()
-    })
+    with_engine(scope, cid, |engine, arena| restyle_moved_in(engine, arena))
     .unwrap_or(false)
+}
+// …of the document `arena` holds. (…each round of an SVG image's own settling, too: svg_image.rs)
+pub(crate) fn restyle_moved_in(engine: &mut StyleEngine, arena: &RealmArena) -> bool {
+    let moved = engine.containers.moved(arena);
+    engine.containers_moved(arena, &moved);
+    !moved.is_empty()
 }
 fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, f: impl FnOnce(&mut StyleEngine, &RealmArena) -> R) -> Option<R> {
     let d = dom(scope);

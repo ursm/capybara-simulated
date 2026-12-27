@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use web_atoms::ns;
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::sprites::Wanted;
 
 // The resources `timed_resources` handed out for the page, by initiator and URL — and the images
 // and `@import`s whose entries it filed (resource_timing.rs `filed_once`: "img", "css"), as its memory cache serves them
@@ -55,7 +56,7 @@ pub(crate) fn use_reference(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> 
 //   a `<video>`'s `poster` ('video', an image) —
 //     its media data the element's own fetch, its load algorithm's (media.rs), and its tracks' theirs (text_tracks.rs);
 //   an SVG `<use>`'s external document (`use_reference`), 'other' (resource-timing/initiator-type/svg), an image
-//     (whatwg/fetch#1012).
+//     (whatwg/fetch#1012) — and what an instance of that leads to (sprites.rs `sprite_wants`), its images 'image'.
 pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> Vec<(&'static str, String, u32)> {
     if !arena.document_states.has_browsing_context(doc) {
         return Vec::new();
@@ -66,9 +67,14 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
     let poster = poster.and_then(|raw| arena.parse_document_url(doc, &raw).map(|url| (raw, url.href().to_owned())));
     // (…a poster's a plain request, its credentials included: HTML's poster frame steps)
     let mut out: Vec<_> = poster.iter().map(|(_, url)| ("video", url.clone(), NO_CORS)).collect();
-    if let Some(url) = use_reference(arena, id, doc) {
-        let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
-        out.push(("other", url, cors));
+    if use_reference(arena, id, doc).is_some() {
+        out.extend(arena.sprite_wants(id).into_iter().map(|wanted| match wanted {
+            Wanted::Document(url) => {
+                let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
+                ("other", url, cors)
+            }
+            Wanted::Image(url, crossorigin) => ("image", url, cors_code(crossorigin.as_deref())),
+        }));
     }
     // (…and the poster frame the video's `poster` names — whichever video's connecting fetched it: media.rs `Posters`)
     if video {
@@ -91,7 +97,10 @@ pub(crate) fn track_request(arena: &RealmArena, media: NodeId, url: &str) -> u32
 
 // What element `id`'s `crossorigin` asks of its resource's request (fetch_rules.rs `cors_request`).
 fn cors_of(arena: &RealmArena, id: NodeId) -> u32 {
-    match crate::fetch_rules::cors_request(arena.get(id).and_then(|n| n.plain_attr("crossorigin")), false) {
+    cors_code(arena.get(id).and_then(|n| n.plain_attr("crossorigin")))
+}
+fn cors_code(crossorigin: Option<&str>) -> u32 {
+    match crate::fetch_rules::cors_request(crossorigin, false) {
         ("no-cors", _) => NO_CORS,
         (_, "include") => CORS_CREDENTIALS,
         _ => CORS,

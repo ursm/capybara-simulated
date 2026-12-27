@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use memmap2::Mmap;
 use skrifa::instance::{LocationRef, Size};
@@ -78,7 +79,7 @@ pub(crate) struct FontMetrics {
     // keycaps, and no letter) sets no text, which falls back to the next family.
     letters: bool,
     // The face it was read from (`face_name`), which a canvas's text is shaped and drawn in too (text.rs).
-    path: std::sync::Arc<str>,
+    path: Arc<str>,
     // The capitals it sets (`register_caps`).
     caps: Caps,
     // The weight and the slant the face has (its OS/2's, or as an `@font-face` describes it: `register_described`), and
@@ -875,6 +876,7 @@ pub(crate) fn face_file(name: &str) -> (&str, u32) {
 pub(crate) enum FileBytes {
     Mapped(Mmap),
     Read(Vec<u8>),
+    Held(Arc<[u8]>),
 }
 impl std::ops::Deref for FileBytes {
     type Target = [u8];
@@ -882,10 +884,14 @@ impl std::ops::Deref for FileBytes {
         match self {
             FileBytes::Mapped(map) => map,
             FileBytes::Read(bytes) => bytes,
+            FileBytes::Held(bytes) => bytes,
         }
     }
 }
 pub(crate) fn file_bytes(path: &str) -> Option<FileBytes> {
+    if path.starts_with(HELD) {
+        return held_files().get(path)?.clone().map(FileBytes::Held);
+    }
     let file = std::fs::File::open(path).ok()?;
     // SAFETY: a private read-only mapping, sound as long as the file is not rewritten in place while it is mapped. An
     // `@font-face`'s is written whole before its path is handed on (Browser#font_file_of), then kept for the process
@@ -896,6 +902,26 @@ pub(crate) fn file_bytes(path: &str) -> Option<FileBytes> {
         Ok(map) => Some(FileBytes::Mapped(map)),
         Err(_) => std::fs::read(path).ok().map(FileBytes::Read),
     }
+}
+
+// The font a `data:` URL holds, in a document that has no host to make a file of it (an SVG image's), as the path of a file: the
+// bytes themselves, by the digest of the URL — kept for the process, as the faces read of them are. None for no font.
+pub(crate) fn held_file(url: &str) -> Option<String> {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(url);
+    let path = digest.iter().fold(HELD.to_owned(), |path, byte| path + &format!("{byte:02x}"));
+    let mut files = held_files();
+    let file = files.entry(path.clone()).or_insert_with(|| {
+        let (_, bytes) = crate::data_url::process(url)?;
+        std::panic::catch_unwind(|| sfnt(&bytes).map(|sfnt| Arc::from(&*sfnt))).ok().flatten()
+    });
+    file.is_some().then_some(path)
+}
+const HELD: &str = "data:";
+type HeldFiles = HashMap<String, Option<Arc<[u8]>>>;
+fn held_files() -> std::sync::MutexGuard<'static, HeldFiles> {
+    static FILES: std::sync::LazyLock<std::sync::Mutex<HeldFiles>> = std::sync::LazyLock::new(Default::default);
+    FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 // Register a face the host resolved through fontconfig (`face_name`); maps + parses its file. `-1` when it can't be
@@ -1086,7 +1112,7 @@ fn keep(key: String, metrics: Option<FontMetrics>) -> i32 {
 
 impl FontMetrics {
     // The face it was read from (`face_name`), the `size-adjust` it is drawn at, and its vertical metrics in ems.
-    pub(crate) fn source(&self) -> (std::sync::Arc<str>, f64, Option<VerticalMetrics>) {
+    pub(crate) fn source(&self) -> (Arc<str>, f64, Option<VerticalMetrics>) {
         (self.path.clone(), self.scale, self.vertical)
     }
     // …and the capitals it sets (`register_caps`).

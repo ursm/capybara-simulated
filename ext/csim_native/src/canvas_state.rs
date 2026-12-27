@@ -296,11 +296,26 @@ pub(crate) struct CanvasStateHandle {
     // The canvas element's direction as last read (`inherited_rtl`), with the element, its realm and that realm's
     // generations it was read at: a text op of a state whose `direction` inherits — the default — asks it every time.
     direction_read: Cell<Option<((NodeId, i32, [u32; 6]), bool)>>,
+    // An OffscreenCanvas's, which a `<canvas>` shows (HTML §4.12.5.3 "placeholder canvas element"): whether what it draws is
+    // to be pushed there, the canvas itself, which the rendering update that pushes it is told — and the direction it
+    // inherits, that element's directionality as it gave up its control.
+    shown: Cell<Shown>,
+    offscreen: UnsafeCell<v8::TracedReference<v8::Object>>,
+    inherited_rtl: Cell<bool>,
+}
+
+// Whether a `<canvas>` elsewhere shows a context's bitmap: none does; one shows it as it is, or is owed what was drawn since
+// at the next rendering update of the realm its OffscreenCanvas is of.
+#[derive(Clone, Copy)]
+enum Shown {
+    Nowhere,
+    AsIs(i32),
+    Owed(i32),
 }
 
 unsafe impl GarbageCollected for CanvasStateHandle {
     fn trace(&self, visitor: &mut Visitor) {
-        for r in self.refs.iter().chain([&self.saved, &self.bitmap]) {
+        for r in self.refs.iter().chain([&self.saved, &self.bitmap, &self.offscreen]) {
             // SAFETY: the collector reads the reference as TracedReference's barriers allow; nothing here hands one out.
             visitor.trace(unsafe { &*r.get() });
         }
@@ -357,10 +372,24 @@ impl CanvasStateHandle {
         if self.settings.alpha {
             return self.bitmap(scope);
         }
-        self.drawable_bitmap(scope).ok().flatten().unwrap_or_else(|| v8::undefined(scope).into())
+        self.made_bitmap(scope).ok().flatten().unwrap_or_else(|| v8::undefined(scope).into())
     }
-    // …what an operation draws into: made now, of its initial pixels, where it has none — none for a bitmap of no area.
+    // …what an operation draws into, which the canvas that shows it is owed.
     pub(crate) fn drawable_bitmap<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Result<Option<v8::Local<'s, v8::Value>>, crate::canvas::Oom> {
+        self.changed(scope);
+        self.made_bitmap(scope)
+    }
+    // Its bitmap changed, which a `<canvas>` elsewhere may show: owed it at the next rendering update.
+    fn changed(&self, scope: &mut v8::PinScope<'_, '_>) {
+        let Shown::AsIs(realm) = self.shown.get() else { return };
+        // SAFETY: as `bitmap`.
+        let Some(canvas) = (unsafe { (*self.offscreen.get()).get(scope) }) else { return };
+        self.shown.set(Shown::Owed(realm));
+        let canvas = v8::Global::new(scope, canvas);
+        crate::timers::owe_canvas(scope, realm, canvas);
+    }
+    // …made now, of its initial pixels, where it has none — none for a bitmap of no area.
+    fn made_bitmap<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Result<Option<v8::Local<'s, v8::Value>>, crate::canvas::Oom> {
         let [w, h] = self.size.get();
         if w == 0 || h == 0 {
             return Ok(None);
@@ -378,6 +407,13 @@ impl CanvasStateHandle {
         // SAFETY: the main thread writes the reference.
         unsafe { (*self.bitmap.get()).reset(scope, v8::Local::<v8::Object>::try_from(made).ok()) };
         Ok(Some(made))
+    }
+    // …`pixels` of it in the encoded colour space an ImageBitmap keeps them in.
+    fn encode(&self, pixels: v8::Local<'_, v8::Value>) {
+        let space = crate::canvas::Space::of_code(self.color_space_code());
+        if let Some(pixels) = crate::canvas::bytes_mut(pixels) {
+            crate::canvas::convert_buffer(space, space.encoded(), pixels);
+        }
     }
     // The object the current state traces in `slot` (`FILL`, `STROKE`, `CLIP`).
     pub(crate) fn object<'s>(&self, scope: &mut v8::PinScope<'s, '_>, slot: usize) -> Option<v8::Local<'s, v8::Object>> {
@@ -509,6 +545,9 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settin
         transferred: Cell::new(false),
         opaque,
         direction_read: Cell::new(None),
+        shown: Cell::new(Shown::Nowhere),
+        offscreen: UnsafeCell::new(v8::TracedReference::empty()),
+        inherited_rtl: Cell::new(false),
     };
     let heap = scope.get_cpp_heap().expect("CanvasStateBase is installed only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and its pointer straight into the wrapper, which traces it.
@@ -576,6 +615,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "canvasFontFace", canvas_font_face);
     crate::dom::register(scope, ns, "canvasOriginClean", canvas_origin_clean);
     crate::dom::register(scope, ns, "canvasTakeBitmap", canvas_take_bitmap);
+    crate::dom::register(scope, ns, "canvasCopyBitmap", canvas_copy_bitmap);
+    crate::dom::register(scope, ns, "canvasShownElsewhere", canvas_shown_elsewhere);
     crate::dom::register(scope, ns, "canvasTransferBitmap", canvas_transfer_bitmap);
     crate::dom::register(scope, ns, "canvasResize", canvas_resize);
 }
@@ -590,11 +631,36 @@ fn canvas_take_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
     // SAFETY: the main thread writes the reference.
     unsafe { (*h.bitmap.get()).reset(scope, None) };
-    let space = crate::canvas::Space::of_code(h.color_space_code());
-    if let Some(pixels) = crate::canvas::bytes_mut(bitmap) {
-        crate::canvas::convert_buffer(space, space.encoded(), pixels);
-    }
+    h.changed(scope);
+    h.encode(bitmap);
     rv.set(bitmap);
+}
+// __dom.canvasCopyBitmap(state) -> a copy of the context's bitmap, as `canvasTakeBitmap` answers with it: what the
+// `<canvas>` that shows it (`canvasShownElsewhere`) is pushed, and so owed no longer.
+fn canvas_copy_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(h) = handle(scope, args.get(0)) else { return rv.set_null() };
+    if let Shown::Owed(realm) = h.shown.get() {
+        h.shown.set(Shown::AsIs(realm));
+    }
+    let bitmap = h.readable_bitmap(scope);
+    let Some(pixels) = crate::canvas::bytes_mut(bitmap) else { return rv.set_null() };
+    let Some(copy) = crate::dom::zeroed_clamped_array(scope, pixels.len()) else { return rv.set_null() };
+    if let Some(to) = crate::canvas::bytes_mut(copy) {
+        to.copy_from_slice(pixels);
+    }
+    h.encode(copy);
+    rv.set(copy);
+}
+// __dom.canvasShownElsewhere(state, offscreenCanvas, rtl): the context is that of an OffscreenCanvas whose bitmap a `<canvas>`
+// shows, of the directionality `rtl` — owed its bitmap as it stands to begin with.
+fn canvas_shown_elsewhere(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(h) = handle(scope, args.get(0)) else { return };
+    let Some(realm) = crate::dom::current_realm(scope) else { return };
+    // SAFETY: the main thread writes the reference.
+    unsafe { (*h.offscreen.get()).reset(scope, v8::Local::<v8::Object>::try_from(args.get(1)).ok()) };
+    h.inherited_rtl.set(args.get(2).is_true());
+    h.shown.set(Shown::AsIs(realm));
+    h.changed(scope);
 }
 // __dom.canvasTransferBitmap(state, canvas, bitmap | null, width, height) -> HTML's "set an ImageBitmapRenderingContext's
 // output bitmap": to the data of the ImageBitmap of the state `bitmap`, which is detached — false for one that is already —
@@ -614,6 +680,7 @@ fn canvas_transfer_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let size = taken.as_ref().map_or_else(|| bitmap_size([3, 4].map(|i| args.get(i).number_value(scope).unwrap_or(0.0))), |t| t.size.map(|n| n as usize));
     h.size.set(size);
     h.transferred.set(taken.is_some());
+    h.changed(scope);
     h.origin_clean.set(!taken.as_ref().is_some_and(|t| t.tainted));
     h.color_space.set(if taken.is_some_and(|t| t.display_p3) { DISPLAY_P3 } else { h.settings.color_space });
     if h.transferred_size() != was {
@@ -632,6 +699,7 @@ fn canvas_resize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let size = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
     h.size.set(bitmap_size(size));
     h.reset(scope);
+    h.changed(scope);
 }
 
 // The handle of a state argument.
@@ -785,14 +853,15 @@ fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
     });
     measured.flatten().unwrap_or(FontBase { size: SIZE, line: SIZE * 1.2, ex: SIZE * 0.5, ch: SIZE * 0.5, cap: f64::NAN, ic: SIZE, zoom: 1.0 })
 }
-// …and whether its direction is right-to-left, which `direction: inherit` takes — read again only where the element's
+// …and whether its direction is right-to-left, which `direction: inherit` takes — an OffscreenCanvas's the one it was given
+// (`canvasShownElsewhere`), left-to-right for none, an element's read again only where the element's
 // realm, or its generations, have moved since (rendered.rs `ANSWER_KEY`), or its style engine is owed
 // the sheets the read would feed it first (cascade.js `styleFeedDue`: a sheet that loaded since moves no generation of
 // the key until it is fed). `direction` is not animatable, so no tick of the clock changes it.
 pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, canvas: v8::Local<'_, v8::Value>) -> bool {
     use crate::dom::{GEN_CASCADE, GEN_STYLE_FED, GEN_STYLE_STALE};
     use style::computed_values::direction::T as Direction;
-    let Some(el) = crate::node_handle::nid_of(scope, canvas) else { return false };
+    let Some(el) = crate::node_handle::nid_of(scope, canvas) else { return h.inherited_rtl.get() };
     // (…none where a feed is owed)
     let key = |scope: &mut v8::PinScope<'_, '_>| {
         let arena = &crate::dom::dom(scope).arena;

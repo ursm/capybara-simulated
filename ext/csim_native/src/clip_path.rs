@@ -300,7 +300,7 @@ pub(crate) fn clips_by_column(arena: &RealmArena, id: NodeId) -> bool {
     broken(arena, id) || arena.stitched.contains_key(&id) && crate::hit_test::clip_axes(arena, id) != CLIP_X | CLIP_Y
 }
 // Whether a style rounds a corner at all.
-fn rounds_corners(s: &ComputedValues) -> bool {
+pub(crate) fn rounds_corners(s: &ComputedValues) -> bool {
     let b = s.get_border();
     let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
     corners.iter().any(|c| !c.0.width.0.is_zero() && !c.0.height.0.is_zero())

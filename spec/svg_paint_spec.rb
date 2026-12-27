@@ -547,4 +547,65 @@ RSpec.describe 'painted SVG' do
     HTML
     expect_pixels(image, {[10, 10] => [0, 0, 255], [40, 10] => [0, 0, 255], [70, 10] => [0, 0, 255], [100, 10] => white, [130, 10] => white})
   end
+
+  # (Chrome's and Firefox's: a function has no region, and a turned element's `<filter>` region is turned with it)
+  it 'takes each filter of a list on what the one before it made, in a region of its own' do
+    image = painted(<<~HTML, css: 'svg{float:left}')
+      <svg width=80 height=100>
+        <filter id=a filterUnits=userSpaceOnUse x=10 y=10 width=50 height=40><feOffset dx=0 /></filter>
+        <g transform="scale(.5)" style="filter:blur(1px) url(#a)"><rect x=-40 y=-50 width=200 height=200 fill=navy /></g>
+      </svg><svg width=80 height=100>
+        <g style="filter:drop-shadow(30px 0 0 red) brightness(1)"><rect x=10 y=20 width=30 height=30 fill=green /></g>
+      </svg><svg width=80 height=100>
+        <filter id=b filterUnits=userSpaceOnUse x=20 y=30 width=40 height=40><feFlood flood-color=blue /></filter>
+        <g transform="rotate(45 40 50)" filter="url(#b)"><rect x=30 y=40 width=10 height=10 /></g>
+      </svg><svg width=80 height=100>
+        <filter id=c filterUnits=userSpaceOnUse x=-300 y=0 width=600 height=100><feMorphology operator=dilate radius=5 /></filter>
+        <g style="filter:drop-shadow(150px 0 0 red)"><g filter="url(#c)"><rect x=-130 y=20 width=30 height=30 /></g></g>
+      </svg><svg width=80 height=100>
+        <g transform="translate(-300 0)" style="filter:drop-shadow(330px 0 0 red) blur(1px)"><rect x=0 y=20 width=30 height=30 /></g>
+      </svg>
+    HTML
+    red, green, blue, navy = [255, 0, 0], [0, 128, 0], [0, 0, 255], [0, 0, 128]
+    expect_pixels image, {
+      [7, 7] => navy, [10, 10] => navy, [35, 10] => white, [7, 30] => white,
+      [105, 35] => green, [135, 35] => red, [155, 35] => white,
+      [200, 50] => blue, [200, 27] => blue, [182, 32] => white,
+      [17, 135] => red, [35, 135] => red, [12, 135] => white, [57, 135] => white,
+      [125, 135] => red, [150, 135] => white
+    }
+  end
+
+  # (Chrome's and Firefox's)
+  it 'filters by a function all that an element draws, its stroke, its markers and what is in it too, wherever it is drawn' do
+    image = painted(<<~HTML, css: 'svg{float:left}')
+      <svg width=100 height=100><path d="M20 50H80" stroke=red stroke-width=40 style="filter:brightness(.5)"/></svg>
+      <svg width=100 height=100>
+        <marker id=m markerUnits=userSpaceOnUse markerWidth=20 markerHeight=20><rect width=9 height=9 fill=red style="filter:drop-shadow(10px 10px 0 blue)"/></marker>
+        <path d="M50 50H90" marker-start="url(#m)"/>
+      </svg>
+      <svg width=100 height=100>
+        <mask id=k><rect x=10 y=10 width=30 height=80 fill=white style="filter:drop-shadow(50px 0 0 white)"/></mask>
+        <rect width=100 height=100 fill=green mask="url(#k)"/>
+      </svg>
+      <svg width=100 height=100>
+        <g transform="rotate(45 50 50)" style="filter:grayscale(1) invert(1)"><rect x=-40 y=45 width=180 height=10 fill=white stroke=white stroke-width=6 /></g>
+      </svg>
+    HTML
+    dark, green, white = [128, 0, 0], [0, 128, 0], [255, 255, 255]
+    expect_pixels image, {
+      [25, 32] => dark, [75, 68] => dark, [50, 28] => white, [15, 50] => white,
+      [154, 54] => [255, 0, 0], [164, 64] => [0, 0, 255], [164, 54] => white,
+      [25, 150] => green, [75, 150] => green, [50, 150] => white,
+      [103, 103] => [0, 0, 0], [150, 142] => [0, 0, 0], [197, 197] => [0, 0, 0], [150, 125] => white
+    }
+  end
+
+  it "draws a turned element's filter of a region far out of the picture in a group of an `opacity`" do
+    image = painted(<<~HTML, css: 'svg{float:left}')
+      <svg width=100 height=100><filter id=f height=1500><feFlood/></filter>
+        <g transform="rotate(90 50 50)" opacity=".6" filter="url(#f)"><rect width=60 height=40 /></g></svg>
+    HTML
+    expect_pixels image, {[2, 30] => [102, 102, 102], [50, 30] => [102, 102, 102], [97, 30] => [102, 102, 102], [50, 80] => [255, 255, 255]}
+  end
 end
