@@ -484,6 +484,7 @@
   their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
   frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
   `notRestoredReasons` is there.
+- An `XMLHttpRequest` or a `fetch()` aborted or timed out before its response has a Resource Timing entry, with no status.
 - **What a service worker takes of a request is in its timing**: `workerStart` as the request is offered to it, a
   navigation's `fetchStart` as the worker, activated, has its `fetch` event, and the response's times from the worker's answer —
   or the network's, once it let the request go. An answer of the worker's own has no `transferSize` and no `nextHopProtocol`, and
