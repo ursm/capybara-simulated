@@ -32,6 +32,7 @@ use style::invalidation::element::invalidator::{InvalidationResult, SiblingTrave
 use style::invalidation::element::relative_selector::{DomMutationOperation, RelativeSelectorInvalidator};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::invalidation::stylesheets::StylesheetInvalidationSet;
+use style::logical_geometry::WritingMode;
 use style::parser::ParserContext;
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
@@ -2479,11 +2480,12 @@ impl StyleEngine {
 
     // An effect's keyframes as `getKeyframes()` reports them: each one's offset, easing and composite (None: the
     // effect's), and its declarations serialized.
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn keyframes_text(&self, effect: waapi::EffectId) -> Vec<(Option<f64>, f64, String, Option<String>, Vec<(String, String)>)> {
+    pub(crate) fn keyframes_text(&self, arena: &RealmArena, effect: waapi::EffectId) -> Vec<KeyframeText> {
         let Some(effect) = self.web_animations.effects.get(&effect) else { return Vec::new() };
+        let style = effect.target.as_ref().and_then(|target| self.effect_target_style(arena, target));
+        let writing_mode = style.as_ref().map_or_else(WritingMode::empty, |style| style.writing_mode);
         let guard = self.lock.read();
-        effect
+        let mut frames: Vec<KeyframeText> = effect
             .keyframes
             .iter()
             .map(|k| {
@@ -2503,23 +2505,53 @@ impl StyleEngine {
                     }
                     .to_owned()
                 });
-                // (…a keyframe rule's `animation-timing-function` and `animation-composition` are its easing and composite,
-                // no declarations of its: Chrome reports them as those alone)
-                let declarations = k
-                    .block
-                    .read_with(&guard)
-                    .declarations()
-                    .iter()
-                    .filter(|d| !matches!(&*d.id().name(), "animation-timing-function" | "animation-composition"))
-                    .map(|d| {
-                        let mut value = String::new();
-                        let _ = d.to_css(&mut value);
-                        (d.id().name().to_string(), value)
-                    })
-                    .collect();
+                let mut declarations: Vec<(String, String)> = Vec::new();
+                for declaration in keyframe_declarations(k.block.read_with(&guard), writing_mode) {
+                    let name = declaration.id().name().to_string();
+                    declarations.retain(|(declared, _)| *declared != name);
+                    declarations.push((name, declaration_text(&declaration)));
+                }
                 (Some(k.offset), k.offset, easing, composite, declarations)
             })
-            .collect()
+            .collect();
+        if let (Some(easing), Some(target)) = (&effect.implicit_easing, &effect.target) {
+            let base = style.as_ref().map(|style| self.base_style(arena, target, style));
+            self.fill_keyframes(effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), &mut frames);
+        }
+        frames
+    }
+    // …a CSS animation's having at 0 and at 1 every property it animates: the target's own computed value — `base` its style;
+    // none of one with no style, the keyframe there all the same (Chrome) — in the keyframe there of the animation's easing that
+    // composites as the effect does, or one made for it (css-animations-2 §4.2).
+    fn fill_keyframes(&self, effect: &waapi::Effect, base: Option<&ComputedValues>, writing_mode: WritingMode, easing: &str, frames: &mut Vec<KeyframeText>) {
+        let guard = self.lock.read();
+        let mut animated: Vec<OwnedPropertyDeclarationId> = Vec::new();
+        for keyframe in &effect.keyframes {
+            for declaration in keyframe_declarations(keyframe.block.read_with(&guard), writing_mode) {
+                let id = declaration.id().to_owned();
+                if !animated.contains(&id) {
+                    animated.push(id);
+                }
+            }
+        }
+        for end in [0.0, 1.0] {
+            let missing: Vec<&OwnedPropertyDeclarationId> = animated
+                .iter()
+                .filter(|id| !frames.iter().any(|f| f.1 == end && f.4.iter().any(|(declared, _)| **declared == *id.as_borrowed().name())))
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&AnimationValue::from_computed_values(id.as_borrowed(), base?)?.uncompute()));
+            let missing: Vec<(String, String)> = missing.iter().filter_map(|id| Some((id.as_borrowed().name().to_string(), value(id)?))).collect();
+            let takes = |f: &&mut KeyframeText| f.1 == end && f.2 == easing && f.3.as_deref().is_none_or(|c| c == "replace");
+            if let Some(frame) = frames.iter_mut().find(takes) {
+                frame.4.extend(missing);
+                continue;
+            }
+            let at = frames.iter().position(|f| f.1 > end).unwrap_or(frames.len());
+            frames.insert(at, (Some(end), end, easing.to_owned(), Some("replace".to_owned()), missing));
+        }
     }
 
     // Web Animations' "remove replaced animations" for the document (§5.5.2), its composite order the tree's.
@@ -3620,7 +3652,7 @@ impl StyleEngine {
     // `style`, element `id`'s or a pseudo-element's of it, with `item` of its `position-try-fallbacks`, declared at `level`,
     // applied to it, its containing block being of writing mode `block` (CSS Anchor Positioning 1 §6.5.2); None for one that
     // names no `@position-try` rule.
-    pub(crate) fn position_option(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, level: CascadeLevel, block: style::logical_geometry::WritingMode, item: &PositionTryFallbacksItem) -> Option<Arc<ComputedValues>> {
+    pub(crate) fn position_option(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, level: CascadeLevel, block: WritingMode, item: &PositionTryFallbacksItem) -> Option<Arc<ComputedValues>> {
         let guard = self.lock.read();
         let _state = LayoutThreadState::enter();
         in_arena(arena, self, || self.stylist.resolve_position_try(style, &StylesheetGuards::same(&guard), level, StyleNode::new(arena, id), block, item))
@@ -4420,6 +4452,21 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "picker(select)" => PseudoElement::Picker,
         _ => PseudoElement::UnknownWebkit(Atom::from(name)),
     }
+}
+
+// A keyframe as `getKeyframes()` reports it: its offset as it was given, its computed one, its easing, its composite (None:
+// the effect's) and its declarations.
+pub(crate) type KeyframeText = (Option<f64>, f64, String, Option<String>, Vec<(String, String)>);
+// The declarations of a keyframe rule's that animate (css-animations-1 §3): no important one, nor one of a property that is not
+// animatable — its `animation-timing-function` and `animation-composition` too, which are its easing and composite — a logical
+// one's of the property it is in `writing_mode` (Chrome and Firefox).
+fn keyframe_declarations(block: &PropertyDeclarationBlock, writing_mode: WritingMode) -> impl Iterator<Item = PropertyDeclaration> + '_ {
+    block.normal_declaration_iter().filter(|d| d.is_animatable()).map(move |d| d.to_physical(writing_mode))
+}
+fn declaration_text(declaration: &PropertyDeclaration) -> String {
+    let mut value = String::new();
+    let _ = declaration.to_css(&mut value);
+    value
 }
 
 // The style an effect's target has: its element's, or the pseudo-element's the traversal made for it — or, of a lazy one,

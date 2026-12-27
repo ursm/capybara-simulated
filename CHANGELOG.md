@@ -473,6 +473,7 @@
 
 ### Page APIs
 
+- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, as in Chrome and Firefox.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
   `timeupdate` fires, `played` has what was played, and it ends — `ended` — or loops at the end. One removed from the page
   is paused, and a `playbackRate` below 0 is a `NotSupportedError`.

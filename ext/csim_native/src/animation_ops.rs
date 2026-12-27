@@ -857,9 +857,9 @@ fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // declaration count, (property, value)…]: an effect's keyframes as `getKeyframes()` reports them — a script's as it
 // wrote them, a CSS animation's from its `@keyframes` rule.
 fn anim_keyframes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
-        let frames = engine.keyframes_text(id);
+        let frames = engine.keyframes_text(arena, id);
         let mut items: Vec<v8::Local<v8::Value>> = vec![v8::Number::new(scope, frames.len() as f64).into()];
         for (offset, computed, easing, composite, declarations) in frames {
             items.push(offset.map_or_else(|| v8::null(scope).into(), |o| v8::Number::new(scope, o).into()));
