@@ -8680,8 +8680,6 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html:
   <canvas style='display:block'></canvas> def")
 - display:block <script> is rendered ("<div><script style='display:block'>abc")
 - display:block <style> is rendered ("<div><style style='display:block'>abc")
-- text-transform handles Turkish casing ("<div><div lang='tr' style='text-transform:uppercase'>i
-  ı")
 html/dom/idlharness.any.js:
 - 'DedicatedWorkerGlobalScope interface: internal [[SetPrototypeOf]] method of global
   platform object - setting to a new value via Object.setPrototypeOf should throw

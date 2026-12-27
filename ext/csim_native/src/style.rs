@@ -363,7 +363,8 @@ pub(crate) struct StyleEngine {
     // …and `::first-letter`'s.
     first_letter_ruled: bool,
     first_letters: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
-    // Whether a `lang` was written since those were styled.
+    // Whether the language of some element may have moved since the last traversal: what case its `text-transform` puts its text
+    // in with it (casing.rs), and its first letter.
     lang_written: bool,
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
@@ -1133,6 +1134,7 @@ impl StyleEngine {
     // read through no attribute of theirs: everything is styled again.
     pub(crate) fn languages_moved(&mut self) {
         self.restyle_all = true;
+        self.lang_written = true;
     }
 
     // The rules the engine cascades are other ones now: what they reach is styled again — what the sheets added and
@@ -1335,6 +1337,7 @@ impl StyleEngine {
         };
         self.traverse(arena, doc, restyle_all, flags);
         self.style_lazy_pseudos(arena, false);
+        self.lang_written = false;
         self.stamp_walked_lazily(arena);
         self.style_select_parts(arena);
         crate::anchors::restyled(self, arena);
@@ -3469,7 +3472,6 @@ impl StyleEngine {
                 self.lazy_styles.insert(node, styles);
             }
         }
-        self.lang_written &= values;
     }
     // …and the `::first-line` of one, of the style `originating`, whose line the walk lays out by it (walk.rs `FirstLine`).
     fn style_first_line(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
@@ -3479,12 +3481,16 @@ impl StyleEngine {
             None => self.first_lines.remove(&node),
         };
         if match (&old, &new) {
-            (Some(old), Some(new)) => layout_relevant_change(old, new),
+            (Some(old), Some(new)) => layout_relevant_change(old, new) || self.recases(new),
             (None, None) => false,
             _ => true,
         } {
             arena.note_restyled(node);
         }
+    }
+    // Whether the text of `style` may be in another case now, for its language.
+    fn recases(&self, style: &ComputedValues) -> bool {
+        self.lang_written && crate::casing::changes_case(style.get_inherited_text().text_transform)
     }
     // …and its `::first-letter`, whose box the walk makes in that line (walk.rs `place_letter`) — of the style it had then, so
     // walked again whatever of it changed, or of what language the text is, which says what letter it is.
@@ -4928,7 +4934,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 // (…one of other rules and the same values may differ on a first line or in a first letter, where it inherits others: `inheriting`)
                 let elsewhere = |o: &ComputedValues, n: &ComputedValues| (engine.first_line_ruled || engine.first_letter_ruled) && o.rules() != n.rules();
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
-                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n)),
+                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n) || engine.recases(n)),
                     (None, None) => false,
                     _ => true,
                 });

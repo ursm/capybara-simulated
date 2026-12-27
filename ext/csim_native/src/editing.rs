@@ -144,7 +144,7 @@ pub(crate) enum Edge {
 pub(crate) fn edge(arena: &RealmArena, parent: NodeId, child: Option<NodeId>, forward: bool) -> Edge {
     let last = || arena.get(parent).and_then(|n| n.children.last().copied());
     let next = if forward { child } else { child.map_or_else(last, |c| arena.sibling(c, -1)) };
-    space_past(arena, &mut Vec::new(), parent, next, forward, false)
+    space_past(arena, &mut Vec::new(), Tree::Dom, parent, next, forward, false)
 }
 // …from `node`'s edge on that side.
 pub(crate) fn line_edge(arena: &RealmArena, node: NodeId, forward: bool) -> Edge {
@@ -162,34 +162,61 @@ pub(crate) fn line_space(arena: &RealmArena, (node, offset): (NodeId, u32), forw
     let Some(n) = arena.get(node) else { return (spaces, Edge::Block) };
     let met = if n.kind != NodeKind::Text {
         let at = if forward { Some(offset as usize) } else { (offset as usize).checked_sub(1) };
-        space_past(arena, &mut spaces, node, at.and_then(|k| n.children.get(k).copied()), forward, false)
+        space_past(arena, &mut spaces, Tree::Dom, node, at.and_then(|k| n.children.get(k).copied()), forward, false)
     } else if let Some(met) = space_in(arena, &mut spaces, node, (offset as usize).min(n.data.len()), forward) {
         met
     } else if let Some(parent) = n.parent {
-        space_past(arena, &mut spaces, parent, arena.sibling(node, if forward { 1 } else { -1 }), forward, false)
+        space_past(arena, &mut spaces, Tree::Dom, parent, arena.sibling(node, if forward { 1 } else { -1 }), forward, false)
     } else {
         Edge::Block
     };
     (spaces, met)
 }
-// Whether what is on the line right before `id` is content, no white space.
+// Whether what is on the line right before `id` as it is laid out is content, no white space…
 pub(crate) fn follows_content(arena: &RealmArena, id: NodeId) -> bool {
     let mut spaces = Vec::new();
-    let met = arena.parent_of(id).map(|parent| space_past(arena, &mut spaces, parent, arena.sibling(id, -1), false, true));
+    let met = Tree::Flat.parent(arena, id).map(|parent| space_past(arena, &mut spaces, Tree::Flat, parent, Tree::Flat.sibling(arena, id, -1), false, true));
     met == Some(Edge::Content) && spaces.is_empty()
 }
+// …and whether the line goes on after `id` with content.
+pub(crate) fn precedes_content(arena: &RealmArena, id: NodeId) -> bool {
+    let met = Tree::Flat.parent(arena, id).map(|parent| space_past(arena, &mut Vec::new(), Tree::Flat, parent, Tree::Flat.sibling(arena, id, 1), true, false));
+    met == Some(Edge::Content)
+}
+// The tree a line is followed in: the DOM's, whose nodes an edit moves, or the flat one, which is laid out.
+#[derive(Clone, Copy, PartialEq)]
+enum Tree {
+    Dom,
+    Flat,
+}
+impl Tree {
+    fn parent(self, arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+        if self == Tree::Flat { crate::geometry::flat_parent(arena, id) } else { arena.parent_of(id) }
+    }
+    fn sibling(self, arena: &RealmArena, id: NodeId, step: isize) -> Option<NodeId> {
+        match arena.get(id)?.assigned_slot.filter(|_| self == Tree::Flat) {
+            Some(slot) => crate::rendered::beside_in_slot(arena, slot, id, step),
+            None => arena.sibling(id, step),
+        }
+    }
+    fn children<'a>(self, arena: &'a RealmArena, node: &'a crate::dom::NodeData) -> &'a [NodeId] {
+        if self == Tree::Flat { crate::geometry::flat_children(arena, node) } else { &node.children }
+    }
+}
 // …from the child `next` of `parent` on, no farther than the first white space where it is asked for the `nearest` alone, …
-fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, mut next: Option<NodeId>, forward: bool, nearest: bool) -> Edge {
+fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, tree: Tree, mut parent: NodeId, mut next: Option<NodeId>, forward: bool, nearest: bool) -> Edge {
     let step = if forward { 1 } else { -1 };
     // (…past a float or a positioned box, which is on no line, what the line meets alone)
     let mut past_box = Vec::new();
     let mut spaces = spaces;
+    // (…a box-less element's content on the line it is in)
+    let level = |id| if crate::rendered::generates_box(arena, id) { inline_level(arena, id) } else { Some(true) };
     loop {
         let Some(at) = next else {
             // (…out of an inline element, on; out of anything else, an atomic inline too, at the line's edge)
-            match arena.parent_of(parent) {
-                Some(up) if inline_level(arena, parent) == Some(true) && !crate::rendered::is_atomic_inline(arena, parent) && arena.editing_host(parent) != Some(parent) => {
-                    next = arena.sibling(parent, step);
+            match tree.parent(arena, parent) {
+                Some(up) if level(parent) == Some(true) && !crate::rendered::is_atomic_inline(arena, parent) && arena.editing_host(parent) != Some(parent) => {
+                    next = tree.sibling(arena, parent, step);
                     parent = up;
                     continue;
                 }
@@ -201,21 +228,21 @@ fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, m
             NodeKind::Text => match space_in(arena, spaces, at, if forward { 0 } else { n.data.len() }, forward) {
                 Some(met) => return met,
                 None if nearest && !spaces.is_empty() => return Edge::Content,
-                None => next = arena.sibling(at, step),
+                None => next = tree.sibling(arena, at, step),
             },
-            NodeKind::Element if crate::rendered::displays_none(arena, at) => next = arena.sibling(at, step),
+            NodeKind::Element if crate::rendered::displays_none(arena, at) => next = tree.sibling(arena, at, step),
             NodeKind::Element if crate::rendered::leaves_flow(arena, at) => {
                 spaces = &mut past_box;
-                next = arena.sibling(at, step);
+                next = tree.sibling(arena, at, step);
             }
             NodeKind::Element if n.is_html_named("br") => return Edge::Br,
-            NodeKind::Element if inline_level(arena, at) == Some(false) => return Edge::Block,
+            NodeKind::Element if level(at) == Some(false) => return Edge::Block,
             NodeKind::Element if crate::caret::caret_void(arena, n) || crate::rendered::is_atomic_inline(arena, at) => return Edge::Content,
             NodeKind::Element => {
                 parent = at;
-                next = if forward { n.children.first() } else { n.children.last() }.copied();
+                next = if forward { tree.children(arena, n).first() } else { tree.children(arena, n).last() }.copied();
             }
-            _ => next = arena.sibling(at, step),
+            _ => next = tree.sibling(arena, at, step),
         }
     }
 }

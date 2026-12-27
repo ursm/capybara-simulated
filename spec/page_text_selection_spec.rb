@@ -144,5 +144,151 @@ RSpec.describe 'selecting the text of a page', :engine_global do
       js 'S.selectAllChildren(inert)'
       expect(value('S.toString()')).to eq('')
     end
+
+    def selected(html)
+      value("(over.innerHTML = #{html.to_json}, S.selectAllChildren(over), S.toString())")
+    end
+
+    # Chrome 159 and Firefox 162 alike, but where it says otherwise (2026-12-27). An `innerText` has both line feeds.
+    it 'makes one line feed of a line break and the end of the block it ends' do
+      {
+        'a<br><div>b</div>'                                      => "a\nb",
+        '<div>a<br></div>b'                                      => "a\nb",
+        '<div>a<br> <i></i></div>b'                              => "a\nb",
+        '<div>a<br><br></div>b'                                  => "a\n\nb",
+        'a<div><br></div>b'                                      => "a\n\nb",
+        '<ul><li>a<br><li>b</ul>'                                => "a\nb",
+        "<pre>a\n\n</pre>c"                                      => "a\n\nc",
+        "<div style='white-space:pre'>a\n<div>b</div></div>"     => "a\nb",
+        # (…Chrome ends a table with one more line feed)
+        '<table><tr><td>a<br></td></tr><tr><td>b</td></tr></table>' => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+      expect(value("(over.innerHTML = '<div>a<br></div>b', over.innerText)")).to eq("a\n\nb")
+    end
+
+    it 'counts the line breaks there among those a paragraph asks for' do
+      {
+        '<div>a<br><br></div><p>b</p>'          => "a\n\nb",
+        'a<br><br><br><p>b</p>'                 => "a\n\n\nb",
+        "<pre>a\n\n\n</pre><p>b</p>"            => "a\n\n\nb",
+        '<div><div>a</div><br></div><p>b</p>'   => "a\n\nb",
+        '<div>a</div><p><br></p><div>b</div>'   => "a\n\n\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
+
+    # From the start of the text `b` to that of the text `c`, as a triple click has it, or from the end of `b` through `c`.
+    it 'has the line breaks before the block it ends at the start of' do
+      from = lambda {|html, start, to|
+        value(<<~JS)
+          (() => {
+            over.innerHTML = #{html.to_json};
+            const texts = document.createTreeWalker(over, NodeFilter.SHOW_TEXT), at = {};
+            while (texts.nextNode()) at[texts.currentNode.data.trim()] = texts.currentNode;
+            const c = at.c.data.indexOf('c');
+            S.setBaseAndExtent(at.b, #{start}, at.c, c + #{to});
+            return S.toString();
+          })()
+        JS
+      }
+      {
+        '<div>b</div><div>c</div>'                              => "b\n",
+        "<div>b</div>\n<div>\n c</div>"                         => "b\n",
+        '<p>b</p><p>c</p>'                                      => "b\n\n",
+        '<ul><li>b<li>c</ul>'                                   => "b\n",
+        '<table><tr><td>b<tr><td>c</table>'                     => "b\n",
+        '<table><thead><tr><td>b</thead><tr><td>c</table>'      => "b\n",
+        '<div>b</div><div style="visibility:hidden">c</div>'    => "b\n",
+        '<div>b</div><div style="user-select:none">c</div>'     => "b\n",
+        'b <i>c</i>'                                            => 'b '
+      }.each do |html, text|
+        expect(from.(html, 0, 0)).to eq(text), html
+      end
+      expect(from.("<div>b</div>\n<div>c</div>", 1, 1)).to eq("\nc")
+      expect(from.('b <i>c</i>', 1, 1)).to eq(' c')
+      # (…to where the block itself starts, and to no further than the blocks before it)
+      expect(value("(over.innerHTML = '<p>b</p><p>c</p>', S.setBaseAndExtent(over, 0, over.lastChild, 0), S.toString())")).to eq("b\n\n")
+      expect(selected("<p>b</p>\n")).to eq('b')
+    end
+
+    # …and no breaks where nothing that shows is on their other side (`|` where the selection starts, `^` where it ends)
+    it 'has the breaks at an end of the selection only between two lines that show' do
+      {
+        '<div>|x</div>^<div></div>'                                            => 'x',
+        '<div>|x</div>^<div hidden>h</div>'                                    => 'x',
+        '<div>|x</div>^<div style="visibility:hidden">n</div>'                 => 'x',
+        '<div>|x</div>^<div style="user-select:none">n</div>'                  => 'x',
+        "<div>|x</div>\n^<div>y</div>"                                         => "x\n",
+        "<div>|x</div>\n^<div><img></div>"                                     => "x\n",
+        '<div>|x</div><div>^<br></div>'                                        => "x\n",
+        '<div><b>x|</b></div>^f'                                               => '',
+        '<b>x|</b>^<br>f'                                                      => '',
+        'y|<span><div>z^</div></span>'                                         => 'z',
+        'x|<i> <div>z^</div></i>'                                              => "\nz",
+        '<div style="visibility:hidden">x|</div><div>y^</div>'                 => 'y',
+        "<div>x<span style='visibility:hidden'>n|</span></div>\n<div>y^</div>" => "\ny",
+        '<table><tr><td>| </td></tr><tr><td>y^</td></tr></table>'              => "\ny",
+        '<table><tr><td>|x</td></tr><tr><td> ^</td></tr></table>'              => "x\n",
+        '<table><tr><td>|x</td></tr><tr><td><b> ^</b></td></tr></table>'       => "x\n",
+        '<ul><li>|x</li><li>^</li></ul>'                                       => "x\n",
+        '<ul><li>| <li>y^</ul>'                                                => "\ny",
+        "<div>|\uFFFF</div>\uFFFF\uFFFF<div>^y</div>"                          => "\uFFFF\n\uFFFF\uFFFF\n"
+      }.each do |html, text|
+        expect(value(<<~JS)).to eq(text), html
+          (() => {
+            over.innerHTML = #{html.to_json};
+            const texts = document.createTreeWalker(over, NodeFilter.SHOW_TEXT), ends = {};
+            while (texts.nextNode()) {
+              for (const mark of '|^') {
+                const node = texts.currentNode, at = node.data.indexOf(mark);
+                if (at < 0) continue;
+                node.deleteData(at, 1);
+                ends[mark] = [node, at];
+              }
+            }
+            const point = ([node, at]) => {
+              if (node.data) return [node, at];
+              const parent = node.parentNode, index = [...parent.childNodes].indexOf(node);
+              node.remove();
+              return [parent, index];
+            };
+            const end = point(ends['^']);
+            S.setBaseAndExtent(...point(ends['|']), ...end);
+            return S.toString();
+          })()
+        JS
+      end
+    end
+
+    it 'has the lines of what is hidden, and none of a float' do
+      hidden = "style='visibility:hidden'"
+      {
+        "a<div #{hidden}>x</div>b"                                             => "a\nb",
+        "a<br #{hidden}>b"                                                     => "a\nb",
+        "a<span #{hidden}>x<br>y</span>b"                                      => "a\nb",
+        "a<div #{hidden}>x<div style='visibility:visible'>v</div></div>b"      => "a\nv\nb",
+        "a<span style='float:left'>b</span>c"                                  => 'abc',
+        "<p style='display:inline'>a</p>b"                                     => 'ab',
+        "a<br style='display:block'>b"                                         => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
+
+    # (…Chrome ends a table with one more line feed)
+    it 'separates the cells that can be selected, and no row holding nothing' do
+      {
+        "<table><tr><td>a<td style='visibility:hidden'>x<td>b</table>"             => "a\t\tb",
+        "<table><tr><td>a<td style='user-select:none'>x<td>b</table>"              => "a\tb",
+        "<table><tr><td>a<td style='user-select:none'>x<tr><td>b</table>"          => "a\nb",
+        "<table><tr><td>a<tr style='visibility:hidden'><td>x<tr><td>b</table>"     => "a\nb",
+        '<table><tr><td>a<tr><td><tr><td>b</table>'                                => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
   end
 end

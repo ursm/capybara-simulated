@@ -134,8 +134,9 @@ RSpec.describe 'layout as Chrome and Firefox have it' do
       )
     end
 
-    # (The last two part: Chrome has the edges with the text before them, Firefox — as here — with none.)
-    it 'counts an empty inline box after a space as a word of the min-content width' do
+    # (As the line has it, at the end of the text: Chrome's. Firefox has it there too, and counts its edges with nothing — but in
+    # an inline box, where the two agree.)
+    it 'counts an empty inline box after a space with the text before it' do
       expect_layouts(
         lines('width:min-content', 'aaa <span style="padding:0 5px"></span>bbbb'),
         lines('width:min-content', 'aaa <span style="margin:0 5px"></span>bbbb'),
@@ -143,9 +144,40 @@ RSpec.describe 'layout as Chrome and Firefox have it' do
         lines('width:min-content', '<span style="padding-left:3px">   </span><b style="display:inline-block;width:4px;height:4px"></b>'),
         lines('width:min-content', 'aaa <span style="padding:0 25px"></span>bbbb'),
         lines('width:min-content', 'aaa <span style="padding:0 5px"></span><span style="padding:0 5px"></span>bbbb'),
-        # …and one beside an out-of-flow box as none
+        lines('width:min-content', '<u>aaa <span style="padding:0 25px"></span>bbbb</u>'),
+        # …and one beside an out-of-flow box with what follows
         lines('width:min-content', 'aaa <span style="padding:0 5px"><i style="position:absolute">q</i></span>bbbb'),
         lines('width:min-content', 'aaa <i style="position:absolute">q</i><span style="padding:0 5px"></span>bbbb')
+      )
+    end
+
+    it 'counts the edge of an inline box before the space it starts with to the word before it' do
+      expect_layouts(
+        lines('width:min-content', 'aa<span style="padding-left:9px"> b</span>'),
+        lines('width:min-content', 'a<span style="padding-left:9px"> bb</span>'),
+        lines('width:min-content', '<i style="display:inline-block;width:30px"></i><span style="margin:0 4px"> b</span>'),
+        lines('width:min-content', 'aa <span style="border:1px solid"> b</span>'),
+        lines('width:min-content', '<span style="white-space:nowrap">a </span><span style="border:1px solid"> a</span>')
+      )
+    end
+
+    it 'stands an opening edge between two collapsed spaces apart from the word after it' do
+      expect_layouts(
+        lines('width:min-content', 'i <span style="padding:0 5px"> <span>n</span></span>'),
+        lines('width:min-content', 'aa <b style="padding-left:9px"> bb</b>')
+      )
+    end
+
+    it 'has the box hold an empty inline box after a space that is content' do
+      expect_layouts(
+        lines('width:min-content;white-space:break-spaces', '&#12288;<span style="padding:0 3px"></span>'),
+        lines('width:min-content;white-space:break-spaces', 'aaaa&#12288;<span style="padding:0 3px"></span>bb'),
+        lines('width:min-content;white-space:break-spaces', 'aaaa <span style="padding:0 3px"></span>bb'),
+        lines('width:min-content;white-space:break-spaces', 'aaaa <b style="padding:0 5px"><span style="padding:0 3px"></span>bb</b>'),
+        lines('width:min-content;white-space:break-spaces', '<b style="padding-right:3px">&#12288;<span style="padding:0 3px"></span></b>'),
+        # …and what comes after it no wider than itself
+        lines('width:min-content;white-space:break-spaces', 'aaaa <span style="padding:0 3px"></span>bbbbbb'),
+        lines('width:min-content;white-space:pre-wrap', 'aaaa <span style="padding:0 3px"></span>bbbbbb')
       )
     end
   end

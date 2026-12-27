@@ -113,6 +113,8 @@ regex-syntax = { version = "0.8", default-features = false, features = ["unicode
 # …and the Bidi_Class HTML's `dir=auto` scans text by (a "strong directional character" is L, R or AL): ICU4X's
 # compiled data, which `url`'s IDNA links in already.
 icu_properties = "2"
+# …and the letters of a Greek one with its accents, which `text-transform: uppercase` takes off (casing.rs): IDNA's too.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # …and the word boundaries of a script written without spaces (Han, kana, Thai…) — ICU4X's dictionaries, which stylo
 # links in already: where a caret moving by words stops inside a run of it.
 icu_segmenter = { version = "2", default-features = false, features = ["auto", "compiled_data"] }

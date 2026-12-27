@@ -528,18 +528,21 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     let mut transforms = laid.boxes.iter().any(|b| b.traits & TRAIT_TRANSFORMS != 0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
     let mut hung: Vec<usize> = Vec::new();
-    for &[at, x, y, w, h, hang] in &laid.frags {
+    for &[at, x, y, w, h, hang, first] in &laid.frags {
         if let Some(list) = by_inline.get_mut(at as usize) {
             list.push([x, y, w, h]);
         }
         if hang != 0.0 {
             hung.push(at as usize);
         }
+        if let Some(id) = inline_nids.get(at as usize).and_then(|&v| nid(v)).filter(|_| first != 0.0) {
+            *arena.on_first_line.entry(id).or_insert(0) += 1;
+        }
     }
     // (…and what one with white space that hangs reaches without that: `RealmState::unhung`)
     hung.sort_unstable();
     hung.dedup();
-    for &[at, x, y, w, h, hang] in laid.frags.iter().filter(|f| !hung.is_empty() && hung.binary_search(&(f[0] as usize)).is_ok()) {
+    for &[at, x, y, w, h, hang, _] in laid.frags.iter().filter(|f| !hung.is_empty() && hung.binary_search(&(f[0] as usize)).is_ok()) {
         let Some((id, style)) = inline_nids.get(at as usize).and_then(|&v| nid(v)).and_then(|id| Some((id, box_style(arena, id)?))) else { continue };
         let mut rect = corners([x, y, w, h]);
         let axis = usize::from(crate::writing_modes::is_vertical(crate::writing_modes::wm_of(&style)));
@@ -1680,12 +1683,33 @@ pub(crate) struct Extent {
     // margin) as overflow past the padding box rather than lost behind the seed.
     kids: [f64; 4],
 }
-fn corners([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+pub(crate) fn corners([x, y, w, h]: [f64; 4]) -> [f64; 4] {
     [x, y, x + w, y + h]
 }
 const NO_REACH: [f64; 4] = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
 fn union(a: &mut [f64; 4], [l, t, r, b]: [f64; 4]) {
     *a = [a[0].min(l), a[1].min(t), a[2].max(r), a[3].max(b)];
+}
+
+// The edges of the columns of the multi-column container `id`, laid out side by side from its content box's start with a gap
+// between each two (`RealmState::column_gaps`): None for a box of one column, or of none.
+fn columns_reach(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<[f64; 4]> {
+    let gaps = arena.column_gaps.get(&id)?.iter().map(|&gap| corners(gap)).reduce(|mut a, b| {
+        union(&mut a, b);
+        a
+    })?;
+    let b = laid(arena, node)?;
+    let e = b.edges.unwrap_or([0.0; 12]);
+    let content = corners(inset([b.x, b.y, b.w, b.h], std::array::from_fn(|k| e[k] + e[k + 4])));
+    let mode = box_style(arena, id)?.writing_mode;
+    let axis = usize::from(mode.is_vertical());
+    let mut reach = gaps;
+    if mode.is_bidi_ltr() {
+        reach[axis + 2] += gaps[axis] - content[axis];
+    } else {
+        reach[axis] -= content[axis + 2] - gaps[axis + 2];
+    }
+    Some(reach)
 }
 
 fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
@@ -1706,6 +1730,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
             union(&mut e.outer, reach);
             union(&mut e.kids, reach);
         }
+        union(&mut e.inflow, reach);
+    }
+    // (…and its columns, each whole however little of it is filled)
+    if let Some(reach) = columns_reach(arena, id, node) {
+        union(&mut e.outer, reach);
+        union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
     }
     // (…and their glyphs, where those are taller — which no padding follows: Chrome and Firefox scroll a `line-height: 20px`
@@ -1998,6 +2028,17 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         None => [w, h],
     };
     Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+// The scrollable overflow area of the scroll container `id`, whose border box is at `border`, where it is scrolled to: None
+// for a box that is none, and for the root, whose scrolling is the viewport's.
+pub(crate) fn scrolled_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> Option<[f64; 4]> {
+    let node = arena.get(id).filter(|_| Some(id) != arena.layout_root)?;
+    let b = laid(arena, node).filter(|b| b.clip & CLIP_SCROLLS != 0)?;
+    let e = scrollport_edges(arena, id, b.edges);
+    let [x, y, w, h] = inset(border, [e[4], e[5], e[6], e[7]]);
+    let [across, down, from_left, from_top] = scroll_region(arena, id)?;
+    let near = |start: f64, port: f64, whole: f64, from_start: f64, scroll: f64| start + if from_start != 0.0 { 0.0 } else { port - whole } - scroll;
+    Some([near(x, w, across, from_left, node.scroll[0]), near(y, h, down, from_top, node.scroll[1]), across, down])
 }
 // The axis the line of the text field `id` runs in — 0 across, 1 down — None for anything else.
 fn edited_line(arena: &RealmArena, id: NodeId) -> Option<usize> {

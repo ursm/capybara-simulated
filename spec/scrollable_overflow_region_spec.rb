@@ -694,6 +694,18 @@ RSpec.describe 'the scrollable overflow region' do
     expect_regions(%(<div class="m" style="overflow:auto;width:200px;height:200px"><div style="position:sticky;top:0">#{svg}</div><div style="height:400px"></div></div>) => [[200, 500]])
   end
 
+  # The columns of a multi-column box are 50px wide, 4px apart, however little of the last text fills.
+  it 'takes the columns of a multi-column box in whole' do
+    style = 'overflow:auto;width:104px;height:44px;columns:2;column-gap:4px;column-fill:auto'
+    tall  = '<div style="height:220px;width:10px"></div>'
+    expect_regions(
+      %(<div class="m" style="#{style}">#{tall}</div>)                                                            => [[266, 44]],
+      %(<div class="m" style="#{style};padding:0 10px">#{tall}</div>)                                             => [[286, 44]],
+      %(<div class="m" style="#{style};direction:rtl">#{tall}</div>)                                              => [[266, 44]],
+      %(<div class="m" style="#{style};width:44px;height:104px;writing-mode:vertical-rl"><div style="width:220px;height:10px"></div></div>) => [[44, 266]]
+    )
+  end
+
   # A sticky box holds for as long as its scroller has content to scroll, whatever that content is — bare text, a transformed
   # box, an absolute one in a child — its own transform among it. (Chrome and Firefox: where `#s` is with the scroller at its
   # end.)

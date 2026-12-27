@@ -35,12 +35,12 @@ struct Index {
 pub(crate) struct TextView<'a> {
     arena: &'a RealmArena,
     prior: &'a Prior,
-    rows: &'a [TextRow],
-    spaces: &'a [(usize, TextRow)],
+    pub(crate) rows: &'a [TextRow],
+    pub(crate) spaces: &'a [(usize, TextRow)],
     spaces_by_run: &'a FxHashMap<usize, std::ops::Range<usize>>,
     runs: &'a [Run],
     texts: &'a [RunText],
-    marks: &'a [PaintMark],
+    pub(crate) marks: &'a [PaintMark],
     by_node: &'a FxHashMap<NodeId, Vec<usize>>,
     by_run: &'a [std::ops::Range<usize>],
     blanks: &'a std::cell::OnceCell<Vec<Blank>>,
@@ -178,11 +178,11 @@ impl<'a> TextView<'a> {
         crate::walk::mark_of(self.marks, run)
     }
     // The run of the piece `r`, as its line has it.
-    fn run_of(&self, r: &TextRow) -> Option<&Run> {
+    pub(crate) fn run_of(&self, r: &TextRow) -> Option<&Run> {
         crate::walk::run_of(self.marks, self.runs, r)
     }
     // …and that run's text.
-    fn text_of(&self, r: &TextRow) -> &[u16] {
+    pub(crate) fn text_of(&self, r: &TextRow) -> &[u16] {
         crate::walk::text_of(self.marks, self.texts, r)
     }
     // The pieces `node`'s text is on, in run and line order, as indices into `rows`.
@@ -701,7 +701,7 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
         let mut x = left + crate::layout::align_shift(align, rtl, width - own) + if rtl { own } else { 0.0 };
         let mut places = Vec::new();
         for (mark, at, steps) in spans {
-            let place = |s: &Source, to: u32| (s.node, arena.source_offset(*s, to - s.offset));
+            let place = |s: &Source, to: u32| (s.node, arena.source_offset(s, to - s.offset));
             places.extend(source_at(&mark.sources, at).map(|s| (place(s, at), x)));
             for (to, step) in (at + 1..).zip(steps) {
                 x += if rtl { -step } else { step };
@@ -759,7 +759,9 @@ impl RealmArena {
         }
         // (…each piece, in the document, against the point taken back through what moves its box there — its scroll
         // shift and its transforms)
-        type Piece = ((f64, f64), usize, [f64; 2]);
+        // (…how far off it is: off its line — or off the box between it and `hit` whose overflow clips it, which a point has to be
+        // level with to be on a line in it: Chrome, Firefox — then off its line alone, then across)
+        type Piece = ([f64; 3], usize, [f64; 2]);
         let mut best: Option<Piece> = None;
         // (…and the one whose glyphs' box, which may be taller than its line, the point is in)
         let mut on: Option<Piece> = None;
@@ -783,22 +785,30 @@ impl RealmArena {
             // (…a floated `::first-letter` on no line of the text beside it, which has a point off it: Chrome, Firefox)
             let dy = if dy == 0.0 && dx > 0.0 && self.is_floated_letter(mark, start) { f64::MIN_POSITIVE } else { dy };
             let [glyphs, h] = mark.band_of(r);
-            if pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| (dy, dx) < d) {
-                on = Some(((dy, dx), k, [px, py]));
+            let on_glyphs = pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| [dy, dy, dx] < d);
+            if !on_glyphs && best.is_some_and(|(d, ..)| [dy, dy, dx] >= d) {
+                continue;
             }
-            if best.is_none_or(|(d, ..)| (dy, dx) < d) {
-                best = Some(((dy, dx), k, [px, py]));
+            let clipped = self.off_clips(source.node, hit, [x, y], r[crate::layout::TEXT_ROW_WM] != 0.0);
+            let off = [dy.max(clipped), dy, dx];
+            if on_glyphs && clipped == 0.0 {
+                on = Some((off, k, [px, py]));
+            }
+            if best.is_none_or(|(d, ..)| off < d) {
+                best = Some((off, k, [px, py]));
             }
         }
         // (…an empty line in it the place before the `<br>` ending it, or after the newline opening it — where nothing on
         // a line with a piece is nearer or its text there; of two as near, the inner block's, a float's over the lines beside it)
         let blank = g.blanks().iter().rev().filter(|b| self.holds_blank(hit, b)).filter_map(|b| {
             let [px, py] = self.frame(b.owner).point(x, y).map(|p| text_row_point(&b.line, p))?;
-            Some(((off_band(py, b.band.0, b.band.1), (b.left - px).max(px - b.right).max(0.0)), py < b.band.0, b.place_at(px)))
+            let dy = off_band(py, b.band.0, b.band.1);
+            let clipped = self.off_clips(b.owner, hit, [x, y], b.line[crate::layout::TEXT_ROW_WM] != 0.0);
+            Some(([dy.max(clipped), dy, (b.left - px).max(px - b.right).max(0.0)], py < b.band.0, b.place_at(px)))
         }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         // (…white space no text of its run is beside, where nothing is nearer on its line)
-        let text = best.map_or((f64::INFINITY, 0.0), |(d, ..)| d);
-        let nearer = |far: f64| (0.0, far) < text && blank.as_ref().is_none_or(|(d, ..)| (0.0, far) <= *d);
+        let text = best.map_or([f64::INFINITY; 3], |(d, ..)| d);
+        let nearer = |far: f64| [0.0, 0.0, far] < text && blank.as_ref().is_none_or(|(d, ..)| [0.0, 0.0, far] <= *d);
         let white = if on.is_none() { self.place_in_white(g, point, hit) } else { None };
         if let Some((_, place)) = white.filter(|&(far, _)| nearer(far)) {
             return place;
@@ -807,9 +817,9 @@ impl RealmArena {
         if let Some((.., place)) = blank.filter(|(d, below, _)| best.is_none_or(|(near, ..)| *d < near || (*below && *d == near))) {
             // (…but on the text of the line above or below it: Chrome, Firefox)
             let Some((_, k, point)) = on else { return place };
-            best = Some(((0.0, 0.0), k, point));
+            best = Some(([0.0; 3], k, point));
         }
-        let Some(((dy, _), k, [x, y])) = best else { return (hit, 0) };
+        let Some(([_, dy, _], k, [x, y])) = best else { return (hit, 0) };
         let (left, top) = (g.rows[k][3], g.rows[k][4]);
         // (…a point above every line the start of the first, below every line the end of the last — Chrome: of the
         // line's first piece or its last — and one at that line's bottom edge on it still, unless it is left of its
@@ -818,7 +828,10 @@ impl RealmArena {
             let line = g.rows[k][4];
             let above = y < top;
             let held = |r: &TextRow| g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(hit, s.node));
-            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
+            // (…none that scrolling has put at another height of the page)
+            let shift = |r: &TextRow| g.mark(r[0] as usize).map(|m| self.row_frame(m, r[1] as u32).shift);
+            let own = shift(&g.rows[k]);
+            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r) && shift(r) == own);
             // (…the leftmost and the rightmost on a line all left to right — whose pieces include those of an
             // inline-block's own lines, listed after its block's — and on a line with right-to-left text the first and
             // the last in LOGICAL order, as a line's boundary is: `line_edge`)
@@ -855,13 +868,22 @@ impl RealmArena {
         }
         self.place_in(g, k, x).unwrap_or((hit, 0))
     }
+    // How far the viewport point `at` is off what shows of the boxes between `node` and `root`, which holds it, that clip what is
+    // in them: up or down — or across, of lines that run down.
+    fn off_clips(&self, node: NodeId, root: NodeId, at: [f64; 2], vertical: bool) -> f64 {
+        let axis = usize::from(!vertical);
+        let clips = |id: NodeId| self.get(id).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.clip & crate::layout::CLIP_SCROLLS != 0);
+        let boxes = std::iter::successors((node != root).then_some(node), |&n| crate::geometry::flat_parent(self, n).filter(|&p| p != root));
+        boxes.filter(|&id| clips(id)).filter_map(|id| crate::geometry::laid_out_box(self, id)).map(|r| off_band(at[axis], r[axis], r[axis + 2])).fold(0.0, f64::max)
+    }
     // The place nearest the viewport point `point` in the white space alone (`TextGeometry::spaces`) in `hit` whose line the point is
     // on, and how far off that white space is.
     fn place_in_white(&self, g: &TextView, mut point: RowPoint, hit: NodeId) -> Option<(f64, (NodeId, u32))> {
         let mut off = |r: &TextRow| {
             let (mark, start) = (g.mark(r[0] as usize).filter(|_| r[6] > 0.0)?, r[1] as u32);
             let [px, _] = point.in_row(mark, r).filter(|p| off_band(p[1], r[4], r[9]) == 0.0)?;
-            source_at(&mark.sources, start).filter(|s| self.lines_hold(hit, s.node))?;
+            let vertical = r[crate::layout::TEXT_ROW_WM] != 0.0;
+            source_at(&mark.sources, start).filter(|s| self.lines_hold(hit, s.node) && self.off_clips(s.node, hit, point.at, vertical) == 0.0)?;
             Some(((r[3] - px).max(px - r[3] - r[6]).max(0.0), px))
         };
         let near = g.spaces.iter().filter_map(|(_, r)| Some((off(r)?, r))).min_by(|((a, _), _), ((b, _), _)| a.total_cmp(b));
@@ -887,7 +909,7 @@ impl RealmArena {
         }
         let (_, at, past) = near?;
         let (run, before) = (r[0] as usize, Some(at) != first && (!past || at == last));
-        let s = *source_at(&g.mark(run)?.sources, at - u32::from(before))?;
+        let s = source_at(&g.mark(run)?.sources, at - u32::from(before))?;
         Some((s.node, self.source_offset(s, at - s.offset)))
     }
     // The place nearest `x` in the reach of the piece `k` — its characters and the white space the line renders beside them —:
@@ -982,7 +1004,7 @@ impl RealmArena {
     // The place the run's offset `at` is in its source: a text node and the offset in its data, or a control and the
     // offset in its value.
     fn run_place(&self, g: &TextView, run: usize, at: u32) -> Option<(NodeId, u32)> {
-        let s = *source_at(&g.mark(run)?.sources, at)?;
+        let s = source_at(&g.mark(run)?.sources, at)?;
         Some((s.node, self.source_offset(s, at - s.offset)))
     }
 
@@ -1148,7 +1170,7 @@ impl RealmArena {
     // …and of the place in the run nearest `offset`, whether or not it holds that.
     fn run_nearest(&self, mark: &PaintMark, node: NodeId, offset: u32) -> Option<u32> {
         let k = mark.sources.iter().position(|s| s.node == node)?;
-        let s = mark.sources[k];
+        let s = &mark.sources[k];
         let past = mark.sources.get(k + 1).map_or(u32::MAX, |n| n.offset);
         Some((s.offset + self.source_local(s, offset.clamp(s.start, s.end))).min(past))
     }
@@ -1431,6 +1453,22 @@ impl RealmArena {
         let [start, end] = [a, b].map(|place| left + if level % 2.0 == 1.0 { width - along(place) } else { along(place) });
         (caret || start != end).then(|| [start.min(end), start.max(end)])
     }
+    // The white space the line of the piece `i` renders before it and after it, a row of its run as the piece's — what is between
+    // two pieces of a run told of once: the first's, or, where it is of another bidi level than that, the second's.
+    pub(crate) fn whites_beside(&self, g: &TextView, i: usize) -> [Option<TextRow>; 2] {
+        let r = &g.rows[i];
+        if r[1] == r[2] {
+            return [None, None];
+        }
+        let told = r[11] > 0.0 && i.checked_sub(1).is_some_and(|k| g.rows[k][0] == r[0] && g.rows[k][15] == g.rows[k][13]);
+        [false, true].map(|after| {
+            let (from, to) = if after { self.white_after(g, i).map(|(to, _)| (r[2] as u32, to)) } else { self.white_before(g, i).filter(|_| !told).map(|(from, _)| (from, r[1] as u32)) }?;
+            let [left, right] = if r[if after { 15 } else { 14 }] == r[13] { self.piece_rect(g, i, from, to) } else { self.turned_space(g, i, after, from, to) }?;
+            let mut white = *r;
+            [white[1], white[2], white[3], white[6]] = [f64::from(from), f64::from(to), left, right - left];
+            (right > left).then_some(white)
+        })
+    }
     // …whether white space the run starts with only continues a run collapsed in the text before it, past the edges of the
     // inline boxes and the out-of-flow boxes and floats between them, which it collapses through (CSS Text 3 §4.1.1).
     fn space_went_before(&self, g: &TextView, run: usize) -> bool {
@@ -1517,7 +1555,7 @@ impl RealmArena {
                 let past = mark.sources.get(k + 1).map_or(to, |next| next.offset.min(to));
                 if past > s.offset.max(from) {
                     let end = ends.entry(s.node).or_default();
-                    *end = self.source_offset(*s, past - s.offset).max(*end as u32) as usize;
+                    *end = self.source_offset(s, past - s.offset).max(*end as u32) as usize;
                 }
             }
         }
@@ -1525,10 +1563,13 @@ impl RealmArena {
     }
 
     // The offset in what the run holds of a source's node of its `offset`: past what the walk took out before it.
-    fn source_local(&self, source: Source, offset: u32) -> u32 {
+    fn source_local(&self, source: &Source, offset: u32) -> u32 {
         let start = source.start;
-        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return offset - start };
-        n.data.iter().take(offset as usize).skip(start as usize).filter(|&&u| !taken(source.flags, u)).count() as u32
+        let taken_from = match self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) {
+            Some(n) => n.data.iter().take(offset as usize).skip(start as usize).filter(|&&u| !taken(source.flags, u)).count() as u32,
+            None => offset - start,
+        };
+        source.cased_from.as_ref().map_or(taken_from, |from| from.partition_point(|&at| at < taken_from) as u32)
     }
 
     // The middle of the line next above (below, without `up`) the caret whose middle is at `mid` among the text `root`
@@ -1901,8 +1942,9 @@ impl RealmArena {
 
     // The offset in a source's node of the `local`th unit of what the run holds of it: in a text node's data, past what
     // the walk took out of it before then; in a control's value, the same.
-    fn source_offset(&self, source: Source, local: u32) -> u32 {
+    fn source_offset(&self, source: &Source, local: u32) -> u32 {
         let start = source.start;
+        let local = source.cased_from.as_ref().map_or(local, |from| from[from.len().min(local as usize + 1) - 1]);
         let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return start + local };
         let mut kept = 0;
         for (i, &u) in n.data.iter().enumerate().skip(start as usize) {

@@ -41,7 +41,13 @@
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
   can still take the hit where nothing is over it, as in Chrome and Firefox.
-- **A `::first-line` is painted with its background, its `text-decoration` and the `opacity` of its text.**
+- **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
+  `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
+- A multi-column scroller scrolls to the far edge of its last column, however little is in it.
+- **A `::first-line` is painted with its background, its `text-decoration` and its `opacity`**, which fades all that is on the
+  line: its inline boxes, images and form controls too.
+- An underline, or any `text-decoration`, goes on across all the white space of its line — beside an image or an inline block,
+  and at the ends of a `white-space: pre` one — and under a list marker inside its item.
 - `will-change: position` makes a stacking context.
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
@@ -83,6 +89,18 @@
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- A `min-content` box holds the padding of an empty inline box after its last space, or after a space of `break-spaces` text,
+  and no longer counts it with the word after that.
+- `text-transform` follows the language of the text: Turkish and Azeri `i` is `İ`, Greek capitals lose their accents, a Dutch
+  `ijs` is `IJs`, a Lithuanian `i` keeps its dot under an accent. What is several letters in its other case (`ß`, `ﬁ`) is laid
+  out and painted so, and the label of an `<input type=button>` is as wide as its case is.
+- `innerText` of a slotted element shows the space at its ends that the line of its slot shows, and a list item with its marker
+  outside has the text of a `::first-line` round the list as it is written. Reading it is cheap on a page whose `::first-line`
+  changes the case.
+- `getSelection().toString()`, and what a copy puts on the clipboard, has one line feed for a `<br>` and the end of the block it
+  ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it; and
+  one that ends where a block starts, as a triple click's, has the line feed before that block. A
+  copy takes the text of a `<textarea>` too.
 - `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
   the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same

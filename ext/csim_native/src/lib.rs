@@ -32,6 +32,7 @@ mod canvas_state;
 mod canvas_text;
 mod caret;
 mod caret_moves;
+mod casing;
 mod ce_reactions;
 mod change_on_blur;
 mod character_data;

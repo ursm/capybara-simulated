@@ -176,10 +176,26 @@ RSpec.describe 'a line broken in its ::first-line font' do
     expect(read.('return b.innerText')).to eq('one two')
   end
 
-  # (…Chrome's, but for a list item with its marker outside; Firefox styles no first line of a block in the one with the rule.)
+  # (…Chrome's; Firefox styles no first line of a block in the one with the rule.)
   it 'is its case in `innerText` where it is on the first line of a block in it' do
-    session = session_of('<ul><li>one<li>two</ul>', '', 'text-transform: uppercase')
-    expect(session.evaluate_script("document.getElementById('b').innerText")).to eq("ONE\ntwo")
+    text = ->(html) { session_of(html, '', 'text-transform: uppercase').evaluate_script("document.getElementById('b').innerText") }
+    expect(text.call('<p>one</p>two')).to                                                      eq("ONE\n\ntwo")
+    expect(text.call('<ul style="list-style-position: inside"><li>one<li>two</ul>')).to        eq("ONE\ntwo")
+    expect(text.call('<ul style="list-style: none"><li>one<li>two</ul>')).to                   eq("ONE\ntwo")
+    # (…but of a list item with its marker outside, which Chrome paints in capitals all the same: Chrome and Firefox)
+    expect(text.call('<ul><li>one<li>two</ul>')).to                                            eq("one\ntwo")
+    expect(text.call('<div style="display: list-item">one</div>')).to                          eq('one')
+  end
+
+  # (…each read of many elements had looked for the first lines of them all; the layout alone moves what is on one.)
+  it 'is read again where the width of the page moves its lines' do
+    session = session_of('one two three', 'width: 50vw', 'text-transform: uppercase')
+    read = -> { session.evaluate_script("document.getElementById('b').innerText") }
+    wide = read.call
+    expect(read.call).to eq(wide)
+    session.current_window.resize_to 120, 600
+    expect(read.call).not_to eq(wide)
+    expect(read.call.casecmp?('one two three')).to be(true)
   end
 
   # (…Chrome 159, which draws it in the line's, and Firefox 162.)

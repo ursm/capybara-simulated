@@ -43,6 +43,11 @@ fn has_images(s: &ComputedValues) -> bool {
     s.get_background().background_image.0.iter().any(|image| !matches!(image, CssImage::None))
 }
 
+// Whether a style is a `::first-line`'s.
+fn of_first_line(s: &ComputedValues) -> bool {
+    s.pseudo().is_some_and(|pseudo| pseudo == style::selector_parser::PseudoElement::FirstLine)
+}
+
 impl Painter<'_> {
     // The background of `el`, of style `s`, in each of its `pieces`, drawn under `m`.
     pub(super) fn paint_background(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, pieces: &[Piece], m: Option<[f64; 6]>) {
@@ -71,12 +76,18 @@ impl Painter<'_> {
         // (…the colour under the last layer, clipped as it is: §2.6)
         let clip = *nth(&bg.background_clip.0, images.len() - 1);
         let through_text = |clip: BackgroundClip| clip == BackgroundClip::Text;
+        // (…as what is in the box scrolls, the layers that are `local`)
+        let scrolled = if bg.background_attachment.0.contains(&Attachment::Local) && page.is_some() && !of_first_line(s) { self.scrolled_piece(el, pieces) } else { None };
+        let placed = |i: usize| match &scrolled {
+            Some(piece) if *nth(&bg.background_attachment.0, i) == Attachment::Local => std::slice::from_ref(piece),
+            _ => pieces,
+        };
         let color = s.resolve_color(&bg.background_color);
         if color.alpha > 0.0 {
             // (…a colour of the list it is drawn in, the text's own where that is one)
             let fill = |p: &mut Self| {
                 let Some(color) = p.color(color) else { return };
-                pieces.iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
+                placed(images.len() - 1).iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
             };
             if through_text(clip) { self.in_text(page, el, s, m, pieces, fill) } else { fill(self) }
         }
@@ -88,13 +99,26 @@ impl Painter<'_> {
             let layer = background_layer(s, i, moved);
             let clip = *nth(&bg.background_clip.0, i);
             let draw = |p: &mut Self| {
-                for piece in pieces {
+                for piece in placed(i) {
                     let shown = edge(piece, clip);
                     p.paint_layer(s, &layer, piece, &shown, m);
                 }
             };
             self.under_op(blend(s, i), |p| if through_text(clip) { p.in_text(page, el, s, m, pieces, draw) } else { draw(p) });
         }
+    }
+    // The box the `local` layers of the background of `el`, a scroll container of these `pieces`, are of: its scrollable
+    // overflow area where it is scrolled to, seen through its padding box (§2.5). None for a box that scrolls nothing.
+    fn scrolled_piece(&self, el: NodeId, pieces: &[Piece]) -> Option<Piece> {
+        let [piece] = pieces else { return None };
+        let whole = crate::geometry::scrolled_area(self.arena, el, piece.edge.rect)?;
+        let edge = piece.padding_edge();
+        // (…its padding at the edges of that area, what of it shows inside the box's own)
+        let content = Rounded::square(whole).inset(piece.padding).rect;
+        let shown = super::overlap(crate::geometry::corners(edge.rect), crate::geometry::corners(content));
+        let [left, top, right, bottom] = crate::geometry::corners(edge.rect);
+        let padding = [shown[1] - top, right - shown[2], bottom - shown[3], shown[0] - left].map(|inside| inside.max(0.0));
+        Some(Piece { edge, border: [0.0; 4], padding, whole, sides: [[0.0; 4], piece.padding], ..*piece })
     }
     // The canvas's background (§2.11.2): that of `el`, of style `s` — the root, or the body in its place — over all of the
     // canvas, placed as the root's own box, `piece`, is.
@@ -117,7 +141,7 @@ impl Painter<'_> {
     // the first line's alone of a `::first-line`'s.
     fn in_text(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, m: Option<[f64; 6]>, pieces: &[Piece], draw: impl Fn(&mut Self)) {
         let Some(page) = page else { return };
-        let first_line = s.pseudo().is_some_and(|pseudo| pseudo == style::selector_parser::PseudoElement::FirstLine);
+        let first_line = of_first_line(s);
         let Some(around) = pieces.iter().map(|p| p.edge.rect).reduce(super::around) else { return };
         let reach = self.bounds(around, m.unwrap_or(IDENTITY));
         let Some((text, _)) = self.apart(reach, |p| p.paint_text_of(page, el, first_line)) else { return };
