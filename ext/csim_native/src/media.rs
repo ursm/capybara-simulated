@@ -282,9 +282,9 @@ impl RealmArena {
         let m = self.media(id);
         (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
     }
-    // …which moved: its box laid out again, in the realm whose tree it is in — stamped, as a write to it is, so the walk
+    // …which moved, as a canvas's does with its bitmap (canvas_state.rs): its box laid out again, in the realm whose tree it is in — stamped, as a write to it is, so the walk
     // reads its size again rather than splice back the record of the last (walk.rs `splice`).
-    fn video_resized(&mut self, id: NodeId) {
+    pub(crate) fn replaced_resized(&mut self, id: NodeId) {
         if let Some(cid) = self.get(id).map(|n| n.realm) {
             let arena = self.enter(cid);
             arena.stamp_change(id);
@@ -296,7 +296,7 @@ impl RealmArena {
         let named: Vec<NodeId> = self.posters.named.iter().filter(|(_, (_, u))| *u == url).map(|(&id, _)| id).collect();
         self.posters.obtained(url, bytes);
         for id in named {
-            self.video_resized(id);
+            self.replaced_resized(id);
         }
     }
     fn media(&self, id: NodeId) -> &Media {
@@ -379,7 +379,7 @@ fn resizing<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl Fn
     let before = size(scope);
     steps(scope);
     if size(scope) != before {
-        crate::dom::dom(scope).arena.video_resized(id);
+        crate::dom::dom(scope).arena.replaced_resized(id);
     }
 }
 

@@ -4035,6 +4035,8 @@ impl<'a> Walk<'a> {
             // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
             "object" | "embed" => node.natural_size.map_or(sized(300.0, 150.0), Intrinsic::of),
+            // (…as large as the bitmap a script transferred to it)
+            "canvas" if node.natural_size.is_some() => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
             "canvas" => {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
                 Intrinsic { ratio: true, ..sized(dim("width", 300.0), dim("height", 150.0)) }

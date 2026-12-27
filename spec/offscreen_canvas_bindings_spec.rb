@@ -50,7 +50,7 @@ RSpec.describe 'OffscreenCanvas and ImageBitmap bindings' do
           #{error('new OffscreenCanvas(-1, 1)')},
           #{error('canvas.width = Infinity')},
           #{error("canvas.getContext('nope')")},
-          [canvas.getContext('bitmaprenderer'), canvas.getContext('webgl'), canvas.getContext('2d') === canvas.getContext('2d')],
+          [canvas.getContext('webgl2'), canvas.getContext('webgl'), canvas.getContext('2d') === canvas.getContext('2d')],
           #{error('bare.transferToImageBitmap()')},
           #{error("new OffscreenCanvas(1, 1).getContext('2d', {colorSpace: 'bogus'})")},
           new OffscreenCanvas(1, 1).getContext('2d', {alpha: 0, willReadFrequently: 1}).getContextAttributes(),

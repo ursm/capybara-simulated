@@ -124,6 +124,7 @@ impl<'s> ImageSource<'s, 's> {
 // A source's verdict.
 fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged {
     let (clean, drawn) = src.context.map_or((true, false), |c| c.source_facts(scope));
+    let transferred = src.context.and_then(|c| c.transferred_size()).map(|size| size.map(|n| n as f64));
     match src.kind {
         BITMAP => match crate::image_bitmaps::source_facts(scope, src.object) {
             Some((true, _, tainted, _)) => Judged { verdict: DETACHED, ..Judged::bad(tainted) },
@@ -135,11 +136,11 @@ fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged 
         },
         CANVAS => {
             let size = src.node.and_then(|id| dom(scope).arena.get(id).map(crate::reflect::canvas_size)).unwrap_or([0, 0]);
-            canvas(size.map(f64::from), clean, drawn, false)
+            canvas(transferred.unwrap_or(size.map(f64::from)), clean, drawn, false)
         }
         OFFSCREEN => {
             let size = crate::offscreen_canvas::handle(scope, src.object).map_or([0.0, 0.0], |h| h.size());
-            canvas(size, clean, drawn, true)
+            canvas(transferred.unwrap_or(size), clean, drawn, true)
         }
         IMAGE => match src.node.map(|id| dom(scope).arena.image_source_facts(id)) {
             Some((true, _, tainted, _)) => Judged { verdict: BROKEN, ..Judged::bad(tainted) },
@@ -281,6 +282,10 @@ pub(crate) fn draw_element(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHand
         let image = Image::whole(&drawn.rgba, [drawn.width, drawn.height], [x, y, w, hgt]);
         let ring = vec![(x, y), (x + w, y), (x + w, y + hgt), (x, y + hgt)];
         return crate::canvas::paint_rings(scope, h, &[ring], false, Paint::Image(image));
+    }
+    if source.context.is_some_and(CanvasStateHandle::shown_opaque) {
+        let ring = vec![(x, y), (x + w, y), (x + w, y + hgt), (x, y + hgt)];
+        crate::canvas::paint_rings(scope, h, &[ring], false, Paint::Solid { col: crate::canvas::Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 1.0 });
     }
     if !source.blank_canvas(scope) {
         draw_image(scope, h, &source, [Some(0.0), Some(0.0), None, None, Some(x), Some(y), Some(w), Some(hgt)]);

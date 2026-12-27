@@ -52,6 +52,7 @@
   can still take the hit where nothing is over it, as in Chrome and Firefox.
 - **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
   `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
+- **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
   do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).
   A list item's first line is as tall as a taller marker beside it.

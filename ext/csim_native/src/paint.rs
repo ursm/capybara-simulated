@@ -793,6 +793,7 @@ impl Painter<'_> {
                 None => self.arena.video_source_facts(el).0,
             }
             .map(|[w, h]| NaturalSize::sized(f64::from(w), f64::from(h))),
+            "canvas" if node.natural_size.is_some() => node.natural_size,
             "canvas" => {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
                 Some(NaturalSize::sized(dim("width", 300.0), dim("height", 150.0)))

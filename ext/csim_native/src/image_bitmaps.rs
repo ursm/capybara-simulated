@@ -41,6 +41,14 @@ impl BitmapHandle {
         // SAFETY: the main thread reads the reference; nothing else writes it meanwhile.
         unsafe { (*self.pixels[which].get()).get(scope) }.map_or_else(|| v8::null(scope).into(), Into::into)
     }
+    fn close(&self, scope: &mut v8::PinScope<'_, '_>) {
+        for slot in &self.pixels {
+            // SAFETY: the main thread writes the reference, as TracedReference allows between marking steps.
+            unsafe { (*slot.get()).reset(scope, None) };
+        }
+        self.size.set([0, 0]);
+        self.closed.set(true);
+    }
 }
 
 // `new __dom.ImageBitmapStateBase(pixels | null, width, height, pixelsP3 | null, displayP3, tainted)` — a bitmap of those
@@ -176,13 +184,25 @@ fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 
 // __dom.imageBitmapClose(state) — the bitmap closed: its pixels let go of, its size none (`close()`, a transfer).
 fn close_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(h) = handle(scope, args.get(0)) else { return };
-    for slot in &h.pixels {
-        // SAFETY: the main thread writes the reference, as TracedReference allows between marking steps.
-        unsafe { (*slot.get()).reset(scope, None) };
+    if let Some(h) = handle(scope, args.get(0)) {
+        h.close(scope);
     }
-    h.size.set([0, 0]);
-    h.closed.set(true);
+}
+
+// A bitmap's data, which a `bitmaprenderer` context takes (canvas_state.rs): its pixels, none for transparent black.
+pub(crate) struct Taken<'s> {
+    pub(crate) pixels: Option<v8::Local<'s, v8::Object>>,
+    pub(crate) size: [u32; 2],
+    pub(crate) display_p3: bool,
+    pub(crate) tainted: bool,
+}
+// …out of the bitmap of the state `value`, closed as it is transferred: None for one closed already.
+pub(crate) fn take<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'_, v8::Value>) -> Option<Taken<'s>> {
+    let h = handle(scope, value).filter(|h| !h.closed.get())?;
+    let pixels = v8::Local::try_from(h.pixels(scope, 0)).ok();
+    let taken = Taken { pixels, size: h.size.get(), display_p3: h.display_p3.get(), tainted: h.tainted.get() };
+    h.close(scope);
+    Some(taken)
 }
 
 #[cfg(test)]
