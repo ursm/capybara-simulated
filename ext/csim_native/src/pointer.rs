@@ -64,6 +64,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "pointerOrientation", orientation_op);
     crate::dom::register(scope, ns, "pointerGesture", gesture_op);
     crate::dom::register(scope, ns, "pointerNext", next_op);
+    crate::dom::register(scope, ns, "pointerHeld", held_op);
+    crate::dom::register(scope, ns, "pointerOutside", outside_op);
+    crate::dom::register(scope, ns, "pointerInPage", in_page_op);
+    crate::dom::register(scope, ns, "pointerLeaves", leaves_op);
     crate::dom::register(scope, ns, "setPointerCapture", set_capture_op);
     crate::dom::register(scope, ns, "releasePointerCapture", release_capture_op);
     crate::dom::register(scope, ns, "hasPointerCapture", has_capture_op);
@@ -151,9 +155,11 @@ pub(crate) struct MousePointer {
     drag_begun: bool,
     begin_only: bool,
     into_frame: bool,
-    // Where the pointer is, in its viewport, and where the press held was made.
+    // Where the pointer is, in its viewport, and where the press held was made, in the realm it was made in — a frame's,
+    // which the pointer is in until its release (`holder`).
     point: (f64, f64),
     press_point: (f64, f64),
+    press_cid: i32,
     // The elements the primary button's press was in as it was made, innermost first — in the flat tree: what is slotted
     // into a draggable element of a shadow tree is dragged with it.
     press_path: Vec<NodeId>,
@@ -188,6 +194,8 @@ pub(crate) struct MousePointer {
     // a list box (list_box.rs).
     held: u32,
     aimed: Option<NodeId>,
+    // Whether the secondary button's press is still to open its context menu.
+    menu_due: bool,
     // Where the press opened a customizable select's picker, whose release there picks nothing of it (Chrome).
     opened_at: Option<(f64, f64)>,
     // The list box a press is selecting in, until its release tells the page of it (`Step::NotifyPicked`), and whether the
@@ -268,6 +276,10 @@ pub(crate) const BEGIN_ONLY: u32 = 64;
 // …and that it is over a frame's document, whose move it is: the container is entered, and has no `pointermove` or
 // `mousemove` of its own (Chrome 159, Firefox 162).
 pub(crate) const INTO_FRAME: u32 = 256;
+// …and that the pointer leaves the document, a frame's, for one around it (`plan_leave`).
+pub(crate) const LEAVE: u32 = 512;
+// …and that the secondary button's press opens its context menu there, its own document gone before it did (`menu_due`).
+pub(crate) const MENU: u32 = 1024;
 // What a gesture's end answers: whether its press's default action was prevented, and whether the pointer is making a
 // drag.
 pub(crate) const DRAGGING: u32 = 2;
@@ -281,6 +293,8 @@ enum Step {
     // The hovered element (`:hover`) of the document it is in, and the element being activated (`:active`), which the
     // engine sets.
     Hover(NodeId),
+    // …none hovered in the document of the element, a frame's the pointer left.
+    Unhover(NodeId),
     Active(Option<NodeId>),
     // A press's default actions, none where it was prevented: the focus moved (focus.rs `press_target`), the caret set in
     // the editing host pressed (`Caret`, the element pressed as it is planned, its editing host as it is handed out — the
@@ -377,6 +391,12 @@ impl MousePointer {
         self.steps.push_back(Step::Fire(Fire { ty, pointer, target, related, button, buttons, detail, when }));
     }
 
+    // The capture of an element whose document is gone, its frame removed or navigated away: none, and nothing left to be told.
+    fn lose_capture_of_gone(&mut self, arena: &RealmArena) {
+        let stands = |c: &NodeId| arena.get(*c).is_some_and(|n| arena.navigables.fully_active(n.realm));
+        self.capture = self.capture.filter(stands);
+        self.pending_capture = self.pending_capture.filter(stands);
+    }
     // "Process pending pointer capture" (§10.4), before a pointer event: the override lost where the pending one is not it,
     // the pending one got where it is not the override — the events of the pointer event that runs them (its button, the
     // buttons held) — and the pending one the override. An override no longer in a document loses it at its document
@@ -427,6 +447,20 @@ impl MousePointer {
             self.boundary_events(from, to, &leave, &enter, ["mouseout", "mouseleave", "mouseover", "mouseenter"], 0);
         }
     }
+    // The pointer leaving the document `from` is hovered in, a frame's, for one around it: out at the element and leave at
+    // each it leaves, the pointer's and then the mouse's, with no related target, that being of another document (Chrome 159
+    // and Firefox 162).
+    fn plan_leave(&mut self, arena: &RealmArena, hovered: Option<NodeId>) {
+        let Some(from) = hovered else { return };
+        let (leave, _) = crate::event_path::hover_chains(arena, Some(from), None);
+        self.steps.push_back(Step::Unhover(from));
+        for (out, left, button) in [("pointerout", "pointerleave", -1), ("mouseout", "mouseleave", 0)] {
+            self.fire(out, from, None, button, 0, When::Connected);
+            for &el in &leave {
+                self.fire(left, el, None, button, 0, When::Connected);
+            }
+        }
+    }
     fn boundary_events(&mut self, from: Option<NodeId>, to: NodeId, leave: &[NodeId], enter: &[NodeId], [out, left, over, entered]: [&'static str; 4], button: i32) {
         if let Some(from) = from {
             self.fire(out, from, Some(to), button, 0, When::Connected);
@@ -471,11 +505,13 @@ impl MousePointer {
             self.move_canceled = false;
             self.steps.push_back(Step::DragOption(at));
         }
-        if let Some(at) = self.at.filter(|_| self.selecting.is_some() && self.buttons & 1 != 0 && !self.drag_begun) {
+        // (…over a frame's document a press outside it selects no further: Chrome, Firefox)
+        let selects = self.buttons & 1 != 0 && !self.drag_begun && self.cid == self.press_cid;
+        if let Some(at) = self.at.filter(|_| self.selecting.is_some() && selects) {
             self.steps.push_back(Step::Select(at));
         }
         let moved = self.past_threshold();
-        if let Some(press) = self.in_control.as_mut().filter(|_| self.buttons & 1 != 0 && !self.drag_begun) {
+        if let Some(press) = self.in_control.as_mut().filter(|_| selects) {
             match press.selecting {
                 InControl::From(..) => self.steps.push_back(Step::Control(press.control, true)),
                 // (…what is selected dragged off, no caret set at the release: Chrome, Firefox)
@@ -724,8 +760,13 @@ impl MousePointer {
         if self.button == 0 && self.detail == 2 {
             self.steps.push_back(Step::Word(target));
         }
-        if self.button == 2 {
-            self.fire("contextmenu", target, None, button, 1, When::Always);
+        self.menu_due = self.button == 2;
+        self.plan_menu();
+    }
+
+    fn plan_menu(&mut self) {
+        if let Some(target) = self.target().filter(|_| self.menu_due) {
+            self.fire("contextmenu", target, None, self.button as i32, 1, When::Always);
         }
     }
 
@@ -830,6 +871,15 @@ impl MousePointer {
         self.taken_by_drag = true;
     }
 
+    // Nothing `:active` any more, in the document the press was made in, which the pointer may have left.
+    fn deactivate(&self, arena: &mut RealmArena) {
+        let entered = arena.cur();
+        if let Some(pressed_in) = arena.enter_known(self.press_cid) {
+            set_active(pressed_in, None);
+        }
+        arena.enter(entered);
+    }
+
     // …and nothing of a drag left of it either: the next move is a move.
     fn let_go(&mut self) {
         self.abandon();
@@ -855,12 +905,14 @@ impl MousePointer {
     // The next phase planned, where the steps planned are all taken.
     fn plan(&mut self, arena: &RealmArena) {
         let hovered = arena.hover.filter(|&h| arena.is_connected(h));
-        for phase in [MOVE, PRESS, RELEASE, CANCEL] {
+        for phase in [LEAVE, MOVE, PRESS, MENU, RELEASE, CANCEL] {
             if self.phases & phase != 0 {
                 self.phases &= !phase;
                 match phase {
+                    LEAVE => self.plan_leave(arena, hovered),
                     MOVE => self.plan_move(arena, hovered),
                     PRESS => self.plan_press(arena, hovered),
+                    MENU => self.plan_menu(),
                     RELEASE => self.plan_release(arena, hovered),
                     _ => self.plan_cancel(arena),
                 }
@@ -898,7 +950,7 @@ impl MousePointer {
     fn next(&mut self, arena: &mut RealmArena) -> Option<Step> {
         loop {
             if self.steps.is_empty() {
-                if self.phases & (MOVE | PRESS | RELEASE | CANCEL) == 0 {
+                if self.phases == 0 {
                     return None;
                 }
                 self.plan(arena);
@@ -906,10 +958,15 @@ impl MousePointer {
             }
             let step = self.steps.pop_front()?;
             match step {
+                Step::Active(None) => self.deactivate(arena),
                 Step::Active(target) => set_active(arena, target),
                 Step::Hover(to) => {
                     let doc = arena.shadow_including_root(to);
                     set_hovered(arena, doc, Some(to));
+                }
+                Step::Unhover(from) => {
+                    let doc = arena.shadow_including_root(from);
+                    set_hovered(arena, doc, None);
                 }
                 Step::Fire(f) if !self.fires(arena, &f) => {}
                 Step::Caret(_) | Step::Word(_) if self.press_prevented => {}
@@ -990,6 +1047,7 @@ impl MousePointer {
                 }
                 Step::Fire(f) => {
                     self.last = Some(f.ty);
+                    self.menu_due &= f.ty != "contextmenu";
                     return Some(step);
                 }
                 // (…a DND event at a node taken out of its document — a source node a page replaces with a placeholder as
@@ -1131,6 +1189,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         | Step::DragEnd
         | Step::Active(_)
         | Step::Hover(_)
+        | Step::Unhover(_)
         | Step::PressOption(_)
         | Step::DragOption(_)
         | Step::ClickOption(_)
@@ -1265,8 +1324,8 @@ fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, 
 fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let d = crate::dom::dom(scope);
     let cid = d.mouse.cid;
-    // (…none past its realm's end: a frame whose listener removed it)
-    let next = match d.arena.enter_known(cid) {
+    // (…none past its document's end: a frame whose listener removed it)
+    let next = match d.arena.enter_known(cid).filter(|arena| arena.navigables.fully_active(cid)) {
         Some(arena) => d.mouse.next(arena),
         None => None,
     };
@@ -1376,10 +1435,9 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let dropped = mouse.drag.take();
         if mouse.buttons != 0 {
             mouse.abandon();
-            if let Some(arena) = d.arena.enter_known(cid) {
-                set_active(arena, None);
-            }
+            mouse.deactivate(&mut d.arena);
         }
+        d.mouse.press_cid = cid;
         d.mouse.drag_mode = phases & (NO_DRAG | FORCE_DRAG);
         d.mouse.aimed = aimed.filter(|&o| d.arena.enter_known(cid).is_some_and(|arena| arena.pickable_select(o).is_some() && arena.picker_option(o).is_none()));
         if let Some(drag) = dropped {
@@ -1392,17 +1450,128 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     mouse.held = held;
     mouse.begin_only = phases & BEGIN_ONLY != 0;
     mouse.into_frame = phases & INTO_FRAME != 0;
-    (mouse.phases, mouse.button, mouse.detail, mouse.cid) = (phases & (MOVE | PRESS | RELEASE | CANCEL), button, detail, cid);
+    (mouse.phases, mouse.button, mouse.detail, mouse.cid) = (phases & (LEAVE | MOVE | PRESS | MENU | RELEASE | CANCEL), button, detail, cid);
     if phases & ABANDON != 0 {
         mouse.plan_abandon();
         // (…no move brings back a pointer nothing aims)
         mouse.phases = 0;
         mouse.let_go();
-        if let Some(arena) = crate::dom::dom(scope).arena.enter_known(cid) {
-            set_active(arena, None);
-        }
+        let d = crate::dom::dom(scope);
+        d.mouse.deactivate(&mut d.arena);
     }
     answer_next(scope, rv);
+}
+
+// The frames the pointer crosses as it comes to an element, whose documents it is told in one at a time, each by a gesture of
+// its own in its realm (bridge.entry.js `crossFrames`): none of a pointer that is making a drag, nor of one captured, whose
+// events are its capture's.
+pub(crate) fn crosses(mouse: &MousePointer) -> bool {
+    mouse.drag.is_none() && mouse.capture.is_none() && mouse.pending_capture.is_none()
+}
+// The realm whose document has the pointer, wherever it is: that of the element that captured it, or, of a press made in a
+// frame's document, that frame's until the release (Chrome 159 and Firefox 162, whatever was pressed, and canceled or not) —
+// but a drag's, which goes where it is. None while no document has.
+fn holder(arena: &RealmArena, mouse: &mut MousePointer) -> Option<i32> {
+    if mouse.drag.is_some() {
+        return None;
+    }
+    mouse.lose_capture_of_gone(arena);
+    let captured = mouse.pending_capture.and_then(|c| arena.get(c)).map(|n| n.realm);
+    captured.or_else(|| Some(mouse.press_cid).filter(|&cid| mouse.buttons != 0 && arena.live_container(cid).is_some()))
+}
+// __dom.pointerHeld(x, y) -> `[realm, x, y]`: the realm that has the pointer (`holder`), another than the calling one, and
+// where the point (`x`, `y`) of the calling one's viewport is in its own; undefined for none.
+fn held_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let d = crate::dom::dom(scope);
+    let Some(holder) = holder(&d.arena, &mut d.mouse).filter(|&holder| holder != cid) else { return };
+    let (out, into) = (containers_around(&d.arena, cid), containers_around(&d.arena, holder));
+    let mut at = [0, 1].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    for (container, realm) in out {
+        at = from_viewport(scope, realm, container, at, crate::geometry::point_around_frame);
+    }
+    for (container, realm) in into.into_iter().rev() {
+        at = from_viewport(scope, realm, container, at, crate::geometry::from_frame_origin);
+    }
+    let items = [f64::from(holder), at[0].floor(), at[1].floor()].map(|v| v8::Number::new(scope, v).into());
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// The frame elements realm `realm`'s document is in, the innermost first, each with the realm of the document it is in.
+fn containers_around(arena: &RealmArena, realm: i32) -> Vec<(NodeId, i32)> {
+    let around = |realm: i32| arena.live_container(realm).and_then(|c| Some((c, arena.get(c)?.realm)));
+    std::iter::successors(around(realm), |&(_, realm)| around(realm)).collect()
+}
+// __dom.pointerInPage(x, y) -> where the point (`x`, `y`) of the calling realm's viewport, a frame's, is in the outermost
+// document around it, `[realm, x, y]`; undefined for a document in no frame, or in one that has no box.
+fn in_page_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let containers = containers_around(&crate::dom::dom(scope).arena, cid);
+    let Some(&(_, page)) = containers.last() else { return };
+    let mut at = [0, 1].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    for (container, realm) in containers {
+        let Some(carried) = carried(scope, realm, container, at, crate::geometry::point_around_frame) else { return };
+        at = carried;
+    }
+    let items = [f64::from(page), at[0].floor(), at[1].floor()].map(|v| v8::Number::new(scope, v).into());
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// The point `at` carried by `carry` between the viewport of the document of the frame element `container`, laid out in realm
+// `realm`, and that realm's — itself where the element has no box.
+fn from_viewport(scope: &mut v8::PinScope<'_, '_>, realm: i32, container: NodeId, at: [f64; 2], carry: Carry) -> [f64; 2] {
+    carried(scope, realm, container, at, carry).unwrap_or(at)
+}
+type Carry = fn(&RealmArena, NodeId, f64, f64) -> Option<[f64; 2]>;
+fn carried(scope: &mut v8::PinScope<'_, '_>, realm: i32, container: NodeId, at: [f64; 2], carry: Carry) -> Option<[f64; 2]> {
+    let entered = crate::dom::dom(scope).arena.cur();
+    let carried = crate::walk_ops::lay_out_realm(scope, realm).ok().and_then(|_| {
+        let arena = crate::dom::dom(scope).arena.enter_known(realm)?;
+        carry(arena, container, at[0], at[1])
+    });
+    crate::dom::dom(scope).arena.enter(entered);
+    carried
+}
+// __dom.pointerOutside(x, y) -> where the point (`x`, `y`) of the calling realm's viewport is in its container's document,
+// `[x, y]`, the pointer not over the container there yet; undefined where it is, or for a document in none.
+fn outside_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let d = crate::dom::dom(scope);
+    if cid == 0 || !crosses(&d.mouse) {
+        return;
+    }
+    let Some(container) = d.arena.live_container(cid) else { return };
+    let Some(parent) = d.arena.get(container).map(|n| n.realm) else { return };
+    if d.arena.realm_state(parent).is_none_or(|st| st.hover == Some(container)) {
+        return;
+    }
+    let at = [0, 1].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    let items = from_viewport(scope, parent, container, at, crate::geometry::point_around_frame).map(|v| v8::Number::new(scope, v).into());
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// __dom.pointerLeaves(nid, into, x, y) -> the documents of frames the pointer leaves as it comes to `nid` of the calling
+// realm's at (`x`, `y`) — on into the one that shows there, where `into` — innermost first, `[realm, x, y, …]`: each its
+// realm and that point in its viewport; undefined for none.
+fn leaves_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let d = crate::dom::dom(scope);
+    let hovered = |arena: &RealmArena, realm: i32| arena.realm_state(realm).and_then(|st| st.hover);
+    let Some(mut container) = hovered(&d.arena, cid).filter(|&h| d.arena.frame_realm(h).is_some()) else { return };
+    let to = crate::dom::nid_arg(scope, &args, 0);
+    if to == Some(container) && args.get(1).is_true() || !crosses(&crate::dom::dom(scope).mouse) {
+        return;
+    }
+    let mut at = [2, 3].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    let (mut realm, mut left) = (cid, Vec::new());
+    while let Some(child) = crate::dom::dom(scope).arena.frame_realm(container) {
+        at = from_viewport(scope, realm, container, at, crate::geometry::from_frame_origin);
+        let Some(over) = hovered(&crate::dom::dom(scope).arena, child) else { break };
+        left.push([f64::from(child), at[0].floor(), at[1].floor()]);
+        (container, realm) = (over, child);
+    }
+    if left.is_empty() {
+        return;
+    }
+    let items: Vec<v8::Local<v8::Value>> = left.iter().rev().flatten().map(|&v| v8::Number::new(scope, v).into()).collect();
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // What keeps a press of the primary button at the viewport point `point` on `target` from being a drag, where HTML

@@ -3526,6 +3526,37 @@ pub(crate) fn begin_navigation_of(arena: &crate::dom::RealmArena, realm: i32, co
         _ => 0,
     }
 }
+// …the number of the ongoing one as it stands, none for none, and that one the ongoing one again, whatever ended it.
+pub(crate) fn ongoing_navigation_of(arena: &crate::dom::RealmArena, realm: i32) -> Option<u64> {
+    let (t, _) = traversable_of(arena, realm)?;
+    let id = lock(&t).ongoing.get(&arena.realm_tree(realm).2).copied();
+    id
+}
+pub(crate) fn resume_navigation_of(arena: &crate::dom::RealmArena, realm: i32, id: u64) {
+    if let Some((t, _)) = traversable_of(arena, realm) {
+        lock(&t).ongoing.insert(arena.realm_tree(realm).2, id);
+    }
+}
+// The active entry of the navigable realm `realm`'s document is the active document of — a frame's made where it has none — and
+// its URL, as a script reloads that document; and it the active one again, at that URL, as the host takes the reload: what a
+// script did to the session history meanwhile, a traversal within the document, a `pushState()`, a `replaceState()`, takes the
+// reload nowhere else (Chrome 159 and Firefox 162; which entry that makes the document of they part on, Chrome the one the
+// history is at, so Firefox's: the reloaded document's own).
+pub(crate) fn entry_to_reload(arena: &crate::dom::RealmArena, realm: i32) -> Option<(u64, String)> {
+    let (t, id) = active_entry(arena, realm, true)?;
+    let mut t = lock(&t);
+    t.state.entry_mut(id).map(|e| (id, e.url.clone()))
+}
+pub(crate) fn return_to_reload(arena: &crate::dom::RealmArena, realm: i32, (id, url): (u64, String)) {
+    let Some((t, active)) = active_entry(arena, realm, false) else { return };
+    let mut t = lock(&t);
+    let Some(entry) = t.state.entry_mut(id) else { return };
+    entry.url = url;
+    let step = entry.step;
+    if active != id {
+        t.go_to(step);
+    }
+}
 // …and whether realm `realm`'s navigable is traversing (`Traversable::traversing`): a navigation of it ignored.
 pub(crate) fn traversing_of(arena: &crate::dom::RealmArena, realm: i32) -> bool {
     traversable_of(arena, realm).is_some_and(|(t, _)| lock(&t).traversing(arena.realm_tree(realm).2))

@@ -13,7 +13,19 @@
 - **`beforeunload` is asked as a script navigates**: inside `location.href = …`, `location.reload()`, `navigation.navigate()`,
   `open(url, '_self')`, `history.go(0)` or an assignment to an `<iframe>`'s `src`, before the next line of the script runs, and
   inside `close()` of a pop-up, as in Chrome and Firefox. A form's submission, a link and going back ask later, as before.
-- **A click on an `<iframe>` element is on what its document has there**, of whatever origin, as a WebDriver's is.
+- **A click on an `<iframe>` element is on what its document has there**, of whatever origin, as a WebDriver's is — and so are
+  `hover`, `right_click`, `double_click` and `drag_to`. The pointer leaving a frame for the page around it gives the frame's
+  document its `pointerout` / `mouseout` events, and coming into one by `within_frame` the page its own. Where the page
+  takes the frame away as the pointer comes to it, a click is on what is there now, and a right click or a double click raises.
+- **A press made in a frame keeps the pointer in the frame's document until its release**, as in Chrome and Firefox: dragged out of
+  it, the moves and the release are on the frame's `<html>`, and the page hears nothing. One an element captured
+  (`setPointerCapture`) stays on that element, across frames too.
+- **A document navigated after its parse and before its `load` loads no more**, as in Chrome and Firefox: `location.href = …` in a
+  `DOMContentLoaded` handler leaves it with no `load` and no `pageshow`, whether the navigation makes a document or not. A link
+  or a form to a `mailto:` URL leaves them, and a link clicked as the page is parsed, to a download say, has it parsed to its end.
+- `location.reload()` reloads the URL the document had as it was called, whatever `history` has done since, in a frame too.
+- An `<iframe>`'s `load` comes after its document's own where a script navigated the frame to a document whose `load` waits for something.
+- A `navigate` or `beforeunload` listener that changes the page's referrer policy changes nothing of that navigation's Referer.
 - An `<iframe>`'s `load` fires for a document whose own `load` handler goes on to another, and again for that one.
 - An `<iframe>` of a `file:` URL stays at its document, and `open()` of one returns null.
 - A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.

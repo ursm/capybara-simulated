@@ -23,6 +23,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "reloadDocument", reload_document_op);
     register(scope, ns, "navigatesInPlace", navigates_in_place_op);
     register(scope, ns, "navigationNavigate", navigation_navigate_op);
+    register(scope, ns, "abortForNavigation", abort_for_navigation_op);
 }
 
 // The document of the entry settings object — that of the script that called a Location's member, whichever window's it
@@ -157,6 +158,38 @@ fn may_unload(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<bool> {
     Some(goes_on && realm(scope, cid).navigables.fully_active(cid))
 }
 
+// The document of realm `cid`, which a navigation planned of its navigable aborted (frame_navigation.rs `abort_document`), left
+// `complete`, firing its `readystatechange`, before the setter or the method that navigates it returns: Chrome 159 and
+// Firefox 162. None where the bindings' steps were terminated.
+pub(crate) fn finish_aborted(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
+    let arena = realm(scope, cid);
+    let aborted = arena.realm_document(cid).is_some_and(|doc| {
+        let lc = arena.document_states.lifecycle(doc);
+        lc.is_load_aborted() && lc.ready != crate::document_lifecycle::READY_COMPLETE
+    });
+    if aborted {
+        call_host_step(scope, "documentAborted", &[])?;
+    }
+    Some(())
+}
+// __dom.abortForNavigation() — the calling realm's document, which a navigation its container's attributes began replaces,
+// aborted before the write of the attribute returns, as one a script of its own begins aborts it (Chrome 159 and
+// Firefox 162) -> whether its container's document's load is to come now, ahead of the navigation (`let_container_load`).
+fn abort_for_navigation_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    crate::frame_navigation::abort_document(arena, cid);
+    rv.set_bool(arena.let_container_load(cid));
+    // (…that navigation going on, though a `readystatechange` listener stops the document or opens it, but where it began
+    // another: Chrome 159 and Firefox 162)
+    let ongoing = crate::session_history::ongoing_navigation_of(arena, cid);
+    let _ = finish_aborted(scope, cid);
+    let arena = realm(scope, cid);
+    if let Some(id) = ongoing.filter(|_| !arena.navigation_planned(cid)) {
+        crate::session_history::resume_navigation_of(arena, cid, id);
+    }
+}
+
 // HTML "navigate" for realm `cid`'s document: none of one not fully active — its frame navigated away or removed, a script
 // of its still running: its Location's relevant Document is null, which navigates nothing — nor of one being unloaded, or
 // asked whether it may be: ignored while its unload counter is above 0, the one unloading it the one that wins — but the
@@ -216,7 +249,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
         if crate::frame_navigation::plan_location(scope, cid, container, begun.url, replace, initiator, (source, policy), policies, begun.activated, prompted) {
             call_host_step(scope, "queueNavigationTurn", &[])?;
         }
-        return Some(());
+        return finish_aborted(scope, cid);
     }
     // …and a top-level document's — the page's, or a window's `window.open` made in this isolate, its own top — its own,
     // which the host takes as the task ends: a window's at the event loop's navigation turn, as a frame's is — behind what is
@@ -228,7 +261,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     if dom(scope).arena.is_stepped_window(cid) {
         call_host_step(scope, "queueNavigationTurn", &[])?;
     }
-    Some(())
+    finish_aborted(scope, cid)
 }
 
 // The blob a navigation of realm `cid`'s frame to `url` begins with, where it is a `blob:` URL, taken by the realm that
@@ -357,6 +390,7 @@ fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
         if !(initial && arena.frame_navigates(cid)) && may_unload(scope, cid) == Some(true) {
             crate::frame_navigation::plan_reload(realm(scope, cid), cid);
             call_host_step(scope, "queueNavigationTurn", &[]);
+            finish_aborted(scope, cid);
         }
         return;
     }
@@ -368,4 +402,5 @@ fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
     }
     let activated = realm(scope, cid).transiently_activated(cid);
     crate::navigation_plan::plan_reload(scope, cid, activated);
+    finish_aborted(scope, cid);
 }

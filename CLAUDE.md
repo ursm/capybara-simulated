@@ -617,6 +617,11 @@ Firefox 162, but for those that give a date:
   (`beforeunload_timing_spec.rb`; 2026-12-27).
 - A form a frame's own document submits as its `DOMContentLoaded` or its `load` is fired does not hold the page's `load`, where HTML's
   navigation, begun in a task ahead of the frame's `load`, delays it (`frame_load_navigated_spec.rb`; 2026-12-27).
+- A navigation, or a `stop()`, after a document's parse and before its `load` ends that load: neither its `load`, its `pageshow` nor its
+  container's `load` fires, though the navigation makes no document — but a link's or a form's to a `mailto:` URL, which leaves
+  them — where HTML's "abort a document" ends a parser alone (`navigation_ends_load_spec.rb`; 2026-12-27).
+- A press made in a frame keeps the pointer in the frame's document until its release, what is outside being on the frame's `<html>`,
+  where Pointer Events has the target be the hit test's (`pointer_across_frames_spec.rb`; 2026-12-27).
 - In HTML's text tracks (`text_tracks_spec.rb`; 2026-12-27): a WebVTT file loads whatever its MIME type or its response's status;
   `loadedmetadata` and `loadeddata` don't wait for the text tracks, `canplay` does; `load()` drops no event a text track has
   queued; a `<track default>` a script adds before the task of the automatic selection is selected too, and a default

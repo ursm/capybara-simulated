@@ -1546,10 +1546,24 @@ pub(crate) fn point_in_frame(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> 
     if style.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
         return None;
     }
-    let [left, top, w, h] = frame_viewport(arena, id)?;
+    let [.., w, h] = frame_viewport(arena, id)?;
+    let ([x, y], zoom) = (from_frame_origin(arena, id, x, y)?, zoom_of(arena, id));
+    (x >= 0.0 && y >= 0.0 && x * zoom < w && y * zoom < h).then_some([x, y])
+}
+// …in the coordinates of that document's viewport, in it or out of it.
+pub(crate) fn from_frame_origin(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+    let [left, top, ..] = frame_viewport(arena, id)?;
     let [px, py] = crate::hit_test::untransformed(arena, id, x, y)?;
-    let (dx, dy, zoom) = (px - left, py - top, zoom_of(arena, id));
-    (dx >= 0.0 && dy >= 0.0 && dx < w && dy < h).then_some([dx / zoom, dy / zoom])
+    let zoom = zoom_of(arena, id);
+    Some([(px - left) / zoom, (py - top) / zoom])
+}
+// …and the point (`x`, `y`) of that viewport in the coordinates of the one the element is in.
+pub(crate) fn point_around_frame(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+    let [left, top, ..] = frame_viewport(arena, id)?;
+    let zoom = zoom_of(arena, id);
+    let at = [left + x * zoom, top + y * zoom, 0.0, 0.0];
+    let [x, y, ..] = transform_chain(arena, id).map_or(at, |m| transformed_rect(&m, at));
+    Some([x, y])
 }
 
 // `id`'s CLIENT RECTS as `getClientRects` answers them: one per line an inline box broke over, else its border box —
@@ -2640,8 +2654,12 @@ fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     answer_into(scope, &args, rv, frame_viewport);
 }
 // __dom.pointInFrame(nid, x, y) -> `[x, y]`, the viewport point in the document the frame element shows (`point_in_frame`),
-// undefined for none.
+// undefined for none — nor for a pointer that is making a drag, which is over the element (Chrome 159 and Firefox 162, their
+// WebDriver's drag), or is captured (pointer.rs `crosses`).
 fn point_in_frame_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    if !crate::pointer::crosses(&crate::dom::dom(scope).mouse) {
+        return;
+    }
     let cid = crate::dom::realm_id(scope);
     let [x, y] = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(f64::NAN));
     let point = crate::dom::nid_arg(scope, &args, 0).and_then(|id| point_in_frame(crate::dom::realm(scope, cid), id, x, y));
