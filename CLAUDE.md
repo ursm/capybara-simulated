@@ -611,6 +611,12 @@ Firefox 162, but for those that give a date:
 - A frame's `pageshow` fires after its container's `load`, HTML's before it; and a navigation to a `file:` URL by a document that
   is not a file's goes nowhere, with no event, where HTML makes a network error's document (`navigation_api_spec.rb`;
   2026-12-27).
+- `beforeunload` is asked before a script's navigation (`location`, `navigation.navigate()`, `open()` of a navigable there is, a
+  frame's `src`) or a pop-up's `close()` returns, HTML's in parallel or in a task; a form's, a refresh's and a traversal's come later
+  all the same. And the Referer such a navigation sends is its document's URL as it began, HTML's as the request is made
+  (`beforeunload_timing_spec.rb`; 2026-12-27).
+- A form a frame's own document submits as its `DOMContentLoaded` or its `load` is fired does not hold the page's `load`, where HTML's
+  navigation, begun in a task ahead of the frame's `load`, delays it (`frame_load_navigated_spec.rb`; 2026-12-27).
 - In HTML's text tracks (`text_tracks_spec.rb`; 2026-12-27): a WebVTT file loads whatever its MIME type or its response's status;
   `loadedmetadata` and `loadeddata` don't wait for the text tracks, `canplay` does; `load()` drops no event a text track has
   queued; a `<track default>` a script adds before the task of the automatic selection is selected too, and a default
