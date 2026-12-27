@@ -597,6 +597,15 @@ Firefox 162, but for those that give a date:
   properties out; and the computed value of a registered one that is a transform function, or a
   list with an item no Typed OM object describes (colours aside), is one plain `CSSStyleValue`
   (`registered_properties_spec.rb`; 2026-12-26).
+- In the Navigation API (`navigation_api_spec.rb`; 2026-12-27): an intercepted push or replace leaves `history.state` null, where
+  HTML keeps the current one's; a navigation a `navigate` listener cancels or intercepts ends none planned before it; a page's
+  refresh to its own URL is a `reload` to that event, HTML's a `replace`, and a form's GET to the URL it is at a `push`; an
+  entry's `url` is hidden by its document's own referrer policy, not its request's; an intercepted traversal scrolls to where
+  its entry was left whatever `scrollRestoration` says, but not where the document has been scrolled since; and in a traversal
+  that moves a page and a frame within their documents, the frame's `navigate` comes once the page's move is done.
+- A frame's `pageshow` fires after its container's `load`, HTML's before it; and a navigation to a `file:` URL by a document that
+  is not a file's goes nowhere, with no event, where HTML makes a network error's document (`navigation_api_spec.rb`;
+  2026-12-27).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
