@@ -678,9 +678,8 @@ pub(crate) fn popover_focus_control(scope: &mut v8::PinScope<'_, '_>, popover: N
     Some(ask_engine(scope, popover, |engine, arena, now| popover_control(engine, arena, popover, now))?.flatten())
 }
 // HTML's "allow focus steps" for the document of realm `realm`: allowed to use the "focus-without-user-activation"
-// feature (default allowlist 'self': a cross-origin frame its container's `allow` does not grant it to is not), or its
-// window transiently activated. What the dialog and popover focusing steps ask first; HTML asks it of `focus()`,
-// `window.focus()` and autofocus too, which do not ask it here yet.
+// feature (permissions_policy.rs: any is, but one in a frame whose `allow` denies it), or its window transiently
+// activated. What `focus()`, `window.focus()`, autofocus and the dialog and popover focusing steps ask first.
 pub(crate) fn allow_focus_steps(arena: &mut RealmArena, realm: i32) -> bool {
     // (…its activation read on its own event loop's clock: the realm entered)
     let arena = arena.enter(realm);

@@ -1,6 +1,6 @@
 // Permissions Policy (W3C Permissions Policy §9) as a frame's container declares it: whether a document "is allowed to
-// use" a feature whose default allowlist is 'self' — the Web Authentication ceremonies' (webauthn.rs) and HTML's
-// "focus-without-user-activation" (focus.rs `allow_focus_steps`).
+// use" a feature whose default allowlist is 'self' — the Web Authentication ceremonies' (webauthn.rs), fullscreen — or `*`:
+// "focus-without-user-activation" (focus.rs `allow_focus_steps`), which HTML has 'self'.
 
 use crate::dom::RealmArena;
 
@@ -32,10 +32,11 @@ fn allow_attribute_grants(allow: &str, feature: &str, own: &str, parent: &str, d
         origin => crate::referrer::http_origin(origin).as_deref() == Some(own),
     }))
 }
-// Whether realm `realm`'s document "is allowed to use" `feature`, whose default allowlist is 'self': at each frame up to
-// the top-level document, the container's `allow` attribute where it names the feature, else the frame's being same
-// origin with its parent. (A `Permissions-Policy` response header, which no document's policy here is read from, is a
-// gap: only an attribute can narrow or delegate a feature.)
+// Whether realm `realm`'s document "is allowed to use" `feature`: at each frame up to the top-level document, the
+// container's `allow` attribute where it names the feature, else its default allowlist — 'self', the frame's being same
+// origin with its parent, or `*`, the focus's: a frame of another origin focuses what is in it, with no user activation, in
+// Chrome 159 and Firefox 162 (2026-12-28). (A `Permissions-Policy` response header, which no document's policy here is
+// read from, is a gap: only an attribute can narrow or delegate a feature.)
 pub(crate) fn allowed_to_use(arena: &mut RealmArena, realm: i32, feature: &str) -> bool {
     let mut frame = realm;
     while let Some(parent) = arena.parent_realm(frame) {
@@ -49,7 +50,7 @@ pub(crate) fn allowed_to_use(arena: &mut RealmArena, realm: i32, feature: &str) 
         let declared = node.and_then(|c| declared_origin(&parent_origin, container.and_then(|c| arena.sandbox_attribute(c)), c.plain_attr("srcdoc").is_some(), c.plain_attr("src"), &base));
         let named = node.and_then(|c| c.plain_attr("allow")).and_then(|allow| allow_attribute_grants(allow, feature, &own, &parent_origin, declared.as_deref()));
         // (…HTML's `allowfullscreen`, its `allow` naming nothing for it: fullscreen of any origin)
-        let any_origin = feature == "fullscreen" && node.is_some_and(|c| c.plain_attr("allowfullscreen").is_some());
+        let any_origin = feature == "focus-without-user-activation" || feature == "fullscreen" && node.is_some_and(|c| c.plain_attr("allowfullscreen").is_some());
         if !named.unwrap_or(same_origin || any_origin) {
             return false;
         }

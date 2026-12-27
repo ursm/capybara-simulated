@@ -1864,9 +1864,8 @@ function globalNamedProperties(def) {
   const { specials, extAttrs } = specialsOf(def);
   if (!specials['named getter']) return null;
   if (specials['named setter'] || specials['named deleter'] || specials['indexed getter']) throw new Error(`${def.name}: a [Global] interface's indexed properties or named setter / deleter are not generated yet`);
-  const kind = [`named: (global, name) => impl.${specialStep(specials['named getter'], 'named getter')}(global, name)`];
-  if (extAttrs.has('LegacyUnenumerableNamedProperties')) kind.push('unenumerable: true');
-  return `(proto) => namedPropertiesObject(proto, globalThis, { __proto__: null, ${kind.join(', ')} }, '${def.name}Properties')`;
+  if (!extAttrs.has('LegacyUnenumerableNamedProperties')) throw new Error(`${def.name}: a [Global] interface's enumerable named properties are not generated yet`);
+  return `(proto) => namedPropertiesObject(proto, (name) => impl.${specialStep(specials['named getter'], 'named getter')}(globalThis, name), '${def.name}Properties')`;
 }
 // A legacy platform object (Web IDL §3.9): an interface that supports indexed or named properties — an indexed or
 // named property getter of its own or of an interface it inherits, the derived-most one of each kind the one there is,

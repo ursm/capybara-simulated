@@ -12,6 +12,7 @@ use crate::dom::{dom, register};
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "indexedObject", indexed_object);
     register(scope, ns, "allCollectionObject", all_collection_object);
+    register(scope, ns, "namedPropertiesObject", named_properties_object);
 }
 
 // src/v8_shim.cc: a template's objects made HTML's [[IsHTMLDDA]] ones, and callable — a call of one the function its
@@ -162,6 +163,140 @@ fn named_enumerate(scope: &mut v8::PinScope<'_, '_>, args: v8::PropertyCallbackA
         }
     }
     rv.set(v8::Array::new_with_elements(scope, &shown));
+}
+
+// __dom.namedPropertiesObject(prototype, named, classString) -> the named properties object of a [Global] interface (Web IDL
+// §3.7.4: a window's WindowProperties), its [[Prototype]] `prototype`, its @@toStringTag `classString`: its named properties
+// `named(name)`'s (null for none), but a name its prototype chain has, each writable, configurable and unenumerable
+// ([LegacyUnenumerableNamedProperties]); none set on it, defined or deleted, nor the object made non-extensible (V8
+// makes none with an interceptor so), nor its prototype changed. (…a name the global or its interface prototype object has
+// of its own, above it on the chain, still its own here — as named-access-on-the-window-object/prototype.html, Chrome and
+// Firefox have it: the literal visibility algorithm would hide it.) V8's own interceptor, not a Proxy: a strict script's
+// assignment to a name declared nowhere is a ReferenceError, where V8, with a Proxy on the global's prototype chain, defines
+// it from a script's own top level. (So is one to a name an element alone has, Chrome's: by the text, and in Firefox, the window has that name,
+// and the assignment makes it its own.)
+fn named_properties_object(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let template = named_properties_template(scope, args.get(2));
+    // (…its prototype that of the function it is an instance of: an immutable one is set no other way)
+    let Some(function) = template.get_function(scope) else { return };
+    let Some(key) = v8::String::new(scope, "prototype") else { return };
+    function.set(scope, key.into(), args.get(0));
+    let Some(object) = function.new_instance(scope, &[]) else { return };
+    object.set_internal_field(0, args.get(1).into());
+    rv.set(object.into());
+}
+fn named_properties_template<'s>(scope: &mut v8::PinScope<'s, '_>, class_string: v8::Local<'_, v8::Value>) -> v8::Local<'s, v8::FunctionTemplate> {
+    if let Some(t) = dom(scope).named_properties_template.clone() {
+        return v8::Local::new(scope, t);
+    }
+    let function = v8::FunctionTemplate::new(scope, |_: &mut v8::PinScope<'_, '_>, _: v8::FunctionCallbackArguments<'_>, _: v8::ReturnValue<'_, v8::Value>| {});
+    let t = function.instance_template(scope);
+    t.set_internal_field_count(1);
+    t.set_immutable_proto();
+    let tag = v8::Symbol::get_to_string_tag(scope);
+    t.set_with_attr(tag.into(), class_string.into(), v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_ENUM);
+    t.set_named_property_handler(
+        v8::NamedPropertyHandlerConfiguration::new()
+            .getter(properties_get)
+            .setter(properties_set)
+            .query(properties_query)
+            .deleter(properties_delete)
+            .definer(properties_define),
+    );
+    // (…a name that is an array index, `<div id=0>`, a key V8 hands the indexed handler)
+    type Scope<'a, 'b, 'c> = &'a mut v8::PinScope<'b, 'c>;
+    t.set_indexed_property_handler(
+        v8::IndexedPropertyHandlerConfiguration::new()
+            .getter(|scope: Scope<'_, '_, '_>, index: u32, args: v8::PropertyCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>| {
+                let name = index_name(scope, index);
+                properties_get(scope, name, args, rv)
+            })
+            .setter(|scope: Scope<'_, '_, '_>, index: u32, value: v8::Local<'_, v8::Value>, args: v8::PropertyCallbackArguments<'_>, rv: v8::ReturnValue<'_, ()>| {
+                let name = index_name(scope, index);
+                properties_set(scope, name, value, args, rv)
+            })
+            .query(|scope: Scope<'_, '_, '_>, index: u32, args: v8::PropertyCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Integer>| {
+                let name = index_name(scope, index);
+                properties_query(scope, name, args, rv)
+            })
+            .deleter(|scope: Scope<'_, '_, '_>, index: u32, args: v8::PropertyCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Boolean>| {
+                let name = index_name(scope, index);
+                properties_delete(scope, name, args, rv)
+            })
+            .definer(|scope: Scope<'_, '_, '_>, index: u32, descriptor: &v8::PropertyDescriptor, args: v8::PropertyCallbackArguments<'_>, rv: v8::ReturnValue<'_, ()>| {
+                let name = index_name(scope, index);
+                properties_define(scope, name, descriptor, args, rv)
+            }),
+    );
+    dom(scope).named_properties_template = Some(v8::Global::new(scope, function));
+    function
+}
+fn index_name<'s>(scope: &mut v8::PinScope<'s, '_>, index: u32) -> v8::Local<'s, v8::Name> {
+    v8::Integer::new_from_unsigned(scope, index).to_string(scope).expect("a number has a string").into()
+}
+// (…the implementation asked first: a read of a global there is none of, a `typeof Foo`, comes here, and it knows the names
+// its elements have)
+fn properties_named<'s>(scope: &mut v8::PinScope<'s, '_>, key: v8::Local<'_, v8::Name>, args: &v8::PropertyCallbackArguments<'_>) -> Option<v8::Local<'s, v8::Value>> {
+    let name = v8::Local::<v8::String>::try_from(key).ok()?;
+    let holder = args.holder();
+    let f = holder.get_internal_field(scope, 0).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok())?;
+    let undefined = v8::undefined(scope).into();
+    let value = f.call(scope, undefined, &[name.into()]).filter(|v| !v.is_null_or_undefined())?;
+    visible(scope, holder, name)?.then_some(value)
+}
+fn properties_get(scope: &mut v8::PinScope<'_, '_>, key: v8::Local<'_, v8::Name>, args: v8::PropertyCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) -> v8::Intercepted {
+    let Some(value) = properties_named(scope, key, &args) else { return v8::Intercepted::kNo };
+    rv.set(value);
+    v8::Intercepted::kYes
+}
+fn properties_query(scope: &mut v8::PinScope<'_, '_>, key: v8::Local<'_, v8::Name>, args: v8::PropertyCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Integer>) -> v8::Intercepted {
+    if properties_named(scope, key, &args).is_none() {
+        return v8::Intercepted::kNo;
+    }
+    rv.set(v8::Integer::new(scope, v8::PropertyAttribute::DONT_ENUM.as_u32() as i32));
+    v8::Intercepted::kYes
+}
+// (An ordinary [[Set]]: a setter it inherits, `__proto__`'s, runs, and no property is made of any other name.)
+fn properties_set(
+    scope: &mut v8::PinScope<'_, '_>,
+    key: v8::Local<'_, v8::Name>,
+    value: v8::Local<'_, v8::Value>,
+    args: v8::PropertyCallbackArguments<'_>,
+    mut rv: v8::ReturnValue<'_, ()>,
+) -> v8::Intercepted {
+    let holder = args.holder();
+    let set = inherited_setter(scope, holder, key).and_then(|f| f.call(scope, holder.into(), &[value]));
+    rv.set_bool(set.is_some());
+    v8::Intercepted::kYes
+}
+fn inherited_setter<'s>(scope: &mut v8::PinScope<'s, '_>, holder: v8::Local<'_, v8::Object>, key: v8::Local<'_, v8::Name>) -> Option<v8::Local<'s, v8::Function>> {
+    let set = v8::String::new(scope, "set")?;
+    let mut proto = holder.get_prototype(scope)?;
+    while let Ok(o) = v8::Local::<v8::Object>::try_from(proto) {
+        if let Ok(descriptor) = v8::Local::<v8::Object>::try_from(o.get_own_property_descriptor(scope, key)?) {
+            // (…its own `set`, which a data property's has none of)
+            if !descriptor.has_own_property(scope, set.into())? {
+                return None;
+            }
+            return v8::Local::<v8::Function>::try_from(descriptor.get(scope, set.into())?).ok();
+        }
+        proto = o.get_prototype(scope)?;
+    }
+    None
+}
+fn properties_delete(_scope: &mut v8::PinScope<'_, '_>, _key: v8::Local<'_, v8::Name>, _args: v8::PropertyCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Boolean>) -> v8::Intercepted {
+    rv.set_bool(false);
+    v8::Intercepted::kYes
+}
+fn properties_define(
+    _scope: &mut v8::PinScope<'_, '_>,
+    _key: v8::Local<'_, v8::Name>,
+    _descriptor: &v8::PropertyDescriptor,
+    _args: v8::PropertyCallbackArguments<'_>,
+    mut rv: v8::ReturnValue<'_, ()>,
+) -> v8::Intercepted {
+    rv.set_bool(false);
+    v8::Intercepted::kYes
 }
 
 // The implementation's answer for index `i` of the object the interceptor runs on: its item, or None where it does not

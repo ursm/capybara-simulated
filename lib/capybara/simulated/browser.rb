@@ -27,8 +27,8 @@ module Capybara
     WALL_SLEEP = Kernel.instance_method(:sleep)
     def self.pause(seconds) = WALL_SLEEP.bind_call(self, seconds)
 
-    # An asynchronous script that never called its callback in the time Capybara waits (`evaluate_async_script`), as
-    # Selenium's and Cuprite's ScriptTimeoutError say of one.
+    # A script that did not finish in the time it has — an asynchronous one that never called its callback, one whose promise
+    # never settled — as Selenium's and Cuprite's ScriptTimeoutError say of one.
     class ScriptTimeoutError < StandardError; end
 
     class Browser
@@ -2882,7 +2882,22 @@ module Capybara
         s += ".#{info['cls']}" unless info['cls'].to_s.empty?
         s
       end
-      def evaluate_script(code, args = [])
+      # Capybara's three ways to run a script, each what WebDriver's gives (bridge.entry.js `scriptAnswer`): a promise the
+      # script comes to is waited for, as the value the callback of an asynchronous one is, a rejection raised as a throw is.
+      def evaluate_script(code, args = [])       = run_script('evalScript', code, args, SCRIPT_TIMEOUT)
+      def evaluate_async_script(code, args = []) = run_script('evalAsyncScript', code, args, Capybara.default_max_wait_time)
+      # (…its value never returned to Ruby. Lets execute_script handle scripts whose return is a complex JS object (jQuery
+      # chainable, DOM tree, …) that the marshaller would recurse into)
+      def execute_script(code, args = [])
+        run_script('execScript', code, args, SCRIPT_TIMEOUT)
+        nil
+      end
+
+      # What a WebDriver session gives a script by default (WebDriver "script timeout": "Unless stated otherwise it is
+      # 30,000"), which Capybara's Selenium driver changes for an asynchronous one alone.
+      SCRIPT_TIMEOUT = 30
+
+      private def run_script(step, code, args, timeout)
         # Drain timers first so ready handlers (jQuery `$(handler)`,
         # framework `DOMContentLoaded` listeners) run before the
         # user's script. Without this, `execute_script` can fire
@@ -2891,26 +2906,43 @@ module Capybara
         tick_real_time
         flush_module_rt
         invalidate_find_cache
-        # Routes to the active frame realm inside `within_frame` (Selenium
-        # parity: `evaluate_script` runs in the current browsing context).
-        result = dom_call('evalScript', code.to_s, marshal_args(args || []))
-        settle_idle_style
-        drain_task_intents
-        result
+        begin
+          # Routes to the active frame realm inside `within_frame` (Selenium
+          # parity: `evaluate_script` runs in the current browsing context).
+          answer = dom_call(step, code.to_s, marshal_args(args || []))
+          settle_idle_style
+          pending = pending_script(answer)
+          pending ? await_script(pending, timeout) : answer
+        ensure
+          # (…and what the script left to do, once its result is read: a navigation would take the result with the page)
+          drain_task_intents
+        end
       end
+      private def pending_script(answer) = answer.is_a?(Hash) ? answer['__pendingScript'] : nil
 
-      # Fire-and-forget variant: runs the script but never returns
-      # its value to Ruby. Lets execute_script handle scripts whose
-      # return is a complex JS object (jQuery chainable, DOM tree,
-      # …) that the marshaller would recurse into.
-      def execute_script(code, args = [])
-        tick_real_time
-        flush_module_rt
-        invalidate_find_cache
-        dom_call('execScript', code.to_s, marshal_args(args || []))
-        settle_idle_style
-        drain_task_intents
-        nil
+      # The answer of a script still pending, the page stepped until it has one: Capybara's polling can't help here — we're
+      # inside one session call, not a retry loop.
+      private def await_script(id, timeout)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout.to_f
+        loop do
+          tick_real_time
+          answer = dom_call('pollScript', id)
+          return answer unless pending_script(answer)
+
+          # (…a navigation an idle page planned among what goes on meanwhile: the document gone, so is the script)
+          drain_task_intents
+          break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+          # (…awake the moment a worker posts, what the script may be waiting on, where one runs; none of it waited for a job's
+          # or a lifecycle step's task queued here, this tick's to run)
+          unless sw_task_queued?
+            if @workers.empty? then Simulated.pause 0.01
+            else @worker_host.outbox_wait(0.01)
+            end
+          end
+        end
+        dom_call('dropScript', id)
+        raise ScriptTimeoutError, "the script did not finish within #{timeout} seconds"
       end
 
       # A task this driver ran has ended: under the style engine, the style it changed is applied on an idle page, as a
@@ -3018,37 +3050,6 @@ module Capybara
           else a
           end
         }
-      end
-      def evaluate_async_script(code, args = [])
-        tick_real_time
-        invalidate_find_cache
-        # Runs in the active frame realm inside `within_frame` (Selenium
-        # parity), same as evaluate_script; the result slot is realm-local so
-        # the poll below must read from the same realm.
-        dom_call('evalAsyncScript', code.to_s, marshal_args(args || []))
-        settle_idle_style
-        # Pump virtual time so any setTimeout-driven completion lands.
-        # Capybara's polling can't help here — we're inside one session
-        # call, not a retry loop.
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) +
-                   Capybara.default_max_wait_time.to_f
-        loop do
-          result = dom_call('pollAsyncResult')
-          return result['value'] if result.is_a?(Hash) && result.key?('value')
-          break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-          # (…awake the moment a worker posts, what the script may be waiting on, where one runs; none of it waited for a job's
-          # or a lifecycle step's task queued here, this tick's to run)
-          unless sw_task_queued?
-            if @workers.empty? then Simulated.pause 0.01
-            else @worker_host.outbox_wait(0.01)
-            end
-          end
-          tick_real_time
-        end
-        raise ScriptTimeoutError, "the script did not call its callback within #{Capybara.default_max_wait_time} seconds"
-      ensure
-        # (…and what the script left to do, once its result is read: a navigation would take the result with the page)
-        drain_task_intents
       end
 
       def current_path

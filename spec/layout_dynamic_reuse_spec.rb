@@ -820,9 +820,10 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
         s.evaluate_script('new Promise((resolve) => setTimeout(resolve, 100))')
         reads << s.evaluate_script(width)
       end
-      # (…40px a 100ms read apart, from the rendering update a frame's interval after the read that started it — its
-      # start time that frame's, a browser's alike — to 300)
-      expect(reads).to eq([100, 136.66667, 176.66667, 216.66667, 256.66666, 296.66666, 300])
+      # (…60px, 300ms, a read apart — the 100ms waited for, and a step of 100 before each of the two scripts — from the
+      # rendering update a frame's interval after the read that started it — its start time that frame's, a browser's
+      # alike — to 300)
+      expect(reads).to eq([100, 156.66667, 216.66667, 276.66666, 300])
       expect(s.evaluate_script('RustyRacer.steps.nativeLayoutStats().rust') - passes).to be >= reads.size
     end
 

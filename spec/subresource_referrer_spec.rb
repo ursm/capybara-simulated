@@ -49,7 +49,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
 
   it "is referred by the frame that requests it" do
     session.visit '/top'
-    session.evaluate_script('frames[0].document.fonts.load("16px X")')
+    session.evaluate_script('frames[0].document.fonts.load("16px X").catch(() => {})')
     session.evaluate_script('1')
     expect(referers['/top.css']).to eq('http://www.example.com/top')
     expect(referers.slice('/f.css', '/f.js', '/fm.js', '/fi.js', '/ff.woff').values.uniq).to eq(['http://www.example.com/f'])
@@ -208,7 +208,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
                                               '<style>@font-face{font-family:S;src:url(/fs.woff2)}</style>']]
     })
     session.visit '/p'
-    session.evaluate_script('Promise.all(["A", "I", "O", "S"].map((f) => document.fonts.load(`16px ${f}`)))')
+    session.evaluate_script('Promise.allSettled(["A", "I", "O", "S"].map((f) => document.fonts.load(`16px ${f}`)))')
     # (…a CSS-connected face's own `load()` alike)
     session.evaluate_script('[...document.fonts].find((f) => f.family === "C").load().then(() => 1, () => 1)')
     session.evaluate_script('1')
@@ -257,7 +257,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
                                               '</template></div>']]
     })
     session.visit '/p'
-    session.evaluate_script('Promise.all(["N", "O", "S"].map((f) => document.fonts.load(`16px ${f}`)))')
+    session.evaluate_script('Promise.allSettled(["N", "O", "S"].map((f) => document.fonts.load(`16px ${f}`)))')
     session.evaluate_script('1')
     expect(referers.slice('/ni.css', '/fn.woff2', '/bn.png', '/fo.woff2', '/bo.png', '/bd.png', '/bsi.png', '/fs.woff2', '/bsh.png', '/bso.png')).to eq(
       '/ni.css'   => nil,

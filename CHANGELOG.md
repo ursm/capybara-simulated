@@ -484,6 +484,8 @@
 ### Page APIs
 
 - `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, as in Chrome and Firefox.
+- **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
+  a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
   `timeupdate` fires, `played` has what was played, and it ends — `ended` — or loops at the end. One removed from the page
   is paused, and a `playbackRate` below 0 is a `NotSupportedError`.
@@ -584,6 +586,14 @@
 
 ### Actions
 
+- **`evaluate_script` waits for a promise**, as Capybara's Selenium driver does: `evaluate_script('fetch("/x").then((r) => r.status)')`
+  answers with the status, where it answered `{}` at once, and a rejection raises a JavaScript error. So does `execute_script`
+  for a promise it returns (`return save()`), whose text is a function's body now: a `return` in it was a syntax error. One that
+  never settles raises `ScriptTimeoutError` after 30 seconds, and one whose document is navigated away from raises at once. A
+  test that called something for its effect alone waits for that now, and sees it fail; `execute_script` without a `return`
+  does not. The answer of any script is taken once its microtasks have run.
+- `evaluate_async_script` takes a promise its callback is given for what that comes to, and raises where the promise the
+  script returns is rejected.
 - **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,
   `visibility: hidden`, in a closed `<details>`), disabled or inert — with `ElementNotInteractable`, which Capybara retries
   for as long as it waits; its value was written before. A field cleared (`set('')`), a checkbox changed, or an editing
@@ -648,6 +658,13 @@ A page that works in every browser is to work here, so what both engines do goes
   (`Content-Disposition: attachment`) is saved. So is one to the page's own origin that is redirected to another; one to
   the page's own origin is requested as a navigation.
 - A form posted to a new window, or to the top, from a frame under another site's page sends its `SameSite` cookies.
+- **As the focus goes into a frame, the page's `window` hears `blur`, and `focus` as it comes back**; the `<iframe>` hears
+  nothing, unless `iframe.focus()` brought the focus there. Pages that count the clicks into a frame ask
+  `document.activeElement` in that `blur`: it is the `<iframe>`.
+- `window.focus()` takes the focus out of a frame of the page. A frame of another origin takes the focus with no click in it
+  (`focus()`, a dialog, a popover), unless its `allow` denies it `focus-without-user-activation`, but never by `autofocus`; and a
+  navigation a frame or the page round it intercepts leaves the focus where it is, unless its document has something with
+  `autofocus`.
 - `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
   the image is in the viewport.
 - `scrollIntoView` reads `block` and `inline` in the writing mode of the element, not of its scroller.
