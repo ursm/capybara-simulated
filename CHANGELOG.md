@@ -13,7 +13,13 @@
 - **`beforeunload` is asked as a script navigates**: inside `location.href = …`, `location.reload()`, `navigation.navigate()`,
   `open(url, '_self')`, `history.go(0)` or an assignment to an `<iframe>`'s `src`, before the next line of the script runs, and
   inside `close()` of a pop-up, as in Chrome and Firefox. A form's submission, a link and going back ask later, as before.
-- **A click on an `<iframe>` element is on what its document has there**, of whatever origin, as a WebDriver's is.
+- **A click on an `<iframe>` element is on what its document has there**, of whatever origin, as a WebDriver's is — and so are
+  `hover`, `right_click`, `double_click` and `drag_to`. The pointer leaving a frame for the page around it gives the frame's
+  document its `pointerout` / `mouseout` events, and coming into one by `within_frame` the page its own. Where the page
+  takes the frame away as the pointer comes to it, a click is on what is there now, and a right click or a double click raises.
+- **A press made in a frame keeps the pointer in the frame's document until its release**, as in Chrome and Firefox: dragged out of
+  it, the moves and the release are on the frame's `<html>`, and the page hears nothing. One an element captured
+  (`setPointerCapture`) stays on that element, across frames too.
 - An `<iframe>`'s `load` fires for a document whose own `load` handler goes on to another, and again for that one.
 - An `<iframe>` of a `file:` URL stays at its document, and `open()` of one returns null.
 - A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.

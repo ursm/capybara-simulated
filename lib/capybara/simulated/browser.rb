@@ -1430,7 +1430,7 @@ module Capybara
         tick_real_time
         return if initial && (gen.nil? || gen == @context_gen) && dom_call('alive', handle)
 
-        raise Capybara::Simulated::StaleElement, "Element with handle #{handle} is no longer attached to the document"
+        raise_stale handle
       end
 
       # `tick_real_time` may have rebuilt the DOM (Ember route hydration
@@ -1443,6 +1443,9 @@ module Capybara
       # dispatch on a detached node whose listeners no longer matter).
       def ensure_alive_after_tick(handle)
         return if dom_call('alive', handle)
+        raise_stale handle
+      end
+      private def raise_stale(handle)
         raise Capybara::Simulated::StaleElement, "Element with handle #{handle} is no longer attached to the document"
       end
 
@@ -1506,8 +1509,8 @@ module Capybara
           return
         end
         case action['kind']
-        when 'intercepted', 'not_interactable'
-          raise_if_refused action
+        when 'intercepted', 'not_interactable', 'stale'
+          raise_if_refused action, handle
         when 'navigate'
           # What the page planned is the page's own navigation — a frame's own link navigates within it, and a link
           # whose target chose a new window had it made as it was followed, each routed by its realm
@@ -1660,8 +1663,10 @@ module Capybara
       # disabled (WebDriver "element click intercepted" / "element not interactable"). Retryable
       # (invalid_element_errors): Capybara re-finds and does it again until the overlay goes or the element shows, as
       # with a real driver.
-      private def raise_if_refused(r)
+      private def raise_if_refused(r, handle = nil)
         case r.is_a?(Hash) && r['kind']
+        when 'stale'
+          raise_stale handle
         when 'intercepted'
           raise Capybara::Simulated::ClickIntercepted,
                 "element click intercepted: #{r['target']} is not clickable at point " \
@@ -1678,11 +1683,11 @@ module Capybara
         ensure_alive_after_tick(handle)
         init = click_event_init(handle, keys, opts)
         raise_if_click_intercepted(handle, init)
-        # The press retargets to what the point hits; the release is
-        # over the same element.
-        pressed = dom_call('contextPress', handle, init)
+        # The press retargets to what the point hits, in a frame too; the
+        # release is over the same element.
+        raise_if_refused dom_call('contextPress', handle, init), handle
         sleep opts[:delay].to_f if opts[:delay].to_f > 0
-        dom_call('contextRelease', pressed, init) if pressed.to_i > 0
+        dom_call('contextRelease')
       end
 
       # A file the user picked from disk, as the JS side builds its File:
@@ -1821,7 +1826,10 @@ module Capybara
         # `dblclick` (pointer.rs `MousePointer`). Jspreadsheet (table-builder's
         # `.jss_worksheet`) enters edit mode on the inner mousedown; ProseMirror
         # reads the word selected as the `dblclick` fires.
-        [1, 2].each {|detail| dom_call('clickResolve', handle, init.merge('detail' => detail)) }
+        # (…refused before the first alone: a listener of it that hides the
+        # element's frame leaves it a click made, no error in Chrome, one in Firefox)
+        raise_if_refused dom_call('clickResolve', handle, init.merge('detail' => 1)), handle
+        dom_call('clickResolve', handle, init.merge('detail' => 2))
         settle
       end
 
