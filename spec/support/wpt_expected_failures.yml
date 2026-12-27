@@ -11,6 +11,10 @@
 # what became of a crashtest that failed (`[crashtest] never dropped test-wait`).
 # Shrinking THIS file is the roadmap.
 #
+# A comment above an entry says why its failure is no backlog to chase for now: the driver follows the spec's CURRENT text
+# where the test asserts otherwise and the text is not withdrawn — so no earned out-of-scope (CLAUDE.md rule 1, case 3,
+# needs a withdrawn text) — quoting both, or a justified gap. Written by hand; a regen keeps it, and this header.
+#
 # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
 #
 ---
@@ -21,11 +25,24 @@ IndexedDB/file_support.sub.html:
 - Composed slices of a file can be stored and retrieved from IndexedDB
 - Saves and loads back File objects from IndexedDB
 - Sliced file can be stored and retrieved from IndexedDB
+# IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError.
+# Current Clipboard APIs "write(data)": "If data's size is greater than 1, and the current operating system does not
+# support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If
+# sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError""
+# (w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test or
+# the text changes.
 clipboard-apis/async-navigator-clipboard-basics.https.html:
 - navigator.clipboard.write([>1 ClipboardItems]) fails (not implemented)
 - navigator.clipboard.write(image/png DOMString) fails
+# IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" says
+# "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"
+# DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.
 clipboard-apis/async-write-image-read-image.https.html:
 - Verify write error on malformed data [image/png ClipboardItem]
+# IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the
+# constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then
+# throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured
+# 2026-12-24). Re-check when the test or the text changes.
 clipboard-apis/clipboard-item.https.html:
 - ClipboardItem({string, Blob}) succeeds with different types
 - getType(DOMString invalid type) converts DOMString to Blob
@@ -2281,6 +2298,12 @@ css/css-flexbox/flex-item-compressible-002.html:
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
+# IN SCOPE, subtest 4 (items of `flex: 1 0 200px` and `flex: 1 1 400px`, `width: 50px` each, 100px of content in
+# them): CSS Flexbox 1 §9.9.3 makes an item's contribution "the larger of its outer min-content size and outer
+# preferred size if that is not an automatic size", then "capped by the item's flex base size if the item is not
+# growable, floored by the item's flex base size if the item is not shrinkable", 300 in all. The driver has 250, as
+# Chrome 159, which leaves "the larger of" out; Firefox 162, which leaves the floor out too, 100. The two differ, so
+# the text decides, and no browser follows it (measured 2026-12-24).
 css/css-flexbox/intrinsic-size/row-005.html:
 - ".floating-flexbox 4"
 css/css-flexbox/intrinsic-size/row-008.html:
@@ -3438,14 +3461,36 @@ css/css-multicol/spanner-fragmentation-007.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/with-custom-layout-on-same-element.https.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
+# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
+# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
+# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
+# replaced with "the result of combining the property value on the final keyframe … with the property value on
+# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
+# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
 css/css-properties-values-api/animation/custom-property-animation-length-percentage-comma-list.html:
 - Animating a custom property of type <length-percentage># with iterationComposite
+# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
+# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
+# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
+# replaced with "the result of combining the property value on the final keyframe … with the property value on
+# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
+# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
 css/css-properties-values-api/animation/custom-property-animation-length-percentage-space-list.html:
 - Animating a custom property of type <length-percentage>+ with iterationComposite
+# IN SCOPE, against the test: it has the `<transform-function>` `translateX(250px)` added to `translateX(100px)` make
+# `translateX(350px)`, as their accumulation does. Current css-properties-values-api-1 §2.5 has a transform function
+# interpolate "as per the transform property", and css-transforms-2 §15 "Addition of two transform lists Va and Vb is
+# defined as list concatenation": `translateX(100px) translateX(250px)`, as Firefox 162 has it; Chrome 159 has the
+# test's (measured 2026-12-26). Re-check when the test or the text changes.
 css/css-properties-values-api/animation/custom-property-animation-transform-function.html:
 - Animating a custom property of type <transform-function> with a single keyframe
   and additivity
 - Animating a custom property of type <transform-function> with additivity
+# IN SCOPE, against the test: it has no transition run from `translateX(100px)` to `translateX(200px) rotate(90deg)`
+# for the syntax `<transform-function>|<transform-list>`. Current css-properties-values-api-1 §2.5: "a value that
+# parsed as a <transform-list>, a <transform-function>, or a <transform-function>+ instead interpolates as per the
+# transform property", which interpolates those two. Firefox 162 runs it, Chrome 159 does not (measured 2026-12-26).
+# Re-check when the test or the text changes.
 css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html:
 - A custom property cannot yield a CSS Transition from <transform-function> to <transform-list>
 css/css-properties-values-api/initial-value-unit-arithmetic.html:
@@ -7978,6 +8023,13 @@ html/browsers/browsing-the-web/navigating-across-documents/grandparent_location_
 - same-origin grandparent sets location in same-doc navigation
 - same-origin grandparent sets location to about:srcdoc
 - same-origin grandparent with sandboxed srcdoc grandchild that self navigates
+# IN SCOPE, against the test: it asserts that a `javascript:` URL's document has the referrer of the one it replaces
+# (`assert_equals(referrer, originalReferrer, ...)`). Current HTML "evaluate a javascript: URL" makes its navigation
+# params with "request: null", and "create and initialize a Document object" sets a referrer only "If
+# navigationParams's request is non-null"; the old referrer goes to the new entry's document state ("request
+# referrer: oldDocState's request referrer"), what a reload sends. So the document's is the empty string, a thing the
+# text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome
+# keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.
 html/browsers/browsing-the-web/navigating-across-documents/javascript-url-referrer.window.js:
 - origin referrer policy used to create the starting page
 - unsafe-url referrer policy used to create the starting page
@@ -8112,6 +8164,11 @@ html/browsers/sandboxing/sandbox-inherited-from-required-csp.html:
 html/browsers/sandboxing/window-open-blank-from-different-initiator.html:
 - No pending navigation
 - One pending navigation
+# IN SCOPE, a justified gap (CLAUDE.md, rule 1): "BarProp objects of an auxiliary Window" asserts that the Document
+# of a pop-up's initial about:blank is replaced as its navigation to a document of its origin commits
+# (`assert_not_equals(openee.tiedToGlobalObject, openee.document)`), the Window kept. The driver keeps the Window and
+# renews the Document object in place (v8_runtime.rb `reuse_window_realm`): one document per realm. Its other subtest
+# holds text whatwg/html #6530 withdrew and is out of scope (wpt_out_of_scope.yml).
 html/browsers/the-window-object/BarProp.window.js:
 - BarProp objects of an auxiliary Window
 html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-02.html:
@@ -8856,6 +8913,13 @@ html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
 - Choosing options with value and label attributes.
+# IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside
+# the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that
+# navigates (`assert_equals(getParamValue(iframe, 'n2'), null)`). Current HTML has the outer one replace it: the
+# inner `submit()` plans its navigation first, then the outer submission goes on past "Set form's firing submission
+# events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If
+# the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox
+# 162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.
 html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
 - 'test runTest2 with submitterType: button, callRequestSubmit: false, callSubmit:
   true, preventDefault: false, passSubmitter: true'
@@ -8865,11 +8929,20 @@ html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
   true, preventDefault: false, passSubmitter: true'
 - 'test runTest2 with submitterType: input, callRequestSubmit: true, callSubmit: true,
   preventDefault: false, passSubmitter: true'
+# IN SCOPE, against the test: it asserts that `document.querySelector(':active')` is the button Space is held on, and
+# says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" be
+# "being activated", and notes ":active also matches flat tree ancestors of elements that are being activated" — so
+# the first match is the `html` element, as under a pointer. Re-check when the test or the text changes.
 html/semantics/forms/the-button-element/active-onblur.html:
 - Buttons should clear :active when the user tabs away from them while holding spacebar.
 html/semantics/forms/the-input-element/color.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
+# IN SCOPE, against the test: it asserts that a color input's "#000000", never set, is "" as its type becomes text.
+# Current HTML "update an input element's type" changes the value only where the old state's or the new one's `value`
+# is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which leaves "#000000" a
+# text input's value: the color state's own sanitization had set it. Chrome keeps it, Firefox does not (measured
+# 2026-12-24). Re-check when the test or the text changes.
 html/semantics/forms/the-input-element/input-type-change-value.html:
 - With focus
 - Without focus
@@ -9035,14 +9108,29 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 - Opening and closing a modal dialog changes computed overlay to 'auto' and back to
   'none'
 - dialog computed overlay initially 'none'
+# IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was
+# removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject's node
+# document's top layer does not already contain subject, then add an element to the top layer given subject" — it is
+# in it still, where it was. Chrome and Firefox keep it there too (measured 2026-12-24). Re-check when the test or
+# the text changes.
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
+# IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by its
+# listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the pointerdown and,
+# at the pointerup, "Let sameTarget be true if ancestor is document's popover pointerdown target" — null for both,
+# outside every popover — then hides. Firefox hides it, Chrome does not (measured 2026-12-24). Re-check when the test
+# or the text changes.
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
 html/semantics/popovers/popover-backdrop-appearance.html:
 - "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
+# IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" expects
+# two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker is not
+# null, "Set oldState to element's popover toggle task tracker's old state" and "Remove element's popover toggle task
+# tracker's task from its task queue" — one event. Firefox fires one (measured 2026-12-24). Re-check when the test or
+# the text changes.
 html/semantics/popovers/popover-events.html:
 - The toggle event is still fired if the popover is removed during focus/blur
 html/semantics/popovers/popover-focus-5.html:
@@ -9058,6 +9146,11 @@ html/semantics/popovers/popover-focus-inert-invoker.html:
 - Popover focus navigation with an inert invoker
 html/semantics/popovers/popover-hidden-appearance.html:
 - "== compat/green-ref.html (reference not vendored)"
+# IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of
+# that press. Current HTML "light dismiss open popovers" has no word of a button: "set document's popover pointerdown
+# target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover being open yet,
+# and the pointerup finds the same null target and hides it. Firefox hides it, Chrome does not (measured 2026-12-24).
+# Re-check when the test or the text changes.
 html/semantics/popovers/popover-light-dismiss-contextmenu.html:
 - Popovers should not be light dismissed during contextmenu event.
 html/semantics/popovers/popover-light-dismiss-scroll-within.html:
@@ -9073,6 +9166,9 @@ html/semantics/popovers/popover-overlay.html:
 - dialog.showModal() should put popover dialog in top layer
 - dialog.showPopover() should put popover dialog in top layer
 - div.showPopover() should put popover div in top layer
+# IN SCOPE, against the test: it expects two `toggle` events of a popover hidden in its own focusing steps, which
+# current HTML "queue a popover toggle event task" coalesces into one (see popover-events.html). Re-check when the
+# test or the text changes.
 html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
 - Remove popover attribute during the popover focusing steps
 html/semantics/popovers/popover-self-invoke.html:
@@ -9224,6 +9320,12 @@ input-events/input-events-exec-command.html:
 input-events/input-events-spin-button-click-on-number-input-delete-document.html:
 - Number input should not crash and not fire subsequent events when event handler
   removes document
+# IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
+# Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
+# containing block of target", and only "If container has a content clip or a css clip-path property, update
+# intersectionRect by applying container's clip" — nothing clips a target by its own. Chrome 159 does (an unclipped
+# 100px target of `inset(30%)`: ratio 0.16); Firefox 162 and the driver don't (1; measured 2026-12-22). Re-check when
+# the test or the text changes.
 intersection-observer/clip-path-animation.html:
 - clip-path-animation
 intersection-observer/nested-cross-origin-iframe.sub.html:
@@ -9232,27 +9334,74 @@ intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
 - document.scrollingElement.scrollTop = document.documentElement.clientHeight + 300
+# IN SCOPE, against the test: it holds a target in a cross-origin frame to the scroll margin of the scrollers up to
+# the first cross-origin boundary (an implementation note of w3c/IntersectionObserver#431). Current Intersection
+# Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a same-origin-domain target" —
+# none for a cross-origin-domain one, as Chrome 159 and the driver have it; Firefox 162 does as the test asserts
+# (measured 2026-12-22). Re-check when the test or the text changes.
 intersection-observer/scroll-margin-propagation.html:
 - Scroll margin is applied to iframe 2, because it's same-origin-domain with iframe
   3
+# IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection
+# Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the
+# previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured
+# 2026-12-22). Re-check when the test or the text changes.
 intersection-observer/target-in-detached-document.html:
 - First rAF.
 intersection-observer/transformed-iframe-001-cross-origin.html:
 - Scroll such that target is just out of view, target is not visible
 intersection-observer/transformed-iframe-001-same-origin.html:
 - Scroll such that target is just out of view, target is not visible
+# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
+# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
+# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
+# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
+# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
+# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
+# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
+# when the test or the text changes.
 intersection-observer/transformed-iframe-003-cross-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
+# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
+# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
+# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
+# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
+# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
+# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
+# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
+# when the test or the text changes.
 intersection-observer/transformed-iframe-003-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
+# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
+# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
+# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
+# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
+# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
+# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
+# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
+# when the test or the text changes.
 intersection-observer/transformed-iframe-004-cross-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
+# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
+# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
+# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
+# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
+# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
+# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
+# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
+# when the test or the text changes.
 intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
 - Navigation API intercept() focus reset should work if navigation was user-initiated
 navigation-timing/prefetch-transfer-size-iframe.html:
 - Navigation timing transfer size for a prefetched navigation should be 0.
+# IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *`
+# that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the
+# request has a referrer and "navigation TAO check given navigationParams's response and navigationParams's origin
+# returns success", and Fetch's "navigation TAO check" has "If taoValues contains "*", then continue" —
+# redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25).
+# Re-check when the test or the text changes.
 navigation-timing/response-start-after-coop-bcg-switch.https.html:
 - Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
   context group switch
@@ -9764,6 +9913,11 @@ service-workers/cache-storage/cache-storage-buckets.https.any.js:
 - "[dedicatedworker] [harness] no subtests"
 - "[serviceworker] [harness] ERROR"
 - "[serviceworker] [harness] no subtests"
+# IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took
+# has been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body's
+# stream. Set body's stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError.
+# The driver and Chrome 159 throw it; Firefox keeps the same stream, unlocked (measured 2026-12-22). The text is not
+# withdrawn. Re-check when the test or the text changes.
 service-workers/cache-storage/crashtests/cache-response-clone.https.html:
 - "[crashtest] never dropped test-wait"
 service-workers/cache-storage/credentials.https.html:
@@ -10372,6 +10526,9 @@ svg/types/scripted/SVGGraphicsElement.getScreenCTM.html:
   self"
 - "<svg> should give identity screen CTM with friendly rotations on ancestor and self
   that add up to 360deg"
+# IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a
+# basis of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is
+# converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).
 svg/types/scripted/SVGLength-px.html:
 - SVGLength, converting from 'px' to other units (detached), ems
 - SVGLength, converting from 'px' to other units (detached), exs
