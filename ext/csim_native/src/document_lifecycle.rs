@@ -139,6 +139,10 @@ impl Lifecycle {
     pub(crate) fn is_aborted(&self) -> bool {
         self.aborted
     }
+    // Whether its `DOMContentLoaded` has fired, or begun to.
+    pub(crate) fn is_content_loaded(&self) -> bool {
+        self.content_loaded
+    }
     // Whether its load has fired, or begun to: nothing more delays it.
     pub(crate) fn is_load_fired(&self) -> bool {
         self.load_fired

@@ -286,7 +286,7 @@ fn navigation_disabled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
     rv.set_bool(!arena.navigables.fully_active(cid) || initial(arena, cid) || arena.location.origin() == "null");
 }
 // (…the engine's mark, or — of a frame with no URL to go to, whose Window no navigation keeps — the first document it had)
-fn initial(arena: &RealmArena, cid: i32) -> bool {
+pub(crate) fn initial(arena: &RealmArena, cid: i32) -> bool {
     arena.at_initial_about_blank(cid) || arena.realm_document(cid).and_then(|doc| arena.get(doc)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0)
 }
 // __dom.documentInitial() -> whether the calling realm's document is its navigable's initial about:blank; `documentTopLevel()`

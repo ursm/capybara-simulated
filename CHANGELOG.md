@@ -14,6 +14,7 @@
   `open(url, '_self')`, `history.go(0)` or an assignment to an `<iframe>`'s `src`, before the next line of the script runs, and
   inside `close()` of a pop-up, as in Chrome and Firefox. A form's submission, a link and going back ask later, as before.
 - **A click on an `<iframe>` element is on what its document has there**, of whatever origin, as a WebDriver's is.
+- An `<iframe>`'s `load` fires for a document whose own `load` handler goes on to another, and again for that one.
 - An `<iframe>` of a `file:` URL stays at its document, and `open()` of one returns null.
 - A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.
 - An error of an inline script is reported at the URL its document had as the script ran, whatever `pushState` made of it.
