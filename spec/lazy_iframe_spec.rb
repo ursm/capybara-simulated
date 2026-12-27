@@ -206,6 +206,29 @@ RSpec.describe 'a lazily loaded iframe' do
     expect(session.evaluate_script('log').grep_v('c')).to eq(%w[g slow page])
   end
 
+  # What is in flight is still to land as the browser renders, and so looks at how far the lazy frames are.
+  it 'is looked at while the frame the load waits for is in flight, whatever that one does as it loads' do
+    visit_with 'src="/slow"></iframe><iframe src="/g" onload="above.style.height = \'9000px\'"', far: 0
+    expect(session.evaluate_script('log').grep_v('c')).to eq(%w[g slow page])
+
+    visit_with 'src="/slow"></iframe><iframe src="/g" onload="document.open()"', far: 0
+    expect(requests.last(3)).to eq(%w[/ /g /slow])
+  end
+
+  it 'comes after the load of a page whose last frame inserts it as it loads, or is removed before that' do
+    lazy = '<iframe loading="lazy" src="/slow"></iframe>'
+    visit_page <<~HTML
+      <template id="t">#{lazy}</template><iframe src="/g" onload="document.body.append(t.content)"></iframe>
+    HTML
+    expect(after_a_while).to eq(%w[g page slow])
+
+    visit_page <<~HTML
+      #{lazy}<iframe id="g" src="/g"></iframe>
+      <script>document.addEventListener('DOMContentLoaded', () => { g.remove(); })</script>
+    HTML
+    expect(after_a_while).to eq(%w[page slow])
+  end
+
   it 'delays the load of the frame it is near the top of, beside another one' do
     pages['/w'] = <<~HTML
       <script>onload = () => { top.log.push('w'); }</script>

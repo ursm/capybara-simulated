@@ -1873,6 +1873,9 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     arena.forget_lazy(container);
     arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED | ASKED | NAVIGATED_BLANK, false);
     arena.supersede_frame_nav(container);
+    if let Some(state) = arena.get(container).map(|n| n.realm).and_then(|realm| arena.realm_state_mut(realm)) {
+        state.load_gates.forget_frame(container);
+    }
     crate::session_history::begin_navigation_of(arena, cid, Some(container));
     arena.cancel_frame_navigation(container);
     let finalized = arena.navigation_finalized(container).unwrap_or(-1);

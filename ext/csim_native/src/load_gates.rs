@@ -64,6 +64,10 @@ impl LoadGates {
     pub(crate) fn forget_held_frame(&mut self, container: NodeId) {
         self.gates.retain(|g| !(g.frame && g.holds && g.el == Some(container)));
     }
+    // …and any build of it, the frame removed: nothing of it is in flight.
+    pub(crate) fn forget_frame(&mut self, container: NodeId) {
+        self.gates.retain(|g| !(g.frame && g.el == Some(container)));
+    }
     // Whether a fetch of the document's own is waiting on a gate, or one's work is under way: not a frame's.
     pub(crate) fn own_fetches(&self) -> bool {
         self.gates.iter().any(|g| !g.frame) || self.running.iter().any(|&(_, frame)| !frame)
