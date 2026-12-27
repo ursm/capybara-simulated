@@ -986,6 +986,10 @@ impl RealmArena {
     pub(crate) fn parent_realm(&self, realm: i32) -> Option<i32> {
         self.navigables.parents.get(&realm).copied()
     }
+    // Whether realm `realm` is `outer`, or a frame's nested in it, however deep.
+    pub(crate) fn encloses(&self, outer: i32, realm: i32) -> bool {
+        std::iter::successors(Some(realm), |&r| self.parent_realm(r)).any(|r| r == outer)
+    }
     // Whether realm `realm`'s settings prohibit mixed security contexts (Mixed Content §4.3): its own document's origin
     // is potentially trustworthy, or one of its ancestor navigables' documents' is — an https frame of an http page
     // among them, and a loopback page's frames, whatever their scheme (Secure Contexts §3.1; Blink asks the

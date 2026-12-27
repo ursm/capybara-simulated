@@ -20,6 +20,12 @@
 - **A press made in a frame keeps the pointer in the frame's document until its release**, as in Chrome and Firefox: dragged out of
   it, the moves and the release are on the frame's `<html>`, and the page hears nothing. One an element captured
   (`setPointerCapture`) stays on that element, across frames too.
+- **A document navigated after its parse and before its `load` loads no more**, as in Chrome and Firefox: `location.href = …` in a
+  `DOMContentLoaded` handler leaves it with no `load` and no `pageshow`, whether the navigation makes a document or not. A link
+  or a form to a `mailto:` URL leaves them, and a link clicked as the page is parsed, to a download say, has it parsed to its end.
+- `location.reload()` reloads the URL the document had as it was called, whatever `history` has done since, in a frame too.
+- An `<iframe>`'s `load` comes after its document's own where a script navigated the frame to a document whose `load` waits for something.
+- A `navigate` or `beforeunload` listener that changes the page's referrer policy changes nothing of that navigation's Referer.
 - An `<iframe>`'s `load` fires for a document whose own `load` handler goes on to another, and again for that one.
 - An `<iframe>` of a `file:` URL stays at its document, and `open()` of one returns null.
 - A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.

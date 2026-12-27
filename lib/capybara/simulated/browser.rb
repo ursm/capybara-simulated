@@ -2191,10 +2191,12 @@ module Capybara
         drain_click_work
         return unless @session_history.page_navigation_ongoing?(ongoing)
 
-        navigate_top_from_page(
+        navigate_top_from(
+          @current_realm_id.to_i,
+          pending['referrer'],
           pending['url'].to_s,
           blob:           host_blob(pending['blob']),
-          policy:         pending['referrerPolicy'],
+          container:      pending['container'],
           user_activated: pending['userActivated'] == true,
           replace:        pending['replace'] == true
         )
@@ -7295,7 +7297,7 @@ module Capybara
           @runtime.call('flushedReload') == true unless @restoring_flushed_nav_intents
         when 'prompt'
           host.started = true
-          navigation_prompt(host)
+          navigation_prompt(host, *args)
         when 'wait_sw' then sw_activation_awaited(*args)
         when 'defer'
           Native.sw_defer_navigation(@sw_partition)
@@ -7456,12 +7458,12 @@ module Capybara
         true
       end
       # …whether its navigable's document may be unloaded (HTML "check if unloading is canceled"): the page's and a
-      # window's `beforeunload` (and their frames'), a frame's — one gone since none.
-      private def navigation_prompt(host)
+      # window's `beforeunload` (and their frames'), a frame's — one gone since none — for a navigation to `url`.
+      private def navigation_prompt(host, url)
         case host.kind
-        when :page then prompt_page_to_unload != false
-        when :window then @runtime.realm_call(host.realm, 'promptToUnload') != false
-        when :frame then @runtime.frame_realm_alive?(host.realm) && prompt_to_unload_frame(host.realm) ? true : false
+        when :page then prompt_page_to_unload(url: url) != false
+        when :window then @runtime.realm_call(host.realm, 'promptToUnload', false, url) != false
+        when :frame then @runtime.frame_realm_alive?(host.realm) && prompt_to_unload_frame(host.realm, url: url) ? true : false
         end
       end
       # …it goes on to its request: the page's URL changes it leaves behind.
@@ -8300,8 +8302,9 @@ module Capybara
       # for — the driver's dialog policy the user (`handle_modal`: confirmed, but in a `dismiss_confirm` block) — which
       # stops the navigation, the traversal or the close (HTML "navigate", "apply the history step", "definitely close").
       # (…asked of no page nothing has touched, which has no handler to ask: V8Runtime#page_untouched?)
-      def prompt_page_to_unload(traversal: false)
-        @runtime.call('promptToUnload', traversal) unless @runtime.page_untouched?
+      # (…`url` what a navigation of it goes to, for its document to go on loading where that is a `mailto:` one)
+      def prompt_page_to_unload(traversal: false, url: '')
+        @runtime.call('promptToUnload', traversal, url) unless @runtime.page_untouched?
       rescue StandardError
         nil
       end
@@ -11018,9 +11021,10 @@ module Capybara
           url, replace, initiator, source, policy, activated, blob, begun, _document, container, prompted = plan
           handling = replace ? 'replace' : 'push'
         when 'reload'
-          activated, blob = plan
+          activated, blob, url = plan
           prompted = !by_user
-          url, id, handling = @runtime.realm_url(realm_id), history.active(0), 'reload'
+          url    ||= @runtime.realm_url(realm_id)
+          id, handling = history.active(0), 'reload'
         when 'traverse'
           at, id, by_user = plan
           handling = 'traverse'
@@ -11257,19 +11261,10 @@ module Capybara
           parent    = @runtime.frame_realm_parent(realm_id)
           container = frame_container_handle(realm_id, parent)
           invalidate_find_cache
-          # (…of its session history entry, HTML "reload" applying its step: the URL its document was at as it got there,
-          # whatever a `document.open()` did to the document's since — Chrome; Firefox goes on with a form planned before —
-          # else, of no entry, the one it was at as `reload()` was called) — an HTTP(S) one's request made again, a POST's
-          # re-posting (isReloadNavigation), referred as its document state keeps (`navigate_realm_self`); any other by
-          # its container's own path, which reuses the bytes it kept — a blob's surviving a revoke, a srcdoc's.
-          # (…a frame of no entry given one all the same, for its document to keep where it is scrolled to, though it goes by
-          # its container's path)
-          history, id = frame_entry(realm_id)
-          if id
-            reload_url = history.entry(id)[:url] || reload_url
-          else
-            frame_entry(realm_id, create: true)
-          end
+          # (…its session history entry's request made again — an HTTP(S) one's, a POST's re-posting (isReloadNavigation),
+          # referred as its document state keeps (`navigate_realm_self`); any other by its container's own path, which reuses
+          # the bytes it kept — a blob's surviving a revoke, a srcdoc's)
+          _, id = frame_entry(realm_id)
           leave_frame_entry(realm_id, reload_url)
           if id && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
             navigate_realm_self(realm_id, reload_url, handling: 'reload', replayed: id, initiator: realm_id, prompted: true)
@@ -11583,7 +11578,8 @@ module Capybara
       end
       # …where it goes, as the engine routes it (navigation_plan.rs `submissionRoute`).
       def form_route(realm_id, spec)
-        submission_route(*@runtime.call('submissionRoute', realm_id.to_i, spec['target'].to_s, spec['rel'].to_s, spec['action'].to_s))
+        route = submission_route(*@runtime.call('submissionRoute', realm_id.to_i, spec['target'].to_s, spec['rel'].to_s, spec['action'].to_s))
+        spec['referrer'] ? route.merge(referrer: spec['referrer']) : route
       end
       # The route a submission takes, as the engine answers it (navigation_plan.rs `route_items`): `how` what it navigates —
       # `:page`, a `:window` of this isolate, a `:frame` (`at` the realm of its document: made now, where its navigable had
@@ -11672,7 +11668,7 @@ module Capybara
         return unless method
 
         goes_on = submission_navigates?(0, spec, route, url, method != 'GET')
-        @runtime.call 'submissionTold', kept, goes_on
+        @runtime.call 'submissionTold', kept, goes_on, route[:referrer]
       end
       # Whether a navigation of realm `target`'s navigable to `url`, by realm `source`'s document — nil the user's — is to the
       # URL it is at, its session history entry replaced (navigables.rs `navigates_in_place`).
@@ -11775,7 +11771,7 @@ module Capybara
 
         route = Native.frame_route(url.to_s, post ? 'POST' : 'GET')
         if route == 'none'
-          prompt_to_unload_frame(realm_id) unless superseded || prompted
+          prompt_to_unload_frame(realm_id, url: url.to_s) unless superseded || prompted
           return
         end
         return commit_failed_frame_form(realm_id, url) if route == 'fail'
@@ -11952,10 +11948,10 @@ module Capybara
       # (…none a second time of one a traversal asked as it applied its step: `unload_traversed_frames`)
       # (…a traversal's, over several frames, one check — HTML "check if unloading is canceled" for all the documents its
       # step unloads: the user asked once — `shown` where an earlier frame's asked, :shown answered where this one's did)
-      def prompt_to_unload_frame(realm_id, parent = @runtime.frame_realm_parent(realm_id), traversal: false, shown: false)
+      def prompt_to_unload_frame(realm_id, parent = @runtime.frame_realm_parent(realm_id), traversal: false, shown: false, url: '')
         return true if traversed_frame(realm_id) {|history, nav| history.take_prompted(nav) }
 
-        case frame_realm_host_call(parent, 'promptToUnloadFrame', realm_id, traversal, shown)
+        case frame_realm_host_call(parent, 'promptToUnloadFrame', realm_id, traversal, shown, url)
         when false then false
         when 'canceled' then traversal ? :canceled : false
         when 'shown' then traversal ? :shown : true
@@ -12023,6 +12019,7 @@ module Capybara
           kind = @runtime.call('plannedNext', ALL_PLANS, through)
           kind = @runtime.call('plannedNext', ALL_PLANS & ~taken, 0) if kind.negative?
         end
+        @runtime.call('navigationsTaken')
         @plans_left = !(kind.negative? ? @runtime.call('plannedNext', ALL_PLANS, 0) : kind).negative?
       end
       PLAN_TAKES_MAX = 32
@@ -12104,26 +12101,18 @@ module Capybara
 
       private
 
-      # The top-level browsing context navigated by the page — a link followed in it or `target=_top` from a frame
-      # within it — its Referer the browsing context it was followed in, under the policy the link sets (`policy`: its
-      # `referrerpolicy`, `no-referrer` for `rel=noreferrer`), else that document's.
-      # (…`user_activated` whether that document's window had transient activation as the link was followed, `replace`
-      # whether it was to the URL the page is at)
-      def navigate_top_from_page(url, blob: nil, policy: nil, user_activated: false, replace: false)
-        realm = @current_realm_id.to_i
-        navigate_top_from(realm, nil, url, blob: blob, user_activated: user_activated, element_policy: policy, replace: replace)
-      end
-      # …by the document of realm `realm`, its Referer `referrer` ([url, policy]) — nil for that document's own, under
-      # `element_policy` where a link sets one (`navigation_source`) — a GET, or a POST of `post` ([body, content type]).
+      # The page navigated by the document of realm `realm` — a link followed in it, a `target=_top` one from a frame within
+      # it, a form, a script's `location` — its Referer `referrer` ([url, policy]), nil for that document's own — a GET, or a
+      # POST of `post` ([body, content type]).
       # (…the navigation's initiator, whose site `Sec-Fetch-Site` compares and whose origin a POST's Origin carries, that
       # document's — one of an opaque origin, a sandboxed frame's, cross-site to every URL; the page's, that one gone since:
       # `navigation_initiator`)
       # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate` — and `container` the
       # policy container of its source as the plan snapshotted it, navigation_plan.rs `Location::container`: that
       # document's now otherwise)
-      def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, element_policy: nil, form_check: nil, prompted: false)
+      def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, form_check: nil, prompted: false)
         source, policy = referrer
-        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, element_policy, form_check: form_check), source_policy: container}
+        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, form_check: form_check), source_policy: container}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
           navigate(url, post: post, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, prompted: prompted, **initiating)

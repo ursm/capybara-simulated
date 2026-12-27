@@ -1,0 +1,38 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# When a navigation takes the Referer it sends: a link's as it is followed, ahead of the `navigate` event and `beforeunload`,
+# whose listeners may give the document another referrer policy, and a form's as its submission's turn comes, ahead of them
+# too. Chrome 159 and Firefox 162 alike, but where a policy is set in the task of the click after it: Chrome, and the text, have
+# the click's (Firefox the later one). (2026-12-27.)
+RSpec.describe 'the time a Referer is taken' do
+  let(:referers) { {} }
+  let(:session) {
+    simulated_session(lambda {|env|
+      referers[env['PATH_INFO']] = env['HTTP_REFERER'] && URI(env['HTTP_REFERER']).path
+      [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=\"utf-8\"><title>#{env['PATH_INFO']}</title><a href=\"/x\">x</a><form action=\"/x\"></form>"]]
+    })
+  }
+
+  policy = "document.head.insertAdjacentHTML('beforeend', '<meta name=\"referrer\" content=\"no-referrer\">')"
+  link   = 'document.links[0].click()'
+  form   = 'document.forms[0].submit()'
+  {
+    "navigation.onnavigate = () => #{policy}; #{link}" => '/page',
+    "onbeforeunload = () => #{policy}; #{link}"        => '/page',
+    "#{link}; #{policy}"                               => '/page',
+    "document.onclick = () => #{policy}; #{link}"      => nil,
+    "#{policy}; #{link}"                               => nil,
+    "navigation.onnavigate = () => #{policy}; #{form}" => '/page',
+    "#{form}; #{policy}"                               => nil
+  }.each do |run, referer|
+    it "sends #{referer.inspect} for #{run.sub(policy, '(policy)')}" do
+      session.visit '/page'
+      session.execute_script("setTimeout(() => { #{run} }, 0)")
+      expect(session).to have_title('/x')
+      expect(referers.fetch('/x')).to eq(referer)
+    end
+  end
+end

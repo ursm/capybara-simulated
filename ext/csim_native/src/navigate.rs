@@ -502,7 +502,7 @@ impl Machine {
                     self.phase = Phase::Prompted;
                     let opens = self.kind == Kind::Window && self.history.as_ref().is_some_and(|h| h.opens(self.number));
                     if self.kind != Kind::Container && !self.prompted && !self.traverses() && !opens {
-                        return Ok(Some(cmd(ruby, "prompt", &[])));
+                        return Ok(Some(cmd(ruby, "prompt", &[self.url.clone().into_value_with(ruby)])));
                     }
                     answer = Answer::Bool(true);
                 }

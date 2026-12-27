@@ -78,7 +78,7 @@ RSpec.describe 'the load "the end" queues' do
   # aborted ("navigate" → "abort a document and its descendants"), firing no load of its own nor its container's, and the
   # container's load is the next document's. The page's waits for both next documents: "navigate" sets the navigable's
   # "is delaying load events" until "finalize a cross-document navigation", and an iframe delays its document's load
-  # while it is (Chrome 156 fires `b:/done` before the page's load; Firefox 159 the page's first).
+  # while it is (Chrome 159; Firefox 162 too, the reload's document before the other's as often as not).
   it "fires a frame's container load for a document whose load handler navigates it, not for one that navigated as it parsed" do
     s = session_for(
       '/'       => <<~HTML,
@@ -96,7 +96,9 @@ RSpec.describe 'the load "the end" queues' do
     )
     s.visit '/'
     s.document.synchronize(3) { raise Capybara::ExpectationNotMet if s.evaluate_script('log.length') < 4 }
-    expect(s.evaluate_script('log')).to eq(['a', 'b:/done', 'a', 'page'])
+    log = s.evaluate_script('log')
+    expect(log).to contain_exactly('a', 'a', 'b:/done', 'page')
+    expect([log.first, log.last]).to eq(%w[a page])
   end
 
   # …and one that navigated as it parsed to a response that makes no document — a 204, a download — leaves the page

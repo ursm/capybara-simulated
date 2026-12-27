@@ -193,6 +193,16 @@ fn sheets_late(arena: &RealmArena, cid: i32) -> Option<f64> {
     let clock = arena.event_loop.now();
     sheets_blocking(arena, cid).into_iter().filter(|s| s.0).map(|s| (s.1 - clock).max(0.0)).reduce(f64::max)
 }
+impl RealmArena {
+    // Whether "the end" of realm `cid`'s document `doc` waits on a script's fetch now: the script never comes once the document
+    // is aborted (`Lifecycle::abort`).
+    pub(crate) fn end_waits(&self, cid: i32, doc: NodeId) -> bool {
+        self.realm_state(cid).is_some_and(|s| {
+            let lists = &s.script_lists;
+            lists.prepared.iter().any(|p| p.doc == doc && p.awaited && p.wait != Wait::Over) || lists.ends.iter().any(|e| e.doc == doc && e.suspended_on != 0)
+        })
+    }
+}
 fn lists_of(arena: &mut RealmArena, cid: i32) -> Option<&mut ScriptLists> {
     arena.realm_state_mut(cid).map(|s| &mut s.script_lists)
 }
@@ -351,7 +361,7 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, phase: u32, host: v
     }
     let arena = realm(scope, cid);
     let Some(l) = lists_of(arena, cid).and_then(|lists| lists.find(id)) else { return Ok(DONE) };
-    let (doc, fetch, kind, state, speculative, up_to) = (l.doc, l.fetch, l.kind, l.state, l.speculative, l.sheets_up_to);
+    let (doc, aborts, fetch, kind, state, speculative, up_to) = (l.doc, l.aborts, l.fetch, l.kind, l.state, l.speculative, l.sheets_up_to);
     let lc = arena.document_states.lifecycle(doc);
     // (…under a gate where its document's load is to come, which waits for it: HTML "the end" — a deferred one's not, "the
     // end" waiting for it itself)
@@ -366,7 +376,7 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, phase: u32, host: v
     }
     if kind == Kind::Unfetched {
         lists_of(arena, cid).and_then(|lists| lists.remove(id));
-        return Ok(if lc.is_aborted() { DONE } else { (STEP_RUN, 0.0) });
+        return Ok(if lc.is_aborted() || lc.aborts() != aborts { DONE } else { (STEP_RUN, 0.0) });
     }
     // (…its server's time waited out where its script still waits on the fetch — none where its document's abort, or a
     // move, ended that: HTML "abort a document" cancels it, a network error at once)
@@ -408,16 +418,15 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, phase: u32, host: v
     then(scope, cid, id, host, false)
 }
 
-// Whether the landing `id`'s script still waits on its fetch: a deferred one's while its parser is not aborted, an `async`
-// one's while no abort came to its document either, an inserted one's while none did and it is in that document still.
+// Whether the landing `id`'s script still waits on its fetch: a parser's while its parser is not aborted and no abort
+// came to its document since, an inserted one's while none did and it is in that document still.
 fn waits(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> bool {
     let arena = realm(scope, cid);
     let Some(l) = lists_of(arena, cid).and_then(|lists| lists.find(id)) else { return false };
     let (el, doc, aborts, kind) = (l.el, l.doc, l.aborts, l.kind);
     let lc = arena.document_states.lifecycle(doc);
     match kind {
-        Kind::Deferred => !lc.is_aborted(),
-        Kind::Async => !lc.is_aborted() && lc.aborts() == aborts,
+        Kind::Deferred | Kind::Async => !lc.is_aborted() && lc.aborts() == aborts,
         Kind::Inserted { .. } => lc.aborts() == aborts && crate::node_handle::node_document_of(scope, el) == Some(doc),
         Kind::Unfetched => false,
     }
@@ -1270,6 +1279,14 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                     arena.forget_parser_scripts(cid);
                     set(arena, Stage::Over, Vec::new());
                     return DONE;
+                }
+                // (…nor a module one of the scripts before it aborted the document ahead of, which is in no more: Chrome 159
+                // and Firefox 162, a classic one fetched by then still run — Firefox's, and the text's)
+                if lc.is_load_aborted() && arena.peek_parser_next(cid).is_some_and(|s| arena.listed_module(cid, s)) {
+                    arena.forget_parser_scripts(cid);
+                    arena.document_states.lifecycle_mut(doc).abort_active_parser();
+                    set(arena, Stage::Over, Vec::new());
+                    return (END_ABORTED, None, 0);
                 }
                 // (…beneath a script — `document.close()`'s caller — the spin for one whose fetch has not landed is that
                 // caller's return, "the end" going on from a task as it lands: HTML's close steps run the tokenizer

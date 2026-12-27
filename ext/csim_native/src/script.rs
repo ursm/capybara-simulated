@@ -1031,6 +1031,10 @@ impl RealmArena {
         let state = self.realm_state(cid)?;
         state.parser_list.iter().copied().find(|id| !listed_async(state, *id))
     }
+    // Whether the script `id` of that list is a module's.
+    pub(crate) fn listed_module(&self, cid: i32, id: NodeId) -> bool {
+        self.realm_state(cid).and_then(|state| state.parser_decided.get(&id)).is_some_and(|l| l.module)
+    }
     // None of realm `cid`'s listed scripts runs: its parser aborted (HTML "abort a parser").
     pub(crate) fn forget_parser_scripts(&mut self, cid: i32) {
         if let Some(state) = self.realm_state_mut(cid) {

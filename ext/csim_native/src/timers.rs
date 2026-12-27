@@ -527,6 +527,10 @@ impl RealmArena {
     fn agent_first_task(&self) -> Option<((Due, u8, u64, i64), i32)> {
         self.agent_first_by(|t| t.order.iter().find(|&&(.., key)| t.sources.get(&key) != Some(&Source::Turn)).copied())
     }
+    // Whether that is the task `key` of the page's.
+    pub(crate) fn runs_next(&self, key: i64) -> bool {
+        self.agent_first_task().is_some_and(|((.., first), realm)| (first, realm) == (key, 0))
+    }
     // (…a realm's place among the realms that of the task of its list queued first of those due with its head: a task
     // `AHEAD` is ahead of its own document's tasks, and takes their place in the agent's sequence with it — ranked by
     // its own, queued later, it held every task of its realm queued before it behind the other realms' later ones: a

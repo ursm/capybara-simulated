@@ -58,6 +58,14 @@ pub(crate) struct Lifecycle {
     // Aborted while its parser was active (HTML "navigate" → "abort a document and its descendants" → "abort a parser"):
     // "the end" runs for it no more — no DOMContentLoaded, no load of its own, none at its container.
     aborted: bool,
+    // …or past its parse, its load yet to fire: what "the end" has left of it goes on, but for that load, which comes to
+    // nothing (`abort`).
+    load_canceled: bool,
+    // Its load, due, waits for a navigation planned before it (frame_navigation.rs `navigates_before_load`), which aborts it as
+    // it begins and leaves it to fire where it comes to nothing.
+    awaits_navigation: bool,
+    // …but one planned already as a script opened it (`open`): what is written loads ahead of it (Chrome 159, Firefox 162).
+    opened_past_plan: bool,
 }
 
 // A document no parse loads (a `createHTMLDocument` one, a DOMParser's) is complete as it is made (DOM "create a
@@ -82,6 +90,9 @@ impl Default for Lifecycle {
             load_awaits_content: false,
             aborts: 0,
             aborted: false,
+            load_canceled: false,
+            awaits_navigation: false,
+            opened_past_plan: false,
         }
     }
 }
@@ -115,16 +126,23 @@ impl Lifecycle {
     pub(crate) fn the_end(&mut self) -> bool {
         self.ready == READY_LOADING && self.update_readiness(READY_INTERACTIVE)
     }
-    // HTML "abort a parser", where its parser is active: whether it was. A navigation of its document's aborts the parse
-    // alone (as it is planned, from a script the parse runs); `stop()` also what "the end" has left of it, up to its load
-    // (Chrome and Firefox: none after a `stop()` in a DOMContentLoaded handler, nor with an image of its own pending) — the
-    // caller's to spare one left waiting on its frames alone (`abort_parser_op`). Its readiness is the bindings' to step on,
-    // firing `readystatechange` (`docAbortStep`): as the abort itself for `stop()`, as the parse leaves off for a navigation.
-    pub(crate) fn abort_parser(&mut self, to_its_load: bool) -> bool {
-        if self.aborted || self.load_fired || !(self.ready == READY_LOADING || (to_its_load && self.ready == READY_INTERACTIVE)) {
+    // HTML "abort a document", up to its load: its parser aborted, where that is active; past its parse, the load it was to
+    // fire. (HTML's steps leave it that load, a parse that is over being no active parser. Chrome 159 and Firefox 162 both drop
+    // it, for a `stop()` and for a navigation of its navigable, one that makes no document too: a 204, a download.) Where a
+    // script holds "the end" that never comes (`waits`, script_lists.rs `end_waits`), it goes no further, as where its parser
+    // is aborted: no DOMContentLoaded either (Chrome; Firefox fires it).
+    //
+    // Whether it aborted either. Its readiness is the bindings' to step on, firing `readystatechange` (`docAbortStep`), and one
+    // left waiting on its frames alone the caller's to spare, a `stop()` leaving it its load (`abort_parser_op`).
+    pub(crate) fn abort(&mut self, waits: bool) -> bool {
+        if self.load_fired || self.is_load_aborted() || self.ready == READY_COMPLETE {
             return false;
         }
-        self.aborted = true;
+        if self.ready == READY_LOADING || waits {
+            self.aborted = true;
+        } else {
+            self.load_canceled = true;
+        }
         true
     }
     // HTML "abort a document" of a destroyed one: its active parser aborted, whatever its parse had got to.
@@ -135,9 +153,13 @@ impl Lifecycle {
     pub(crate) fn is_completely_loaded(&self) -> bool {
         self.completely_loaded
     }
-    // Whether its parser was aborted: its load never fires.
+    // Whether its parser was aborted: nothing of "the end" is run for it.
     pub(crate) fn is_aborted(&self) -> bool {
         self.aborted
+    }
+    // Whether its load never fires: its parser aborted, or what "the end" had left of it (`abort`).
+    pub(crate) fn is_load_aborted(&self) -> bool {
+        self.aborted || self.load_canceled
     }
     // Whether its `DOMContentLoaded` has fired, or begun to.
     pub(crate) fn is_content_loaded(&self) -> bool {
@@ -161,7 +183,8 @@ impl Lifecycle {
     // its container's load muted where it was being fired as it was opened, and loading again: whether that changed its
     // readiness. (…its active parser's "was aborted" none to reset: HTML never resets it, and an open of a document whose
     // parser was aborted returns before it gets here — `markup_steps`)
-    fn open(&mut self, generation: u32, muted: bool) -> bool {
+    // (`planned`: a navigation of its navigable was planned to come before the load of the one it was, `navigates_before_load`)
+    fn open(&mut self, generation: u32, muted: bool, planned: bool) -> bool {
         self.generation = generation;
         self.content_loaded = false;
         self.load_fired = false;
@@ -169,6 +192,9 @@ impl Lifecycle {
         self.opened = true;
         self.content_loaded_over = false;
         self.load_awaits_content = false;
+        self.load_canceled = false;
+        self.awaits_navigation = false;
+        self.opened_past_plan = planned;
         // (…HTML's mute iframe load flag, which nothing unsets; an open as its own window's `load` is fired mutes the load
         // of what THAT open writes alone, at its window and at its container — `load_due` — a later open's fires again:
         // Chrome and Firefox `fw-load1 fload1 load … fw-load3 fload2`, rvpp `z13`, `k01_self_open_then_later`)
@@ -193,6 +219,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docLoadFired", load_fired);
     crate::dom::register(scope, ns, "docAbortParser", abort_parser_op);
     crate::dom::register(scope, ns, "docLoadAborted", load_aborted);
+    crate::dom::register(scope, ns, "loadsLeftByNavigations", loads_left_by_navigations);
+    crate::dom::register(scope, ns, "letContainerLoad", let_container_load);
     crate::dom::register(scope, ns, "docParserAborted", parser_aborted);
     crate::dom::register(scope, ns, "docAbortStep", abort_step);
     crate::dom::register(scope, ns, "docCompleteInitial", complete_initial);
@@ -426,9 +454,21 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     let url = if own { Some(arena.document_url(doc, false)) } else { arena.document_states.text(doc, crate::document_state::TEXT_URL).map(str::to_owned) };
     let srcdoc = url.as_deref().is_some_and(crate::url_ops::url_matches_about_srcdoc);
     let parser = crate::html_parse::begin_script_created(scope, cid, doc, streaming, srcdoc);
+    let arena = crate::dom::realm(scope, cid);
+    if let Some(container) = container {
+        // (…a form its document submitted in itself goes nowhere, Chrome 159 and Firefox 162; and its container's load, which
+        // the document it was gave up, is what is written's to fire)
+        if arena.frame_navigations.submits_itself(container, cid) {
+            arena.frame_navigations.drop_submission_into(container);
+        }
+        if !muted && arena.document_states.lifecycle(doc).is_load_aborted() {
+            arena.owe_container_load(container);
+        }
+    }
+    let planned = own && arena.navigates_before_load(cid);
     let states = &mut crate::dom::dom(scope).arena.document_states;
     let generation = states.next_generation();
-    let changed = states.lifecycle_mut(doc).open(generation, muted);
+    let changed = states.lifecycle_mut(doc).open(generation, muted, planned);
     // (…what the document it was held its container's document's load with — a script its parser was paused for, a
     // deferred one "the end" waited on — gone with it)
     let arena = crate::dom::realm(scope, cid);
@@ -527,8 +567,7 @@ fn load_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // fetches delay the load event, csswg-drafts#1088 — Chrome 156 and Firefox 159 both hold the load for a CSS background
 // image, measured 2026-11-01); then its load gates run (`runGate(id)` each: load_gates.rs `flush`) and its load due or
 // not (`load_due_now`) — none where it fired already, or something delays it still (fired once nothing does), its
-// parent's asked about it (`DOC_LOAD_ASK_PARENT`) where a navigation aborted it as it parsed; else its readiness
-// `complete` (`DOC_LOAD_READY` where that changed it), its load at its window (`DOC_LOAD_FIRE`: from here until its
+// parent's asked about it (`DOC_LOAD_ASK_PARENT`) where a navigation aborted it; else its readiness `complete` (`DOC_LOAD_READY` where that changed it), its load at its window (`DOC_LOAD_FIRE`: from here until its
 // page shows a `document.open()` in a handler mutes the load of what is written, `Lifecycle::mute_load`, the place of
 // its parent's load, which it delays, kept for it — ahead of what its handlers and its container's queue, as the
 // browsers that fire the parent's load in this task have it: timers.rs `Timers::load_place`), `pageshow` as its page
@@ -624,7 +663,7 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     if lc.load_fired {
         return Due::Not;
     }
-    if lc.aborted {
+    if lc.is_load_aborted() {
         set_load_delay(scope, cid, 0);
         return Due::Aborted;
     }
@@ -647,7 +686,7 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     if lc.load_fired {
         return Due::Not;
     }
-    if lc.is_aborted() {
+    if lc.is_load_aborted() {
         set_load_delay(scope, cid, 0);
         return Due::Aborted;
     }
@@ -656,14 +695,9 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     if arena.navigation_plan.javascript_document_planned() {
         return Due::Not;
     }
-    // (…none of a frame's whose navigable a form's submission plans to navigate, its navigation due first, which aborts it:
-    // its parser ran on, there being no parallel here for it to run in — Firefox; Chrome fires it)
-    if arena.live_container(cid).is_some_and(|c| arena.frame_navigations.submission_planned(c)) {
-        lifecycle_of(scope, doc).aborted = true;
-        set_load_delay(scope, cid, 0);
-        return Due::Aborted;
-    }
-    if arena.load_delayed_here(cid) {
+    let navigates = !arena.document_states.lifecycle(doc).opened_past_plan && arena.navigates_before_load(cid);
+    arena.document_states.lifecycle_mut(doc).awaits_navigation = navigates;
+    if navigates || arena.load_delayed_here(cid) {
         hold_load(arena, cid);
         return Due::Not;
     }
@@ -754,9 +788,9 @@ fn finish_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
 }
 
-// __dom.docAbortParser(docNid, imagesCancelled, replaced) -> whether the document's parser was active, aborted now
-// (`Lifecycle::abort_parser`): HTML "abort a document", `stop()`'s, `imagesCancelled` whether it cancelled an image of the
-// document's. Past its DOMContentLoaded, a fetch of its own cancelled means no load, a frame's does not: one with frames
+// __dom.docAbortParser(docNid, imagesCancelled, replaced) -> whether the document's parser, or what "the end" had left of
+// it, was aborted now (`Lifecycle::abort`): HTML "abort a document", `stop()`'s, `imagesCancelled` whether it cancelled an
+// image of the document's. Past its DOMContentLoaded, a fetch of its own cancelled means no load, a frame's does not: one with frames
 // and none of its own has its load fire all the same. This follows Chrome and Firefox, as measured (rvfn
 // `a_*`, `kk_pstop`, `k_pstop_t0`, `h_t0_img`, 2026-11-06), and is not derived from the text, which leaves a parse that is
 // over no active parser to abort. (…but for a document a navigation of its navigable aborts, `replaced`: its load fires
@@ -769,18 +803,45 @@ fn abort_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let arena = crate::dom::realm(scope, cid);
     let own = images || replaced || arena.realm_state(cid).is_some_and(|s| s.load_gates.own_fetches());
     let frames_only = !own && arena.document_states.lifecycle(doc).content_loaded_over && arena.has_frames(cid);
+    let waits = arena.end_waits(cid, doc);
     let lc = lifecycle_of(scope, doc);
     lc.aborts = lc.aborts.wrapping_add(1);
-    let aborted = !frames_only && lc.abort_parser(true);
+    let aborted = !frames_only && lc.abort(waits);
     if aborted {
         crate::dom::realm(scope, cid).settle_target(doc);
     }
     rv.set_bool(aborted);
 }
-// __dom.docLoadAborted() — the calling realm's document aborted: nothing of it delays its parent's load any more.
+// __dom.docLoadAborted() — the calling realm's document aborted: nothing of it delays its parent's load any more. (…its
+// container's load is owed still, to the navigation that aborted it: frame_navigation.rs `navigation_finalized`)
 fn load_aborted(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     set_load_delay(scope, cid, 0);
+}
+// __dom.loadsLeftByNavigations() -> the realms whose document's load, due, waited for a navigation that was planned before it
+// and is no more — begun, which aborted it, or come to nothing: its load to be asked for again — undefined for none.
+fn loads_left_by_navigations(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let mut left: Vec<i32> = Vec::new();
+    for cid in std::iter::once(0).chain(arena.linked_frame_realms()).chain(arena.stepped_windows()) {
+        let Some(doc) = arena.realm_document(cid).filter(|&doc| arena.document_states.lifecycle(doc).awaits_navigation) else { continue };
+        if !arena.navigates_before_load(cid) {
+            arena.document_states.lifecycle_mut(doc).awaits_navigation = false;
+            left.push(cid);
+        }
+    }
+    if !left.is_empty() {
+        let items: Vec<v8::Local<v8::Value>> = left.into_iter().map(|cid| v8::Integer::new(scope, cid).into()).collect();
+        rv.set(v8::Array::new_with_elements(scope, &items).into());
+    }
+}
+// __dom.letContainerLoad() -> whether the calling realm's document, a frame's, lets its container's document load: the task of the
+// form's submission it made in itself has come (frame_navigation.rs `let_container_load`) — but where the host takes that next, whose
+// steps the load then follows: its `navigate` and `beforeunload` events.
+fn let_container_load(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = crate::dom::realm(scope, cid);
+    rv.set_bool(!arena.navigation_turn_next() && arena.let_container_load(cid));
 }
 // __dom.docParserAborted(docNid) -> whether the document's active parser was aborted: HTML's flag, which the document open
 // and write steps return at, and what the parse leaves off at, "the end" none.
@@ -789,12 +850,13 @@ fn parser_aborted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set_bool(lifecycle_of(scope, doc).aborted);
 }
 // __dom.docAbortStep(docNid) -> whether HTML "abort a parser" moved the aborted document's readiness on, to `interactive`
-// and then to `complete` (each time a `readystatechange` to fire), false where it is there.
+// and then to `complete` (each time a `readystatechange` to fire), false where it is there. (…one aborted past its parse
+// `complete` at once, as Chrome and Firefox have it, but not ahead of its DOMContentLoaded, which it still fires)
 fn abort_step(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let lc = lifecycle_of(scope, doc);
     let (next, step) = if lc.ready == READY_LOADING { (READY_INTERACTIVE, DOM_INTERACTIVE) } else { (READY_COMPLETE, DOM_COMPLETE) };
-    let moved = lc.aborted && lc.update_readiness(next);
+    let moved = (lc.aborted || (lc.load_canceled && lc.content_loaded)) && lc.update_readiness(next);
     if moved {
         let cid = realm_id(scope);
         crate::navigation_timing::reached(scope, cid, doc, step);
@@ -855,14 +917,25 @@ mod tests {
     }
 
     #[test]
-    fn only_an_active_parser_is_aborted() {
+    fn an_abort_is_of_the_parse_or_of_the_load_it_was_to_fire() {
         let mut lc = Lifecycle::default();
-        assert!(!lc.abort_parser(false));
+        assert!(!lc.abort(false));
         lc.begin(1);
-        assert!(lc.abort_parser(false));
-        assert!(lc.aborted);
+        assert!(lc.abort(false));
+        assert!(lc.is_aborted() && !lc.abort(false));
         lc.begin(2);
-        assert!(!lc.aborted);
+        assert!(!lc.is_load_aborted());
+        lc.the_end();
+        assert!(lc.abort(false));
+        assert!(!lc.is_aborted() && lc.is_load_aborted() && !lc.abort(false));
+        assert!(lc.open(3, false, false));
+        assert!(!lc.is_load_aborted());
+        lc.the_end();
+        assert!(lc.abort(true) && lc.is_aborted());
+        lc.begin(4);
+        lc.the_end();
+        lc.load_fired = true;
+        assert!(!lc.abort(false));
     }
 
     #[test]
@@ -872,10 +945,10 @@ mod tests {
         lc.update_readiness(READY_COMPLETE);
         lc.content_loaded = true;
         lc.load_fired = true;
-        assert!(lc.open(2, true));
+        assert!(lc.open(2, true, false));
         assert_eq!((lc.generation, lc.began, lc.ready), (2, 1, READY_LOADING));
         assert!(!lc.content_loaded && !lc.load_fired && lc.opened && lc.mute_iframe_load);
-        assert!(!lc.open(3, false));
+        assert!(!lc.open(3, false, false));
         assert!(lc.mute_iframe_load);
         lc.begin(4);
         assert!(!lc.opened && !lc.mute_iframe_load);
