@@ -504,4 +504,77 @@ RSpec.describe 'painted boxes' do
       [320, 30] => black
     })
   end
+
+  # A glyph is at the nearest quarter of a pixel of where its text is, in Chrome 159 and Firefox 162: what is a hundredth of a
+  # pixel from another looks the same.
+  it 'draws a glyph at a quarter of a pixel' do
+    at      = [10, 10.12, 10.15, 10.35, 10.4, 10.6, 10.65, 10.85, 10.9]
+    session = visit(at.each_with_index.map {|x, i| %(<p style="left:#{x}px;top:#{i * 30}px">X) }.join, css: 'body{background:#fff}p{position:absolute;margin:0;font:20px/20px Ahem}')
+    image   = shot(session)
+    covered = at.each_index.map {|i| 1 - (image[10, (i * 30) + 10][0] / 255r) }
+    expect(covered.map {|part| (part * 4).round(1).to_f }).to eq([4, 4, 3, 3, 2, 2, 1, 1, 0])
+  end
+
+  # The box of a `::first-line` is round all that is on the line, as tall as its font's glyphs, under the inline boxes on it.
+  # (Chrome 159 and Firefox 162; but Firefox stretches a gradient over the width of all the block's lines.)
+  it "paints a first line's background and its lines" do
+    session = visit(<<~HTML, css: <<~CSS)
+      <p>XX XX XXX<p style="left:150px;text-align:right">XX XX XXX<p style="left:280px"><b>X</b> XX XXX
+      <p style="top:100px;left:10px;padding-left:10px;text-indent:20px">XX X XXX
+      <p style="top:100px;left:150px" class=l>XX XX XXX<p style="top:100px;left:280px" class=t>XX XX XXX
+      <p style="top:200px;writing-mode:vertical-rl;height:110px;width:80px">XX XX XXX
+      <p style="top:200px;left:150px;columns:2;column-gap:10px;column-fill:auto;height:80px"><br>X X X
+      <p style="top:200px;left:280px" class=g>XX XX XXX
+    HTML
+      p { position: absolute; left: 10px; top: 0; margin: 0; width: 110px; font: 20px/40px Ahem }
+      p::first-line { background: lime }
+      b { background: red; padding: 0 10px; color: transparent; font-weight: 400 }
+      .l { text-decoration: underline 4px red; text-underline-offset: 4px }
+      .l::first-line { background: none; text-decoration: overline 4px blue; color: transparent }
+      .t::first-line { background-clip: text; color: transparent }
+      .g::first-line { background: linear-gradient(90deg, red 50%, blue 50%) }
+    CSS
+    expect_pixels(shot(session), {
+      [55, 20] => lime, [65, 20] => lime, [55, 5] => page, [55, 35] => page, [115, 20] => page, [15, 60] => black, [75, 60] => page,
+      [205, 20] => lime, [155, 20] => page, [285, 20] => red, [325, 20] => lime,
+      [30, 120] => page, [90, 120] => lime, [125, 120] => page,
+      [200, 107] => blue, [200, 120] => page, [200, 132] => red,
+      [285, 125] => lime, [375, 125] => lime, [330, 125] => page,
+      [70, 250] => lime, [55, 250] => page, [155, 220] => page,
+      [325, 220] => red, [335, 220] => blue
+    })
+  end
+
+  # …of a block that is the first box in one with a `::first-line`, too (CSS Pseudo-Elements 4 §2.1.1 and Chrome; not Firefox).
+  it 'paints the first line of a block in one' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <ol><li><div>XX XX XXX</div><div>X</div></ol><section><p><i>XX</i> XX XXX</section>
+    HTML
+      ol, section { position: absolute; left: 50px; top: 0; margin: 0; padding: 0; width: 110px; font: 20px/40px Ahem; color: black }
+      section { left: 200px }
+      p { margin: 0 }
+      li::first-line, section::first-line { background: lime; color: blue; text-decoration: underline 4px red; text-underline-offset: 4px }
+    CSS
+    expect_pixels(shot(session), {
+      [55, 20] => blue, [95, 20] => lime, [55, 33] => red, [165, 20] => page, [55, 60] => black, [55, 73] => page,
+      [205, 20] => blue, [245, 20] => lime, [205, 33] => red, [205, 60] => black
+    })
+  end
+
+  # …and its opacity, which Chrome leaves it without: CSS Pseudo-Elements 4 §2.1.2 has the property apply, and Firefox 162
+  # does. What is on the line fades as one picture.
+  it 'fades a first line' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <p>XX XX XXX<p style="left:150px"><b>XX</b> XX XXX<p style="left:280px" class=n>XX XX XXX
+    HTML
+      p { position: absolute; left: 10px; top: 0; margin: 0; width: 110px; font: 20px/40px Ahem }
+      p::first-line { background: lime; opacity: .5 }
+      .n::first-line { opacity: 0 }
+    CSS
+    faded = [128, 128, 111]
+    expect_pixels(shot(session), {
+      [15, 20] => faded, [55, 20] => [128, 255, 111], [15, 60] => black, [195, 20] => [128, 255, 111], [215, 20] => faded,
+      [285, 20] => page, [285, 60] => black
+    })
+  end
 end

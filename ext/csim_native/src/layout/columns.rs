@@ -55,7 +55,7 @@ impl Input {
             return None;
         }
         let gap = bounded(self.flex_main_gap + self.flex_main_gap_frac * room, self.flex_main_gap_math, room).max(0.0);
-        let fit = |width: f64| ((room + gap + LINE_FIT_EPS) / (width + gap).max(1.0)).floor().max(1.0);
+        let fit = |width: f64| ((units(room) + units(gap)) / (units(width) + units(gap)).max(1.0)).floor().max(1.0);
         let count = match (self.column_count, crate::walk::f32_exact(self.column_width)) {
             (count, width) if is_auto(width) => f64::from(count),
             (0, width) => fit(width),
@@ -3027,17 +3027,17 @@ impl<'a> Placing<'a> {
             let Some(p) = pass.as_mut() else { return };
             if let Some(rows) = p.rows.get_mut(i).filter(|rows| !rows.is_empty()) {
                 let table = &p.table;
-                *rows = rows.iter().flat_map(|&[at, x, y, w, h]| {
+                *rows = rows.iter().flat_map(|&[at, x, y, w, h, hang]| {
                     let own = table.get(at as usize).map_or(0.0, |b| b.rel_y);
                     let rel = [rel[0], rel[1] + own];
                     let rect = self.on_strip([x, y, w, h], rel);
                     if n.display == DISPLAY_TEXT_BLOCK {
                         let [dx, dy] = crate::writing_modes::physical_vec(self.frame.wm, self.course().shift(self.line_at(i, top, rect[1] + rect[3] / 2.0)));
-                        return vec![[at, x + dx, y + dy, w, h]];
+                        return vec![[at, x + dx, y + dy, w, h, hang]];
                     }
                     self.kept(self.course().pieces(rect)).into_iter().map(|r| {
                         let [x, y, w, h] = self.on_page(r, rel);
-                        [at, x, y, w, h]
+                        [at, x, y, w, h, hang]
                     }).collect()
                 }).collect();
             }

@@ -525,10 +525,25 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
     let mut transforms = laid.boxes.iter().any(|b| b.traits & TRAIT_TRANSFORMS != 0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
-    for &[at, x, y, w, h] in &laid.frags {
+    let mut hung: Vec<usize> = Vec::new();
+    for &[at, x, y, w, h, hang] in &laid.frags {
         if let Some(list) = by_inline.get_mut(at as usize) {
             list.push([x, y, w, h]);
         }
+        if hang != 0.0 {
+            hung.push(at as usize);
+        }
+    }
+    // (…and what one with white space that hangs reaches without that: `RealmState::unhung`)
+    hung.sort_unstable();
+    hung.dedup();
+    for &[at, x, y, w, h, hang] in laid.frags.iter().filter(|f| !hung.is_empty() && hung.binary_search(&(f[0] as usize)).is_ok()) {
+        let Some((id, style)) = inline_nids.get(at as usize).and_then(|&v| nid(v)).and_then(|id| Some((id, box_style(arena, id)?))) else { continue };
+        let mut rect = corners([x, y, w, h]);
+        let axis = usize::from(crate::writing_modes::is_vertical(crate::writing_modes::wm_of(&style)));
+        rect[axis] -= hang.min(0.0);
+        rect[axis + 2] -= hang.max(0.0);
+        union(arena.unhung.entry(id).or_insert(NO_REACH), rect);
     }
     // (…an element tabled more than once — an inline box broken around block-level boxes, its pieces and the runs of
     // blocks between them — has its fragments in table order: walk.rs `mixed_block`)
@@ -1677,7 +1692,8 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     }
     let _measuring = Measuring::extent(arena);
     let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id) } else { placed_box(arena, id)? };
-    let mut e = Extent { outer: [x, y, x + w, y + h], inflow: NO_REACH, kids: NO_REACH };
+    // (…white space that hangs being no overflow)
+    let mut e = Extent { outer: arena.unhung.get(&id).copied().unwrap_or([x, y, x + w, y + h]), inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;
     // (…its LINE BOXES' content, which the scrollable overflow holds as it holds boxes — a `nowrap` line, an unbreakable
     // word — and which the end padding follows as an in-flow child's margin box does; a line that holds nothing of any

@@ -227,12 +227,12 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
   end
 
   # A fieldset's RENDERED legend is a block box to the readers whatever inline-level display it declares (HTML blockifies
-  # it): transformed, with a client box and a transform origin (Chrome: x 23, clientWidth 23, `11.6px 11px`).
+  # it): transformed, with a client box and a transform origin (Chrome: x 23, clientWidth 23, `11.6016px 11px`).
   it 'reads a rendered legend as the block it is laid out as' do
     s = page(
       '<body style="font: 16px monospace; margin: 0"><fieldset><legend id="l" style="display: ruby; transform: translateX(7px)">lg</legend>c</fieldset></body>'
     )
-    expect(s.evaluate_script('[Math.round(l.getBoundingClientRect().x), l.clientWidth, getComputedStyle(l).transformOrigin]')).to eq([23, 23, '11.6px 11px'])
+    expect(s.evaluate_script('[Math.round(l.getBoundingClientRect().x), l.clientWidth, getComputedStyle(l).transformOrigin]')).to eq([23, 23, '11.6016px 11px'])
   end
 
   # …and the walk lays it out as one: its own width and `auto` margins apply whatever inline-level display it declares
@@ -442,7 +442,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
       '<body style="font: 16px monospace; margin: 0"><div style="width: 20px; word-break: break-all"><span id="a">ab<b>cd</b>ef</span></div>' \
       '<div style="width: min-content; word-break: break-all" id="b"><span>ab<b>cd</b>ef</span></div></body>'
     )
-    expect(s.evaluate_script('[a.getClientRects().length, b.getBoundingClientRect().width]')).to eq([3, 9.6])
+    expect(s.evaluate_script('[a.getClientRects().length, b.getBoundingClientRect().width]')).to eq([3, 9.609375])
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end
 
@@ -517,7 +517,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
       '<div style="width: min-content; overflow-wrap: anywhere" id="e">ab.</div></div>' \
       '<div style="width: 40px" id="f">xx ab&#x200B;<b>cdcd</b></div></body>'
     )
-    expect(s.evaluate_script(<<~JS)).to eq([66, [19.2, 28.8], [19.2, 28.8], [28.8, 28.8, 9.6], [9.6, 28.8, 28.8, 19.2], 9.6, 66])
+    expect(s.evaluate_script(<<~JS)).to eq([66, [19.2, 28.8], [19.2, 28.8], [28.8, 28.8, 9.6], [9.6, 28.8, 28.8, 19.2], 9.61, 66])
       [
         a.getBoundingClientRect().height,
         [...b.getClientRects()].map((r) => +r.width.toFixed(2)),
@@ -717,7 +717,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     table = '<table id="t" cellspacing="10" style="font: 16px monospace"><tr><td rowspan="2">a</td></tr><tr><td id="b" colspan="2">b</td></tr></table>'
     math = %w[round(50%,7px) mod(50%,40px) hypot(30%,40px)].map {|v| %(<div class="m" style="width: #{v}">x</div>) }.join
     s = page(%(<body style="margin: 0">#{table}<div style="width: 300px">#{math}</div></body>))
-    expect(s.evaluate_script(<<~JS)).to eq([53.2, 31.6, 147, 30, 98.49])
+    expect(s.evaluate_script(<<~JS)).to eq([53.22, 31.61, 147, 30, 98.49])
       [
         +t.getBoundingClientRect().width.toFixed(2),
         +b.getBoundingClientRect().x.toFixed(2),
@@ -728,7 +728,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
       '<html style="position: absolute; top: 10px; left: 20px"><body style="margin: 8px; font: 16px monospace">' \
       '<div>hello world</div></body></html>'
     )
-    expect(root.evaluate_script('(r => [r.x, r.y, +r.width.toFixed(2)])(document.documentElement.getBoundingClientRect())')).to eq([20, 10, 121.6])
+    expect(root.evaluate_script('(r => [r.x, r.y, +r.width.toFixed(2)])(document.documentElement.getBoundingClientRect())')).to eq([20, 10, 121.61])
     # …and a face that sets no letters — a colour emoji font — sets its own space on its own line box, and the letters in
     # the default face it falls back to, serif: 62.55 x 19 for `abc def`, where Chrome's 62.64 rounds the emoji face's
     # space to the whole pixel (Firefox, whose serif is Noto Serif: 70.88 x 19)
@@ -775,8 +775,8 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     read = '(r => [r.x, r.y, +r.width.toFixed(1), r.height])(document.documentElement.getBoundingClientRect())'
     expect(root['position: fixed; inset: 0'].evaluate_script(read)).to eq([0, 0, 1024, 768])
     expect(root['position: absolute; left: 0; right: 0; width: 200px; margin: 0 auto'].evaluate_script(read)).to eq([412, 0, 200, 38])
-    expect(root['position: absolute; right: 30px; bottom: 20px'].evaluate_script(read)).to eq([872.4, 710, 121.6, 38])
-    expect(root['float: right'].evaluate_script(read)).to eq([902.4, 0, 121.6, 38])
+    expect(root['position: absolute; right: 30px; bottom: 20px'].evaluate_script(read)).to eq([872.390625, 710, 121.6, 38])
+    expect(root['float: right'].evaluate_script(read)).to eq([902.390625, 0, 121.6, 38])
     # (…clamped by its max-width between both insets, and centred there on `auto` margins: Chrome's 500 at 262)
     expect(root['position: absolute; top: 0; left: 0; right: 0; max-width: 500px; margin: auto'].evaluate_script(read)).to eq([262, 0, 500, 38])
     # (…and as tall as the room between both vertical insets, clamped by its min / max-height and centred on `auto`

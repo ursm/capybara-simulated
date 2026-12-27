@@ -37,12 +37,38 @@ use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, i
 fn is_auto(v: f64) -> bool {
     v.is_nan()
 }
-// How much a line may exceed its band and still count as fitting. A line's widths are summed word by word, in more digits than
-// a style's length keeps (an f32's: 0.0001px off at 2000px), so a box whose content is EXACTLY its band wide — a script's
-// `style.width` set to the width it measured — would land on that rounding. "Exactly fits" is the answer it should give, as it
-// is in Chrome and Firefox, neither of which goes by such a difference: both have units of their own, 1/64 and 1/60 of a px.
-const LINE_FIT_EPS: f64 = 2e-4;
-// …and the slack, a sum's own rounding, for whether something on a line stands past where its hanging white space began.
+// The unit sizes go by where one has to fit another. The layout is in floats, where Chrome's is in 1/64 px and Firefox's in
+// 1/60 px, so what is exact, or off by less than a unit, there has to be told so here:
+// - what a box's text asks of its width is rounded UP to the unit (`units_up`, by `text_intrinsic`), and what is less than
+//   one over its room fits there (`overflows`): a page writes a width it measured back in the digits a style keeps
+//   (`rect.width.toFixed(2)`, `getComputedStyle`'s six), and the box so sized holds the lines it held;
+// - what a box takes of a row of floats or flex items is rounded DOWN to it (`outer_units`), and fits the row's room exactly
+//   or not at all (`exceeds`): six floats of `width: 16.67%` are one row of 300px, and seven of 14.29% are two. The room is the
+//   nearest of them, as Firefox has it: a script writes a row the width its boxes came to in those digits too.
+// Both as Chrome has them, whose unit this is; Firefox rounds each length to the nearest of its own.
+const LAYOUT_UNIT: f64 = 1.0 / 64.0;
+// A sum's own rounding, in units: no part of a size.
+const UNIT_SLOP: f64 = 1e-4;
+fn units_up(v: f64) -> f64 {
+    (v / LAYOUT_UNIT - UNIT_SLOP).ceil() * LAYOUT_UNIT
+}
+// Whether `used` is too much for the `room` of a line of text: its size in units more than one over it.
+fn overflows(used: f64, room: f64) -> bool {
+    used > room && units_up(used) > room + LAYOUT_UNIT
+}
+// …and what boxes take, in units, for the room of a row of floats or flex items.
+fn exceeds(taken: f64, room: f64) -> bool {
+    taken > (room / LAYOUT_UNIT).round() * LAYOUT_UNIT
+}
+// The whole units of `v`, a negative one's towards zero too.
+fn units(v: f64) -> f64 {
+    (v / LAYOUT_UNIT + UNIT_SLOP.copysign(v)).trunc() * LAYOUT_UNIT
+}
+// …and of a margin box, `w` and the margins beside it, each by itself.
+fn outer_units(w: f64, ml: f64, mr: f64) -> f64 {
+    units(w) + units(ml) + units(mr)
+}
+// The slack, a sum's own rounding, for whether something on a line stands past where its hanging white space began.
 const HANG_CUT_EPS: f64 = 1e-9;
 // An `imposed_h` that asks `measure` for a box's content height, its declared height set aside — see
 // `Input::with_imposed_height`. (A negative-infinite height is no height a layout could impose.)
@@ -996,6 +1022,8 @@ pub(crate) type RunText = Option<std::rc::Rc<[u16]>>;
 // how much further up an ATOMIC is, the second alone. NaN first where it is as on any line. Then where from their start its text
 // is, past the figures of all the runs, where its `text-transform` makes it another there: a unit each, as many as it has.
 pub(crate) const FIRST_FIGURES: usize = 10;
+// …and before them, what its box is on that line: the height and the ascent of the strut, then of its content box.
+pub(crate) const FIRST_BOX: usize = 4;
 impl Run {
     pub(crate) fn on_first_line(&self, figures: &[f64]) -> Run {
         let [lh, asc, face, size, ls, ws, tab_px, tab_min, shift, _] = *figures else { return *self };
@@ -1010,7 +1038,7 @@ impl Run {
 // …and all of a block's `runs`, with their texts, of the figures `first` it has for them (`Input::first_line_in`): none where
 // no `::first-line` styles them.
 fn on_first_line(runs: &[Run], run_texts: &[RunText], first: &[f64]) -> (Vec<Run>, Vec<RunText>) {
-    let figures = first.get(2..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
+    let figures = first.get(FIRST_BOX..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
     let of = |((run, text), own): ((&Run, &RunText), &[f64])| {
         let cased = text.as_deref().filter(|_| !own[FIRST_FIGURES - 1].is_nan()).map(|text| {
             let at = own[FIRST_FIGURES - 1] as usize;
@@ -1892,9 +1920,11 @@ pub(crate) struct Laid {
     pub(crate) boxes: Vec<Box>,
     pub(crate) frags: Vec<FragRow>,
     // …and the text pieces, where the pass was asked for them (`TextRow`), and the rows of white space with no text of its
-    // run beside it (`WHITE_ALONE`), each with how many pieces come before it.
+    // run beside it (`WHITE_ALONE`), each with how many pieces come before it, and those of the first lines themselves
+    // (`LINE_ITSELF`).
     pub(crate) texts: Vec<TextRow>,
     pub(crate) whites: Vec<(usize, TextRow)>,
+    pub(crate) first_lines: Vec<TextRow>,
     // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
     pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
     // …and what the columns of its multi-column containers leave (columns.rs).
@@ -2005,8 +2035,9 @@ impl InlineBox {
         if self.rtl { [end, start] } else { [start, end] }
     }
 }
-// …and what the pass answers for one: [inline index, x, y, w, h] per fragment, in document coordinates.
-pub(crate) type FragRow = [f64; 5];
+// …and what the pass answers for one: [inline index, x, y, w, h, hang] per fragment, in document coordinates — `hang` how
+// much of it, along its line, is preserved white space that hangs at an end of that: its right end, or below 0 its left one.
+pub(crate) type FragRow = [f64; 6];
 // One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, beside] — the
 // run's index in the pass's stream and the UTF-16 range of its text the piece draws (an EMPTY range is the HYPHEN a soft
 // hyphen shows where the line breaks at it, which is in no text — at the end of the piece the soft hyphen ends), where
@@ -2045,6 +2076,9 @@ pub(crate) const ON_FIRST_LINE: u8 = 8;
 // …and that it is no piece, but white space with no other text of its run on its line (`line_layout`'s `note_white!`): up to the
 // newline that ends the line, where one does, and a collapsible run of it as wide as its one space.
 pub(crate) const WHITE_ALONE: u8 = 16;
+// …and that it is the box of a first line a `::first-line` styles, from where its content starts to where that ends and as tall
+// as its font's content box: its run any of its block's.
+pub(crate) const LINE_ITSELF: u8 = 32;
 // A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
 pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
     if r[TEXT_ROW_WM] == 0.0 {
@@ -2119,6 +2153,22 @@ struct FragLine {
     // …and, on a line that reorders (bidi.rs `LineOrder`), the pieces the box's stretch of it lies in once it has, each a
     // fragment of its own: one for each run of one bidi level it holds, in logical order (`LineOrder::interval`).
     pieces: Vec<[f64; 2]>,
+    // …and where its line's preserved white space hangs, if any does.
+    hangs: Option<LineHang>,
+}
+// Where a line's preserved white space hangs: past the `[left, right]` its content reaches, and no more than there is of it.
+#[derive(Clone, Copy)]
+struct LineHang {
+    past: [f64; 2],
+    most: f64,
+}
+impl LineHang {
+    // How much of what is on the line from `left` to `right` hangs (`FragRow`).
+    fn of(&self, left: f64, right: f64) -> f64 {
+        let most = self.most.min(right - left).max(0.0);
+        let [before, after] = [(self.past[0] - left).clamp(0.0, most), (right - self.past[1]).clamp(0.0, most)];
+        if after > 0.0 { after } else { -before }
+    }
 }
 // …and the box itself as the line layout sees it: where it OPENED (`open_x` / `open_top` / `open_line`, which an
 // EMPTY box's fragment is read off), and — where the line it opened on became a line — how far that line's baseline is
@@ -2227,21 +2277,23 @@ impl FragStore {
     // What the pass laid out, in record order, once `place` has put every fragment and text piece in the document's
     // frame.
     #[allow(clippy::type_complexity)]
-    fn take() -> (Vec<FragRow>, Vec<TextRow>, Vec<(usize, TextRow)>) {
+    fn take() -> (Vec<FragRow>, Vec<TextRow>, Vec<(usize, TextRow)>, Vec<TextRow>) {
         FRAG_PASS.with(|m| {
             let mut pass = m.borrow_mut();
             let Some(p) = pass.as_mut() else { return Default::default() };
             let frags = p.rows.iter_mut().flat_map(std::mem::take).collect();
             let pieces = p.texts.iter().flatten().map(Vec::len).sum();
-            let (mut texts, mut whites) = (Vec::with_capacity(pieces), Vec::new());
+            let (mut texts, mut whites, mut first_lines) = (Vec::with_capacity(pieces), Vec::new(), Vec::new());
             for row in p.texts.iter_mut().flatten().flat_map(std::mem::take) {
-                if row[10] as u8 & WHITE_ALONE != 0 {
+                if row[10] as u8 & LINE_ITSELF != 0 {
+                    first_lines.push(row);
+                } else if row[10] as u8 & WHITE_ALONE != 0 {
                     whites.push((texts.len(), row));
                 } else {
                     texts.push(row);
                 }
             }
-            (frags, texts, whites)
+            (frags, texts, whites, first_lines)
         })
     }
 }
@@ -2344,6 +2396,9 @@ fn place_frags(i: usize, own: Frame) {
         if let Some(rows) = p.rows.get_mut(i) {
             for r in rows.iter_mut() {
                 [r[1], r[2], r[3], r[4]] = own.to_page([r[1], r[2], r[3], r[4]]);
+                if own.wm == crate::writing_modes::WM_SIDEWAYS_LR {
+                    r[5] = -r[5]; // (…whose lines run up the page)
+                }
             }
         }
         if let Some(rows) = p.texts.as_mut().and_then(|t| t.get_mut(i)) {
@@ -2417,7 +2472,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, Vec<Option<ChunkRoot>>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), first_lines: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -2549,9 +2604,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // The inline boxes' fragments, each laid out by the text block its runs belong to and placed with it. A box no
     // text block answered for is left out: every tabled box belongs to a committed stream, so an absent one is a
     // bug to see, not a box to guess at.
-    let (frags, texts, whites) = FragStore::take();
+    let (frags, texts, whites, first_lines) = FragStore::take();
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len() + whites.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts, whites, tracks: TrackStore::take(), columns })
+    Outcome::LaidOut(Laid { boxes, frags, texts, whites, first_lines, tracks: TrackStore::take(), columns })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -2853,6 +2908,8 @@ fn line_layout(
     // EXCLUSIVE — every placement zeroes the other — and only a line that WRAPPED hangs the preserved ones
     // (`close_line!`).
     let mut hang_pre = 0.0f64;
+    // (…whether the last of that is ideographic spaces)
+    let mut wide_hang = false;
     // …and WHICH of this line's gaps the collapsible hang began at, for the justify cut: the gaps from there on
     // hang, the ones before are between words. By ORDER, not by coordinate: an edge after the hang (a closing
     // margin) moves the pen without ending it, and a negative one moves it back past a real gap, so no
@@ -2958,6 +3015,7 @@ fn line_layout(
                     past: [past, 0],
                     base: 0.0,
                     pieces: Vec::new(),
+                    hangs: None,
                 });
                 line_frags.push(fi);
             }
@@ -3217,8 +3275,8 @@ fn line_layout(
         }};
     }
     // A collapsible space goes down on the line and HANGS there until content follows it: its advance, and — a
-    // real separator, not a zero-width opportunity — its justification gap, the index the hang began at, and the
-    // end of any run of preserved spaces before it.
+    // real separator, not a zero-width opportunity — its justification gap and the index the hang began at. The preserved
+    // spaces before it hang with it.
     macro_rules! hang_space {
         ($sep:expr, $w:expr) => {{
             if $sep {
@@ -3226,7 +3284,6 @@ fn line_layout(
                     hang_gap = Some(line_gaps.len());
                 }
                 note_gap!(band_l!(total) + line_x);
-                hang_pre = 0.0;
             }
             if hang == 0.0 {
                 hang_at = band_l!(total) + line_x;
@@ -3427,6 +3484,10 @@ fn line_layout(
             // The collapsible hang comes off EVERY line's end, the preserved one only a wrapped line's. (A forced
             // close has a collapsible hang to take off only where a space pending at an edge went down BEFORE the
             // edge.)
+            // (…and with a collapsible one after it, not where the line has room for it: Chrome and Firefox)
+            if $wrap && hang > 0.0 && hang_pre > 0.0 && !overflows(line_x - hang, line_w(total)) {
+                hang_pre = 0.0;
+            }
             let end = line_x - hang - if $wrap { hang_pre } else { 0.0 };
             // (…and what a box that takes its edges on every fragment has where the line's reordering parts it)
             let boxes: Vec<(usize, usize, usize)> = if bidi.is_some() {
@@ -3449,7 +3510,7 @@ fn line_layout(
             // `line_gaps` is pushed in flow order — not about x: a negative horizontal margin can carry a
             // later gap to a smaller coordinate, and a coordinate cut then keeps it and drops one before it.
             let gaps: Vec<f64> = if justifying && $wrap && free > 0.0 && line_placed {
-                let hangs = hang_gap.or(pre_gap.filter(|_| hang_pre > 0.0)).unwrap_or(line_gaps.len());
+                let hangs = pre_gap.filter(|_| hang_pre > 0.0).or(hang_gap).unwrap_or(line_gaps.len());
                 line_gaps[..hangs.min(line_gaps.len())].to_vec()
             } else {
                 Vec::new()
@@ -3464,13 +3525,16 @@ fn line_layout(
             // horizontal margin and its `position: relative` offset both carry its x across gap boundaries
             // while leaving the gaps before it exactly as they were. (Chrome puts a `margin-left: -12px`
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
+            let (mut shown, mut hangs) = ([0.0; 2], None);
             if on_line {
                 let left = band_l!(total) + dx;
                 // (…without the preserved spaces the band has no room for at the end of a line none wraps, which hang there: CSS
                 // Text 3 §4.1.2, "conditionally")
                 let over = if $wrap { 0.0 } else { hang_pre.min(-free).max(0.0) };
                 let (before, past) = if line_rtl.get() { (over, 0.0) } else { (0.0, over) };
-                reach = [reach[0].min(left + before), reach[1].max(left + end + parted + gaps.len() as f64 * extra - past)];
+                shown = [left + before, left + end + parted + gaps.len() as f64 * extra - past];
+                reach = [reach[0].min(shown[0]), reach[1].max(shown[1])];
+                hangs = (over > 0.0 || $wrap && hang_pre > 0.0).then_some(LineHang { past: shown, most: hang_pre });
             }
             let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
             // An out-of-flow MARKER is not a box on the line — it records a static position, which may sit
@@ -3583,6 +3647,13 @@ fn line_layout(
                     None => texts.push(row),
                 }
             }
+            // …and the box a `::first-line` makes of the line, as an inline one around all that is on it.
+            if let (0, true, true, &[_, _, h, asc, ..]) = (line_no, on_line, recording, first) {
+                let mut row = [0.0; TEXT_ROW_LEN];
+                row[3..7].copy_from_slice(&[shown[0], total + line_base - if over_is_end { h - asc } else { asc }, total + line_asc, shown[1] - shown[0]]);
+                (row[9], row[10]) = (h, f64::from(LINE_ITSELF));
+                texts.push(row);
+            }
             // …and the inline boxes' pieces on it, by the same COORDINATE rule the markers use (`shift_at` of a
             // piece's `min_x` and right edges, not how many gaps precede it), then stamped with the line's ascent —
             // which is what puts each piece on the line's baseline. A box with no piece yet that opened here (this
@@ -3636,6 +3707,7 @@ fn line_layout(
                 let base = base_of(frags[fi].hung);
                 if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
                     l.base = base;
+                    l.hangs = hangs;
                 }
             }
             line_frags.clear();
@@ -3778,16 +3850,16 @@ fn line_layout(
             // (…from where the pen stands on an edge-only line: a negative edge moves it back, and a word behind
             // one fits a band its width alone does not.)
             let used = if line_placed { line_x } else { 0.0 };
-            if !floats.borrow().is_empty() && !line_has_content && used + w > band_w!(total) + LINE_FIT_EPS {
+            if !floats.borrow().is_empty() && !line_has_content && overflows(used + w, band_w!(total)) {
                 let fy = top + total;
                 let taken = || indent_now.get() + cloned.get()[1];
-                if float_fit_y(&floats.borrow(), fy, w + taken(), cl, cr, strut_lh) > fy {
+                if float_fit_y(&floats.borrow(), fy, w + taken(), overflows, cl, cr, strut_lh) > fy {
                     if line_placed {
                         soft_break!();
                         w += unplaced(&open) - waiting; // (…the edges the fresh line has again)
                     }
                     let fy = top + total;
-                    let at = float_fit_y(&floats.borrow(), fy, w + taken(), cl, cr, strut_lh);
+                    let at = float_fit_y(&floats.borrow(), fy, w + taken(), overflows, cl, cr, strut_lh);
                     if at > fy {
                         // (…and what the line noted for its reordering — its isolates and edges, none of them content —
                         // with the band it moves to)
@@ -3899,7 +3971,7 @@ fn line_layout(
                 if empty && (last_oof > frags[own].run || flushes && awaits_content(&open, &runs[ri + 1..], &run_texts[ri + 1..])) {
                     let ow = unplaced(&open);
                     let (end, space) = before_space!(0.0);
-                    unit_fits = end + ow + glued!(ri - 1, After::Nothing, Some(space)) <= band_w!(total) + LINE_FIT_EPS;
+                    unit_fits = !overflows(end + ow + glued!(ri - 1, After::Nothing, Some(space)), band_w!(total));
                     if !unit_fits {
                         place_pending_space!();
                         take_break!();
@@ -4042,6 +4114,18 @@ fn line_layout(
                 // inside the span is a second run of the same unit. Under a PRESERVING mode the unit is the first
                 // newline-SEGMENT — a newline after it breaks the line regardless.
                 let mut space_w = space_width(run)?;
+                // (…an ideographic space at the end of an element hangs in the text of that alone, and in that of one direction:
+                // Firefox, and Chrome for most)
+                if wide_hang && (!preserve || spaces_break) {
+                    (hang_pre, wide_hang) = (0.0, false);
+                }
+                macro_rules! turn_wide_hang {
+                    ($at:expr) => {
+                        if wide_hang && bidi.as_ref().is_some_and(|b| $at > 0 && b.of(ri, $at) != b.of(ri, $at - 1)) {
+                            (hang_pre, wide_hang) = (0.0, false);
+                        }
+                    };
+                }
                 // Whether the line that ended was a styled first one, and the run is another on the next: what was measured in it
                 // is to be measured again.
                 macro_rules! restyled {
@@ -4168,7 +4252,7 @@ fn line_layout(
                         };
                         let mut pending_w = pending_space.map_or(0.0, |p| p.w);
                         let ow = unplaced(&open);
-                        let room = band_w!(total) + LINE_FIT_EPS;
+                        let room = band_w!(total);
                         let mut unit = 0.0f64;
                         // …and what of it is the run's own leading space, which a break before it takes away.
                         let mut lead = 0.0f64;
@@ -4179,7 +4263,7 @@ fn line_layout(
                             // below is asked of the WHOLE run plus the pending open edges, so a truncated prefix
                             // would drop the line on the wrong answer.
                             let stop_at = if floats.borrow().is_empty() { room } else { f64::INFINITY };
-                            while k < end && line_x + pending_w + ow + unit <= stop_at {
+                            while k < end && !overflows(line_x + pending_w + ow + unit, stop_at) {
                                 if is_ws_u16(text[k]) {
                                     let ws_start = k;
                                     while k < end && is_ws_u16(text[k]) {
@@ -4225,7 +4309,7 @@ fn line_layout(
                             }
                             unit_fits = true;
                         }
-                        if breaks && (has_body || unit > 0.0) && line_x + pending_w + ow + unit > room {
+                        if breaks && (has_body || unit > 0.0) && overflows(line_x + pending_w + ow + unit, room) {
                             // The collapsed space still pending goes down first, as a HANG: it counts as placed
                             // where the flow met it, and that placement ends any run of preserved spaces before
                             // it — dropped with the line instead, the wrapped line would be aligned as if they
@@ -4307,9 +4391,9 @@ fn line_layout(
                                             // starts — so the unit is the segment alone)
                                             if seg_end > from {
                                                 let seg_w = measure_at(run, &text[from..seg_end], band_l!(total) + line_x)?;
-                                                if seg_w > band_w!(total) + LINE_FIT_EPS {
+                                                if overflows(seg_w, band_w!(total)) {
                                                     let fy = top + total;
-                                                    let at = float_fit_y(&floats.borrow(), fy, seg_w + indent_now.get() + cloned.get()[1], cl, cr, strut_lh);
+                                                    let at = float_fit_y(&floats.borrow(), fy, seg_w + indent_now.get() + cloned.get()[1], overflows, cl, cr, strut_lh);
                                                     if at > fy {
                                                         total += at - fy;
                                                     }
@@ -4329,7 +4413,7 @@ fn line_layout(
                                         // settles here, on this line, rather than wherever the next word lands.
                                         // (…one that breaks goes on a line it fits: after another or an ideographic one, after an atomic or a `<wbr>`
                                         // that gives the opportunity, or by an `overflow-wrap`'s emergency break)
-                                        if spaces_break && line_has_content && (pending_space.is_some_and(|p| p.breaks) || opens || i > 0 && text[i - 1] == IDEOGRAPHIC_SPACE || pending_space.is_none() && word_mode(run) >= 2) {
+                                        if spaces_break && line_has_content && (pending_space.is_some_and(|p| p.breaks) || opens || pending_space.is_none() && word_mode(run) >= 2) {
                                             let ow = unplaced(&open);
                                             let (end, _) = before_space!(0.0);
                                             let waits = pending_space.map_or(0.0, |p| p.w);
@@ -4340,7 +4424,7 @@ fn line_layout(
                                                 let ib = inline_box(r.font as usize).resolved(content_w, pct_h).oriented(bidi.is_some());
                                                 if ib.clone { 0.0 } else { ib.right + ib.mr } // (…a cloned one's the band leaves out)
                                             }).sum();
-                                            if line_x + waits + ow + adv + closing > band_w!(total) + LINE_FIT_EPS {
+                                            if overflows(line_x + waits + ow + adv + closing, band_w!(total)) {
                                                 place_pending_space!();
                                                 take_break!();
                                                 pending_space = None;
@@ -4362,16 +4446,9 @@ fn line_layout(
                                             }
                                             line_x += w;
                                             grow!(extent);
-                                            if ps.sep {
-                                                // …a REAL collapsed space ENDS the run of preserved ones before
-                                                // it (`hang_pre` is zeroed, then re-seeded below). The zero-width
-                                                // marker is only an opportunity and ends nothing — and "real" is
-                                                // a question about what the space IS, not about what it
-                                                // measures, the same one the gap above asks. (KNOWN GAP: Chrome
-                                                // does not end the preserved run at a collapsible-space
-                                                // placement, so a cancelled separator between two `pre-wrap`
-                                                // runs is 132.4 here against Chrome's 151.578.)
-                                                hang_pre = 0.0;
+                                            // (…between two runs of preserved ones, one of those that hang)
+                                            if hang_pre > 0.0 {
+                                                hang_pre += w;
                                             }
                                         }
                                         flush_open_edges!();
@@ -4430,6 +4507,7 @@ fn line_layout(
                                             hang_pre = 0.0;
                                         } else {
                                             hang_pre += adv;
+                                            wide_hang = false;
                                         }
                                         grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
                                         // …and it REPLACES whatever opportunity the text before it left, just
@@ -4502,6 +4580,7 @@ fn line_layout(
                             i += 1;
                         }
                         let word = &text[start..i];
+                        turn_wide_hang!(start);
                         // A WORD holds no tab: the tokenizer splits on white space and a tab is white space.
                         // So it is measured with no pen (`measure_word`), and so are the pieces it splits into.
                         let width = measure_word(run, word)?;
@@ -4557,14 +4636,14 @@ fn line_layout(
                         // `break_unit_len` either way — one unit per code point under a per-character mode, wide
                         // characters as units of their own otherwise.
                         let wrap_mode = word_mode(run);
-                        let (break_all, keep_all) = (breaks_all(run), keeps_all(run));
+                        let (break_all, units) = (breaks_all(run), Units::of(run));
                         // A word holding a WIDE character always breaks into units — it is not a question of
                         // room, the character IS the opportunity — where an in-word Latin break is offered only
                         // to a word too wide for the band. A piece holding a wide character is cut into its wide
                         // units, and per character under `break-all` alone; what is between two of them, where
                         // that is wider than the band itself (`cut_to`).
                         // (…but one `keep-all` leaves whole, a word like any other)
-                        let whole = || keep_all && break_unit_len(text, start, i, false, false, true) == i - start;
+                        let whole = || units.keep_all && !text[start..i].iter().any(|&u| units.ends_at(u.into())) && break_unit_len(text, start, i, false, false, units) == i - start;
                         let has_wide = run_has_wide && text[start..i].iter().any(|&u| is_wide_unit(u)) && !whole();
                         // …and a HYPHEN or dash inside the word, or a zero-width or fixed-width space, is an opportunity of its
                         // own, whatever the room (§UAX #14): `well-known` is two PIECES wherever it sits, so the word takes the unit
@@ -4600,8 +4679,10 @@ fn line_layout(
                         // break-all, the `break-spaces` space after it, which only an emergency break falls before: an
                         // `overflow-wrap`'s, taken there and not in a word that fits. Chrome and Firefox)
                         // (…but for one after an ideographic space, which may break before it)
-                        let space_after = if spaces_break && i < text.len() && text[i] != 0x0A && text[i - 1] != IDEOGRAPHIC_SPACE { space_w } else { 0.0 };
-                        let glued_tail = if i == text.len() && !no_wrap && wrap_mode != 0 {
+                        let space_after = if spaces_break && i < text.len() && text[i] != 0x0A { space_w } else { 0.0 };
+                        let glued_tail = if units.ends_at(text[i - 1].into()) {
+                            0.0
+                        } else if i == text.len() && !no_wrap && wrap_mode != 0 {
                             glued!(ri, after.text(&text[..i], within, !no_wrap), None, !break_all)
                         } else if break_all {
                             space_after
@@ -4612,20 +4693,20 @@ fn line_layout(
                         let fills = line_has_content
                             && (break_all || wrap_mode != 0 && glued_on)
                             && band.is_some_and(|b| {
-                                line_x + unplaced(&open) + width + glued_tail > b + LINE_FIT_EPS
+                                overflows(line_x + unplaced(&open) + width + glued_tail, b)
                             });
                         // (…where break-all's rules glue it, or its boundary does not wrap, an `overflow-wrap` breaks it all the same,
                         // the two having no line that holds them; an ideographic space hangs)
                         let glued_break = fills && glued_on && (!break_all || wrap_mode >= 4) && text[start] != IDEOGRAPHIC_SPACE;
                         // (…less the edges a fresh line opens with)
-                        let split_band = band.map(|b| b - cloned.get()[0]).filter(|&a| has_wide || word_cut || word_shy || fills || unplaced(&open) + width + glued_tail > a + LINE_FIT_EPS);
+                        let split_band = band.map(|b| b - cloned.get()[0]).filter(|&a| has_wide || word_cut || word_shy || fills || overflows(unplaced(&open) + width + glued_tail, a));
                         if let Some(avail) = split_band {
                             // The over-long word's break opportunity before it (a space / atomic) is what `first`
                             // and the loop's fit tests act on; capture it before the fresh-line break clears the
                             // line.
                             let preceded = space_breaks || opens || glued_break;
                             // (…a `break-all` word cut between its characters wherever the line has no room for all of it)
-                            let over = fills || unplaced(&open) + width + glued_tail > avail + LINE_FIT_EPS;
+                            let over = fills || overflows(unplaced(&open) + width + glued_tail, avail);
                             // The space before the word stays on the line it hangs from — unless a fresh line is
                             // taken below before anything is placed, which drops it with the line it closes.
                             let mut space_pending = space_on_line;
@@ -4641,7 +4722,7 @@ fn line_layout(
                                 let piece_wide = has_wide && text[u..pend].iter().any(|&c| is_wide_unit(c));
                                 let piece_w = if u == start && pend == i { width } else { measure_word(run, &text[u..pend])? };
                                 let tail_w = if pend == i { glued_tail } else { 0.0 };
-                                let per_char = if break_all { over } else { wrap_mode != 0 && !piece_wide && (fills && first || unplaced(&open) + piece_w + tail_w > avail + LINE_FIT_EPS) };
+                                let per_char = if break_all { over } else { wrap_mode != 0 && !piece_wide && (fills && first || overflows(unplaced(&open) + piece_w + tail_w, avail)) };
                                 // break-word / anywhere first move a piece they must cut to a fresh line, where a
                                 // break opportunity sits — exactly the normal break-before condition, which the
                                 // over-long piece always satisfies. break-all takes no fresh line: it fills the
@@ -4657,11 +4738,12 @@ fn line_layout(
                                 let tail = if word_shy { trailing_shys(&text[u..pend]) } else { 0 };
                                 let cut_end = if tail > 0 && pend - u > tail { pend - tail } else { pend };
                                 // (…where an emergency break cut a glued unit, up to the end of what it cut.)
-                                let glued_unit = if first && glued_break && break_all { break_unit_len(text, u, pend, true, false, keep_all) } else { 0 };
+                                let glued_unit = if first && glued_break && break_all { break_unit_len(text, u, pend, true, false, units) } else { 0 };
                                 let (mut emergency_end, mut cut_to) = (u + glued_unit, u);
                                 while u < pend {
+                                    turn_wide_hang!(u);
                                     let per_char = per_char || u < cut_to;
-                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, per_char && (!break_all || u < emergency_end), keep_all);
+                                    let mut ulen = break_unit_len(text, u, cut_end.max(u + 1), per_char, per_char && (!break_all || u < emergency_end), units);
                                     if u + ulen == cut_end && cut_end < pend {
                                         ulen = pend - u;
                                     }
@@ -4672,20 +4754,20 @@ fn line_layout(
                                     // An emergency break is taken only where the line has no other, so the unit first
                                     // takes the ordinary one before it, to a fresh line — `ab.......` in 30px is "a" /
                                     // "b.." / "..." / ".." in Chrome, the `b` glued to the dots.)
-                                    if per_char && wrap_mode >= 4 && u >= emergency_end && cw > avail + LINE_FIT_EPS {
+                                    if per_char && wrap_mode >= 4 && u >= emergency_end && overflows(cw, avail) {
                                         emergency_end = u + ulen;
                                         if (may_end!()) && (!first || preceded) {
                                             take_break!();
                                             go_on_restyled!('text, u);
                                             space_pending = false;
                                         }
-                                        ulen = break_unit_len(text, u, cut_end.max(u + 1), true, true, keep_all);
+                                        ulen = break_unit_len(text, u, cut_end.max(u + 1), true, true, units);
                                         cw = measure_word(run, &text[u..u + ulen])?;
                                     }
                                     let past_end = if !spaces_break && text[u + ulen - 1] == IDEOGRAPHIC_SPACE { ideographic_spaces(run, &text[u..u + ulen])? } else { 0.0 };
                                     // (…and a part of a word with a wide character in it is cut so where it is wider, with the edges beside it)
                                     let beside = unplaced(&open) + if u + ulen == i { tail_w } else { 0.0 };
-                                    if !per_char && wrap_mode != 0 && ulen > 1 && beside + cw - past_end > avail + LINE_FIT_EPS {
+                                    if !per_char && wrap_mode != 0 && ulen > 1 && overflows(beside + cw - past_end, avail) {
                                         cut_to = u + ulen;
                                         if !break_all && (may_end!()) && (!first || preceded && !glued_break) {
                                             take_break!();
@@ -4696,6 +4778,7 @@ fn line_layout(
                                     }
                                     let ow_now = unplaced(&open);
                                     let glued = match u + ulen == text.len() {
+                                        _ if units.ends_at(text[u + ulen - 1].into()) => 0.0,
                                         true if break_all || per_char => glued_tail,
                                         true => glued!(ri, after.text(text, within, !no_wrap), None),
                                         // (…which takes no mark along that no line starts with)
@@ -4711,9 +4794,10 @@ fn line_layout(
                                     // previous soft hyphen, whose hyphen shows after all (`take_break!`), or at the
                                     // space — and the choice is made again on the fresh line, hyphen and all even where
                                     // that overflows ("aaaabbb\u00ADcc" in 60px is "aaaabbb-" / "cc"). Decided on the
-                                    // band the piece LANDS on (an empty line too narrow for it drops first), in plain
-                                    // comparisons that take no `LINE_FIT_EPS` tolerance.
-                                    let shy_unit = word_shy && u + ulen == pend && text[pend - 1] == SOFT_HYPHEN;
+                                    // band the piece LANDS on (an empty line too narrow for it drops first).
+                                    // (…and none where the line may break before it all the same, after an ideographic space of a
+                                    // `break-spaces` text)
+                                    let shy_unit = word_shy && u + ulen == pend && text[pend - 1] == SOFT_HYPHEN && !(cut_end > u && units.ends_at(text[cut_end - 1].into()));
                                     let mut hyphen = None;
                                     // (…one that ends the text no opportunity where the next starts with what glues to it: how
                                     // wide that is)
@@ -4727,11 +4811,11 @@ fn line_layout(
                                             let npend = piece_end(text, pend, i, break_all);
                                             let n_wide = has_wide && text[pend..npend].iter().any(|&c| is_wide_unit(c));
                                             let npw = measure_word(run, &text[pend..npend])?;
-                                            let n_per = if break_all { over } else { wrap_mode != 0 && !n_wide && npw > avail + LINE_FIT_EPS };
-                                            let mut nlen = break_unit_len(text, pend, npend, n_per, !break_all, keep_all);
+                                            let n_per = if break_all { over } else { wrap_mode != 0 && !n_wide && overflows(npw, avail) };
+                                            let mut nlen = break_unit_len(text, pend, npend, n_per, !break_all, units);
                                             let mut nw = measure_word(run, &text[pend..pend + nlen])?;
-                                            if n_per && wrap_mode >= 4 && nw > avail + LINE_FIT_EPS {
-                                                nlen = break_unit_len(text, pend, npend, true, true, keep_all);
+                                            if n_per && wrap_mode >= 4 && overflows(nw, avail) {
+                                                nlen = break_unit_len(text, pend, npend, true, true, units);
                                                 nw = measure_word(run, &text[pend..pend + nlen])?;
                                             }
                                             nw
@@ -4746,26 +4830,24 @@ fn line_layout(
                                             drop_below_floats!(cw + ow_now);
                                             go_on_restyled!('text, u);
                                         }
-                                        let mut ow_at = unplaced(&open);
-                                        let mut room = band_w!(total) - line_x - ow_at;
-                                        let broke = (may_end!()) && may_break && cw + next_w > room && (held.is_some() || cw + hy > room);
+                                        let mut pen = line_x + unplaced(&open) + cw;
+                                        let broke = (may_end!()) && may_break && overflows(pen + next_w, band_w!(total)) && (held.is_some() || overflows(pen + hy, band_w!(total)));
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
                                             if outer_wraps {
                                                 drop_below_floats!(cw + unplaced(&open));
                                             }
-                                            ow_at = unplaced(&open);
-                                            room = band_w!(total) - line_x - ow_at;
+                                            pen = line_x + unplaced(&open) + cw;
                                         }
-                                        if pend < i && cw + next_w > room {
+                                        if pend < i && overflows(pen + next_w, band_w!(total)) {
                                             hyphen = Some(hy);
                                         }
                                         broke
                                     } else {
                                         // (…an ideographic space alone hangs with the preserved ones before it)
                                         let hanging = if cw == past_end { hang_pre } else { 0.0 };
-                                        let broke = (may_end!()) && may_break && line_x + ow_now + cw - past_end - hanging + glued > band_w!(total) + LINE_FIT_EPS;
+                                        let broke = (may_end!()) && may_break && overflows(line_x + ow_now + cw - past_end - hanging + glued, band_w!(total));
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
@@ -4810,6 +4892,7 @@ fn line_layout(
                                         pre_gap = Some(line_gaps.len());
                                     }
                                     hang_pre += past_end;
+                                    wide_hang = past_end > 0.0;
                                     let (asc, desc) = text_extent(run, &text[u..gap_end]);
                                     grow!(Extent { hung, asc, desc });
                                     line_has_content = true;
@@ -4834,8 +4917,13 @@ fn line_layout(
                                 }
                             }
                             // …and what this word leaves behind, the soft hyphen that ends its last piece included, whose hyphen
-                            // waits for whatever comes next — a space (which clears it) or the next run.
+                            // waits for whatever comes next — a space (which clears it) or the next run. (An ideographic space of a
+                            // `break-spaces` text leaves what any space of it does, on the line itself.)
                             (after, opens) = (after.text(&text[..i], within, !no_wrap), false);
+                            if units.ends_at(text[i - 1].into()) {
+                                after = After::Nothing;
+                                pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: true, sep: false, placed: false });
+                            }
                         } else {
                             let ow = unplaced(&open);
                             // A break opportunity precedes this word at a collapsed space OR right after an atomic —
@@ -4848,7 +4936,7 @@ fn line_layout(
                             // (…asked of the whole unit, where the word goes on in the runs after it)
                             let decides = !no_wrap && if may_end!() { may_break } else { !floats.borrow().is_empty() };
                             let width_glued = width + if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, after.text(&text[..i], within, !no_wrap), None) } else { space_after };
-                            if !no_wrap && (may_end!()) && may_break && line_x + ow + width_glued > band_w!(total) + LINE_FIT_EPS {
+                            if !no_wrap && (may_end!()) && may_break && overflows(line_x + ow + width_glued, band_w!(total)) {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 go_on_restyled!('text, start);
                                 broke = true;
@@ -4920,7 +5008,7 @@ fn line_layout(
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
                 // — has to fit beside it, and goes with it where it does not.
                 let mut glued = if may_break_here && (may_end!()) || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
-                if may_break_here && (may_end!()) && line_x + ow + width + glued > band_w!(total) + LINE_FIT_EPS {
+                if may_break_here && (may_end!()) && overflows(line_x + ow + width + glued, band_w!(total)) {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                     // (…on a line of the block's own style, after a styled first one: both as they are there)
@@ -5029,7 +5117,7 @@ fn line_layout(
                 let f = inline_floats.get(next_float)?;
                 next_float += 1;
                 let used = if line_placed { line_x - hang } else { 0.0 };
-                if !floats_under_line.is_empty() || used + f.w + f.ml + f.mr > band_w!(total) + LINE_FIT_EPS && line_placed {
+                if !floats_under_line.is_empty() || line_placed && exceeds(units_up(used) + outer_units(f.w, f.ml, f.mr), band_w!(total)) {
                     floats_under_line.push((run.font as usize, f));
                     continue;
                 }
@@ -5064,7 +5152,7 @@ fn line_layout(
                 if wraps && ow != 0.0 {
                     let opens = line_has_content && (pending_space.is_some_and(|p| p.breaks) || after.is_open());
                     let waiting = place_pending_space!();
-                    if opens && line_x + ow > band_w!(total) + LINE_FIT_EPS {
+                    if opens && overflows(line_x + ow, band_w!(total)) {
                         take_break!();
                         pending_space = None;
                     } else if let Some(p) = waiting {
@@ -5136,7 +5224,7 @@ fn line_layout(
     // placement a break ate; an EMPTY box a zero-width rect on the first line it reached, or where it opened (on
     // the line, if that line became one, else where the alignment puts a line of nothing, as the markers above), and
     // then its relative offset.
-    let mut inline_frags: Vec<(usize, [f64; 4])> = Vec::new();
+    let mut inline_frags: Vec<FragRow> = Vec::new();
     for f in &frags {
         let ib = f.ib;
         // (…its font box, from how far over the line's baseline to how tall in all, on line `no` — `over` towards the side
@@ -5153,35 +5241,36 @@ fn line_layout(
         let at = inline_frags.len();
         for l in &f.lines {
             let [top, h] = down(l);
+            let row = |a: f64, b: f64| [f.idx as f64, a, top, (b - a).max(0.0), h, l.hangs.map_or(0.0, |hangs| hangs.of(a, b))];
             if !l.pieces.is_empty() {
-                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top, (b - a).max(0.0), h])));
+                inline_frags.extend(l.pieces.iter().map(|&[a, b]| row(a, b)));
                 continue;
             }
             let right = l.max_right.max(l.hang_right);
             if right == f64::NEG_INFINITY {
                 continue;
             }
-            inline_frags.push((f.idx, [l.min_x, top, (right - l.min_x).max(0.0), h]));
+            inline_frags.push(row(l.min_x, right));
         }
         if inline_frags.len() == at {
-            let r = match f.lines.first() {
+            let [x, y, h] = match f.lines.first() {
                 Some(l) => {
                     let [top, h] = down(l);
-                    [l.min_x, top, 0.0, h]
+                    [l.min_x, top, h]
                 }
                 None => match f.on_line {
                     Some(base) => {
                         let [over, h] = own_box(f.open_line);
-                        [f.open_x, f.open_top + base - over, 0.0, h]
+                        [f.open_x, f.open_top + base - over, h]
                     }
-                    None => [f.open_x + empty, f.open_top, 0.0, 0.0],
+                    None => [f.open_x + empty, f.open_top, 0.0],
                 },
             };
-            inline_frags.push((f.idx, r));
+            inline_frags.push([f.idx as f64, x, y, 0.0, h, 0.0]);
         }
         for piece in &mut inline_frags[at..] {
-            piece.1[0] += ib.rel_x;
-            piece.1[1] += ib.rel_y;
+            piece[1] += ib.rel_x;
+            piece[2] += ib.rel_y;
         }
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
@@ -5192,6 +5281,7 @@ fn line_layout(
 // overflow hangs off the LEFT, so the shift goes negative. `start` / `end` (4 / 5) are resolved against the paragraph's
 // direction, and a `justify` line whose gaps do not spread starts at the inline-start edge, which in rtl is the far one.
 pub(crate) fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
+    let free = if free.abs() < LAYOUT_UNIT { 0.0 } else { free }; // (…none in a box its text alone sizes, rounded up)
     match (align, rtl) {
         (1 | 3 | 4, true) => free,
         (1 | 5, false) => free.max(0.0),
@@ -5461,15 +5551,15 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     break;
                 }
                 let end = match within == Within::Unglued {
-                    true => break_unit_len(text, 0, end, true, false, keeps_all(run)),
-                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false, keeps_all(run)), false),
+                    true => break_unit_len(text, 0, end, true, false, Units::of(run)),
+                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false, Units::of(run)), false),
                     false => piece_end(text, 0, end, false),
                 };
                 // (…and past a soft hyphen the hyphen it shows, or what it does not break before)
                 let past = match text[end - 1] == SOFT_HYPHEN && text.get(end).is_some_and(|&u| !is_ws_u16(u)) {
                     true => {
                         let word_end = text[end..].iter().position(|&u| is_ws_u16(u)).map_or(text.len(), |at| end + at);
-                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false), within == Within::Unglued, false, keeps_all(run));
+                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false), within == Within::Unglued, false, Units::of(run));
                         soft_hyphen_width(run)?.min(measure_word(run, &text[end..end + next])?)
                     }
                     false => 0.0,
@@ -5483,7 +5573,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                 furthest = furthest.max(width - hang);
                 lead = 0.0;
                 // (…and no further than a line holds: no answer past that differs)
-                if end < text.len() || width - hang > content_w {
+                if end < text.len() || Units::of(run).ends_at(text[end - 1].into()) || width - hang > content_w {
                     break;
                 }
                 after = after.text(&text[..end], within, !no_wrap);
@@ -5567,8 +5657,8 @@ struct LineLayout {
     oofs: Vec<(usize, f64, f64, f64, bool)>,
     // Where each inline FLOAT landed: (record index, border-box x, border-box y) in the float context's frame.
     floats: Vec<(usize, f64, f64)>,
-    // Each inline box's fragments: (inline index, [x, y, w, h] from the content box's origin).
-    frags: Vec<(usize, [f64; 4])>,
+    // Each inline box's fragments, from the content box's origin.
+    frags: Vec<FragRow>,
     // …and the text pieces, where the pass records them (`TextRow`, its run the index in the stream `line_layout` was
     // handed, from the content box's origin).
     texts: Vec<TextRow>,
@@ -5862,19 +5952,35 @@ const SOFT_HYPHEN: u16 = 0xAD;
 fn soft_hyphen_width(run: &Run) -> Option<f64> {
     measure_word(&Run { ls: 0.0, ws: 0.0, ..*run }, &[0x2D])
 }
+// What of a run's style decides where its words come apart into units: `word-break: keep-all`, and `white-space:
+// break-spaces`, whose lines may break after every ideographic space (CSS Text 3 §3).
+#[derive(Clone, Copy)]
+struct Units {
+    keep_all: bool,
+    spaces_break: bool,
+}
+impl Units {
+    fn of(run: &Run) -> Units {
+        Units { keep_all: keeps_all(run), spaces_break: breaks_spaces(run.ws_mode) }
+    }
+    fn ends_at(self, last: u32) -> bool {
+        self.spaces_break && last == u32::from(IDEOGRAPHIC_SPACE)
+    }
+}
 // The next break UNIT at `u` in `text[..end]`: a WIDE character is its
 // own — which is what makes a Japanese paragraph wrap at all, having no spaces to break at — but for the punctuation that
 // glues to it (`unicode::line_break_glues`: `（あ）、` is one unit), under `per_char`
 // (`word-break: break-all`, `overflow-wrap: anywhere`) every character is one (but for the punctuation break-all's
 // own rules glue to it, below), and otherwise a maximal run of
-// non-wide characters is one unit — with the wide letters beside it under `keep` (`word-break: keep-all`). A surrogate pair is never split, and a unit is never cut before what ATTACHES
+// non-wide characters is one unit — with the wide letters beside it under `keep-all`. A surrogate pair is never split, and a unit is never cut before what ATTACHES
 // to the character before it — a combining mark, a variation selector, an emoji modifier, a tag character, a ZERO
 // WIDTH JOINER — nor after a joiner, by the rules of the breaking at hand (`grapheme`):
 // - LINE breaking (UAX #14) never breaks after a ZWJ, whatever follows (LB8a): `漢‍字‍か` is one unit (Chrome);
 // - an emergency break INSIDE a word (`overflow-wrap: anywhere` / `break-word`) falls between GRAPHEME CLUSTERS
 //   (UAX #29), and a ZWJ joins a cluster only from a pictograph — through any Extend after it — to a pictograph
 //   (GB11): `🏳️‍🌈` and `👩🏽‍💻` stay whole there, `c‍d` breaks.
-fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool, keep: bool) -> usize {
+// An ideographic space ends one in a `break-spaces` text, whatever comes after it.
+fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool, units: Units) -> usize {
     let cluster = |at: usize| cluster_end(text, at, end, grapheme);
     let first = cluster(u);
     // (…what the next is beside: the character a joiner took in, of a cluster it did)
@@ -5885,7 +5991,7 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         let mut e = first;
         if !grapheme {
             let mut last = u;
-            while e < end && crate::unicode::line_break_glues(base(last, e), code_point(text, e, end)) {
+            while e < end && !units.ends_at(base(last, e)) && crate::unicode::line_break_glues(base(last, e), code_point(text, e, end)) {
                 (last, e) = (e, cluster(e));
             }
         }
@@ -5897,9 +6003,10 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         let beside = is_wide_unit(first_unit(before)) || is_wide_unit(text[e]);
         if beside {
             let next = code_point(text, e, end);
-            let joined = crate::unicode::line_break_glues(before, next)
-                || !is_wide_unit(text[e]) && crate::unicode::sign_joins(before, next)
-                || keep && crate::unicode::keeps_together(before, next);
+            let joined = !units.ends_at(before)
+                && (crate::unicode::line_break_glues(before, next)
+                    || !is_wide_unit(text[e]) && crate::unicode::sign_joins(before, next)
+                    || units.keep_all && crate::unicode::keeps_together(before, next));
             if !joined {
                 break;
             }
@@ -6130,14 +6237,14 @@ fn float_edges(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f
 
 // The first y at or below `y` where a band of height `h` is at least `w` wide (§9.5.1 rule 3) — where a
 // float that doesn't fit beside the ones there drops to, and where a line too narrow for its first word
-// starts. The band only widens at a float bottom, so this scans those, not pixels.
-fn float_fit_y(items: &[FloatItem], y: f64, w: f64, left: f64, right: f64, h: f64) -> f64 {
+// starts, each by its own measure (`too_wide`: `exceeds`, `overflows`). The band only widens at a float bottom, so this
+// scans those, not pixels.
+fn float_fit_y(items: &[FloatItem], y: f64, w: f64, too_wide: fn(f64, f64) -> bool, left: f64, right: f64, h: f64) -> f64 {
     let mut at = y;
     loop {
         let (bl, br) = float_band(items, at, h, left, right);
-        // (…to the line's tolerance, `LINE_FIT_EPS`: a float exactly as wide as the band fits it — and what is wider than
-        // the whole box fits as well where nothing narrows it as anywhere further down, beside a float of no width too)
-        if br - bl >= w - LINE_FIT_EPS || (bl <= left && br >= right) {
+        // (…what is wider than the whole box fits as well where nothing narrows it as anywhere further down, beside a float of no width too)
+        if !too_wide(w, br - bl) || (bl <= left && br >= right) {
             return at;
         }
         let next = next_float_bottom(items, at);
@@ -6236,17 +6343,17 @@ fn measure_float(
 // wide enough for it, against that band's edge on its side. The rectangle joins the context and the
 // box's border-box origin comes back. Its own margins never collapse with anything (§8.3.1).
 fn place_float(items: &mut Vec<FloatItem>, f: &FloatBox, top0: f64, cl: f64, cr: f64) -> (f64, f64) {
-    let outer = f.w + f.ml + f.mr;
+    let outer = outer_units(f.w, f.ml, f.mr);
     let outer_h = f.h + f.mt + f.mb;
     let mut mtop = items.last().map_or(top0, |last| top0.max(last.top));
     if f.clear != 0 {
         mtop = mtop.max(clearance_y(items, mtop, f.clear));
     }
-    mtop = float_fit_y(items, mtop, outer, cl, cr, outer_h);
+    mtop = float_fit_y(items, mtop, outer, exceeds, cl, cr, outer_h);
     let top = mtop + f.mt;
     let (band_l, band_r) = float_band(items, mtop, outer_h, cl, cr);
-    let x = if f.side == FLOAT_LEFT { band_l + f.ml } else { band_r - outer + f.ml };
-    items.push(FloatItem { side: f.side, left: x - f.ml, right: x + f.w + f.mr, top: mtop, bottom: top + f.h + f.mb });
+    let (left, right, x) = if f.side == FLOAT_LEFT { (band_l, band_l + outer, band_l + f.ml) } else { (band_r - outer, band_r, band_r - f.mr - f.w) };
+    items.push(FloatItem { side: f.side, left, right, top: mtop, bottom: top + f.h + f.mb });
     (x, top)
 }
 
@@ -7115,7 +7222,7 @@ fn measure_orthogonal(
     // (…its contents laid out once, at the block size it has in the end)
     let stretched = |boxes: &mut [Box]| {
         measure(false, f64::NAN, boxes);
-        (boxes[i].h - w).abs() > LINE_FIT_EPS
+        (boxes[i].h - w).abs() > LAYOUT_UNIT
     };
     let imposed = if definite || (w.is_finite() && stretched(boxes)) { w } else { f64::NAN };
     let answer = measure(contents, imposed, boxes);
@@ -7386,7 +7493,7 @@ fn measure_chunk(
         }
         let shift = root.inl_at as f64 - k.inl_at as f64;
         for (off, rows) in &k.frags {
-            store_frags(i + off, rows.iter().map(|r| [r[0] + shift, r[1], r[2], r[3], r[4]]).collect());
+            store_frags(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
         let shift = root.runs_at as f64 - k.runs_at as f64;
         for (off, rows) in &k.texts {
@@ -7782,7 +7889,7 @@ fn measure_contents(
                     VA_BASELINE_MIDDLE => outer / 2.0,
                     _ => own.map_or(if r.central { outer / 2.0 } else { outer }, ascent),
                 };
-                r.metric = w + ml + mr;
+                r.metric = outer_units(w, ml, mr);
                 r.line_height = outer;
             }
             let local: &[Run] = if has_native_atomic { &owned } else { &runs[rs..re] };
@@ -7802,7 +7909,7 @@ fn measure_contents(
                         ll.add_line(&n);
                     }
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
-                    store_frags(i, ll.frags.iter().map(|&(idx, r)| [idx as f64, n.bl + n.pl + r[0], content_top_rel + r[1], r[2], r[3]]).collect());
+                    store_frags(i, ll.frags.iter().map(|&[idx, x, y, w, h, hang]| [idx, n.bl + n.pl + x, content_top_rel + y, w, h, hang]).collect());
                     // …and the text pieces, their runs numbered in the pass's stream.
                     store_texts(i, pieces_in(&ll.texts, rs, n.bl + n.pl, content_top_rel));
                     boxes[i].line_rect = ll.reach.map(|[l, r]| [n.bl + n.pl + l, content_top_rel, n.bl + n.pl + r, content_top_rel + ll.height]);
@@ -8134,7 +8241,7 @@ fn measure_contents(
                         asked = Some((w, answer));
                         // (…its trailing margin may lie over a float, or past the content edge, as any block's may)
                         let lead = Input::m(if n.from_right() { beside.mr } else { beside.ml });
-                        if (bl, br) != (cl, cr) && boxes[c].w > br - bl - lead + LINE_FIT_EPS {
+                        if (bl, br) != (cl, cr) && exceeds(outer_units(boxes[c].w, lead, 0.0), br - bl) {
                             break;
                         }
                         // (…each height it is asked at taking in the one before: the band only narrows)
@@ -8885,12 +8992,12 @@ fn flex_row_sizes(
         let mut used = 0.0;
         for &p in flow {
             let k = item(p);
-            let outer = clamp_of(p, base[p]) + Input::m(k.ml) + Input::m(k.mr);
-            if !cur.is_empty() && used + gap + outer > content_w + LINE_FIT_EPS { // (…to the line's tolerance)
+            let outer = outer_units(clamp_of(p, base[p]), Input::m(k.ml), Input::m(k.mr));
+            if !cur.is_empty() && exceeds(used + units(gap) + outer, content_w) {
                 ls.push(std::mem::take(&mut cur));
                 used = 0.0;
             }
-            used += if cur.is_empty() { 0.0 } else { gap } + outer;
+            used += if cur.is_empty() { 0.0 } else { units(gap) } + outer;
             cur.push(p);
         }
         ls.push(cur);
@@ -9229,12 +9336,12 @@ fn flex_column_sizes(
         let mut cur: Vec<usize> = Vec::new();
         let mut used = 0.0;
         for &p in flow {
-            let outer = hypothetical(p);
-            if !cur.is_empty() && used + gap + outer > capacity + LINE_FIT_EPS {
+            let outer = units(hypothetical(p));
+            if !cur.is_empty() && exceeds(used + units(gap) + outer, capacity) {
                 ls.push(std::mem::take(&mut cur));
                 used = 0.0;
             }
-            used += if cur.is_empty() { 0.0 } else { gap } + outer;
+            used += if cur.is_empty() { 0.0 } else { units(gap) } + outer;
             cur.push(p);
         }
         ls.push(cur);
@@ -12205,6 +12312,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 let run_has_wide = wraps && text.iter().any(|&u| is_wide_unit(u)); // once per run, as in the flow arm
                 let run_has_cut = wraps && text.iter().any(|&u| is_cut_unit(u));
                 let run_has_shy = wraps && text.contains(&SOFT_HYPHEN);
+                let units = Units::of(run);
                 let mut i = 0;
                 while i < text.len() {
                     if is_ws_u16(text[i]) {
@@ -12319,7 +12427,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 // letter-spacing follows every character, so the units sum to the spaced word, where unspaced
                                 // ones made break-all text wider than the max-content it was measured at: Chrome's 88.2 for
                                 // `r abc s` under 3px came out 73.2, and wrapped)
-                                let ulen = if per_char || word_wide { break_unit_len(text, u, pend, per_char, grapheme, keeps_all(run)) } else { pend - u };
+                                let ulen = if per_char || word_wide { break_unit_len(text, u, pend, per_char, grapheme, units) } else { pend - u };
                                 let adv = measure_word(run, &text[u..u + ulen])?;
                                 line += adv;
                                 word += adv;
@@ -12327,7 +12435,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 if !grapheme && text[u + ulen - 1] == SOFT_HYPHEN {
                                     min = min.max(word + soft_hyphen_width(run)? + ends);
                                 }
-                                if u + ulen < i {
+                                if u + ulen < i || units.ends_at(text[i - 1].into()) {
                                     opportunity!();
                                 }
                                 u += ulen;
@@ -12386,7 +12494,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // HYPHEN puts its width in `min` alone (`aaaa&shy;` is 33.73/28.41 here, 33.73/33.73 in Chrome, which
     // closes the gap by raising the max). Left alone deliberately: the rule that reproduces every figure is
     // Chrome's real break pass at zero available width, not a clamp on these two numbers.
-    Some((min.max(0.0), max.max(0.0)))
+    Some((units_up(min.max(0.0)), units_up(max.max(0.0))))
 }
 
 // Whether a box hangs from a line by its bottom margin edge whatever is in it: a scroll container (CSS 2.1 §10.8.1), or a
@@ -12729,7 +12837,7 @@ fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec
             let bottom = boxes[last].y - inputs[last].get().rel_y + boxes[last].h;
             rows.extend((first_entry..first_entry + count).map(|e| {
                 let ib = inline_box(e as usize).resolved(w, pct_h);
-                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top]
+                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0]
             }));
         }
         k = end + 1;

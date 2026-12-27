@@ -3603,16 +3603,10 @@ css/css-pseudo/first-line-allowed-properties.html:
 - textJustify should be applied to first-line pseudo elements (display:block)
 - textJustify should be applied to first-line pseudo elements (display:flex)
 - textJustify should be applied to first-line pseudo elements (display:inline)
-css/css-pseudo/first-line-and-marker.html:
-- "== css/css-pseudo/first-line-and-marker-ref.html"
-css/css-pseudo/first-line-line-height-001.html:
-- "== css/css-pseudo/first-line-line-height-001-ref.html"
 css/css-pseudo/first-line-line-height-002.html:
 - "== css/css-pseudo/first-line-line-height-002-ref.html"
 css/css-pseudo/first-line-line-height-003.html:
 - "== css/css-pseudo/first-line-line-height-003-ref.html"
-css/css-pseudo/first-line-opacity-001.html:
-- "== css/css-pseudo/first-line-opacity-001-ref.html"
 css/css-pseudo/first-line-with-inline-block-before.html:
 - "== css/css-pseudo/first-line-with-inline-block-before-ref.html"
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
@@ -8713,9 +8707,6 @@ html/cross-origin-opener-policy/coep-blob-popup.https.html:
 - 'COOP+COEP blob URL popup: <a>'
 - 'COOP+COEP blob URL popup: window.open()'
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
-- '::first-line styles applied ("<div class=''first-line-uppercase'' style=''width:0''>abc
-  def")'
-- '::first-line styles applied ("<div class=''first-line-uppercase''>abc")'
 - <img> contents ignored ("<img src='about:blank' class='poke'>")
 - <object> contents ignored ("<div><object>abc")
 - <optgroup> containing <optgroup> ("<select><optgroup class='poke-optgroup'></select>")

@@ -31,6 +31,7 @@
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
   can still take the hit where nothing is over it, as in Chrome and Firefox.
+- **A `::first-line` is painted with its background, its `text-decoration` and the `opacity` of its text.**
 - `will-change: position` makes a stacking context.
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.
@@ -66,15 +67,18 @@
   and a line does not break at a soft hyphen before an exclamation mark or a closing bracket.
 - **`word-break: keep-all` keeps the letters of a word together**, Chinese, Japanese and Korean ones too.
 - `word-break: break-word` breaks a word that does not fit, as `overflow-wrap: anywhere` does.
-- The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable.
+- The spaces that hang at the end of a `white-space: pre-wrap` line, and an ideographic space there, make nothing scrollable,
+  in an inline element as in the block's own text.
 - `innerText` keeps the white space beside an image, a video or a canvas that starts a line, and drops a line feed beside a zero
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
+  the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
   lines.
 - **A block's first line is broken in its `::first-line`'s font, spacing and case**, the lines after it in the block's own, and is
-  painted, measured and pointed at in them.
+  painted, measured, pointed at and read by `innerText` in them.
 - **`::first-letter` is modelled**: which characters it takes, its own font, colour, `text-transform`, margins, borders and
   padding, and drop caps (`float`). The geometry of the text, `getComputedStyle(el, '::first-letter')`, `innerText`, hit
   testing and screenshots all go by it; `find` and `text` see the text as it is written.
@@ -250,8 +254,12 @@
   elements in it.
 - **Where a line breaks**: at a zero-width space (`&ZeroWidthSpace;`) and after a space of a fixed width (`&emsp;`,
   `&thinsp;`), which stood in the middle of a word before; at a `<wbr>` at the start of a line; after every space of
-  `white-space: break-spaces`, whose spaces go on to the next line; after an ideographic space (U+3000) and not before
-  one; and after a wrapping element's space inside a `nowrap` one. A newline beside a zero-width space is no space.
+  `white-space: break-spaces`, an ideographic one (U+3000) too, whose spaces go on to the next line; after an ideographic
+  space and not before one elsewhere; and after a wrapping element's space inside a `nowrap` one. A newline beside a zero-width space is no space.
+- **A width measured and set again holds the same lines**, in the digits a page writes it back in
+  (`rect.width.toFixed(2)`, `getComputedStyle(el).width`), as in the browsers: a box its text sizes is a whole number of
+  1/64px, rounded up. Boxes whose rounded percentages come to a hair more than the whole (`16.67%` six times in 300px) stay
+  one row, and `repeat(auto-fill, 33.34px)` is three tracks in 100px.
 - **The rectangles of text** (`getClientRects()` of an element or a `Range`): one of no width for a line break alone on
   its line, in a `pre` or by a `<br>`, a line of vertical text in one piece, and the words of a justified line where the
   spaces before them leave them.

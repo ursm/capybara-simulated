@@ -34,7 +34,6 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 mod background;
 mod borders;
@@ -60,7 +59,6 @@ use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
-use crate::walk::WalkDisplay;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
 // drawn in, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
@@ -75,6 +73,8 @@ pub(crate) struct Painted {
     // …and the white space between two pieces of a line, a row as theirs after the one of them it names: drawn as nothing,
     // but for a decoration's line, which goes on across it.
     pub(crate) spaces: Vec<(usize, [f64; ROW])>,
+    // …and the boxes of the first lines a `::first-line` styles, each with its block.
+    pub(crate) first_lines: Vec<(NodeId, [f64; 4])>,
 }
 pub(crate) const ROW: usize = 16;
 // What a piece is drawn in but its owner's own style, 0: the owner's `::placeholder`, or what a `::first-line` makes of it.
@@ -401,7 +401,7 @@ struct Owner {
     // `::first-letter`'s box itself, whose style is its own (`dom::LetterBox`).
     element: NodeId,
     pseudo: Option<&'static str>,
-    // …and whether they are what a `::first-line` makes of them (`Painter::text_style`).
+    // …and whether it is on a first line a `::first-line` styles, which makes them what `Painter::text_style` has.
     first_line: bool,
 }
 
@@ -464,24 +464,11 @@ impl Painter<'_> {
     // inheriting from what that makes of the one around it, and the block of the lines from what it is itself.
     fn text_style(&mut self, owner: Owner) -> Option<style::servo_arc::Arc<ComputedValues>> {
         let own = self.style(owner.element, owner.pseudo)?;
-        if !owner.first_line {
+        // (…a `::first-letter`'s is already what a `::first-line` makes of it: walk.rs `place_letter`)
+        if !owner.first_line || self.arena.get(owner.node).is_some_and(crate::geometry::is_first_letter) {
             return Some(own);
         }
-        let mut within = Vec::new();
-        let mut block = (owner.node, own.clone());
-        while self.arena.get(block.0).is_some_and(|n| {
-            let display = block.1.get_box().walk_display(n.rendering_tag());
-            display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
-        }) {
-            let Some(around) = crate::geometry::flat_parent(self.arena, block.0) else { return Some(own) };
-            let style = self.style(around, None)?;
-            within.push(std::mem::replace(&mut block, (around, style)));
-        }
-        let holder = std::iter::successors(Some(block.0), |&at| crate::geometry::flat_parent(self.arena, at));
-        let Some((at, pseudo)) = holder.filter_map(|at| Some((at, self.engine.first_line_style(at)?.clone()))).next() else { return Some(own) };
-        let of = |at: NodeId| crate::geometry::originating_element(self.arena, at);
-        let first = if at == block.0 { pseudo } else { self.engine.inheriting(self.arena, of(block.0), &pseudo, &block.1, &block.1) };
-        Some(within.into_iter().rev().fold(first, |around, (at, style)| self.engine.inheriting(self.arena, of(at), &style, &around, &around)))
+        Some(self.engine.on_first_line(self.arena, owner.node, &own).unwrap_or(own))
     }
     // A colour's place in the list's colours: None for a transparent one, which draws nothing — the common case for a
     // background.
@@ -1108,32 +1095,71 @@ impl Painter<'_> {
                 Some(Replaced::Frame) => self.paint_frame(el),
                 None => {}
             }
-            self.paint_runs(page.painted, &c.rows, el);
+            if c.first_line.is_some() || c.rows.iter().any(|(_, owner)| owner.first_line) {
+                self.paint_first_line(page, c, el);
+            } else {
+                self.paint_runs(page.painted, &c.rows, el);
+            }
         }
     }
+    // The text pieces of `el`, some on a first line a `::first-line` styles: those as one picture at its opacity, over its
+    // background where `el` is the block of the line (CSS Pseudo-Elements 4 §2.1: a box around all that is on the line).
+    // (…the pieces of each inline box on it a picture of their own, and nothing else of such a box faded.)
+    fn paint_first_line(&mut self, page: &Page<'_>, c: &Content, el: NodeId) {
+        let (first, rest): (Vec<_>, Vec<_>) = c.rows.iter().copied().partition(|(_, owner)| owner.first_line);
+        let Some((_, style)) = self.style(el, None).and_then(|own| self.engine.first_line_around(self.arena, el, &own)) else { return self.paint_runs(page.painted, &c.rows, el) };
+        let draw = |p: &mut Self| {
+            if let Some(rect) = c.first_line {
+                p.paint_line_background(page, el, &style, rect);
+            }
+            p.paint_runs(page.painted, &first, el);
+        };
+        match f64::from(style.get_effects().opacity) {
+            opacity if opacity < 1.0 => self.group(opacity, self.everywhere(), draw),
+            _ => draw(self),
+        }
+        self.paint_runs(page.painted, &rest, el);
+    }
+    // The background the first line of `el`, laid out at `rect`, has of its `::first-line`'s style `s`.
+    fn paint_line_background(&mut self, page: &Page<'_>, el: NodeId, s: &ComputedValues, [x, y, w, h]: [f64; 4]) {
+        if !self.visible(el, None) || self.skipped.contents_of(self.arena, el) {
+            return;
+        }
+        let [sx, sy] = crate::geometry::scroll_shift(self.arena, el);
+        let rect = [x - sx, y - sy, w, h];
+        let Some(m) = self.shown_under(el, rect) else { return };
+        let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
+        let piece = edges::Piece::unbroken(s, edges::on_pixels(rect, &map), [0.0; 4], [0.0; 4]);
+        self.clipped(el, m, true, |p| p.paint_background(Some(page), el, s, &[piece], m));
+    }
 
-    // The text in `el` — its own and its descendants' — as one shape.
-    fn paint_text_of(&mut self, page: &Page<'_>, el: NodeId) {
+    // The text in `el` — its own and its descendants', or what of that is on a first line its `::first-line` styles — as one
+    // shape.
+    fn paint_text_of(&mut self, page: &Page<'_>, el: NodeId, first_line: bool) {
         let was = std::mem::replace(&mut self.stencil, true);
         if self.texts_in.is_none() {
             self.texts_in = Some(self.texts_by_box(page));
         }
         for id in self.texts_in.as_ref().and_then(|texts| texts.get(&el)).cloned().unwrap_or_default() {
             if let Some(content) = page.contents.get(&id) {
-                self.paint_runs(page.painted, &content.rows, id);
+                let rows: Vec<_> = content.rows.iter().copied().filter(|(_, owner)| owner.first_line || !first_line).collect();
+                self.paint_runs(page.painted, &rows, id);
             }
         }
         self.list.clips(Vec::new());
         self.stencil = was;
     }
-    // The boxes with text in each box whose background is clipped to it, in the order they paint.
+    // The boxes with text in each box whose background, or its first line's, is clipped to it, in the order they paint.
     fn texts_by_box(&mut self, page: &Page<'_>) -> FxHashMap<NodeId, Vec<NodeId>> {
         let mut clips: FxHashMap<NodeId, bool> = FxHashMap::default();
         let mut out: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
         for layer in &page.layers {
             let Layer::Content(id) = *layer else { continue };
             for at in std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)) {
-                if *clips.entry(at).or_insert_with(|| self.style(at, None).is_some_and(|s| background::is_through_text(&s))) {
+                if *clips.entry(at).or_insert_with(|| {
+                    let own = self.style(at, None);
+                    own.is_some_and(|s| background::is_through_text(&s) || self.engine.first_line_around(self.arena, at, &s).is_some_and(|(_, first)| background::is_through_text(&first)))
+                }) {
                     out.entry(at).or_default().push(id);
                 }
             }
@@ -1173,8 +1199,7 @@ impl Painter<'_> {
         if r[6] == IN_PLACEHOLDER {
             return Some(Owner { node: element, element, pseudo: Some("placeholder"), first_line: false });
         }
-        // (…a `::first-letter`'s is already what a `::first-line` makes of it: walk.rs `place_letter`)
-        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE && !crate::geometry::is_first_letter(n) })
+        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE })
     }
     // The box a piece paints WITH: the box of the element it was written in, or the nearest ancestor's that has one. Its
     // owner may generate no box of its own — a `<slot>`, any `display: contents` box, a placeholder — whose text the
@@ -1326,9 +1351,11 @@ struct Page<'a> {
     contents: FxHashMap<NodeId, Content>,
     inside: FxHashMap<NodeId, Vec<usize>>,
 }
-// A box's content: its text pieces, and what it holds as a replaced element's.
+// A box's content: its text pieces, what it holds as a replaced element's, and the box of its first line where a
+// `::first-line` gives that a background.
 #[derive(Default)]
 struct Content {
+    first_line: Option<[f64; 4]>,
     rows: Vec<(usize, Owner)>,
     replaced: Option<Replaced>,
 }
@@ -1372,6 +1399,12 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
         if let Some(box_owner) = p.box_owner(owner) {
             content(&mut layers, &mut contents, box_owner).rows.push((row, owner));
+        }
+    }
+    for &(block, rect) in &painted.first_lines {
+        let style = p.style(block, None).and_then(|own| p.engine.first_line_around(p.arena, block, &own));
+        if style.is_some_and(|(_, s)| background::has_background(&s)) {
+            content(&mut layers, &mut contents, block).first_line = Some(rect);
         }
     }
     // (…and the boxes blended with what is behind them, those that show it filtered, and those drawn through a `<filter>`)

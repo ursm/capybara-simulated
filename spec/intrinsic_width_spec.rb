@@ -140,7 +140,7 @@ RSpec.describe 'intrinsic widths' do
 
   it 'keeps a no-break space as content' do
     (width, _), w = measure('<span id=t style="display:inline-block">aa&nbsp;</span>')
-    expect(width).to be_within(0.01).of(w.call("aa\u00A0"))
+    expect(width).to be_between(w.call("aa\u00A0"), w.call("aa\u00A0") + (1 / 64r))
   end
 
   it 'walks through a display: contents box' do
@@ -220,7 +220,7 @@ RSpec.describe 'intrinsic widths' do
 
   it 'gives every break-spaces space its width and a break after it' do
     (width, _), w = measure('<div id=t style="width:min-content;white-space:break-spaces">aa   bb</div>')
-    expect(width).to be_within(0.01).of(w.call('aa '))
+    expect(width).to be_between(w.call('aa '), w.call('aa ') + (1 / 64r))
   end
 
   it 'lets a block child\'s negative margin narrow the box' do

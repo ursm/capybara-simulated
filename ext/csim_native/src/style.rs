@@ -363,6 +363,8 @@ pub(crate) struct StyleEngine {
     // …and `::first-letter`'s.
     first_letter_ruled: bool,
     first_letters: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
+    // Whether a `lang` was written since those were styled.
+    lang_written: bool,
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
@@ -800,6 +802,7 @@ impl StyleEngine {
             first_lines: Default::default(),
             first_letter_ruled: false,
             first_letters: Default::default(),
+            lang_written: false,
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
@@ -1763,6 +1766,7 @@ impl StyleEngine {
             return;
         }
         let Some(slot) = arena.existing_style_slot(id) else { return };
+        self.lang_written |= names.iter().any(|&name| matches!(name, "lang" | "xml:lang"));
         let this: *const StyleEngine = self;
         let snapshots = &mut self.snapshots;
         in_arena(arena, this, || {
@@ -3465,6 +3469,7 @@ impl StyleEngine {
                 self.lazy_styles.insert(node, styles);
             }
         }
+        self.lang_written &= values;
     }
     // …and the `::first-line` of one, of the style `originating`, whose line the walk lays out by it (walk.rs `FirstLine`).
     fn style_first_line(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
@@ -3482,18 +3487,21 @@ impl StyleEngine {
         }
     }
     // …and its `::first-letter`, whose box the walk makes in that line (walk.rs `place_letter`) — of the style it had then, so
-    // walked again whatever of it changed.
+    // walked again whatever of it changed, or of what language the text is, which says what letter it is.
     fn style_first_letter(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
-        let styled = match self.first_style(arena, node, &PseudoElement::FirstLetter, originating) {
-            Some(new) => {
-                self.first_letters.insert(node, new);
-                true
-            }
-            None => self.first_letters.remove(&node).is_some(),
-        };
-        if styled {
-            arena.note_restyled(node);
+        let new = self.first_style(arena, node, &PseudoElement::FirstLetter, originating);
+        let old = self.first_letters.get(&node);
+        if match (old, &new) {
+            (Some(old), Some(new)) => same_values(old, new) && !self.lang_written,
+            (old, new) => old.is_none() && new.is_none(),
+        } {
+            return;
         }
+        match new {
+            Some(new) => self.first_letters.insert(node, new),
+            None => self.first_letters.remove(&node),
+        };
+        arena.note_restyled(node);
     }
     // The style the page's rules give `node`'s `pseudo`: None where none names it, as on most elements.
     fn first_style(&self, arena: &RealmArena, node: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
@@ -3659,21 +3667,20 @@ impl StyleEngine {
     pub(crate) fn styles_firsts(&self) -> bool {
         !self.first_lines.is_empty() || !self.first_letters.is_empty()
     }
-    // Whether a `::first-letter` whose text may be in the subtree of `id` — that of a block in it, or one it is in — has it in another
-    // case than its block's, or out of its lines: what the rendered text goes by.
-    pub(crate) fn sets_first_letter_apart(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
-        if self.only_written(now_ms) && !self.first_letter_ruled {
+    // Whether a `::first-line` or a `::first-letter` whose text may be in the subtree of `id` — that of a block in it, or one it is
+    // in — has it in another case than its block's, or out of its lines: what the rendered text goes by.
+    pub(crate) fn sets_firsts_apart(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
+        if self.only_written(now_ms) && !(self.first_line_ruled || self.first_letter_ruled) {
             return false;
         }
         self.flush(arena, now_ms);
-        if self.first_letters.is_empty() {
+        if !self.styles_firsts() {
             return false;
         }
         let case = |style: &ComputedValues| style.get_inherited_text().text_transform;
         let apart = |&block: &NodeId| {
-            self.first_letters.get(&block).is_some_and(|letter| {
-                letter.get_box().clone_float().is_floating() || primary_style(arena, block).is_some_and(|own| case(&own) != case(letter))
-            })
+            let firsts = [self.first_lines.get(&block), self.first_letters.get(&block)];
+            firsts.into_iter().flatten().any(|first| first.get_box().clone_float().is_floating() || primary_style(arena, block).is_some_and(|own| case(&own) != case(first)))
         };
         let mut within = vec![id];
         std::iter::successors(Some(id), |&at| crate::geometry::flat_parent(arena, at)).any(|at| apart(&at))
@@ -3689,6 +3696,39 @@ impl StyleEngine {
     }
     pub(crate) fn first_line_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
         self.first_lines.get(&id)
+    }
+    // What a `::first-line` has on the lines the box `node`, of style `own`, is in or is the block of, and the inline boxes `node`
+    // is in there, itself first.
+    pub(crate) fn first_line_around(&self, arena: &RealmArena, node: NodeId, own: &ComputedValues) -> Option<(Vec<NodeId>, Arc<ComputedValues>)> {
+        if self.first_lines.is_empty() {
+            return None;
+        }
+        let mut within = Vec::new();
+        let mut block = node;
+        if in_line(arena, node, own) {
+            loop {
+                within.push(block);
+                block = crate::geometry::flat_parent(arena, block)?;
+                if !in_line(arena, block, &*cascaded_style(arena, block)?) {
+                    break;
+                }
+            }
+        }
+        let holder = std::iter::successors(Some(block), |&at| crate::geometry::flat_parent(arena, at));
+        let (at, pseudo) = holder.filter_map(|at| Some((at, self.first_line_style(at)?))).next()?;
+        // (…of a block that one is the first box of, what its rules say, inheriting from the block of the line)
+        if at == block {
+            return Some((within, pseudo.clone()));
+        }
+        let around = cascaded_style(arena, block)?;
+        Some((within, self.inheriting(arena, crate::geometry::originating_element(arena, block), pseudo, &around, &around)))
+    }
+    // …and what that makes of the box: each inline box it is in inherits from what it makes of the one around it, and the block of
+    // the lines from what it is itself.
+    pub(crate) fn on_first_line(&self, arena: &RealmArena, node: NodeId, own: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        let (within, first) = self.first_line_around(arena, node, own)?;
+        let own = |at: NodeId| Some((crate::geometry::originating_element(arena, at), cascaded_style(arena, at)?));
+        within.iter().rev().try_fold(first, |around, &at| own(at).map(|(element, own)| self.inheriting(arena, element, &own, &around, &around)))
     }
     // …and the style a box of `style` — `element`'s, or one of its pseudo-elements' — has where what it is in has the style
     // `parent`, on a first line or in a box placed by an anchor, laid out in a box of `layout_parent`: what it declares, and
@@ -4573,6 +4613,15 @@ pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Compu
         _ => element_styles(arena, id)?.styles.get_primary().cloned(),
     }
 }
+// Whether the box `id`, of style `s`, is an inline one, or none: its text is on the lines of a box it is in.
+pub(crate) fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> bool {
+    use crate::walk::WalkDisplay;
+    use style::values::specified::box_::{DisplayInside, DisplayOutside};
+    arena.get(id).is_some_and(|n| {
+        let display = s.get_box().walk_display(n.rendering_tag());
+        display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
+    })
+}
 // The style of the `::first-letter` box `id`, as the walk made it.
 pub(crate) fn letter_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     arena.first_letters.borrow().get(&id).map(|letter| letter.style.clone())
@@ -4702,6 +4751,17 @@ pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues)
         && same_but!(get_inherited_text, color, text_shadow, text_emphasis_color, _webkit_text_fill_color, _webkit_text_stroke_color)
         && same_but!(get_inherited_ui, accent_color, caret_color, cursor, scrollbar_color)
         && same_but!(get_text, text_decoration_color, text_decoration_style))
+}
+
+// …and whether they are alike in those values too, and of the same rules: one style as good as the other wherever it is read.
+fn same_values(a: &ComputedValues, b: &ComputedValues) -> bool {
+    macro_rules! same {
+        ($($get:ident)+) => { true $( && (std::ptr::eq(a.$get(), b.$get()) || a.$get() == b.$get()) )+ };
+    }
+    a.rules() == b.rules()
+        && a.custom_properties() == b.custom_properties()
+        && !layout_relevant_change(a, b)
+        && same!(get_background get_border get_effects get_inherited_text get_inherited_ui get_outline get_text)
 }
 
 // …and the longhands of those values, by the names an animation sets them under (`animated_properties`): an animation

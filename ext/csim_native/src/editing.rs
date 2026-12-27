@@ -144,7 +144,7 @@ pub(crate) enum Edge {
 pub(crate) fn edge(arena: &RealmArena, parent: NodeId, child: Option<NodeId>, forward: bool) -> Edge {
     let last = || arena.get(parent).and_then(|n| n.children.last().copied());
     let next = if forward { child } else { child.map_or_else(last, |c| arena.sibling(c, -1)) };
-    space_past(arena, &mut Vec::new(), parent, next, forward)
+    space_past(arena, &mut Vec::new(), parent, next, forward, false)
 }
 // …from `node`'s edge on that side.
 pub(crate) fn line_edge(arena: &RealmArena, node: NodeId, forward: bool) -> Edge {
@@ -162,27 +162,33 @@ pub(crate) fn line_space(arena: &RealmArena, (node, offset): (NodeId, u32), forw
     let Some(n) = arena.get(node) else { return (spaces, Edge::Block) };
     let met = if n.kind != NodeKind::Text {
         let at = if forward { Some(offset as usize) } else { (offset as usize).checked_sub(1) };
-        space_past(arena, &mut spaces, node, at.and_then(|k| n.children.get(k).copied()), forward)
+        space_past(arena, &mut spaces, node, at.and_then(|k| n.children.get(k).copied()), forward, false)
     } else if let Some(met) = space_in(arena, &mut spaces, node, (offset as usize).min(n.data.len()), forward) {
         met
     } else if let Some(parent) = n.parent {
-        space_past(arena, &mut spaces, parent, arena.sibling(node, if forward { 1 } else { -1 }), forward)
+        space_past(arena, &mut spaces, parent, arena.sibling(node, if forward { 1 } else { -1 }), forward, false)
     } else {
         Edge::Block
     };
     (spaces, met)
 }
-// …from the child `next` of `parent` on, …
-fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, mut next: Option<NodeId>, forward: bool) -> Edge {
+// Whether what is on the line right before `id` is content, no white space.
+pub(crate) fn follows_content(arena: &RealmArena, id: NodeId) -> bool {
+    let mut spaces = Vec::new();
+    let met = arena.parent_of(id).map(|parent| space_past(arena, &mut spaces, parent, arena.sibling(id, -1), false, true));
+    met == Some(Edge::Content) && spaces.is_empty()
+}
+// …from the child `next` of `parent` on, no farther than the first white space where it is asked for the `nearest` alone, …
+fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, mut next: Option<NodeId>, forward: bool, nearest: bool) -> Edge {
     let step = if forward { 1 } else { -1 };
     // (…past a float or a positioned box, which is on no line, what the line meets alone)
     let mut past_box = Vec::new();
     let mut spaces = spaces;
     loop {
         let Some(at) = next else {
-            // (…out of an inline element, on; out of anything else, at the line's edge)
+            // (…out of an inline element, on; out of anything else, an atomic inline too, at the line's edge)
             match arena.parent_of(parent) {
-                Some(up) if inline_level(arena, parent) == Some(true) && arena.editing_host(parent) != Some(parent) => {
+                Some(up) if inline_level(arena, parent) == Some(true) && !crate::rendered::is_atomic_inline(arena, parent) && arena.editing_host(parent) != Some(parent) => {
                     next = arena.sibling(parent, step);
                     parent = up;
                     continue;
@@ -194,8 +200,10 @@ fn space_past(arena: &RealmArena, spaces: &mut Vec<Space>, mut parent: NodeId, m
         match n.kind {
             NodeKind::Text => match space_in(arena, spaces, at, if forward { 0 } else { n.data.len() }, forward) {
                 Some(met) => return met,
+                None if nearest && !spaces.is_empty() => return Edge::Content,
                 None => next = arena.sibling(at, step),
             },
+            NodeKind::Element if crate::rendered::displays_none(arena, at) => next = arena.sibling(at, step),
             NodeKind::Element if crate::rendered::leaves_flow(arena, at) => {
                 spaces = &mut past_box;
                 next = arena.sibling(at, step);

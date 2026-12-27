@@ -648,6 +648,45 @@ RSpec.describe 'the scrollable overflow region' do
     )
   end
 
+  # …in an inline element too, whatever its line runs along: only the text of `aaaaa` is wider than its box. (Chrome 159 and
+  # Firefox 162.)
+  it 'leaves the white space that hangs out of an inline element' do
+    box = 'overflow:auto;inline-size:32px;block-size:48px;font:16px/24px monospace;white-space:pre-wrap'
+    expect_regions(
+      %(<div class="m" style="#{box}"><i>aaa      </i></div>)                                        => [[32, 48]],
+      %(<div class="m" style="#{box}"><u>aa<i>   </i>   </u></div>)                                   => [[32, 48]],
+      %(<div class="m" style="#{box}"><i>aaa      </i>b</div>)                                       => [[32, 48]],
+      %(<div class="m" style="#{box}"><i>aaaaa    </i></div>)                                        => [[48, 48]],
+      %(<div class="m" style="#{box}"><i style="padding-right:5px">aa      </i></div>)               => [[32, 48]],
+      %(<div class="m" style="#{box}"><i style="margin-right:-20px">aaa      </i></div>)             => [[32, 48]],
+      %(<div class="m" style="#{box};direction:rtl"><i>aaa      </i></div>)                          => [[32, 48]],
+      %(<div class="m" style="#{box};text-align:center"><i>aaa      </i></div>)                      => [[32, 48]],
+      %(<div class="m" style="#{box};writing-mode:vertical-rl"><i>aaa      </i></div>)               => [[48, 32]],
+      %(<div class="m" style="#{box};writing-mode:sideways-lr"><i>aaa      </i></div>)               => [[48, 32]],
+      %(<div class="m" style="#{box};writing-mode:sideways-lr;direction:rtl"><i>aaa      </i></div>) => [[48, 32]]
+    )
+  end
+
+  # …and with a collapsible space after it, or before it: all of it where it does not fit, and none where it does, which the line is
+  # then aligned with. (Chrome 159 and Firefox 162.)
+  it 'leaves out the white space that hangs beside a collapsible space' do
+    box  = ->(css) { "overflow:auto;width:60px;height:48px;font:16px/24px 'Liberation Mono';#{css}" }
+    kept = ->(text) { %(<i style="white-space:pre-wrap">#{text}</i>) }
+    expect_regions(
+      %(<div class="m" style="#{box.('')}">#{kept.('ab           ')} cd</div>)            => [[60, 48]],
+      %(<div class="m" style="#{box.('')}">ab #{kept.('            ')} cd</div>)          => [[60, 48]],
+      %(<div class="m" style="#{box.('')}">a <b>　　　</b> cd</div>)                       => [[67, 48]],
+      %(<div class="m" style="#{box.('')}">a　　　 cd</div>)                              => [[60, 48]],
+      %(<div class="m" style="#{box.('width:20px;direction:rtl')}">　　 y</div>)          => [[32, 48]],
+      %(<div class="m" style="#{box.('width:20px;direction:rtl')}">a　　 y</div>)         => [[20, 48]],
+      %(<div class="m" style="#{box.('')}">#{kept.('ab  ')} #{kept.('           ')} cd</div>) => [[60, 48]]
+    )
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><div style=\"#{box.('width:44px;text-align:center')}\">#{kept.('ab ')} <b>cd</b></div>"]] })
+    session.visit '/'
+    left = session.evaluate_script("document.querySelector('i').getBoundingClientRect().left - document.querySelector('div').getBoundingClientRect().left")
+    expect(left).to be_within(0.1).of((44 - (3 * 9.6)) / 2)
+  end
+
   # What a `<foreignObject>` holds is measured where its `<svg>` was laid out: in a sticky box, whose sticking is of how far its
   # scroller scrolls, the two asked for each other without end.
   it 'measures a foreignObject in a sticky box' do

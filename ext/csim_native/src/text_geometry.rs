@@ -1507,6 +1507,23 @@ impl RealmArena {
         }
     }
 
+    // How much of each text is on a first line a `::first-line` styles.
+    pub(crate) fn first_line_ends(&self, g: &TextView) -> FxHashMap<NodeId, usize> {
+        let mut ends = FxHashMap::default();
+        for r in g.rows.iter().filter(|r| r[10] as u8 & crate::layout::ON_FIRST_LINE != 0) {
+            let Some(mark) = g.mark(r[0] as usize) else { continue };
+            let [from, to] = [r[1] as u32, r[2] as u32];
+            for (k, s) in mark.sources.iter().enumerate() {
+                let past = mark.sources.get(k + 1).map_or(to, |next| next.offset.min(to));
+                if past > s.offset.max(from) {
+                    let end = ends.entry(s.node).or_default();
+                    *end = self.source_offset(*s, past - s.offset).max(*end as u32) as usize;
+                }
+            }
+        }
+        ends
+    }
+
     // The offset in what the run holds of a source's node of its `offset`: past what the walk took out before it.
     fn source_local(&self, source: Source, offset: u32) -> u32 {
         let start = source.start;
