@@ -143,11 +143,25 @@ RSpec.describe 'legacy platform objects' do
   it "keeps the window's named properties object as it is" do
     r = probe(<<~JS)
       const wp = Object.getPrototypeOf(Window.prototype);
-      return [Object.prototype.toString.call(wp), Object.getPrototypeOf(wp) === EventTarget.prototype,
+      let thrown; try { wp.__proto__ = {}; } catch (e) { thrown = e.name; }
+      return [thrown, Object.prototype.toString.call(wp), Object.getPrototypeOf(wp) === EventTarget.prototype,
         Reflect.defineProperty(wp, 'zz', { value: 1 }), Reflect.deleteProperty(wp, Symbol.toStringTag),
-        Reflect.setPrototypeOf(wp, null), String(window.myform), Object.getOwnPropertyDescriptor(wp, 'myform').enumerable];
+        Reflect.setPrototypeOf(wp, null), Reflect.set(wp, 'zz', 1), Reflect.set(wp, 'toString', 1), Reflect.preventExtensions(wp), String(window.myform), Object.getOwnPropertyDescriptor(wp, 'myform').enumerable];
     JS
-    expect(r).to eq(['[object WindowProperties]', true, false, false, false, '[object HTMLFormElement]', false])
+    expect(r).to eq(['TypeError', '[object WindowProperties]', true, false, false, false, false, false, false, '[object HTMLFormElement]', false])
+  end
+
+  # …and a strict script's assignment to a name declared nowhere is a ReferenceError (ECMAScript PutValue of an unresolvable
+  # reference), at a script's top level as in a function; a sloppy one's defines it.
+  it 'refuses a strict assignment to an undeclared name, in a page and in the test' do
+    page    = <<~'HTML'
+      <!DOCTYPE html><meta charset="utf-8"><script>window.errors = []; addEventListener('error', (e) => errors.push(e.message))</script>
+      <script>'use strict'; undeclared = 1</script><script type="module">inModule = 1</script><script>sloppy = 1</script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    session.visit '/'
+    expect(session.evaluate_script('[errors.length, typeof undeclared, typeof inModule, typeof sloppy]')).to eq([2, 'undefined', 'undefined', 'number'])
+    expect { session.execute_script("'use strict'; other = 1") }.to raise_error(RustyRacer::RuntimeError, /ReferenceError: other is not defined/)
   end
 
   # An observable array's attribute set (Web IDL §3.7.6): the list emptied, then each value set in turn — a sheet its

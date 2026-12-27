@@ -287,8 +287,12 @@ frame indices are, to its own scripts, ordinary configurable properties of its g
 window[0]`, a `defineProperty` of one or a write past the last takes effect until
 the window's next frame comes or goes, where a WindowProxy refuses them: refusing
 takes an indexed handler on the template the snapshot's global is made of,
-rusty_racer's to give (`window_indices.rs`). List and justify these
-explicitly; don't let them multiply.
+rusty_racer's to give (`window_indices.rs`); and `'use strict'; el = 5`, where
+only an element has the name `el`, is a ReferenceError, as in Chrome, where the
+text and Firefox make it the window's own: V8 resolves no strict assignment by an
+interceptor on the global's prototype chain, and a Proxy there instead lets one to
+a name declared nowhere define it (`named_properties_object`, legacy.rs). List and
+justify these explicitly; don't let them multiply.
 
 ### When the spec and the engines disagree
 
@@ -338,8 +342,17 @@ Firefox 162, but for those that give a date:
   `allow-same-origin`, whose opaque origin HTML would compare and refuse.
 - A `line-clamp` box's `scrollHeight` is its whole content's, which CSS
   Overflow 4 §5.3 ends at the clamp (2026-12-21).
-- A fragment navigation in a frame without the focus leaves the focus where it
-  is, which HTML moves into the frame (2026-12-24).
+- A fragment navigation, or the focus reset of an intercepted one, brings the focus neither into
+  a frame nor out of one, unless its target or an `autofocus` delegate takes it, where HTML
+  focuses the viewport (`frame_focus_spec.rb`; 2026-12-28).
+- As the focus goes into a frame, the page's Window hears `blur`, and `focus` as it comes back; the
+  documents between hear nothing, and the container neither hears of it nor is a `relatedTarget`,
+  where HTML's focus update steps tell the container and no Window whose document stays on the
+  chain. `window.focus()` does nothing in that `blur`, nor the top window's in the `blur` of a frame
+  the focus leaves for somewhere else in the page (`frame_focus_spec.rb`; 2026-12-28).
+- A frame of another origin focuses what is in it (`focus()`, a dialog, a popover) with no user
+  activation, where HTML's "focus-without-user-activation" "has a default allowlist of 'self'"; but it
+  never autofocuses, whatever its `allow` says (`frame_focus_spec.rb`; 2026-12-28).
 - A frame no user has activated can't navigate a parent or top of another
   origin, but to a page of that one's own site; and no document, activated or
   not, a frame beside it that is of another origin and in no document of its
