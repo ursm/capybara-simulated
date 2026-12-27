@@ -473,6 +473,8 @@
 
 ### Page APIs
 
+- **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
+  a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
   `timeupdate` fires, `played` has what was played, and it ends — `ended` — or loops at the end. One removed from the page
   is paused, and a `playbackRate` below 0 is a `NotSupportedError`.

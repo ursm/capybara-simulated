@@ -3435,6 +3435,7 @@ pub(crate) struct Dom {
     pub(crate) indexed_template: Option<v8::Global<v8::ObjectTemplate>>,
     // …and the one an HTMLAllCollection is (legacy.rs `allCollectionObject`).
     pub(crate) all_template: Option<v8::Global<v8::ObjectTemplate>>,
+    pub(crate) named_properties_template: Option<v8::Global<v8::FunctionTemplate>>,
     // The values serialized and not yet read back or let go, by their numbers (clone.rs).
     pub(crate) serialized: rustc_hash::FxHashMap<u32, crate::clone::Serialized>,
     pub(crate) next_serialized: u32,
