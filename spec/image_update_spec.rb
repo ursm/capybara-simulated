@@ -410,6 +410,39 @@ RSpec.describe 'update the image data' do
     end
   end
 
+  # …each as Chrome 159 and Firefox 162 have it, but the natural size of a `0x` image, which is Firefox's (Chrome: 33554431).
+  it 'selects a srcset candidate by its descriptors' do
+    {
+      '/b.png 1X'              => nil,
+      '/b.png 1x 2x'           => nil,
+      '/b.png 100h'            => nil,
+      '/b.png 2147483648w'     => nil,
+      '/b.png (1x, /a.png 1x'  => nil,
+      '/b.png 0x'              => ['/b.png', 1],
+      '/a.png .5x, /b.png .5x' => ['/a.png', 200],
+      '/a.png 100w, /b.png 1x' => ['/b.png', 1]
+    }.each do |srcset, selected|
+      s = image_session(png, small)
+      s.execute_script(<<~JS)
+        window.log = [];
+        const i = new Image();
+        i.onload = () => log.push(new URL(i.currentSrc).pathname, i.naturalWidth);
+        i.srcset = '#{srcset}';
+      JS
+      s.evaluate_async_script('setTimeout(arguments[0], 100)')
+      expect(s.evaluate_script('log')).to eq(selected || []), srcset
+    end
+  end
+
+  # …and a density next to none leaves an image no larger than a box can be (Chrome 159; its `0x` one is as large).
+  it 'bounds the size a tiny density gives an image' do
+    s = image_session(png, small)
+    s.execute_script "document.body.innerHTML = '<img srcset=\"/b.png 1e-9x\" onload=\"window.loaded = true\">'"
+    poll_page s, 'window.loaded'
+    expect(s.evaluate_script('document.images[0].naturalWidth')).to eq(33_554_431)
+    expect(s.evaluate_script('document.images[0].getBoundingClientRect().width')).to be_within(1).of(33_554_432)
+  end
+
   # HTML's `complete` asks whether the current request is completely available, not about an update to come; Chrome 159 has it so,
   # Firefox 162 for innerHTML alone — and both false where another source is selected.
   it 'is complete as it is moved into a <picture> that selects the image it shows' do

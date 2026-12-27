@@ -246,7 +246,7 @@ impl RealmArena {
             r.current.state == State::Unavailable && (!r.current.url.is_empty() || r.stable != r.update)
         })
     }
-    // …the pixel density its current request's source has (1 for none; infinite, of a source size of 0).
+    // …the pixel density its current request's source has (1 for none, or for a `0x` one, as in Firefox 162; infinite, of a source size of 0).
     pub(crate) fn image_density(&self, id: NodeId) -> f64 {
         self.image(id).map(|r| r.current.density).filter(|&d| d > 0.0).unwrap_or(1.0)
     }
@@ -281,8 +281,10 @@ impl RealmArena {
     }
     // Its NATURAL size: its size over its source's pixel density.
     pub(crate) fn image_natural_size(&self, id: NodeId) -> [u32; 2] {
-        let d = self.image_density(id);
-        self.image(id).and_then(|r| r.current.data.as_ref()).map_or([0, 0], |data| data.size.map(|v| (f64::from(v) / d).trunc() as u32))
+        self.image(id).and_then(|r| r.current.data.as_ref()).map_or([0, 0], |data| {
+            let size = NaturalSize::sized(f64::from(data.size[0]), f64::from(data.size[1])).over(self.image_density(id));
+            [size.width, size.height].map(|v| v.unwrap_or(0.0).trunc() as u32)
+        })
     }
 }
 
