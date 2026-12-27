@@ -5053,18 +5053,37 @@ impl NaturalSize {
     pub(crate) fn sized(width: f64, height: f64) -> NaturalSize {
         NaturalSize { width: Some(width), height: Some(height), view_box: None }
     }
-    // The concrete size it is drawn at where nothing else sizes it (CSS Images 3 §5.2, the default sizing algorithm
-    // with no specified size): its own dimensions, a missing one from the other through the view box's ratio, else the
-    // default object size (300 × 150) — contained, keeping the ratio, where only a ratio is known.
-    pub(crate) fn concrete(self) -> (f64, f64) {
-        let ratio = self.view_box.map(|(w, h)| w / h);
-        match (self.width, self.height, ratio) {
-            (Some(w), Some(h), _) => (w, h),
-            (Some(w), None, r) => (w, r.map_or(150.0, |r| w / r)),
-            (None, Some(h), r) => (r.map_or(300.0, |r| h * r), h),
-            (None, None, Some(r)) => if r >= 2.0 { (300.0, 300.0 / r) } else { (150.0 * r, 150.0) },
-            (None, None, None) => (300.0, 150.0),
+    // Its natural ratio, its width over its height: that of its dimensions, else its view box's — none for a gradient, or an SVG
+    // image of neither.
+    pub(crate) fn ratio(self) -> Option<f64> {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) => (w > 0.0 && h > 0.0).then(|| w / h),
+            _ => self.view_box.map(|(w, h)| w / h),
         }
+    }
+    // The size of that ratio that just fits in `[w, h]`, or, to `cover` it, just covers it (CSS Images 3 §5.3): the whole of
+    // it for one of none.
+    pub(crate) fn fitted(self, [w, h]: [f64; 2], cover: bool) -> [f64; 2] {
+        match self.ratio() {
+            Some(ratio) if (w / h > ratio) == cover => [w, w / ratio],
+            Some(ratio) => [h * ratio, h],
+            None => [w, h],
+        }
+    }
+    // The concrete size it is drawn at where nothing else sizes it (CSS Images 3 §5.2, the default sizing algorithm
+    // with no specified size): its own dimensions, a missing one from the other through its ratio, else the default object
+    // size's — contained in that, keeping the ratio, where only a ratio is known.
+    pub(crate) fn sized_in(self, default: [f64; 2]) -> [f64; 2] {
+        match (self.width, self.height, self.ratio()) {
+            (Some(w), Some(h), _) => [w, h],
+            (Some(w), None, ratio) => [w, ratio.map_or(default[1], |r| w / r)],
+            (None, Some(h), ratio) => [ratio.map_or(default[0], |r| h * r), h],
+            (None, None, _) => self.fitted(default, false),
+        }
+    }
+    // …by the default object size of a replaced element, 300 × 150.
+    pub(crate) fn concrete(self) -> (f64, f64) {
+        self.sized_in([300.0, 150.0]).into()
     }
 }
 

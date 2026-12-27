@@ -937,11 +937,11 @@ pub(crate) fn shape(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>
             let (w, h) = (size(pos.map(|p| &p.width), "width", vp[0]), size(pos.map(|p| &p.height), "height", vp[1]));
             // (…an image's `auto` its natural size, or by its ratio from the other side: SVG 2 §12.3)
             let auto = |v: Option<&style::values::computed::Size>| v.is_some_and(|v| matches!(v, style::values::generics::length::GenericSize::Auto));
-            let natural = n.natural_size.map(|n| n.concrete()).filter(|&(w, h)| w > 0.0 && h > 0.0);
+            let natural = n.natural_size.map(|n| (n, n.concrete())).filter(|&(_, (w, h))| w > 0.0 && h > 0.0);
             let (w, h) = match (natural, auto(pos.map(|p| &p.width)), auto(pos.map(|p| &p.height))) {
-                (Some((nw, nh)), true, true) => (nw, nh),
-                (Some((nw, nh)), true, false) => (h * nw / nh, h),
-                (Some((nw, nh)), false, true) => (w, w * nh / nw),
+                (Some((_, whole)), true, true) => whole,
+                (Some((n, (nw, _))), true, false) => (n.ratio().map_or(nw, |ratio| h * ratio), h),
+                (Some((n, (_, nh))), false, true) => (w, n.ratio().map_or(nh, |ratio| w / ratio)),
                 _ => (w, h),
             };
             Shape::Rect([x, y, w, h])

@@ -52,6 +52,8 @@
   can still take the hit where nothing is over it, as in Chrome and Firefox.
 - **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
   `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
+- **An SVG image is drawn at the size it is shown at**: in an `<img>`, a background, a border's image, an SVG `<image>` or on a
+  canvas, its `viewBox` fits that size, and one with no size of its own fills it, where its left third was shown.
 - A multi-column scroller scrolls to the far edge of its last column, however little is in it.
 - **A `::first-line` is painted with its background, its `text-decoration` and its `opacity`**, which fades all that is on the
   line: its inline boxes, images and form controls too.

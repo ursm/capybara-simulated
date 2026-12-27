@@ -35,7 +35,28 @@ use crate::svg_text_layout::{text_layout, Fragment};
 // `image:N` by its place among them (a `<foreignObject>`'s, `object:N`, the painter's).
 pub(crate) struct Document {
     pub(crate) text: String,
-    pub(crate) images: Vec<NodeId>,
+    pub(crate) images: Vec<Shown>,
+}
+// An `<image>` as it is drawn: in a rectangle of this size, fitted as its `preserveAspectRatio` says.
+#[derive(PartialEq)]
+pub(crate) struct Shown {
+    pub(crate) el: NodeId,
+    pub(crate) size: [f64; 2],
+    pub(crate) fit: Option<String>,
+}
+// …and what is drawn there: pixels, as a PNG, or an SVG image's own document, made for that rectangle.
+#[derive(Clone)]
+pub(crate) enum Picture {
+    Pixels(std::sync::Arc<Vec<u8>>),
+    Document(usvg::Tree),
+}
+impl From<Picture> for usvg::ImageKind {
+    fn from(picture: Picture) -> usvg::ImageKind {
+        match picture {
+            Picture::Pixels(png) => usvg::ImageKind::PNG(png),
+            Picture::Document(tree) => usvg::ImageKind::SVG(tree),
+        }
+    }
 }
 // A `<foreignObject>` as the painter painted its content: its number, and where in the picture its pixels are.
 pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
@@ -142,15 +163,14 @@ pub(crate) fn undone(arena: &RealmArena, filter: NodeId) -> bool {
 }
 
 // What of `document` falls in `limit` (`[left, top, right, bottom]`, whole pixels), rasterised: its left, top, width and
-// height, and its RGBA pixels — None where nothing does. `images` and `objects` its pictures, each a PNG where it has one.
-type Picture = Option<std::sync::Arc<Vec<u8>>>;
-pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], objects: &[Picture]) -> Option<([f64; 4], Vec<u8>)> {
-    let picture = |name: &str| -> Picture {
+// height, and its RGBA pixels — None where nothing does. `images` and `objects` its pictures, None for one of nothing.
+pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Option<Picture>], objects: &[Option<Picture>]) -> Option<([f64; 4], Vec<u8>)> {
+    let picture = |name: &str| -> Option<Picture> {
         let (kind, at) = name.split_once(':')?;
         (if kind == "image" { images } else { objects }).get(at.parse::<usize>().ok()?)?.clone()
     };
     let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(move |name, _| picture(name).map(usvg::ImageKind::PNG)), ..Default::default() },
+        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(move |name, _| picture(name).map(Into::into)), ..Default::default() },
         ..Default::default()
     };
     let render = || {
@@ -169,12 +189,12 @@ pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], o
     on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).ok().flatten()
 }
 // RGBA pixels as the PNG such a picture is, made for its speed.
-pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Picture {
+pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Option<Picture> {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     use image::ImageEncoder;
     let mut out = Vec::new();
     PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::NoFilter).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).ok()?;
-    Some(std::sync::Arc::new(out))
+    Some(Picture::Pixels(std::sync::Arc::new(out)))
 }
 
 // What a paint server or another resource is resolved in: the viewport its lengths' percentages are of; the box its
@@ -225,7 +245,7 @@ struct Writer<'a> {
     ids: usize,
     // The size of the picture.
     size: [f64; 2],
-    images: Vec<NodeId>,
+    images: Vec<Shown>,
     // Whether a filter's primitives are all of sRGB, whatever they say.
     srgb: bool,
 }
@@ -381,12 +401,13 @@ impl<'a> Writer<'a> {
     fn image(&mut self, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) {
         use style::computed_values::image_rendering::T as Rendering;
         let Some([x0, y0, x1, y1]) = geometry::shape(self.arena, n, Some(s), vp).and_then(|shape| geometry::shape_bbox(&shape)).filter(|b| b[2] > b[0] && b[3] > b[1]) else { return };
-        let fit = n.plain_attr("preserveAspectRatio").map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let rendering = if matches!(s.get_inherited_box().image_rendering, Rendering::Auto) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let (w, h) = (x1 - x0, y1 - y0);
-        let image = self.images.iter().position(|&image| image == id).unwrap_or(self.images.len());
+        let shown = Shown { el: id, size: [w, h], fit: n.plain_attr("preserveAspectRatio").map(str::to_owned) };
+        let fit = shown.fit.as_ref().map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
+        let image = self.images.iter().position(|image| *image == shown).unwrap_or(self.images.len());
         if image == self.images.len() {
-            self.images.push(id);
+            self.images.push(shown);
         }
         let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{image}"/>"#);
     }
@@ -993,7 +1014,7 @@ fn transform(name: &str, m: &Affine) -> String {
 }
 // …text in an attribute: a form feed, white space to SVG and no character of XML's, a space; another XML has none of, an
 // error to every grammar, one that is it still.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let forbidden = |c: char| (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{fffe}' | '\u{ffff}');
     text.replace('\u{c}', " ").replace(forbidden, "\u{fffd}").replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
 }

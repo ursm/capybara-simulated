@@ -3,7 +3,7 @@
 // what a layer of a background or a border's image is painted with (`Brush`), laid over the plane (`Tile`).
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use style::properties::ComputedValues;
 use style::values::computed::Image as CssImage;
@@ -12,23 +12,20 @@ use crate::canvas::{Blending, Blurred, Gradient, Image, Paint, Past, Rgb, Stop};
 use crate::dom::{NaturalSize, RealmArena};
 use crate::image_decode::{Bitmap, Decoded};
 
-// The most pixels an SVG image is rendered at: one drawn larger — behind the whole of a tall page — is enlarged from them.
-const MOST_RENDERED: f64 = (1u32 << 24) as f64;
-
 // Each URL's.
 #[derive(Default)]
 pub(crate) struct Pictures(HashMap<String, Picture>);
 struct Picture {
     bytes: Vec<u8>,
     // …decoded: None before a screenshot showed it, and for bytes that are no image a none inside.
-    decoded: Option<Option<Rc<Bitmap>>>,
-    // …and drawn at a size of its own, where that is not its natural one, `[w, h]` in pixels: the last asked for.
-    sized: Option<([u32; 2], Rc<Bitmap>)>,
+    decoded: Option<Option<Arc<Bitmap>>>,
+    // …and made smaller, `[w, h]` pixels: the last asked for.
+    shrunk: Option<([u32; 2], Arc<Bitmap>)>,
 }
 impl Pictures {
     // `url` obtained `bytes`.
     pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>) {
-        self.0.insert(url, Picture { bytes, decoded: None, sized: None });
+        self.0.insert(url, Picture { bytes, decoded: None, shrunk: None });
     }
     fn held(&mut self, url: &str) -> Option<&mut Picture> {
         if !self.0.contains_key(url) {
@@ -37,36 +34,38 @@ impl Pictures {
         }
         self.0.get_mut(url)
     }
-    fn decoded(&mut self, url: &str) -> Option<Rc<Bitmap>> {
+    fn decoded(&mut self, url: &str) -> Option<Arc<Bitmap>> {
         let picture = self.held(url)?;
         let bytes = &picture.bytes;
         picture
             .decoded
             .get_or_insert_with(|| match crate::image_decode::decode(bytes, None) {
-                Decoded::Bitmap(bitmap) => Some(Rc::new(bitmap.in_srgb())),
+                Decoded::Bitmap(bitmap) => Some(Arc::new(bitmap.in_srgb())),
                 Decoded::Broken => None,
             })
             .clone()
     }
-    // …as it is drawn at `size` CSS px, `pixels` of the canvas: an SVG image rendered there, a raster one made as much
-    // smaller — but where its pixels are to show (`crisp`) — and one drawn larger than it is as it is.
-    fn at(&mut self, url: &str, size: [f64; 2], pixels: [u32; 2], crisp: bool) -> Option<Rc<Bitmap>> {
+    // …as it is drawn at `size` CSS px, `scale` pixels of the canvas each: an SVG image rendered there, a raster one made as
+    // much smaller — but where its pixels are to show (`crisp`) — and one drawn larger than it is as it is.
+    fn at(&mut self, url: &str, size: [f64; 2], scale: [f64; 2], crisp: bool) -> Option<Arc<Bitmap>> {
         let whole = self.decoded(url)?;
-        let vector = image::guess_format(&self.0.get(url)?.bytes).is_err();
-        let over = (f64::from(pixels[0]) * f64::from(pixels[1]) / MOST_RENDERED).sqrt();
-        let pixels = if vector && over > 1.0 { pixels.map(|n| ((f64::from(n) / over) as u32).max(1)) } else { pixels };
-        let [w, h] = pixels;
-        let smaller = !crisp && !whole.rgba.is_empty() && (w < whole.width || h < whole.height);
-        if [whole.width, whole.height] == pixels || !(vector || smaller) || !crate::image_decode::fits(w, h) {
+        if let Some(vector) = &whole.vector {
+            return vector.drawn(size, scale);
+        }
+        if whole.rgba.is_empty() {
+            return None;
+        }
+        let pixels @ [w, h]: [u32; 2] = std::array::from_fn(|k| (size[k] * scale[k]).round().clamp(1.0, f64::from(u32::MAX)) as u32);
+        if crisp || (w >= whole.width && h >= whole.height) {
             return Some(whole);
         }
         let picture = self.0.get_mut(url)?;
-        if let Some((_, sized)) = picture.sized.as_ref().filter(|(at, _)| *at == pixels) {
-            return Some(sized.clone());
+        if let Some((_, shrunk)) = picture.shrunk.as_ref().filter(|(at, _)| *at == pixels) {
+            return Some(shrunk.clone());
         }
-        let sized = Rc::new(if vector { crate::image_decode::svg_picture(&picture.bytes, size, pixels)? } else { whole.shrunk(w, h) });
-        picture.sized = Some((pixels, sized.clone()));
-        Some(sized)
+        let shrunk = Arc::new(whole.shrunk(w, h));
+        picture.shrunk = Some((pixels, shrunk.clone()));
+        Some(shrunk)
     }
 }
 
@@ -108,10 +107,9 @@ impl Source<'_> {
             Source::Url(url) => {
                 use style::computed_values::image_rendering::T as ImageRendering;
                 let crisp = matches!(s.get_inherited_box().image_rendering, ImageRendering::Pixelated | ImageRendering::CrispEdges);
-                let pixels = std::array::from_fn(|k| (size[k] * scale[k]).round().clamp(1.0, f64::from(u32::MAX)) as u32);
-                let bitmap = arena.css_images.borrow_mut().pictures.at(url, size, pixels, crisp)?;
+                let bitmap = arena.css_images.borrow_mut().pictures.at(url, size, scale, crisp)?;
                 let past = [Past::Held(0, bitmap.width as usize), Past::Held(0, bitmap.height as usize)];
-                (!bitmap.rgba.is_empty()).then_some(Brush::Bitmap { bitmap, size, crisp, past })
+                Some(Brush::Bitmap { bitmap, size, crisp, past })
             }
             Source::Gradient(gradient) => {
                 let (kind, stops, repeats) = super::gradients::gradient(gradient, s, size)?;
@@ -130,7 +128,7 @@ impl Source<'_> {
 pub(super) enum Brush {
     Solid(crate::canvas_state::Color),
     Gradient { kind: Gradient, stops: Vec<Stop>, repeats: bool },
-    Bitmap { bitmap: Rc<Bitmap>, size: [f64; 2], crisp: bool, past: [Past; 2] },
+    Bitmap { bitmap: Arc<Bitmap>, size: [f64; 2], crisp: bool, past: [Past; 2] },
     Blurred { mask: Blurred, at: [f64; 2], inset: bool, color: crate::canvas_state::Color },
 }
 // …the rectangle `size` of it from its point `from` on, `scale` of its px a px, laid at `at` and every `step` from there on
@@ -174,9 +172,7 @@ impl Brush {
             Brush::Solid(c) => Paint::Solid { col: rgb(c), a: c.a },
             Brush::Gradient { kind, stops, repeats } => Paint::Gradient { kind: *kind, stops: stops.clone(), blending: Blending::Css { repeats: *repeats } },
             Brush::Bitmap { bitmap, size: [w, h], crisp, past } => {
-                let (iw, ih) = (bitmap.width as usize, bitmap.height as usize);
-                let scale = (iw as f64 / w, ih as f64 / h);
-                Paint::Image(Image { px: (&bitmap.rgba).into(), iw, ih, src: [0.0, 0.0, iw as f64, ih as f64], dst: [0.0, 0.0, *w, *h], scale, smooth: !crisp, past: *past })
+                Paint::Image(Image { smooth: !crisp, past: *past, ..Image::whole(&bitmap.rgba, [bitmap.width, bitmap.height], [0.0, 0.0, *w, *h]) })
             }
             Brush::Blurred { mask, at, inset, color } => Paint::Blurred { mask, at: *at, inset: *inset, col: rgb(color), a: color.a },
         }

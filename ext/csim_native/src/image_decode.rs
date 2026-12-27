@@ -7,7 +7,7 @@
 // cannot be both: gamut mapping into sRGB is not a clip of the P3 value).
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
@@ -23,9 +23,9 @@ pub(crate) fn fits(width: u32, height: u32) -> bool {
     u64::from(width) * u64::from(height) <= MAX_AREA
 }
 
-// A decoded image: its pixels — none where it has no area (an SVG `width="0"`), its data is corrupt past a header that
-// gave its dimensions, or there are more than `MAX_AREA`: an image that loads, with nothing to draw (HTML: "available",
-// not "fully decodable") — and the natural size the layout sizes an `<img>` of it from.
+// A decoded image: its pixels — none where its data is corrupt past a header that gave its dimensions, or there are more
+// than `MAX_AREA`: an image that loads, with nothing to draw (HTML: "available", not "fully decodable") — an SVG image's
+// document in their place, and the natural size the layout sizes an `<img>` of it from.
 pub(crate) struct Bitmap {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -37,13 +37,14 @@ pub(crate) struct Bitmap {
     pub(crate) display_p3: bool,
     // The EXIF orientation it was turned by (1: none), which createImageBitmap's `imageOrientation: "flipY"` undoes.
     pub(crate) orientation: u8,
+    pub(crate) vector: Option<Arc<Vector>>,
 }
 
 impl Bitmap {
     // A raster image of `width` × `height` with nothing to draw.
     pub(crate) fn undrawable(width: u32, height: u32) -> Bitmap {
         let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-        Bitmap { width, height, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1 }
+        Bitmap { width, height, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1, vector: None }
     }
 }
 
@@ -140,7 +141,7 @@ fn turned(b: Bitmap, orientation: Orientation) -> Bitmap {
     };
     let (width, height, rgba) = turn(b.rgba);
     let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-    Bitmap { width, height, natural, rgba, rgba_p3: b.rgba_p3.map(|p3| turn(p3).2), display_p3: b.display_p3, orientation: orientation.to_exif() }
+    Bitmap { width, height, natural, rgba, rgba_p3: b.rgba_p3.map(|p3| turn(p3).2), display_p3: b.display_p3, orientation: orientation.to_exif(), vector: None }
 }
 
 // `pixels` (4 channels: RGBA, or CMYK where `inks`) as the bitmap its profile says they are: no profile, or sRGB's,
@@ -148,7 +149,7 @@ fn turned(b: Bitmap, orientation: Orientation) -> Bitmap {
 // by its primaries, not by its name (a v4 profile writes its name as UTF-16).
 fn managed(width: u32, height: u32, pixels: Vec<u8>, icc: Option<&[u8]>, inks: bool) -> Bitmap {
     let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-    let plain = |rgba: Vec<u8>, display_p3: bool| Bitmap { width, height, natural, rgba, rgba_p3: None, display_p3, orientation: 1 };
+    let plain = |rgba: Vec<u8>, display_p3: bool| Bitmap { width, height, natural, rgba, rgba_p3: None, display_p3, orientation: 1, vector: None };
     let Some(profile) = icc.and_then(|icc| ColorProfile::new_from_slice(icc).ok()) else { return plain(pixels, false) };
     let cmyk = profile.color_space == DataColorSpace::Cmyk;
     if cmyk != inks || !(cmyk || profile.color_space == DataColorSpace::Rgb) {
@@ -170,7 +171,7 @@ fn managed(width: u32, height: u32, pixels: Vec<u8>, icc: Option<&[u8]>, inks: b
         Some(out)
     };
     match into(&ColorProfile::new_srgb()) {
-        Some(rgba) => Bitmap { width, height, natural, rgba_p3: into(&ColorProfile::new_display_p3()), rgba, display_p3: false, orientation: 1 },
+        Some(rgba) => Bitmap { width, height, natural, rgba_p3: into(&ColorProfile::new_display_p3()), rgba, display_p3: false, orientation: 1, vector: None },
         // (…a profile we cannot transform by: the values as they are, CMYK by its naive complement)
         None if cmyk => plain(naive_cmyk(&pixels), false),
         None => plain(pixels, false),
@@ -233,59 +234,119 @@ pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>) 
     NaturalSize { width: length("width"), height: length("height"), view_box: attribute("viewBox").and_then(crate::walk::view_box) }
 }
 
-// An SVG document, rasterised at its concrete size, rounded (`NaturalSize::concrete`: its root's `width` and `height`
-// where they are absolute lengths, a missing one through the `viewBox`'s ratio, else 300 × 150 — Chrome's figures,
-// measured). That size is written onto the root, so its own `viewBox` and `preserveAspectRatio` place the drawing in
-// it, and a percentage resolves against it. One with no area (`width="0"`, a negative one) is an image still — with no
-// pixels. It is an image: it loads nothing (`<image href>` to a file or a URL draws nothing; a `data:` one does), and
-// its text is set in the faces fontconfig resolves its families to (`TextFonts`).
-fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
-    svg_at(bytes, None)
+// An SVG image's document, and the picture last drawn of it: at which size, in px, and in how many pixels. It is an image:
+// it loads nothing (`<image href>` to a file or a URL draws nothing; a `data:` one does), and its text is set in the faces
+// fontconfig resolves its families to (`TextFonts`).
+pub(crate) struct Vector {
+    source: String,
+    pub(crate) natural: NaturalSize,
+    drawn: Mutex<Option<([f64; 2], [u32; 2], Arc<Bitmap>)>>,
 }
-// …or drawn at the size and into the pixels `at` says: a background's tile (paint/images.rs), sharp however it is scaled.
-fn svg_at(bytes: &[u8], at: Option<([f64; 2], [u32; 2])>) -> Result<Bitmap, Decoded> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Decoded::Broken)?;
+// The most pixels such a picture has: one drawn larger — behind the whole of a tall page — is enlarged from them.
+const MOST_RENDERED: f64 = (1u32 << 24) as f64;
+impl Vector {
+    pub(crate) fn of(source: String, natural: NaturalSize) -> Arc<Vector> {
+        Arc::new(Vector { source, natural, drawn: Mutex::default() })
+    }
+    // Drawn at `size` px, `scale` pixels each, sharp however it is scaled: None for one of no area, or that the renderer
+    // cannot take.
+    pub(crate) fn drawn(&self, size: [f64; 2], scale: [f64; 2]) -> Option<Arc<Bitmap>> {
+        let pixels: [f64; 2] = std::array::from_fn(|k| (size[k] * scale[k]).round().max(1.0));
+        let over = (pixels[0] * pixels[1] / MOST_RENDERED).sqrt().max(1.0);
+        let pixels = pixels.map(|n| ((n / over) as u32).max(1));
+        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        if !drawn.as_ref().is_some_and(|(at, of, _)| *at == size && *of == pixels) {
+            let rgba = crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(|| self.raster(size, pixels))).ok().flatten()?;
+            let [width, height] = pixels;
+            let made = Bitmap { width, height, natural: self.natural, rgba, rgba_p3: None, display_p3: false, orientation: 1, vector: None };
+            *drawn = Some((size, pixels, Arc::new(made)));
+        }
+        drawn.as_ref().map(|(.., bitmap)| bitmap.clone())
+    }
+    // …at its concrete size: what an ImageBitmap is made of, `scale` pixels each.
+    pub(crate) fn whole(&self, scale: [f64; 2]) -> Option<Arc<Bitmap>> {
+        let (width, height) = self.natural.concrete();
+        fits(width as u32, height as u32).then(|| self.drawn([width, height], scale)).flatten()
+    }
+    // Whether it has both of its natural dimensions.
+    pub(crate) fn is_sized(&self) -> bool {
+        self.natural.width.is_some() && self.natural.height.is_some()
+    }
+    // …as an SVG `<image>` of `size` shows it: by that one's `preserveAspectRatio`, in place of its own (SVG 2 §12.3; Firefox,
+    // where Chrome goes by its own) — which one of no `viewBox` has no use for.
+    pub(crate) fn shown(&self, size: [f64; 2], fit: &str) -> Option<usvg::Tree> {
+        crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(|| self.tree(size, Some(fit)))).ok().flatten()
+    }
+    fn raster(&self, [width, height]: [f64; 2], [w, h]: [u32; 2]) -> Option<Vec<u8>> {
+        let tree = self.tree([width, height], None)?;
+        let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+        let scale = tiny_skia::Transform::from_scale((f64::from(w) / width) as f32, (f64::from(h) / height) as f32);
+        resvg::render(&tree, scale, &mut pixmap.as_mut());
+        Some(unpremultiplied(&pixmap))
+    }
+    // `size` is the root's viewport, whatever `width` and `height` the document gives it, so its `viewBox` and its
+    // `preserveAspectRatio` — `fit`, where one is given — place the drawing in it, and a percentage resolves against it; one of
+    // no `viewBox` is stretched from the size it has, on each axis it has one (Chrome and Firefox).
+    fn tree(&self, [width, height]: [f64; 2], fit: Option<&str>) -> Option<usvg::Tree> {
+        if [self.natural.width, self.natural.height].contains(&Some(0.0)) {
+            return None;
+        }
+        let (text, natural) = (&self.source, self.natural);
+        let doc = parsed(text)?;
+        let root = doc.root_element();
+        // (…in place of the root's own attributes, ranges replaced from the last)
+        let mut written = format!(r#" width="{width}" height="{height}""#);
+        let mut replaced = vec!["width", "height"];
+        let fit = if natural.view_box.is_none() {
+            let own = [natural.width.unwrap_or(width), natural.height.unwrap_or(height)];
+            written.push_str(&format!(r#" viewBox="0 0 {} {}""#, own[0], own[1]));
+            replaced.push("viewBox");
+            Some("none")
+        } else {
+            fit
+        };
+        if let Some(fit) = fit {
+            written.push_str(&format!(r#" preserveAspectRatio="{}""#, crate::svg_paint::escaped(fit)));
+            replaced.push("preserveAspectRatio");
+        }
+        let mut sized = text.to_owned();
+        let mut edits: Vec<(std::ops::Range<usize>, &str)> =
+            root.attributes().filter(|a| a.namespace().is_none() && replaced.contains(&a.name())).map(|a| (a.range(), "")).collect();
+        let open = root.range().start + 1;
+        let name_end = open + text[open..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
+        edits.push((name_end..name_end, &written));
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        for (range, with) in edits {
+            sized.replace_range(range, with);
+        }
+        let fonts = TextFonts::default();
+        let options = usvg::Options {
+            font_family: fonts.standard.clone(),
+            font_size: 16.0,
+            fontdb: Arc::new(usvg::fontdb::Database::new()),
+            font_resolver: fonts.resolver(),
+            image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
+            ..Default::default()
+        };
+        usvg::Tree::from_str(&sized, &options).ok()
+    }
+}
+// `text` as the SVG document it is.
+fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    let doc = roxmltree::Document::parse_with_options(text, options).map_err(|_| Decoded::Broken)?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "svg" {
-        return Err(Decoded::Broken);
-    }
-    let natural = svg_natural_size(|name| root.attribute(name));
-    let ([width, height], [w, h]) = at.unwrap_or_else(|| {
-        let (width, height) = natural.concrete();
-        ([width, height], [width.round() as u32, height.round() as u32])
-    });
-    if w == 0 || h == 0 || !fits(w, h) {
-        return Ok(Bitmap { width: w, height: h, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1 });
-    }
-    // (…the concrete size in place of the root's own `width` / `height`, ranges replaced from the last)
-    let mut sized = text.to_owned();
-    let mut edits: Vec<(std::ops::Range<usize>, String)> = ["width", "height"]
-        .into_iter()
-        .filter_map(|name| root.attributes().find(|a| a.name() == name && a.namespace().is_none()).map(|a| (a.range(), String::new())))
-        .collect();
-    let open = root.range().start + 1;
-    let name_end = open + text[open..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
-    edits.push((name_end..name_end, format!(r#" width="{width}" height="{height}""#)));
-    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    for (range, with) in edits {
-        sized.replace_range(range, &with);
-    }
-    let fonts = TextFonts::default();
-    let options = usvg::Options {
-        font_family: fonts.standard.clone(),
-        font_size: 16.0,
-        fontdb: Arc::new(usvg::fontdb::Database::new()),
-        font_resolver: fonts.resolver(),
-        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
-        ..Default::default()
-    };
-    let tree = usvg::Tree::from_str(&sized, &options).map_err(|_| Decoded::Broken)?;
-    let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(Decoded::Broken)?;
-    let scale = at.map_or_else(tiny_skia::Transform::default, |_| tiny_skia::Transform::from_scale((f64::from(w) / width) as f32, (f64::from(h) / height) as f32));
-    resvg::render(&tree, scale, &mut pixmap.as_mut());
-    Ok(Bitmap { width: w, height: h, natural, rgba: unpremultiplied(&pixmap), rgba_p3: None, display_p3: false, orientation: 1 })
+    roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().tag_name().name() == "svg")
+}
+
+// An SVG image, of its concrete size, rounded (`NaturalSize::concrete`: its root's `width` and `height` where they are
+// absolute lengths, a missing one through the `viewBox`'s ratio, else 300 × 150 — Chrome's figures, measured), which is
+// drawn as it is shown (`Vector`). One with no area (`width="0"`, a negative one) is an image still.
+fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Decoded::Broken)?;
+    let doc = parsed(text).ok_or(Decoded::Broken)?;
+    let natural = svg_natural_size(|name| doc.root_element().attribute(name));
+    let (width, height) = natural.concrete();
+    let none = Bitmap::undrawable(width.round() as u32, height.round() as u32);
+    Ok(Bitmap { natural, vector: Some(Vector::of(text.to_owned(), natural)), ..none })
 }
 
 // A rendered picture's RGBA pixels, which tiny-skia keeps premultiplied.
@@ -383,11 +444,6 @@ fn shrink_to_fit(b: Bitmap, max_w: u32, max_h: u32) -> Bitmap {
     Bitmap { width: w, height: h, rgba: scale(b.rgba), rgba_p3: b.rgba_p3.map(scale), ..b }
 }
 
-// The SVG image `bytes` drawn at `size` into `pixels`: None for bytes that are none.
-pub(crate) fn svg_picture(bytes: &[u8], size: [f64; 2], pixels: [u32; 2]) -> Option<Bitmap> {
-    image::guess_format(bytes).err()?;
-    svg_at(bytes, Some((size, pixels))).ok()
-}
 impl Bitmap {
     // It with its pixels in sRGB, whatever its profile.
     pub(crate) fn in_srgb(mut self) -> Bitmap {
@@ -428,7 +484,7 @@ impl Bitmap {
                 rgba.extend([own(r), own(g), own(b), a.round() as u8]);
             }
         }
-        Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, orientation: 1 }
+        Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, orientation: 1, vector: None }
     }
     // Its natural size as four numbers — width, height, view box width and height — NaN for one it has not.
     fn natural_numbers(&self) -> [f64; 4] {
@@ -457,8 +513,9 @@ pub(crate) fn unoriented(pixels: &[u8], [w, h]: [u32; 2], exif: u8) -> Option<(V
 }
 
 // Capybara::Simulated::Native.decode_image(bytes, max_w, max_h) -> `{'width', 'height', 'natural', 'colorSpace',
-// 'orientation', 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural',
-// 'orientation', 'noPixels' => true}` for one with no pixels, or nil for no image. `max_w` / `max_h` 0 for no limit.
+// 'orientation', 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural', 'orientation',
+// 'svg'}` for an SVG image, its document in place of its pixels, `{…, 'noPixels' => true}` for one with none, or nil for no
+// image. `max_w` / `max_h` 0 for no limit.
 // The decode runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight —
 // and a decoder that panics on a corrupt file has decoded no image.
 pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w: u32, max_h: u32) -> Result<magnus::Value, magnus::Error> {
@@ -473,7 +530,9 @@ pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w
     hash.aset("height", b.height)?;
     hash.aset("natural", ruby.ary_from_vec(b.natural_numbers().to_vec()))?;
     hash.aset("orientation", b.orientation)?;
-    if b.rgba.is_empty() {
+    if let Some(vector) = b.vector {
+        hash.aset("svg", vector.source.as_str())?;
+    } else if b.rgba.is_empty() {
         hash.aset("noPixels", true)?;
     } else {
         hash.aset("colorSpace", if b.display_p3 { "display-p3" } else { "srgb" })?;
@@ -529,19 +588,37 @@ mod tests {
 
     #[test]
     fn draws_an_svg_as_an_image() {
-        let px = |svg: &str, x: u32, y: u32| match decode(svg.as_bytes(), None) {
-            Decoded::Bitmap(b) => b.rgba[((y * b.width + x) * 4) as usize..][..4].to_vec(),
+        let whole = |svg: &str| match decode(svg.as_bytes(), None) {
+            Decoded::Bitmap(b) => b.vector.and_then(|v| v.whole([1.0; 2])),
             Decoded::Broken => panic!("an image"),
         };
+        let at = |b: &Bitmap, x: u32, y: u32| b.rgba[((y * b.width + x) * 4) as usize..][..4].to_vec();
+        let px = |svg: &str, x: u32, y: u32| at(&whole(svg).expect("a picture"), x, y);
         let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
         // (…no size, no view box: a percentage against the default object size, the whole of it)
         assert_eq!(px(&format!("<svg {ns}><rect width='100%' height='100%' fill='blue'/></svg>"), 299, 149), [0, 0, 255, 255]);
         // (…text in whatever face fontconfig gives its generic family)
         let text = format!("<svg {ns} width='60' height='40'><text x='0' y='30' font-family='sans-serif'>HH</text></svg>");
-        assert!(matches!(decode(text.as_bytes(), None), Decoded::Bitmap(b) if b.rgba.chunks_exact(4).any(|p| p[3] > 128)));
+        assert!(whole(&text).is_some_and(|b| b.rgba.chunks_exact(4).any(|p| p[3] > 128)));
         // (…a file it names draws nothing)
         let file = format!("<svg {ns} width='4' height='4'><image href='/etc/passwd' width='4' height='4'/></svg>");
         assert_eq!(px(&file, 1, 1), [0, 0, 0, 0]);
+        // (…one of no width nothing at all)
+        assert!(whole(&format!("<svg {ns} width='0' height='4'/>")).is_none());
+        // (…at a size of its own: its viewport's, or, with no view box, stretched to it on the axis it has a size on)
+        let sized = |attributes: &str| {
+            let svg = format!("<svg {ns} {attributes}><rect width='20' height='10' fill='blue'/></svg>");
+            let Decoded::Bitmap(Bitmap { vector: Some(v), .. }) = decode(svg.as_bytes(), None) else { panic!("an SVG image") };
+            let b = v.drawn([60.0, 40.0], [2.0, 1.0]).expect("a picture");
+            assert_eq!((b.width, b.height), (120, 40));
+            let inked = |x: u32, y: u32| at(&b, x, y)[3] == 255;
+            ((0..120).take_while(|&x| inked(x, 9)).count(), (0..40).take_while(|&y| inked(1, y)).count())
+        };
+        assert_eq!(sized(""), (40, 10));
+        assert_eq!(sized("width='40'"), (60, 10));
+        assert_eq!(sized("width='40' height='20' preserveAspectRatio='xMinYMin'"), (60, 20));
+        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='xMinYMin' width='7'"), (60, 15));
+        assert_eq!(sized("viewBox='0 0 40 20' preserveAspectRatio='none'"), (60, 20));
     }
 
     #[test]

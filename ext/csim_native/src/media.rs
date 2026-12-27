@@ -213,7 +213,7 @@ pub(crate) struct Posters {
 enum Poster {
     Obtained(Vec<u8>),
     // …none for bytes that are no image.
-    Decoded(Option<std::rc::Rc<crate::image_decode::Bitmap>>),
+    Decoded(Option<std::sync::Arc<crate::image_decode::Bitmap>>),
 }
 impl Posters {
     // The video `id`'s poster attribute `value` names `url` (None: it has none).
@@ -241,14 +241,14 @@ impl Posters {
 impl RealmArena {
     // The poster frame of the video `id`: the image its `poster` attribute's URL obtained — none where it has no such
     // attribute, or one that names no image obtained.
-    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::rc::Rc<crate::image_decode::Bitmap>> {
+    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
         let (value, url) = self.posters.named.get(&id)?;
         self.get(id)?.plain_attr("poster").filter(|v| v == value)?;
         let mut frames = self.posters.frames.borrow_mut();
         let poster = frames.get_mut(url)?;
         if let Poster::Obtained(bytes) = poster {
             let decoded = match std::panic::catch_unwind(|| crate::image_decode::decode(bytes, None)) {
-                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() => Some(std::rc::Rc::new(b)),
+                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() || b.vector.is_some() => Some(std::sync::Arc::new(b)),
                 _ => None,
             };
             *poster = Poster::Decoded(decoded);

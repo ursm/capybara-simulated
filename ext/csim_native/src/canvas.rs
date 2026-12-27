@@ -648,6 +648,18 @@ pub(crate) struct Image<'a> {
     // What a point next to its edge is mixed with, each axis.
     pub(crate) past: [Past; 2],
 }
+// The pixels a unit is long on each axis, under the matrix `m`.
+pub(crate) fn axes_scale(m: &[f64; 6]) -> [f64; 2] {
+    [m[0].hypot(m[1]), m[2].hypot(m[3])]
+}
+impl Image<'_> {
+    // The whole of the `iw` × `ih` pixels `px`, smoothly stretched over `dst`.
+    pub(crate) fn whole(px: &[u8], [iw, ih]: [u32; 2], dst: [f64; 4]) -> Image<'_> {
+        let [w, h] = [iw, ih].map(f64::from);
+        let (iw, ih) = (iw as usize, ih as usize);
+        Image { px: px.into(), iw, ih, src: [0.0, 0.0, w, h], dst, scale: (w / dst[2], h / dst[3]), smooth: true, past: [Past::Held(0, iw), Past::Held(0, ih)] }
+    }
+}
 // …past an image's edge: the pixel at the edge of these of its columns or rows, the first to the one after the last, or its
 // other side's, where it is laid out again beside itself.
 #[derive(Clone, Copy)]

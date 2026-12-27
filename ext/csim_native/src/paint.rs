@@ -60,7 +60,7 @@ use effects::isolated_by;
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
-use crate::dom::{NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
+use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 use crate::walk::WalkDisplay;
@@ -291,16 +291,10 @@ impl List {
                 crate::canvas::fill_rings(scope, g, rings, *even_odd);
             }
             Cmd::Tile(at, rings, even_odd) => crate::canvas::paint_rings(scope, g, rings, *even_odd, self.tiles[*at].paint()),
-            Cmd::Image(el, [x, y, w, h]) => {
-                let source = crate::canvas_image::ImageSource::element(scope, *el);
-                // (…a canvas never drawn on is transparent black: nothing to composite, and no buffer of its size made)
-                if !source.blank_canvas(scope) {
-                    crate::canvas_image::draw_image(scope, g, &source, [Some(0.0), Some(0.0), None, None, Some(*x), Some(*y), Some(*w), Some(*h)]);
-                }
-            }
+            Cmd::Image(el, rect) => crate::canvas_image::draw_element(scope, g, *el, *rect),
             Cmd::Svg(at) => {
                 let Svg { document, limit, objects } = &self.svgs[*at];
-                let images = document.images.iter().map(|&el| crate::canvas_image::ImageSource::element(scope, el).png(scope)).collect::<Vec<_>>();
+                let images = document.images.iter().map(|image| crate::canvas_image::ImageSource::element(scope, image.el).picture(scope, image)).collect::<Vec<_>>();
                 let objects = objects.iter().map(|(list, [_, _, w, h])| crate::svg_paint::png([*w as u32, *h as u32], &list.pixels(scope, *w, *h)?)).collect::<Vec<_>>();
                 if let Some((rect, rgba)) = crate::svg_paint::raster(document, *limit, &images, &objects) {
                     crate::canvas_image::draw_pixels(scope, g, rgba, 1.0, rect);
@@ -777,29 +771,31 @@ impl Painter<'_> {
     fn object_rect(&mut self, el: NodeId, cw: f64, ch: f64) -> [f64; 4] {
         let Some(node) = self.arena.get(el) else { return [0.0, 0.0, cw, ch] };
         let natural = match node.rendering_tag() {
-            "img" | "input" | "object" | "embed" => node.natural_size.map(|n| n.concrete()),
+            "img" | "input" | "object" | "embed" => node.natural_size,
             "video" => match self.arena.poster_frame(el).filter(|_| self.arena.video_shows_poster(el)) {
                 Some(poster) => Some([poster.width, poster.height]),
                 None => self.arena.video_source_facts(el).0,
             }
-            .map(|[w, h]| (f64::from(w), f64::from(h))),
+            .map(|[w, h]| NaturalSize::sized(f64::from(w), f64::from(h))),
             "canvas" => {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
-                Some((dim("width", 300.0), dim("height", 150.0)))
+                Some(NaturalSize::sized(dim("width", 300.0), dim("height", 150.0)))
             }
             _ => None,
         };
         let fit = self.value(el, "object-fit", None).unwrap_or_default();
-        let Some((nw, nh)) = natural.filter(|&(w, h)| w > 0.0 && h > 0.0 && fit != "fill" && !fit.is_empty()) else { return [0.0, 0.0, cw, ch] };
-        let contain = (cw / nw).min(ch / nh);
-        let scale = match fit.as_str() {
-            "contain" => contain,
-            "cover" => (cw / nw).max(ch / nh),
-            "none" => 1.0,
-            "scale-down" => contain.min(1.0),
+        // (…one of no ratio fills the box whatever it says, one of a ratio alone has no size to be drawn at: Chrome and Firefox)
+        let Some(natural) = natural.filter(|n| n.ratio().is_some()) else { return [0.0, 0.0, cw, ch] };
+        let contained = natural.fitted([cw, ch], false);
+        let (nw, nh) = natural.concrete();
+        let own = if natural.width.is_some() || natural.height.is_some() { [nw, nh] } else { contained };
+        let [dw, dh] = match fit.as_str() {
+            "contain" => contained,
+            "cover" => natural.fitted([cw, ch], true),
+            "none" => own,
+            "scale-down" => if own[0] < contained[0] { own } else { contained },
             _ => return [0.0, 0.0, cw, ch],
         };
-        let (dw, dh) = (nw * scale, nh * scale);
         // (…`object-position`, as computed: each axis a percentage of the room left and a length — `calc(100% - 10px)` for
         // `right 10px`)
         let position = self.value(el, "object-position", None).unwrap_or_else(|| "50% 50%".to_owned());
