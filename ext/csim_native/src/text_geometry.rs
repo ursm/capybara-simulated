@@ -759,7 +759,9 @@ impl RealmArena {
         }
         // (…each piece, in the document, against the point taken back through what moves its box there — its scroll
         // shift and its transforms)
-        type Piece = ((f64, f64), usize, [f64; 2]);
+        // (…how far off it is: off its line — or off the box between it and `hit` whose overflow clips it, which a point has to be
+        // level with to be on a line in it: Chrome, Firefox — then off its line alone, then across)
+        type Piece = ([f64; 3], usize, [f64; 2]);
         let mut best: Option<Piece> = None;
         // (…and the one whose glyphs' box, which may be taller than its line, the point is in)
         let mut on: Option<Piece> = None;
@@ -783,22 +785,30 @@ impl RealmArena {
             // (…a floated `::first-letter` on no line of the text beside it, which has a point off it: Chrome, Firefox)
             let dy = if dy == 0.0 && dx > 0.0 && self.is_floated_letter(mark, start) { f64::MIN_POSITIVE } else { dy };
             let [glyphs, h] = mark.band_of(r);
-            if pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| (dy, dx) < d) {
-                on = Some(((dy, dx), k, [px, py]));
+            let on_glyphs = pressed && dx == 0.0 && (glyphs..glyphs + h).contains(&py) && on.is_none_or(|(d, ..)| [dy, dy, dx] < d);
+            if !on_glyphs && best.is_some_and(|(d, ..)| [dy, dy, dx] >= d) {
+                continue;
             }
-            if best.is_none_or(|(d, ..)| (dy, dx) < d) {
-                best = Some(((dy, dx), k, [px, py]));
+            let clipped = self.off_clips(source.node, hit, [x, y], r[crate::layout::TEXT_ROW_WM] != 0.0);
+            let off = [dy.max(clipped), dy, dx];
+            if on_glyphs && clipped == 0.0 {
+                on = Some((off, k, [px, py]));
+            }
+            if best.is_none_or(|(d, ..)| off < d) {
+                best = Some((off, k, [px, py]));
             }
         }
         // (…an empty line in it the place before the `<br>` ending it, or after the newline opening it — where nothing on
         // a line with a piece is nearer or its text there; of two as near, the inner block's, a float's over the lines beside it)
         let blank = g.blanks().iter().rev().filter(|b| self.holds_blank(hit, b)).filter_map(|b| {
             let [px, py] = self.frame(b.owner).point(x, y).map(|p| text_row_point(&b.line, p))?;
-            Some(((off_band(py, b.band.0, b.band.1), (b.left - px).max(px - b.right).max(0.0)), py < b.band.0, b.place_at(px)))
+            let dy = off_band(py, b.band.0, b.band.1);
+            let clipped = self.off_clips(b.owner, hit, [x, y], b.line[crate::layout::TEXT_ROW_WM] != 0.0);
+            Some(([dy.max(clipped), dy, (b.left - px).max(px - b.right).max(0.0)], py < b.band.0, b.place_at(px)))
         }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         // (…white space no text of its run is beside, where nothing is nearer on its line)
-        let text = best.map_or((f64::INFINITY, 0.0), |(d, ..)| d);
-        let nearer = |far: f64| (0.0, far) < text && blank.as_ref().is_none_or(|(d, ..)| (0.0, far) <= *d);
+        let text = best.map_or([f64::INFINITY; 3], |(d, ..)| d);
+        let nearer = |far: f64| [0.0, 0.0, far] < text && blank.as_ref().is_none_or(|(d, ..)| [0.0, 0.0, far] <= *d);
         let white = if on.is_none() { self.place_in_white(g, point, hit) } else { None };
         if let Some((_, place)) = white.filter(|&(far, _)| nearer(far)) {
             return place;
@@ -807,9 +817,9 @@ impl RealmArena {
         if let Some((.., place)) = blank.filter(|(d, below, _)| best.is_none_or(|(near, ..)| *d < near || (*below && *d == near))) {
             // (…but on the text of the line above or below it: Chrome, Firefox)
             let Some((_, k, point)) = on else { return place };
-            best = Some(((0.0, 0.0), k, point));
+            best = Some(([0.0; 3], k, point));
         }
-        let Some(((dy, _), k, [x, y])) = best else { return (hit, 0) };
+        let Some(([_, dy, _], k, [x, y])) = best else { return (hit, 0) };
         let (left, top) = (g.rows[k][3], g.rows[k][4]);
         // (…a point above every line the start of the first, below every line the end of the last — Chrome: of the
         // line's first piece or its last — and one at that line's bottom edge on it still, unless it is left of its
@@ -818,7 +828,10 @@ impl RealmArena {
             let line = g.rows[k][4];
             let above = y < top;
             let held = |r: &TextRow| g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(hit, s.node));
-            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
+            // (…none that scrolling has put at another height of the page)
+            let shift = |r: &TextRow| g.mark(r[0] as usize).map(|m| self.row_frame(m, r[1] as u32).shift);
+            let own = shift(&g.rows[k]);
+            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r) && shift(r) == own);
             // (…the leftmost and the rightmost on a line all left to right — whose pieces include those of an
             // inline-block's own lines, listed after its block's — and on a line with right-to-left text the first and
             // the last in LOGICAL order, as a line's boundary is: `line_edge`)
@@ -855,13 +868,22 @@ impl RealmArena {
         }
         self.place_in(g, k, x).unwrap_or((hit, 0))
     }
+    // How far the viewport point `at` is off what shows of the boxes between `node` and `root`, which holds it, that clip what is
+    // in them: up or down — or across, of lines that run down.
+    fn off_clips(&self, node: NodeId, root: NodeId, at: [f64; 2], vertical: bool) -> f64 {
+        let axis = usize::from(!vertical);
+        let clips = |id: NodeId| self.get(id).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.clip & crate::layout::CLIP_SCROLLS != 0);
+        let boxes = std::iter::successors((node != root).then_some(node), |&n| crate::geometry::flat_parent(self, n).filter(|&p| p != root));
+        boxes.filter(|&id| clips(id)).filter_map(|id| crate::geometry::laid_out_box(self, id)).map(|r| off_band(at[axis], r[axis], r[axis + 2])).fold(0.0, f64::max)
+    }
     // The place nearest the viewport point `point` in the white space alone (`TextGeometry::spaces`) in `hit` whose line the point is
     // on, and how far off that white space is.
     fn place_in_white(&self, g: &TextView, mut point: RowPoint, hit: NodeId) -> Option<(f64, (NodeId, u32))> {
         let mut off = |r: &TextRow| {
             let (mark, start) = (g.mark(r[0] as usize).filter(|_| r[6] > 0.0)?, r[1] as u32);
             let [px, _] = point.in_row(mark, r).filter(|p| off_band(p[1], r[4], r[9]) == 0.0)?;
-            source_at(&mark.sources, start).filter(|s| self.lines_hold(hit, s.node))?;
+            let vertical = r[crate::layout::TEXT_ROW_WM] != 0.0;
+            source_at(&mark.sources, start).filter(|s| self.lines_hold(hit, s.node) && self.off_clips(s.node, hit, point.at, vertical) == 0.0)?;
             Some(((r[3] - px).max(px - r[3] - r[6]).max(0.0), px))
         };
         let near = g.spaces.iter().filter_map(|(_, r)| Some((off(r)?, r))).min_by(|((a, _), _), ((b, _), _)| a.total_cmp(b));

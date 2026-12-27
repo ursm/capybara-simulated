@@ -1125,7 +1125,7 @@ impl Painter<'_> {
         if !self.visible(el, None) || self.skipped.contents_of(self.arena, el) {
             return;
         }
-        let [sx, sy] = crate::geometry::scroll_shift(self.arena, el);
+        let [sx, sy] = crate::geometry::shift_below(self.arena, el);
         let rect = [x - sx, y - sy, w, h];
         let Some(m) = self.shown_under(el, rect) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
@@ -1172,11 +1172,12 @@ impl Painter<'_> {
     fn run_frame(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId) -> Option<([f64; 4], [f64; 6])> {
         crate::geometry::laid_out_box(self.arena, box_owner)?;
         let r = painted.row(row);
-        // The piece was recorded in DOCUMENT coordinates by the flow; the box's shift is the same a rect read applies,
-        // so one subtraction puts it in the frame with it — inner scrollers and sticky included.
+        // The piece was recorded in DOCUMENT coordinates by the flow; the shift of what the box holds is the same a Range's
+        // rects have, so one subtraction puts it in the frame with them — inner scrollers, the box itself among them, and
+        // sticky included.
         // (…a vertical piece's along its line, drawn under the matrix that turns its line onto the page, the shift taken
         // with that matrix's translation)
-        let [sx, sy] = crate::geometry::scroll_shift(self.arena, box_owner);
+        let [sx, sy] = crate::geometry::shift_below(self.arena, box_owner);
         let turn = <[f64; 6]>::try_from(&r[10..16]).ok().filter(|t| *t != IDENTITY);
         let (x, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
         let m = self.shown_matrix(box_owner)?;

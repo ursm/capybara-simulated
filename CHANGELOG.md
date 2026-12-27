@@ -41,6 +41,9 @@
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
   can still take the hit where nothing is over it, as in Chrome and Firefox.
+- **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
+  `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
+- A multi-column scroller scrolls to the far edge of its last column, however little is in it.
 - **A `::first-line` is painted with its background, its `text-decoration` and the `opacity` of its text.**
 - `will-change: position` makes a stacking context.
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
