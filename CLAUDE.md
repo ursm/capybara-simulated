@@ -649,6 +649,9 @@ Firefox 162, but for those that give a date:
   with No-CORS (`canvas_filter_spec.rb`; 2026-12-27).
 - The `width` and `height` of a `<canvas>` whose control was transferred become those of what it shows, where HTML has its natural
   size alone follow (`offscreen_canvas_control_spec.rb`; 2026-12-27).
+- A lazily loaded frame whose navigation has begun holds its page's `load` as any frame does, where HTML's "current navigation was
+  lazy loaded" has it hold nothing; and `focus()` of an `<iframe>` scrolls nothing, where HTML scrolls the target into view
+  (`lazy_iframe_spec.rb`; 2026-12-28).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
