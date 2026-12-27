@@ -98,7 +98,8 @@
   outside has the text of a `::first-line` round the list as it is written. Reading it is cheap on a page whose `::first-line`
   changes the case.
 - `getSelection().toString()`, and what a copy puts on the clipboard, has one line feed for a `<br>` and the end of the block it
-  ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it. A
+  ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it; and
+  one that ends where a block starts, as a triple click's, has the line feed before that block. A
   copy takes the text of a `<textarea>` too.
 - `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
   the space beside a `visibility: hidden` element is kept where it takes room.
