@@ -33,7 +33,7 @@ use style::invalidation::element::relative_selector::{DomMutationOperation, Rela
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::invalidation::stylesheets::StylesheetInvalidationSet;
 use style::parser::ParserContext;
-use style::properties::animated_properties::AnimationValue;
+use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
     CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, LonghandId,
@@ -50,7 +50,7 @@ use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
 use style::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedStyle, StyleResolverForElement};
 use style::stylesheets::container_rule::ContainerSizeQuery;
 use style::values::computed::Context;
-use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree};
+use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree, StrongRuleNode};
 use style::stylesheets::layer_rule::LayerOrder;
 use style::selector_map::PrecomputedHashSet;
 use style::selector_parser::SnapshotMap;
@@ -2332,9 +2332,29 @@ impl StyleEngine {
         self.styled = None;
     }
 
-    // What `commitStyles()` writes for animation `id`: the model's effect stack up to it.
+    // What `commitStyles()` writes for animation `id`: the values of the model's effect stack up to it, for the properties its
+    // effect animates — each keyframe in units of the font, or of a variable, that stack gives the element and not of what an
+    // animation above makes of it (§5.3.2: the font a value goes by "is determined by the effect value for font-size", which here
+    // is that stack's; Chrome, where Firefox goes by the element's own but for a finished animation).
     pub(crate) fn committed_values(&self, arena: &RealmArena, id: waapi::AnimationId) -> Vec<AnimationValue> {
-        self.web_animations.committed_values(id, Default::default(), &|a, b| tree_order(arena, a, b))
+        let model = &self.web_animations;
+        let stack = model.stack_up_to(id, &|a, b| tree_order(arena, a, b));
+        let Some((_, effect)) = stack.last() else { return Vec::new() };
+        let mut recomputed = rustc_hash::FxHashMap::default();
+        let mut values = model.committed_values(id, &stack, &recomputed);
+        let relative = |e: &waapi::Effect| e.computed_from.as_ref().is_some_and(|from| from.font_relative);
+        // (…a value of one of a property the font goes by, its `line-height`, moving the next)
+        for _ in stack.iter().filter(|(_, e)| relative(e)) {
+            let Some(style) = effect.target.as_ref().and_then(|target| self.style_animated_by(arena, target, &values)) else { break };
+            let of = stack.iter().filter(|(_, e)| relative(e));
+            recomputed = of.filter_map(|&(at, e)| Some((at, self.compute_keyframes(arena, e, style.clone())?.0))).collect();
+            let was = std::mem::replace(&mut values, model.committed_values(id, &stack, &recomputed));
+            if was == values {
+                break;
+            }
+        }
+        let animated = effect.computed.iter().flat_map(|computed| &computed.properties);
+        animated.filter_map(|(property, ..)| values.get(property).cloned()).collect()
     }
 
     // What `getAnimations()` reports: the relevant animations targeting `node` itself (not its pseudo-elements) — with
@@ -2674,12 +2694,24 @@ impl StyleEngine {
     fn base_style(&self, arena: &RealmArena, target: &waapi::Target, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
         let rules = style.rules();
         let base_rules = self.stylist.rule_tree().remove_animation_rules(rules);
-        if base_rules == *rules {
-            return style.clone();
-        }
+        if base_rules == *rules { style.clone() } else { self.style_of_rules(arena, target, style, base_rules) }
+    }
+    // …the one it has with `values` in place of what its animations show.
+    fn style_animated_by(&self, arena: &RealmArena, target: &waapi::Target, values: &AnimationValueMap) -> Option<Arc<ComputedValues>> {
+        let style = self.effect_target_style(arena, target)?;
+        let tree = self.stylist.rule_tree();
+        let base = tree.remove_animation_rules(style.rules());
+        let block = Arc::new(self.lock.wrap(PropertyDeclarationBlock::from_animation_value_map(values)));
+        let guard = self.lock.read();
+        let level = CascadeLevel::new(CascadeOrigin::Animations);
+        let rules = tree.update_rule_at_level(level, LayerOrder::root(), Some(block.borrow_arc()), &base, &StylesheetGuards::same(&guard), &mut false);
+        Some(self.style_of_rules(arena, target, &style, rules.unwrap_or(base)))
+    }
+    // …the one `rules` give it, as it has `style`.
+    fn style_of_rules(&self, arena: &RealmArena, target: &waapi::Target, style: &ComputedValues, rules: StrongRuleNode) -> Arc<ComputedValues> {
         self.resolving(arena, |context| {
             let inputs = CascadeInputs {
-                rules: Some(base_rules),
+                rules: Some(rules),
                 visited_rules: None,
                 flags: style.flags.for_cascade_inputs(),
                 included_cascade_flags: RuleCascadeFlags::empty(),
@@ -2839,14 +2871,14 @@ impl StyleEngine {
     // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
     // element — but for what its animations give it that a value goes by: its font, for its `em`s (§5.3.2's example;
     // Chrome, where Firefox has the font it has without them), and its custom properties, for its `var()`s. And what they
-    // were computed from; None while the target has no style.
+    // were computed from; None for no target.
     fn compute_keyframes(
         &self,
         arena: &RealmArena,
         effect: &waapi::Effect,
+        style: Arc<ComputedValues>,
     ) -> Option<(waapi::ComputedKeyframes, waapi::KeyframeInputs)> {
         let target = effect.target.as_ref()?;
-        let style = self.effect_target_style(arena, target)?;
         let base = self.base_style(arena, target, &style);
         let parent = self.target_parent_style(arena, target);
         // (…the style of the container a `cqw` is of read out of the arena)
@@ -2978,7 +3010,8 @@ impl StyleEngine {
                 self.web_animations.effects.get_mut(&id).unwrap().restyled = false;
                 continue;
             }
-            let computed = self.compute_keyframes(arena, effect);
+            let style = effect.target.as_ref().and_then(|target| self.effect_target_style(arena, target));
+            let computed = style.and_then(|style| self.compute_keyframes(arena, effect, style));
             let effect = self.web_animations.effects.get_mut(&id).unwrap();
             // (…the same values again, where what they were computed from is styled anew alike — a pseudo-element's own
             // element is each time the pseudo-element is — move nothing)

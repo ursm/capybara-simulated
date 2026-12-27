@@ -644,25 +644,27 @@ impl Animations {
         shown.into_iter().map(|(_, e)| e).collect()
     }
 
-    // What `commitStyles()` writes for animation `id` (web-animations §4.4.19 step 5): its target's effect stack up to
-    // and including it, composited over `values` (what the CSS animations below it show) and the target's own — the
-    // properties its effect animates only. The whole partial stack is computed ENDPOINT-INCLUSIVE, as the step says
-    // ("calculating the result of partialEffectStack … setting the endpoint-inclusive active interval flag to true"),
-    // so a finished, unfilled animation below this one contributes its last frame too. Chrome and Firefox set the flag
-    // for the committing animation alone (an `add` at 50% of [0.2, 0.3] over a finished [0, 0.5]: 1 and 1.25 there,
-    // 0.75 here); the text is explicit, and it wins.
+    // The effect stack of animation `id`'s target up to and including it, its own effect there though it is removed: the
+    // partial one whose values `commitStyles()` writes (web-animations §6.4).
+    pub(crate) fn stack_up_to(&self, id: AnimationId, tree_order: &impl Fn(NodeId, NodeId) -> Ordering) -> Vec<(EffectId, &Effect)> {
+        let Some(target) = self.animations.get(&id).and_then(|a| self.effects.get(&a.effect?)?.target.as_ref()) else { return Vec::new() };
+        self.stack(target, None, Some(id), tree_order)
+    }
+    // …those values: of the properties its effect animates only, each effect's keyframes as `recomputed` has them where it
+    // does. Its own phase is ENDPOINT-INCLUSIVE, so that a finished, unfilled animation commits its last frame: that of one
+    // below it, whose flag the text sets too, is not (Chrome and Firefox).
     pub(crate) fn committed_values(
         &self,
         id: AnimationId,
-        mut values: AnimationValueMap,
-        tree_order: &impl Fn(NodeId, NodeId) -> Ordering,
-    ) -> Vec<AnimationValue> {
-        let Some(effect) = self.animations.get(&id).and_then(|a| a.effect).and_then(|e| self.effects.get(&e)) else {
-            return Vec::new();
-        };
-        let (Some(target), Some(computed)) = (&effect.target, &effect.computed) else { return Vec::new() };
-        self.compose_up_to(target, None, &mut values, Some(id), true, tree_order);
-        computed.properties.iter().filter_map(|(property, ..)| values.get(property).cloned()).collect()
+        stack: &[(EffectId, &Effect)],
+        recomputed: &FxHashMap<EffectId, ComputedKeyframes>,
+    ) -> AnimationValueMap {
+        let mut values = AnimationValueMap::default();
+        for &(at, effect) in stack {
+            let Some((animation, computed)) = effect.animation.zip(recomputed.get(&at).or(effect.computed.as_ref())) else { continue };
+            self.compose_effect(animation, effect, computed, &mut values, animation == id);
+        }
+        values
     }
 
     // Where two animations sort in composite order (web-animations §5.4.2): the CSS transitions first — by owning
@@ -712,47 +714,48 @@ impl Animations {
         underlying: &mut AnimationValueMap,
         tree_order: &impl Fn(NodeId, NodeId) -> Ordering,
     ) {
-        self.compose_up_to(target, Some(origin), underlying, None, false, tree_order);
+        for (_, effect) in self.stack(target, Some(origin), None, tree_order) {
+            if let Some((animation, computed)) = effect.animation.zip(effect.computed.as_ref()) {
+                self.compose_effect(animation, effect, computed, underlying, false);
+            }
+        }
     }
 
-    // …of either origin (None), those up to and including animation `last`'s only, their phases ENDPOINT-INCLUSIVE
-    // where `endpoint_inclusive` (`computed_at`).
-    fn compose_up_to(
+    // The effects animating `target`, in composite order: those of `origin`, or of either — up to and including animation
+    // `last`'s.
+    fn stack(
         &self,
         target: &Target,
         origin: Option<AnimationOrigin>,
-        underlying: &mut AnimationValueMap,
         last: Option<AnimationId>,
-        endpoint_inclusive: bool,
         tree_order: &impl Fn(NodeId, NodeId) -> Ordering,
-    ) {
-        let Some(effects) = self.by_target.get(&target.node) else { return };
+    ) -> Vec<(EffectId, &Effect)> {
         let wanted = |id: AnimationId| match origin {
             Some(AnimationOrigin::Transitions) => self.of_transitions_origin(id),
             Some(AnimationOrigin::Animations) => !self.of_transitions_origin(id),
             None => true,
         };
-        let mut ordered: Vec<(AnimationId, &Effect)> = effects
-            .iter()
-            .filter_map(|id| self.effects.get(id))
-            .filter(|e| e.target.as_ref() == Some(target))
-            .filter_map(|e| Some((e.animation?, e)))
-            // (…a removed animation's none, but the one committing its styles: §4.4.19 adds its effect to the stack)
+        let mut ordered: Vec<(AnimationId, (EffectId, &Effect))> = self
+            .by_target
+            .get(&target.node)
+            .into_iter()
+            .flatten()
+            .filter_map(|&id| Some((id, self.effects.get(&id)?)))
+            .filter(|(_, e)| e.target.as_ref() == Some(target))
+            .filter_map(|(id, e)| Some((e.animation?, (id, e))))
+            // (…a removed animation's none, but the one committing its styles: §6.4 adds its effect to the stack)
             .filter(|&(id, _)| wanted(id) && (self.animations[&id].replace_state != ReplaceState::Removed || Some(id) == last))
             .collect();
         ordered.sort_by(|(x, _), (y, _)| self.composite_order(*x, *y, tree_order));
         if let Some(last) = last {
-            let Some(at) = ordered.iter().position(|(id, _)| *id == last) else { return };
-            ordered.truncate(at + 1);
+            ordered.truncate(ordered.iter().position(|(id, _)| *id == last).map_or(0, |at| at + 1));
         }
-        for (animation, effect) in ordered {
-            self.compose_effect(animation, effect, underlying, endpoint_inclusive);
-        }
+        ordered.into_iter().map(|(_, effect)| effect).collect()
     }
 
-    // One effect's values at its animation's current time, composited over `underlying`.
-    fn compose_effect(&self, animation: AnimationId, effect: &Effect, underlying: &mut AnimationValueMap, endpoint_inclusive: bool) {
-        let Some(computed) = &effect.computed else { return };
+    // One effect's values at its animation's current time, its keyframes `computed`, composited over `underlying` — its phase
+    // ENDPOINT-INCLUSIVE where `endpoint_inclusive` (`computed_at`).
+    fn compose_effect(&self, animation: AnimationId, effect: &Effect, computed: &ComputedKeyframes, underlying: &mut AnimationValueMap, endpoint_inclusive: bool) {
         let rate = self.animations[&animation].playback_rate;
         let timing = effect.timing.computed_at(self.current_time(animation), rate, endpoint_inclusive);
         let (Some(progress), Some(iteration)) = (timing.progress, timing.current_iteration) else { return };
@@ -770,7 +773,7 @@ impl Animations {
     pub(crate) fn current_value(&self, id: AnimationId, property: &OwnedPropertyDeclarationId) -> Option<AnimationValue> {
         let effect = self.animations.get(&id)?.effect.and_then(|e| self.effects.get(&e))?;
         let mut values = AnimationValueMap::default();
-        self.compose_effect(id, effect, &mut values, false);
+        self.compose_effect(id, effect, effect.computed.as_ref()?, &mut values, false);
         values.get(property).cloned()
     }
 

@@ -498,6 +498,8 @@
 - `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
   own property names leave out its controls'.
 - Keyframes in `em` go by the `font-size` the element is animated to, its own or its parent's.
+- `commitStyles()` writes a length in `em` by the font the animation's own effect stack gives, and adds in no animation below it
+  that is over.
 - A CSS animation ends when its element is moved to where no rule names it.
 - `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
