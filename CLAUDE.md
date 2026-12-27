@@ -553,6 +553,13 @@ Firefox 162, but for those that give a date:
   one: `I am` is `Iam` (`first_letter_spec.rb`; 2026-12-27).
 - The `innerText` of an option of a closed drop-down is its text as written (`inner_text_breaks_spec.rb`;
   2026-12-27).
+- A line of text up to about 1/64px too wide for its box stays one line, and a row of floats or flex items goes by whole units
+  of that: `33.34%` three times over is one row of 100px (`exact_fit_spec.rb`; 2026-12-27).
+- Preserved white space before a collapsible space at a wrapped line's end takes room where it fits, and hangs only where it
+  doesn't, and an ideographic space at the end of an element, or of a text of one direction, does not hang with the white space
+  after that, where CSS Text §4.1.2 hangs the whole of either (`scrollable_overflow_region_spec.rb`; 2026-12-27).
+- `innerText` has a `::first-line`'s `text-transform`, but not on a text right in a `display: contents` element; the selection
+  as a string has the text as written (`first_line_breaking_spec.rb`; 2026-12-27).
 - Scroll anchoring does not count what a positioned box reaches as its static parent's (`scroll_anchoring_spec.rb`;
   2026-12-27).
 - An absolutely positioned box at its static position in a block container is not moved by the container's `align-items`,
