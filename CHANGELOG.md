@@ -48,6 +48,7 @@
   each of its pieces, in screenshots and for clicks.
 - What reaches out of a column — text too long for its line, a wide box — is under what is in the next one, and an
   `overflow: clip` or `overflow-x: clip` box broken over columns clips it by the column.
+- **A `box-decoration-break: clone` block has its padding and border in every column it is in**, with room for them there.
 - **3D scenes are painted as they are seen**: a `backface-visibility: hidden` box shows its front alone — a flip card one of
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away

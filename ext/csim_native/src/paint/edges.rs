@@ -173,7 +173,7 @@ impl ClipPieces {
 }
 // …the pieces its outline goes round: a fieldset's border box, its legend with it (Chrome and Firefox).
 pub(super) fn outlined_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, Some(map), false)
+    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None, above: 0.0 }, Some(map), false)
 }
 // (…on no pixels with no `map`: where they are laid out; and with `past_end` those of no length too, in the columns past the end
 // of a box, where what overflows it goes on and there is none of it to draw)
@@ -192,7 +192,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
     let blocks = if columns { Vec::new() } else { blocks_in(arena, el) };
     let around_blocks = |f: &[f64; 4]| blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
-    let lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
+    let mut lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
     let [sx, sy] = crate::geometry::scroll_shift(arena, el);
     let vertical = s.writing_mode.is_vertical() != columns;
     let reversed = if columns { s.writing_mode.is_vertical_rl() } else { !s.writing_mode.is_bidi_ltr() };
@@ -203,6 +203,11 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         (true, false) => (0, 2, 3),
         (true, true) => (2, 0, 3),
     };
+    // (…a fieldset's first without what of its legend is above its border)
+    if let Some(first) = lines.first_mut() {
+        first[length] -= area.above;
+        first[length - 2] += if reversed { 0.0 } else { area.above };
+    }
     let sliced = s.get_border().box_decoration_break == BoxDecorationBreak::Slice;
     let total: f64 = lines.iter().map(|f| f[length]).sum();
     let mut before = 0.0;
@@ -214,7 +219,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         .enumerate()
         .map(|(i, (place, [x, y, w, h]))| {
             let rect = snap([x - sx, y - sy, w, h]);
-            let mut piece = Piece { place, ..Piece::unbroken(s, rect, border, padding) };
+            let mut piece = Piece { place, gap: area.gap.filter(|_| place == 0).map(snap), ..Piece::unbroken(s, rect, border, padding) };
             if !sliced {
                 return piece;
             }

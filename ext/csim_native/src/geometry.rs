@@ -2600,12 +2600,14 @@ pub(crate) struct BorderArea {
     pub(crate) rect: [f64; 4],
     pub(crate) edges: [f64; 12],
     pub(crate) gap: Option<[f64; 4]>,
+    // How much of the box the legend is above the border.
+    pub(crate) above: f64,
 }
 pub(crate) fn border_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> BorderArea {
     let edges = declared_edges(arena, id).unwrap_or([0.0; 12]);
     let fieldset = arena.get(id).filter(|n| n.is_html_named("fieldset")).and_then(|n| laid(arena, n));
     let legend = || box_children(arena, id).into_iter().find_map(|c| laid(arena, arena.get(c)?).filter(|b| b.legend));
-    let Some((b, l)) = fieldset.and_then(|b| Some((b, legend()?))) else { return BorderArea { rect: border, edges, gap: None } };
+    let Some((b, l)) = fieldset.and_then(|b| Some((b, legend()?))) else { return BorderArea { rect: border, edges, gap: None, above: 0.0 } };
     let side = block_start_side(arena, id);
     // (…the legend's place in the border box, and the axis — 0 its x, 1 its y — the blocks run along)
     let at = [l.x - l.rel[0] - b.x, l.y - l.rel[1] - b.y];
@@ -2627,7 +2629,7 @@ pub(crate) fn border_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> B
     gap[2 + axis] = end - start;
     gap[across] = border[across] + at[across];
     gap[2 + across] = size[across];
-    BorderArea { rect, edges, gap: Some(gap) }
+    BorderArea { rect, edges, gap: Some(gap), above: offset }
 }
 // __dom.clientBox(nid, out) / frameViewport(nid, out) -> whether `nid` has one: its client box (`client_box`), and the
 // viewport a frame element gives the document inside it (`frame_viewport`) — written to the Float64Array `out`.

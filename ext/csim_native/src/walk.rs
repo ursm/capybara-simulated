@@ -1615,7 +1615,7 @@ fn spans_columns(style: &ComputedValues) -> bool {
 // What a box says of the breaks around it and in it (columns.rs `BREAK_*`): one forced for a page breaks no column, nor is
 // one avoided there avoided here (CSS Fragmentation 3 §3.1).
 fn breaks(style: &ComputedValues) -> u8 {
-    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE};
+    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE, CLONED};
     use style::values::computed::{BreakBetween, BreakWithin};
     let b = style.get_box();
     let between = |v: BreakBetween, forced: u8, avoid: u8| match v {
@@ -1626,6 +1626,7 @@ fn breaks(style: &ComputedValues) -> u8 {
     between(b.break_before, BREAK_BEFORE, AVOID_BEFORE)
         | between(b.break_after, BREAK_AFTER, AVOID_AFTER)
         | if matches!(b.break_inside, BreakWithin::Avoid | BreakWithin::AvoidColumn) { AVOID_INSIDE } else { 0 }
+        | if clones(style) { CLONED } else { 0 }
 }
 // Whether a box of `display` has paint containment, of `contain` or of a `content-visibility` that turns it on (CSS Contain
 // 2 §4): any but an inline box and a table's row or column boxes (§3.5).

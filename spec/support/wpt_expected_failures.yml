@@ -1517,12 +1517,6 @@ css/css-break/animation/orphans-interpolation.html:
   should be [15]'
 - 'CSS Transitions: property <orphans> from [10] to [1] at (-0.5) should be [15]'
 - 'Web Animations: property <orphans> from [10] to [1] at (-0.5) should be [15]'
-css/css-break/background-image-004.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/background-image-005.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/background-image-006.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/block-end-aligned-abspos-nested.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/block-end-aligned-abspos-with-overflow.html:
@@ -1535,63 +1529,7 @@ css/css-break/block-in-inline-011.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/block-in-inline-012.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/borders-008.html:
-- "== css/css-break/borders-008-ref.html"
-css/css-break/box-decoration-break-clone-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-004.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-006.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-008.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-010.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-012.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/box-decoration-break-clone-013.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-014.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-015.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-016.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-017.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-018.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-019.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-020.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-021.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-022.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-023.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-024.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-025.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-026.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-027.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-028.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-029.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-030.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-031.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-033.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/box-decoration-break-clone-034.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/class-c-breakpoint-after-float-003.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
