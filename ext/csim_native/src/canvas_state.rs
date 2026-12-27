@@ -200,7 +200,8 @@ pub(crate) struct State {
     pub(crate) shadow: Color,
     pub(crate) fill: Color,
     pub(crate) stroke: Color,
-    filter: String,
+    // (none: `none`)
+    pub(crate) filter: Option<std::rc::Rc<crate::canvas_filter::CanvasFilter>>,
     lang: String,
     pub(crate) font: Font,
     pub(crate) align: u8,
@@ -234,7 +235,7 @@ impl Default for State {
             shadow: Color::transparent_black(),
             fill: Color::opaque_black(),
             stroke: Color::opaque_black(),
-            filter: "none".into(),
+            filter: None,
             lang: "inherit".into(),
             font: default_font(),
             align: 0,
@@ -699,7 +700,7 @@ fn canvas_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         STROKE_STYLE => s.stroke.serialize(),
         FILL_STYLE => s.fill.serialize(),
         SHADOW_COLOR => s.shadow.serialize(),
-        FILTER => s.filter.clone(),
+        FILTER => s.filter.as_ref().map_or_else(|| "none".to_owned(), |f| f.text.clone()),
         LINE_CAP => keyword(&CAPS, s.cap).into(),
         LINE_JOIN => keyword(&JOINS, s.join).into(),
         LANG => s.lang.clone(),
@@ -832,7 +833,7 @@ pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str
 // canvas element's (`current_color`), asked only where the value names it — a fill or stroke style's gradient or
 // pattern, its paint (canvas_paint.rs), a `font` that parses — its relative units of the canvas element's font and its
 // root's (`font_base`), asked only where it may have one, as each is a style read — a letter or word spacing that is a
-// length; else nothing.
+// length, a `filter` that parses (canvas_filter.rs); else nothing.
 fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
@@ -885,7 +886,14 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             let mut s = h.state.borrow_mut();
             if which == LETTER_SPACING { s.letter_spacing = css } else { s.word_spacing = css }
         }
-        FILTER => h.state.borrow_mut().filter = text(),
+        FILTER => {
+            let px = h.state.borrow().font.px;
+            let text = text();
+            let canvas = crate::node_handle::nid_of(scope, canvas);
+            if let Some(filter) = crate::canvas_filter::CanvasFilter::of(scope, text, px, canvas) {
+                h.state.borrow_mut().filter = Some(std::rc::Rc::new(filter));
+            }
+        }
         LANG => h.state.borrow_mut().lang = text(),
         SMOOTHING => h.state.borrow_mut().smoothing = value.boolean_value(scope),
         _ => {

@@ -6,6 +6,7 @@
 //
 use std::borrow::Cow;
 
+use crate::canvas_filter::CanvasFilter;
 use crate::canvas_path::{invert, Path, Ring, FOCUS_RING, STROKE};
 use crate::canvas_state::CanvasStateHandle;
 
@@ -962,12 +963,14 @@ struct Draw<'a> {
     op: Op,
     // The CTM inverted: a device pixel's user-space point.
     inv: Option<Matrix>,
+    // The device pixel its first is: the canvas's own first, but in a picture of part of it (`filtered`).
+    corner: (f64, f64),
 }
 
 impl Draw<'_> {
     fn user(&self, px: usize, py: usize) -> (f64, f64) {
         let inv = self.inv.as_ref().expect("a sampled paint has an invertible CTM");
-        apply(inv, px as f64 + 0.5, py as f64 + 0.5)
+        apply(inv, px as f64 + self.corner.0 + 0.5, py as f64 + self.corner.1 + 0.5)
     }
     // How much of a pixel the clip leaves, of 1.
     fn inside(&self, idx: usize) -> f64 {
@@ -1005,7 +1008,7 @@ impl Draw<'_> {
                 Paint::Solid { col, a } if matches!(self.op, Op::SourceOver) && a * self.alpha >= 1.0 => Some([byte(col.r), byte(col.g), byte(col.b), 255]),
                 _ => None,
             };
-            shape.cover(self.cw, self.ch, (0.0, 0.0), &mut |px, py, cov| {
+            shape.cover(self.cw, self.ch, (-self.corner.0, -self.corner.1), &mut |px, py, cov| {
                 let idx = py * self.cw + px;
                 let inside = self.inside(idx);
                 if let Some(color) = hidden.filter(|_| cov * inside >= 1.0) {
@@ -1434,8 +1437,8 @@ pub(crate) fn draw_style(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
 }
 
 // One drawing operation on the context's bitmap, in its colour space, made now where it has none (`Draw::run`): under
-// its state (canvas_state.rs) — its clip, CTM, `globalAlpha`, compositing operator and shadow — or, `plain`, opaque and
-// source-over with no shadow, the clip still applying. `pixels` a pattern's or an image's.
+// its state (canvas_state.rs) — its clip, CTM, `globalAlpha`, compositing operator, filter and shadow — or, `plain`, opaque and
+// source-over with no shadow or filter, the clip still applying. `pixels` a pattern's or an image's.
 pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain: bool, shape: &Shape<'_>, paint: &[f64], pixels: v8::Local<'_, v8::Value>) {
     draw_with(scope, h, plain, shape, |to| to.paint_of(paint, pixels));
 }
@@ -1449,9 +1452,9 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
     let [cw, ch] = h.size();
     let own = Space::of_code(h.color_space_code());
     // (…copied out of the state: none of its strings or its dash list, on an op a draw loop makes by the thousand)
-    let (ctm, alpha, composite, shadow_color, shadow_a, shadow_blur, shadow_offset) = {
+    let (ctm, alpha, composite, shadow_color, shadow_a, shadow_blur, shadow_offset, filter) = {
         let s = h.state();
-        (s.m, s.alpha, s.composite, s.shadow.rgb, s.shadow.a, s.shadow_blur, (s.shadow_x, s.shadow_y))
+        (s.m, s.alpha, s.composite, s.shadow.rgb, s.shadow.a, s.shadow_blur, (s.shadow_x, s.shadow_y), s.filter.clone().filter(|f| !plain && f.applies()))
     };
     let (alpha, shadow_a) = if plain { (1.0, 0.0) } else { (alpha, shadow_a) };
     let op = Op::parse(if plain { "source-over" } else { crate::canvas_state::COMPOSITE_OPS[composite as usize] });
@@ -1467,6 +1470,24 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
     if paint.sampled() && inv.is_none() {
         return;
     }
+    // (…a filter's picture of the shape, which is what is composited then: `globalAlpha` in it already)
+    let whole;
+    let (shape, paint, alpha, inv) = match filter.filter(|_| !matches!(paint, Paint::Clear)) {
+        None => (shape, paint, alpha, inv),
+        Some(filter) => {
+            let cast = if shadow_a > 0.0 { shadow_offset.0.abs().max(shadow_offset.1.abs()) + blur_reach(blur_box(shadow_blur), cw, ch) as f64 } else { 0.0 };
+            let (image, tainted) = match filtered(scope, &filter, [cw, ch], cast, shape, &paint, alpha, inv) {
+                Ok(made) => made,
+                Err(Oom) => return throw_oom(scope),
+            };
+            if tainted {
+                h.taint();
+            }
+            let [x, y, w, h] = image.dst;
+            whole = Shape::Box([x, y, x + w, y + h]);
+            (&whole, Paint::Image(image), 1.0, Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]))
+        }
+    };
     let shadow = (shadow_a > 0.0 && (shadow_blur > 0.0 || shadow_offset.0 != 0.0 || shadow_offset.1 != 0.0)).then(|| Shadow {
         col: in_space(own, Rgb { r: f64::from(shadow_color[0]), g: f64::from(shadow_color[1]), b: f64::from(shadow_color[2]) }),
         a: shadow_a,
@@ -1480,7 +1501,7 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
     let lowers_alpha = matches!(paint, Paint::Clear) || !matches!(op, Op::SourceOver);
     // (…where it did: a whole-canvas operator's and a shadow's reach is the bitmap)
     let reach = if op.whole_canvas() || shadow.is_some() { None } else { shape.bounds() };
-    let draw = Draw { cw, ch, clip: clip.as_deref(), alpha, op, inv };
+    let draw = Draw { cw, ch, clip: clip.as_deref(), alpha, op, inv, corner: (0.0, 0.0) };
     if draw.run(buf, shape, &paint, shadow.as_ref()).is_err() {
         return throw_oom(scope);
     }
@@ -1490,6 +1511,27 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
             over_black(row);
         }
     }
+}
+
+// The picture a context's `filter` makes of `shape` painted with `paint`, in the canvas's own pixels, `inv` the CTM inverted: as
+// much of it as the canvas of `size` px shows, and a shadow that reaches `cast` px. Of one transparent pixel where that is none —
+// and whether an image in it taints the canvas.
+#[allow(clippy::too_many_arguments)]
+fn filtered(scope: &mut v8::PinScope<'_, '_>, filter: &CanvasFilter, size: [usize; 2], cast: f64, shape: &Shape<'_>, paint: &Paint<'_>, alpha: f64, inv: Option<Matrix>) -> Result<(Image<'static>, bool), Oom> {
+    // (…no further past the canvas than the painter goes past the page)
+    const PAST: f64 = 2048.0;
+    let (reach, anywhere) = filter.reach();
+    let past = (reach + cast).min(PAST);
+    let shown = [-past, -past, size[0] as f64 + past, size[1] as f64 + past];
+    let made = if anywhere { Some(shown) } else { shape.bounds().map(|[l, t, r, b]| [l - reach, t - reach, r + reach, b + reach]) };
+    let made = made.map(|[l, t, r, b]| [l.max(shown[0]).floor(), t.max(shown[1]).floor(), r.min(shown[2]).ceil(), b.min(shown[3]).ceil()]);
+    let [l, t, r, b] = made.filter(|[l, t, r, b]| l < r && t < b).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let (w, h) = ((r - l) as usize, (b - t) as usize);
+    let mut px = zeroed(w * h * 4, 0u8)?;
+    Draw { cw: w, ch: h, clip: None, alpha, op: Op::SourceOver, inv, corner: (l, t) }.run(&mut px, shape, paint, None)?;
+    let tainted = filter.take(scope, &mut px, [l, t], [w, h], size)?;
+    let dst = [l, t, w as f64, h as f64];
+    Ok((Image { px: px.into(), iw: w, ih: h, src: [0.0, 0.0, dst[2], dst[3]], dst, scale: (1.0, 1.0), smooth: false, past: [Past::Held(0, w), Past::Held(0, h)] }, tainted))
 }
 
 // What a drawing op's paint is made for: the bitmap's colour space and its bytes, and the state it draws under.

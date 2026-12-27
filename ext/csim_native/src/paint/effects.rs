@@ -11,6 +11,7 @@
 // context's. (…an isolated context that is no Backdrop Root one all the same where something blends in it, as Chrome has it.)
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use style::color::AbsoluteColor;
 use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::properties::ComputedValues;
 use style::values::computed::effects::{Filter, SimpleShadow};
@@ -31,7 +32,7 @@ use crate::svg_paint::Applied;
 pub(super) const PAST: f64 = 2048.0;
 
 // One step of a filter, as it is taken on a picture's pixels.
-pub(super) enum Step {
+pub(crate) enum Step {
     // Each colour the matrix and what is added of it, the alpha a factor of itself.
     Colors { matrix: [[f64; 4]; 3], alpha: f64 },
     // …the luminance of each the depth of a mask (CSS Masking 1 §7.10.1).
@@ -54,6 +55,10 @@ impl Step {
     // Whether it draws anything of a picture of nothing.
     pub(super) fn makes_ink(&self) -> bool {
         matches!(self, Step::Svg(_))
+    }
+    // The images it draws.
+    pub(crate) fn images(&self) -> &[crate::svg_paint::Shown] {
+        if let Step::Svg(document) = self { &document.images } else { &[] }
     }
     // The pixels `w` wide taken through it.
     fn take(&self, scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], w: usize, edges: Edges) -> Result<(), Oom> {
@@ -96,7 +101,7 @@ impl Step {
     }
 }
 // RGBA pixels, rows of `w`, taken through a filter's steps.
-pub(super) fn filtered(scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], w: usize, steps: &[Step], edges: Edges) -> Result<(), Oom> {
+pub(crate) fn filtered(scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], w: usize, steps: &[Step], edges: Edges) -> Result<(), Oom> {
     steps.iter().try_for_each(|step| step.take(scope, rgba, w, edges))
 }
 
@@ -153,17 +158,47 @@ impl Subject<'_> {
         let bbox = self.bbox.unwrap_or([0.0, 0.0, w, h]).map(|v| v / zoom);
         Applied { el: self.el, map, rect: [w / zoom, h / zoom], bbox, size }
     }
-    // A deviation of a blur in px of the canvas each way, and an offset.
-    fn deviation(&self, sigma: f64) -> [f64; 2] {
-        let [a, b, c, d, ..] = self.map;
-        [sigma * a.hypot(c), sigma * b.hypot(d)]
-    }
-    // A `drop-shadow()`: its offset and deviation there.
-    fn shadow(&self, shadow: &SimpleShadow) -> ([f64; 2], [f64; 2]) {
-        let [a, b, c, d, ..] = self.map;
-        let (x, y) = (f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
-        ([a * x + c * y, b * x + d * y], self.deviation(f64::from(shadow.blur.0.px())))
-    }
+}
+// What a filter function does to a picture, in px of it that `map` makes of the function's; a colour's `currentcolor` `current`.
+// (…None for a `url()`, which is a `<filter>`'s to say)
+pub(crate) fn function_step(f: &Filter, map: &[f64; 6], current: &AbsoluteColor) -> Option<Step> {
+    Some(match f {
+        Filter::Blur(sigma) => Step::Blur(deviation(map, f64::from(sigma.0.px()))),
+        Filter::Brightness(by) => Step::line(f64::from(by.0), 0.0),
+        Filter::Contrast(by) => Step::line(f64::from(by.0), 0.5 - 0.5 * f64::from(by.0)),
+        Filter::Invert(by) => Step::line(1.0 - 2.0 * f64::from(by.0), f64::from(by.0)),
+        Filter::Grayscale(by) => Step::saturated([0.2126, 0.7152, 0.0722], 1.0 - f64::from(by.0)),
+        Filter::Saturate(by) => Step::saturated([0.213, 0.715, 0.072], f64::from(by.0)),
+        Filter::Sepia(by) => {
+            const SEPIA: [[f64; 3]; 3] = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
+            let by = f64::from(by.0);
+            let mixed = |k: usize, j: usize| SEPIA[k][j] * by + if j == k { 1.0 - by } else { 0.0 };
+            Step::Colors { matrix: std::array::from_fn(|k| [mixed(k, 0), mixed(k, 1), mixed(k, 2), 0.0]), alpha: 1.0 }
+        }
+        Filter::HueRotate(by) => {
+            const GREY: [f64; 3] = [0.213, 0.715, 0.072];
+            const SINE: [[f64; 3]; 3] = [[-0.213, -0.715, 0.928], [0.143, 0.140, -0.283], [-0.787, 0.715, 0.072]];
+            let (sin, cos) = by.radians64().sin_cos();
+            let turned = |k: usize, j: usize| GREY[j] + cos * (if j == k { 1.0 } else { 0.0 } - GREY[j]) + sin * SINE[k][j];
+            Step::Colors { matrix: std::array::from_fn(|k| [turned(k, 0), turned(k, 1), turned(k, 2), 0.0]), alpha: 1.0 }
+        }
+        Filter::Opacity(by) => Step::Colors { matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], alpha: f64::from(by.0) },
+        Filter::DropShadow(shadow) => {
+            let (offset, sigma) = shadowed(map, shadow);
+            Step::Shadow { color: Color::of(shadow.color.resolve_to_absolute(current)), offset, sigma }
+        }
+        Filter::Url(_) => return None,
+    })
+}
+// A deviation of a blur in px of the canvas each way.
+fn deviation([a, b, c, d, ..]: &[f64; 6], sigma: f64) -> [f64; 2] {
+    [sigma * a.hypot(*c), sigma * b.hypot(*d)]
+}
+// A `drop-shadow()`: its offset and deviation there.
+fn shadowed(map: &[f64; 6], shadow: &SimpleShadow) -> ([f64; 2], [f64; 2]) {
+    let [a, b, c, d, ..] = map;
+    let (x, y) = (f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
+    ([a * x + c * y, b * x + d * y], deviation(map, f64::from(shadow.blur.0.px())))
 }
 // `r` grown as far as a blur of these deviations reaches; and moved.
 fn blurred([x, y, w, h]: [f64; 4], sigma: [f64; 2]) -> [f64; 4] {
@@ -366,9 +401,9 @@ impl Painter<'_> {
     // …of one function: a shadow the way it is cast, or (`way` -1) back.
     fn passed(&self, of: &Subject<'_>, f: &Filter, r: [f64; 4], way: f64) -> [f64; 4] {
         match f {
-            Filter::Blur(sigma) => blurred(r, of.deviation(f64::from(sigma.0.px()))),
+            Filter::Blur(sigma) => blurred(r, deviation(&of.map, f64::from(sigma.0.px()))),
             Filter::DropShadow(shadow) => {
-                let (offset, sigma) = of.shadow(shadow);
+                let (offset, sigma) = shadowed(&of.map, shadow);
                 around(r, blurred(moved(r, offset.map(|v| v * way)), sigma))
             }
             // (…a `<filter>`, which can move what it draws anywhere in its region)
@@ -399,36 +434,9 @@ impl Painter<'_> {
     // …each function's as the equivalent `<filter>` has it (Filter Effects 1 §6.1, §13.1), in sRGB; a `<filter>`'s in the space
     // its primitives name, or in that too (`srgb`).
     fn step(&self, of: &Subject<'_>, f: &Filter, [left, top, w, h]: [f64; 4], srgb: bool) -> Option<Step> {
-        Some(match f {
-            Filter::Blur(sigma) => Step::Blur(of.deviation(f64::from(sigma.0.px()))),
-            Filter::Brightness(by) => Step::line(f64::from(by.0), 0.0),
-            Filter::Contrast(by) => Step::line(f64::from(by.0), 0.5 - 0.5 * f64::from(by.0)),
-            Filter::Invert(by) => Step::line(1.0 - 2.0 * f64::from(by.0), f64::from(by.0)),
-            Filter::Grayscale(by) => Step::saturated([0.2126, 0.7152, 0.0722], 1.0 - f64::from(by.0)),
-            Filter::Saturate(by) => Step::saturated([0.213, 0.715, 0.072], f64::from(by.0)),
-            Filter::Sepia(by) => {
-                const SEPIA: [[f64; 3]; 3] = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
-                let by = f64::from(by.0);
-                let mixed = |k: usize, j: usize| SEPIA[k][j] * by + if j == k { 1.0 - by } else { 0.0 };
-                Step::Colors { matrix: std::array::from_fn(|k| [mixed(k, 0), mixed(k, 1), mixed(k, 2), 0.0]), alpha: 1.0 }
-            }
-            Filter::HueRotate(by) => {
-                const GREY: [f64; 3] = [0.213, 0.715, 0.072];
-                const SINE: [[f64; 3]; 3] = [[-0.213, -0.715, 0.928], [0.143, 0.140, -0.283], [-0.787, 0.715, 0.072]];
-                let (sin, cos) = by.radians64().sin_cos();
-                let turned = |k: usize, j: usize| GREY[j] + cos * (if j == k { 1.0 } else { 0.0 } - GREY[j]) + sin * SINE[k][j];
-                Step::Colors { matrix: std::array::from_fn(|k| [turned(k, 0), turned(k, 1), turned(k, 2), 0.0]), alpha: 1.0 }
-            }
-            Filter::Opacity(by) => Step::Colors { matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], alpha: f64::from(by.0) },
-            Filter::DropShadow(shadow) => {
-                let (offset, sigma) = of.shadow(shadow);
-                Step::Shadow { color: Color::of(of.s.resolve_color(&shadow.color)), offset, sigma }
-            }
-            Filter::Url(url) => {
-                let filter = self.filter_element(of.el, url).filter(|&filter| !crate::svg_paint::undone(self.arena, filter))?;
-                Step::Svg(crate::svg_paint::filter_document(self.arena, self.engine, &of.applied([left, top], [w, h]), filter, srgb)?)
-            }
-        })
+        let Filter::Url(url) = f else { return function_step(f, &of.map, &of.s.clone_color()) };
+        let filter = self.filter_element(of.el, url).filter(|&filter| !crate::svg_paint::undone(self.arena, filter))?;
+        Some(Step::Svg(crate::svg_paint::filter_document(self.arena, self.engine, &of.applied([left, top], [w, h]), filter, srgb)?))
     }
 
     // What the `backdrop-filter` of `of` shows, for the picture of the box's group: what is behind its border edge — as far as

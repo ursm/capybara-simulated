@@ -25,6 +25,7 @@ mod blob_rules;
 mod blob_urls;
 mod broadcast_channels;
 mod canvas;
+mod canvas_filter;
 mod canvas_image;
 mod canvas_paint;
 mod canvas_path;

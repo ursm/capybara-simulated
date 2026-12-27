@@ -667,6 +667,35 @@ fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen, s
     device
 }
 
+// `text` as a <filter-value-list>, or `none` — no CSS-wide keyword and no `var()` —, computed, its `em`s of a font of `px`: None
+// where it is neither.
+pub(crate) fn parse_filter(engine: Option<&StyleEngine>, arena: &RealmArena, text: &str, px: f64) -> Option<Vec<style::values::computed::effects::Filter>> {
+    let blank = crate::cssom_decl::url_data("about:blank");
+    let parsing = crate::cssom_decl::rule_context(engine.map_or(&blank, |engine| &engine.url), CssRuleType::Style, false);
+    let mut input = ParserInput::new(text);
+    let parsed = Parser::new(&mut input).parse_entirely(|input| style::properties::longhands::filter::parse(&parsing, input)).ok()?;
+    let made;
+    let device = match engine {
+        Some(engine) => engine.stylist.device(),
+        None => {
+            made = blank_device(arena);
+            &made
+        }
+    };
+    let mut builder = StyleBuilder::for_inheritance(device, None, None, None);
+    let size = style::values::generics::NonNegative(style::values::computed::Length::new(px as f32));
+    builder.mutate_font().font_size = style::values::computed::FontSize { computed_size: size, used_size: size, ..builder.get_font().font_size };
+    let mut conditions = RuleCacheConditions::default();
+    let mut counting = TreeCountingCaches::default();
+    let context = Context::new(builder, QuirksMode::NoQuirks, &mut conditions, ContainerSizeQuery::none(), RuleCascadeFlags::empty(), &DummyElementContext, &mut counting);
+    Some(style::values::computed::ToComputedValue::to_computed_value(&parsed, &context).0.into_vec())
+}
+
+// The device of a realm with no style engine.
+fn blank_device(arena: &RealmArena) -> Device {
+    device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty())
+}
+
 // `text` as a CSS `<color>`, resolved: `currentcolor` — the one it names, or one a `color-mix()` or a relative colour
 // names — as `current` is (black where that is none), a system colour as the document's device has it. None where it
 // is no colour.
@@ -679,7 +708,7 @@ pub(crate) fn parse_color(engine: Option<&StyleEngine>, arena: &RealmArena, text
     let device = match engine {
         Some(engine) => engine.stylist.device(),
         None => {
-            made = device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty());
+            made = blank_device(arena);
             &made
         }
     };

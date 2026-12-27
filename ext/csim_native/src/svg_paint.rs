@@ -925,14 +925,14 @@ impl<'a> Writer<'a> {
         let of_filter = &*n.local_name == "filter";
         const RESOLVED: [&str; 7] = ["id", "class", "style", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters"];
         let arena = self.arena;
-        let primitive = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
-        for (id, n) in n.children.iter().filter_map(primitive) {
-            // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
-            // result after it)
+        let child = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
+        let children = || n.children.iter().filter_map(child);
+        // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
+        // result after it)
+        let displayed = |&(id, _): &(NodeId, &NodeData)| !geometry::style(arena, id).is_some_and(|s| s.get_box().clone_display().is_none());
+        let written: Vec<_> = if of_filter { in_result(arena, children().filter(|(_, n)| is_primitive(n)).filter(displayed).collect()) } else { children().collect() };
+        for (id, n) in written {
             let s = geometry::style(arena, id);
-            if of_filter && s.as_ref().is_some_and(|s| s.get_box().clone_display().is_none()) {
-                continue;
-            }
             let tag = &*n.local_name;
             let size = of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
             let offset = |or: f64| {
@@ -1029,6 +1029,44 @@ struct Filtering {
     basis: [f64; 2],
     region: [f64; 2],
     vp: [f64; 2],
+}
+
+// Whether `n` is a filter primitive (Filter Effects 1 §9).
+pub(crate) fn is_primitive(n: &NodeData) -> bool {
+    const PRIMITIVES: [&str; 17] = [
+        "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDropShadow",
+        "feFlood", "feGaussianBlur", "feImage", "feMerge", "feMorphology", "feOffset", "feSpecularLighting", "feTile", "feTurbulence",
+    ];
+    geometry::is_svg(n) && PRIMITIVES.contains(&&*n.local_name)
+}
+// Those of the `primitives` of a filter the last one's result is made of, itself with them: an image in another is in nothing
+// drawn. (…an `in` that names no result before it is of the one before, as an absent one is)
+fn in_result<'a>(arena: &'a RealmArena, primitives: Vec<(NodeId, &'a NodeData)>) -> Vec<(NodeId, &'a NodeData)> {
+    let mut reached = vec![false; primitives.len()];
+    if let Some(last) = reached.last_mut() {
+        *last = true;
+    }
+    for at in (0..primitives.len()).rev() {
+        let n = primitives[at].1;
+        if !reached[at] || matches!(&*n.local_name, "feFlood" | "feImage" | "feTurbulence") {
+            continue;
+        }
+        let mut reach = |input: Option<&str>| {
+            if matches!(input.map(str::trim), Some("SourceGraphic" | "SourceAlpha")) {
+                return;
+            }
+            let named = input.and_then(|name| primitives[..at].iter().rposition(|(_, n)| n.plain_attr("result").is_some_and(|result| result.trim() == name.trim())));
+            if let Some(from) = named.or(at.checked_sub(1)) {
+                reached[from] = true;
+            }
+        };
+        match &*n.local_name {
+            "feMerge" => n.children.iter().filter_map(|&c| arena.get(c)).for_each(|node| reach(node.plain_attr("in"))),
+            "feBlend" | "feComposite" | "feDisplacementMap" => ["in", "in2"].iter().for_each(|&key| reach(n.plain_attr(key))),
+            _ => reach(n.plain_attr("in")),
+        }
+    }
+    primitives.into_iter().zip(reached).filter_map(|(primitive, reached)| reached.then_some(primitive)).collect()
 }
 
 // The value `value` of the attribute `key` of a filter primitive as the document has it — a length resolved, of `of_box` where

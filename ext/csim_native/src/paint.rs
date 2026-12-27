@@ -42,7 +42,7 @@ mod background;
 mod borders;
 mod columns;
 pub(crate) mod edges;
-mod effects;
+pub(crate) mod effects;
 mod gradients;
 mod images;
 mod masks;
