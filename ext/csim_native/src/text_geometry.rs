@@ -35,12 +35,12 @@ struct Index {
 pub(crate) struct TextView<'a> {
     arena: &'a RealmArena,
     prior: &'a Prior,
-    rows: &'a [TextRow],
-    spaces: &'a [(usize, TextRow)],
+    pub(crate) rows: &'a [TextRow],
+    pub(crate) spaces: &'a [(usize, TextRow)],
     spaces_by_run: &'a FxHashMap<usize, std::ops::Range<usize>>,
     runs: &'a [Run],
     texts: &'a [RunText],
-    marks: &'a [PaintMark],
+    pub(crate) marks: &'a [PaintMark],
     by_node: &'a FxHashMap<NodeId, Vec<usize>>,
     by_run: &'a [std::ops::Range<usize>],
     blanks: &'a std::cell::OnceCell<Vec<Blank>>,
@@ -178,11 +178,11 @@ impl<'a> TextView<'a> {
         crate::walk::mark_of(self.marks, run)
     }
     // The run of the piece `r`, as its line has it.
-    fn run_of(&self, r: &TextRow) -> Option<&Run> {
+    pub(crate) fn run_of(&self, r: &TextRow) -> Option<&Run> {
         crate::walk::run_of(self.marks, self.runs, r)
     }
     // …and that run's text.
-    fn text_of(&self, r: &TextRow) -> &[u16] {
+    pub(crate) fn text_of(&self, r: &TextRow) -> &[u16] {
         crate::walk::text_of(self.marks, self.texts, r)
     }
     // The pieces `node`'s text is on, in run and line order, as indices into `rows`.
@@ -1452,6 +1452,22 @@ impl RealmArena {
         let left = r[3] + r[TEXT_ROW_SPACES + usize::from(after)];
         let [start, end] = [a, b].map(|place| left + if level % 2.0 == 1.0 { width - along(place) } else { along(place) });
         (caret || start != end).then(|| [start.min(end), start.max(end)])
+    }
+    // The white space the line of the piece `i` renders before it and after it, a row of its run as the piece's — what is between
+    // two pieces of a run told of once: the first's, or, where it is of another bidi level than that, the second's.
+    pub(crate) fn whites_beside(&self, g: &TextView, i: usize) -> [Option<TextRow>; 2] {
+        let r = &g.rows[i];
+        if r[1] == r[2] {
+            return [None, None];
+        }
+        let told = r[11] > 0.0 && i.checked_sub(1).is_some_and(|k| g.rows[k][0] == r[0] && g.rows[k][15] == g.rows[k][13]);
+        [false, true].map(|after| {
+            let (from, to) = if after { self.white_after(g, i).map(|(to, _)| (r[2] as u32, to)) } else { self.white_before(g, i).filter(|_| !told).map(|(from, _)| (from, r[1] as u32)) }?;
+            let [left, right] = if r[if after { 15 } else { 14 }] == r[13] { self.piece_rect(g, i, from, to) } else { self.turned_space(g, i, after, from, to) }?;
+            let mut white = *r;
+            [white[1], white[2], white[3], white[6]] = [f64::from(from), f64::from(to), left, right - left];
+            (right > left).then_some(white)
+        })
     }
     // …whether white space the run starts with only continues a run collapsed in the text before it, past the edges of the
     // inline boxes and the out-of-flow boxes and floats between them, which it collapses through (CSS Text 3 §4.1.1).

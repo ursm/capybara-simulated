@@ -67,7 +67,7 @@ impl Rounded {
 // One of the boxes: its border edge; the borders and the padding inside it, top / right / bottom / left, none on a side the
 // box was broken at; and the box whole, as if it had not been — its pieces "rendered with no breaks present" one after the
 // other — which its backgrounds are placed in (CSS Fragmentation 3 §5.4.1, `box-decoration-break: slice`), with all its
-// borders and padding. A fieldset's borders have a gap in them behind its legend (geometry.rs `BorderArea`).
+// borders and padding — and which of them it is, of those the layout made. A fieldset's borders have a gap in them behind its legend (geometry.rs `BorderArea`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Piece {
     pub(super) edge: Rounded,
@@ -77,10 +77,11 @@ pub(super) struct Piece {
     pub(super) whole: [f64; 4],
     pub(super) sides: [[f64; 4]; 2],
     pub(super) gap: Option<[f64; 4]>,
+    pub(super) place: usize,
 }
 impl Piece {
     pub(super) fn unbroken(s: &ComputedValues, rect: [f64; 4], border: [f64; 4], padding: [f64; 4]) -> Piece {
-        Piece { edge: Rounded { rect, corners: border_radii(s, rect) }, border, padding, cut: [false; 4], whole: rect, sides: [border, padding], gap: None }
+        Piece { edge: Rounded { rect, corners: border_radii(s, rect) }, border, padding, cut: [false; 4], whole: rect, sides: [border, padding], gap: None, place: 0 }
     }
     pub(super) fn padding_edge(&self) -> Rounded {
         self.edge.inset(self.border)
@@ -148,7 +149,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         .enumerate()
         .map(|(i, [x, y, w, h])| {
             let rect = snap([x - sx, y - sy, w, h]);
-            let mut piece = Piece::unbroken(s, rect, border, padding);
+            let mut piece = Piece { place: i, ..Piece::unbroken(s, rect, border, padding) };
             if !sliced {
                 return piece;
             }

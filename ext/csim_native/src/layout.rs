@@ -1829,6 +1829,8 @@ pub(crate) struct Box {
     pub(crate) static_at: [f64; 4],
     // Which of its block's lines an atomic inline is on, the first 1: 0 for any other box, which is on none.
     pub(crate) line: u32,
+    // …and whether that is a first line a `::first-line` styles.
+    pub(crate) on_first_line: bool,
     // Whether it is a fieldset's RENDERED LEGEND (HTML §15.3.12, `OOF_LEGEND`) — a box of the fieldset's border, which the
     // fieldset neither clips nor scrolls — and, of a fieldset, how much of its block-start border in `edges` is the room
     // its legend takes past the border it declares (`Input::legend_spill`).
@@ -1856,7 +1858,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, static_at: [0.0; 4], line: 0, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, static_at: [0.0; 4], line: 0, on_first_line: false, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -2035,9 +2037,10 @@ impl InlineBox {
         if self.rtl { [end, start] } else { [start, end] }
     }
 }
-// …and what the pass answers for one: [inline index, x, y, w, h, hang] per fragment, in document coordinates — `hang` how
-// much of it, along its line, is preserved white space that hangs at an end of that: its right end, or below 0 its left one.
-pub(crate) type FragRow = [f64; 6];
+// …and what the pass answers for one: [inline index, x, y, w, h, hang, first] per fragment, in document coordinates — `hang` how
+// much of it, along its line, is preserved white space that hangs at an end of that: its right end, or below 0 its left one —
+// and `first` whether it is on a first line a `::first-line` styles.
+pub(crate) type FragRow = [f64; 7];
 // One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, beside] — the
 // run's index in the pass's stream and the UTF-16 range of its text the piece draws (an EMPTY range is the HYPHEN a soft
 // hyphen shows where the line breaks at it, which is in no text — at the end of the piece the soft hyphen ends), where
@@ -2928,6 +2931,7 @@ fn line_layout(
     // The runs and their texts as the line the flow is on has them: on a first line a `::first-line` styles, in its fonts and
     // its case (`on_first_line`).
     let (styled, styled_texts) = on_first_line(runs, run_texts, first);
+    let styles_line = |no: usize| no == 0 && !styled.is_empty();
     let (mut now, mut now_texts): (&[Run], &[RunText]) = if styled.is_empty() { (runs, run_texts) } else { (&styled, &styled_texts) };
     // The current line's box, seeded to the strut and grown by each placed run's ascent / descent.
     let (mut line_asc, mut line_desc) = match *first {
@@ -3561,7 +3565,7 @@ fn line_layout(
                     None => x + shift_box(before),
                 };
                 let asc = now[run].asc;
-                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h });
+                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h, on_first_line: styles_line(line_no) });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -3624,7 +3628,7 @@ fn line_layout(
                 let space_after = x + w < hang_end - 0.01;
                 let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|&g| g >= x + w - 0.01));
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if space_after { BESIDE_AFTER } else { 0 } | if space_after && !spreads { BESIDE_PLAIN } else { 0 };
-                let beside = beside | if line_no == 0 && !styled.is_empty() { ON_FIRST_LINE } else { 0 } | if white { WHITE_ALONE } else { 0 };
+                let beside = beside | if styles_line(line_no) { ON_FIRST_LINE } else { 0 } | if white { WHITE_ALONE } else { 0 };
                 let mut row = [0.0; TEXT_ROW_LEN];
                 row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 row[TEXT_ROW_SPREAD] = extra;
@@ -5241,7 +5245,7 @@ fn line_layout(
         let at = inline_frags.len();
         for l in &f.lines {
             let [top, h] = down(l);
-            let row = |a: f64, b: f64| [f.idx as f64, a, top, (b - a).max(0.0), h, l.hangs.map_or(0.0, |hangs| hangs.of(a, b))];
+            let row = |a: f64, b: f64| [f.idx as f64, a, top, (b - a).max(0.0), h, l.hangs.map_or(0.0, |hangs| hangs.of(a, b)), f64::from(styles_line(l.line_no))];
             if !l.pieces.is_empty() {
                 inline_frags.extend(l.pieces.iter().map(|&[a, b]| row(a, b)));
                 continue;
@@ -5266,7 +5270,8 @@ fn line_layout(
                     None => [f.open_x + empty, f.open_top, 0.0],
                 },
             };
-            inline_frags.push([f.idx as f64, x, y, 0.0, h, 0.0]);
+            let no = f.lines.first().map_or(f.open_line, |l| l.line_no);
+            inline_frags.push([f.idx as f64, x, y, 0.0, h, 0.0, f64::from(styles_line(no))]);
         }
         for piece in &mut inline_frags[at..] {
             piece[1] += ib.rel_x;
@@ -5630,6 +5635,8 @@ struct PlacedAtomic {
     line_top: f64,
     line_base: f64,
     line_h: f64,
+    // …and whether that is a first line a `::first-line` styles.
+    on_first_line: bool,
 }
 // A line box, from the content top: what a line-clamp container counts (`line_clamp_lines`) and columns break between
 // (columns.rs).
@@ -7909,7 +7916,7 @@ fn measure_contents(
                         ll.add_line(&n);
                     }
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
-                    store_frags(i, ll.frags.iter().map(|&[idx, x, y, w, h, hang]| [idx, n.bl + n.pl + x, content_top_rel + y, w, h, hang]).collect());
+                    store_frags(i, ll.frags.iter().map(|&[idx, x, y, w, h, hang, first]| [idx, n.bl + n.pl + x, content_top_rel + y, w, h, hang, first]).collect());
                     // …and the text pieces, their runs numbered in the pass's stream.
                     store_texts(i, pieces_in(&ll.texts, rs, n.bl + n.pl, content_top_rel));
                     boxes[i].line_rect = ll.reach.map(|[l, r]| [n.bl + n.pl + l, content_top_rel, n.bl + n.pl + r, content_top_rel + ll.height]);
@@ -7954,6 +7961,7 @@ fn measure_contents(
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
                         boxes[c].line = line;
+                        boxes[c].on_first_line = a.on_first_line;
                         boxes[c].suppressed = entered || clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would
@@ -12837,7 +12845,7 @@ fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec
             let bottom = boxes[last].y - inputs[last].get().rel_y + boxes[last].h;
             rows.extend((first_entry..first_entry + count).map(|e| {
                 let ib = inline_box(e as usize).resolved(w, pct_h);
-                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0]
+                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0, 0.0]
             }));
         }
         k = end + 1;

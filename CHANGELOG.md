@@ -44,7 +44,10 @@
 - **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
   `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
 - A multi-column scroller scrolls to the far edge of its last column, however little is in it.
-- **A `::first-line` is painted with its background, its `text-decoration` and the `opacity` of its text.**
+- **A `::first-line` is painted with its background, its `text-decoration` and its `opacity`**, which fades all that is on the
+  line: its inline boxes, images and form controls too.
+- An underline, or any `text-decoration`, goes on across all the white space of its line — beside an image or an inline block,
+  and at the ends of a `white-space: pre` one — and under a list marker inside its item.
 - `will-change: position` makes a stacking context.
 - `column-rule` and `mask` are read back without what is initial in them (`10px`, not `10px none currentcolor`).
 - `progress()` computes in a stylesheet, and `fetch` called on another object (`api.fetch(url)` of a bare `{ fetch }`) rejects.

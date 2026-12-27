@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashMap;
 use style::computed_values::float::T as Float;
+use style::computed_values::list_style_position::T as ListStylePosition;
 use style::computed_values::text_decoration_style::T as DecorationStyle;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
@@ -77,8 +78,8 @@ fn disclosure(text: &str) -> Option<[(f64, f64); 3]> {
 }
 
 impl Painter<'_> {
-    // The text pieces `rows` of `box_owner`'s, where the flow put them: those of one owner that touch — words with the space
-    // between them, which is among them where a decoration goes across it — together.
+    // The text pieces `rows` of `box_owner`'s, where the flow put them: those of one owner that touch — words with the white
+    // space beside them, which is among them where a decoration goes across it — together.
     pub(super) fn paint_runs(&mut self, painted: &Painted, rows: &[(usize, Owner)], box_owner: NodeId) {
         let touches = |a: &(usize, Owner), b: &(usize, Owner)| {
             let (r, s) = (painted.row(a.0), painted.row(b.0));
@@ -219,8 +220,8 @@ impl Painter<'_> {
         // The piece's text in the direction its bidi level gives it (the line put the pieces themselves in visual order),
         // drawn from its left edge whichever that is.
         let (x, width, rtl) = (r[0] + shift, r[3], r[9] != 0.0);
-        let text = painted.text(row);
-        if text == " " {
+        let text = String::from_utf16_lossy(&painted.texts[row]);
+        if text.is_empty() {
             return Vec::new();
         }
         // Condensed to the advance the FLOW reserved: the layout's figure is the one every geometry query reports, so
@@ -287,7 +288,10 @@ impl Painter<'_> {
     }
 
     // The boxes the text of `owner` is decorated by, the outermost first: those it is in up to the nearest that is out of
-    // flow or an inline one of a formatting context of its own, into which none is propagated (§2.1) — nor into a marker.
+    // flow or an inline one of a formatting context of its own, into which none is propagated (§2.1) — nor into a marker
+    // of `list-style-position: outside`, an inline item's too, which CSS Lists 3 §3.5 has as one inside or as a box before the
+    // item's (Firefox; Chrome has the line under an inline item's number, and not under its disc), where one inside is as any
+    // inline box of the item.
     pub(super) fn decorations(&mut self, owner: Owner) -> Vec<Decoration> {
         let arena = self.arena;
         let mut out = Vec::new();
@@ -300,7 +304,7 @@ impl Painter<'_> {
             let own = !s.get_text().text_decoration_line.is_empty();
             let display = arena.get(node).map(|n| s.get_box().walk_display(n.rendering_tag()));
             let apart = within.is_none()
-                && (owner.pseudo == Some("marker") && node == owner.node
+                && (owner.pseudo == Some("marker") && node == owner.node && crate::style::primary_style(arena, owner.element).is_none_or(|item| item.get_list().list_style_position == ListStylePosition::Outside)
                     || s.get_box().clone_position().is_absolutely_positioned()
                     || s.get_box().clone_float() != Float::None
                     || display.is_some_and(|d| d.outside() == DisplayOutside::Inline && !matches!(d.inside(), DisplayInside::Flow | DisplayInside::Contents)));

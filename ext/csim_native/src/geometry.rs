@@ -528,18 +528,21 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     let mut transforms = laid.boxes.iter().any(|b| b.traits & TRAIT_TRANSFORMS != 0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
     let mut hung: Vec<usize> = Vec::new();
-    for &[at, x, y, w, h, hang] in &laid.frags {
+    for &[at, x, y, w, h, hang, first] in &laid.frags {
         if let Some(list) = by_inline.get_mut(at as usize) {
             list.push([x, y, w, h]);
         }
         if hang != 0.0 {
             hung.push(at as usize);
         }
+        if let Some(id) = inline_nids.get(at as usize).and_then(|&v| nid(v)).filter(|_| first != 0.0) {
+            *arena.on_first_line.entry(id).or_insert(0) += 1;
+        }
     }
     // (…and what one with white space that hangs reaches without that: `RealmState::unhung`)
     hung.sort_unstable();
     hung.dedup();
-    for &[at, x, y, w, h, hang] in laid.frags.iter().filter(|f| !hung.is_empty() && hung.binary_search(&(f[0] as usize)).is_ok()) {
+    for &[at, x, y, w, h, hang, _] in laid.frags.iter().filter(|f| !hung.is_empty() && hung.binary_search(&(f[0] as usize)).is_ok()) {
         let Some((id, style)) = inline_nids.get(at as usize).and_then(|&v| nid(v)).and_then(|id| Some((id, box_style(arena, id)?))) else { continue };
         let mut rect = corners([x, y, w, h]);
         let axis = usize::from(crate::writing_modes::is_vertical(crate::writing_modes::wm_of(&style)));
