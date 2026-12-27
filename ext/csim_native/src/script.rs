@@ -394,11 +394,15 @@ fn call_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         rv.set(value);
     }
 }
+// What a plain list of the driver's holds.
+fn list_items<'s>(scope: &mut v8::PinScope<'s, '_>, list: v8::Local<'_, v8::Value>) -> Vec<v8::Local<'s, v8::Value>> {
+    let list = v8::Local::<v8::Array>::try_from(list).ok();
+    list.map_or_else(Vec::new, |list| (0..list.length()).filter_map(|i| list.get_index(scope, i)).collect())
+}
 // __dom.applyWatched(f, this, args) -> …with `args`, a plain list of the driver's.
 fn apply_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let list = v8::Local::<v8::Array>::try_from(args.get(2)).ok();
-    let list: Vec<v8::Local<v8::Value>> = list.map_or_else(Vec::new, |list| (0..list.length()).filter_map(|i| list.get_index(scope, i)).collect());
+    let list = list_items(scope, args.get(2));
     let this = args.get(1);
     if let Some(value) = watched(scope, |scope| f.call(scope, this, &list)) {
         rv.set(value);
@@ -455,8 +459,7 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         None => {
             let text = crate::dom::utf16_arg(scope, body.into());
             let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
-            let label = format!("inline://{:x}{}", text_hash(&text), if line > 1 { format!("@{line}") } else { String::new() });
-            note_inline(crate::dom::realm(scope, cid), cid, &label);
+            let label = inline_label(crate::dom::realm(scope, cid), cid, &text, line);
             let imports = may_import(&text) || crate::dom::realm(scope, cid).csp.asks_evaluated_imports();
             let referring = if imports { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
             (label, referring, None)
@@ -467,11 +470,50 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let map = map.map_or_else(|| v8::null(scope).into(), |m| v8::String::new_from_two_byte(scope, &m, v8::NewStringType::Normal).unwrap().into());
     rv.set(v8::Array::new_with_elements(scope, &[label, referring, map]).into());
 }
-// …an inline script about to run as `label`, in a document at the calling realm's URL.
-fn note_inline(arena: &mut RealmArena, cid: i32, label: &str) {
-    let Some(state) = arena.realm_state_mut(cid) else { return };
-    if state.inline_scripts.get(label).is_none_or(|url| **url != *state.location.href()) {
-        state.inline_scripts.insert(label.to_owned(), state.location.href().into());
+// The name code of the document's own, `text` from its line `line` on, is compiled under, in a document at the calling
+// realm's URL.
+fn inline_label(arena: &mut RealmArena, cid: i32, text: &[u16], line: u32) -> String {
+    let label = format!("inline://{:x}{}", text_hash(text), if line > 1 { format!("@{line}") } else { String::new() });
+    if let Some(state) = arena.realm_state_mut(cid)
+        && state.inline_scripts.get(&label).is_none_or(|url| **url != *state.location.href())
+    {
+        state.inline_scripts.insert(label.clone(), state.location.href().into());
+    }
+    label
+}
+
+// __dom.compileHandler(body, name, params, scopes, line) -> the function of an event handler content attribute's text
+// `body`, `name` its name, `params` its parameters (`event`) and `scopes` the objects of its scope chain, the outermost
+// first (HTML "getting the current value of the event handler"); `line` the one of its document the text begins on
+// (`inlineHandler`), which the function's code is counted from. What is no function body is a SyntaxError.
+// (…the scopes `with` statements round it: V8 takes no Proxy, which a document is, for one of `CompileFunction`'s)
+fn compile_handler_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let scopes = list_items(scope, args.get(3));
+    let (name, params) = (args.get(1).to_rust_string_lossy(scope), args.get(2).to_rust_string_lossy(scope));
+    let text = crate::dom::utf16_arg(scope, args.get(0));
+    let line = args.get(4).uint32_value(scope).unwrap_or(1);
+    let cid = crate::dom::realm_id(scope);
+    let label = inline_label(crate::dom::realm(scope, cid), cid, &text, line);
+    let compile = |scope: &mut v8::PinScope<'_, '_>, text: &[u16], params: &[String], before: i32| {
+        let params: Vec<_> = params.iter().map(|p| v8::String::new(scope, p).unwrap()).collect();
+        let text = v8::String::new_from_two_byte(scope, text, v8::NewStringType::Normal)?;
+        let label = v8::String::new(scope, &label).unwrap().into();
+        let origin = v8::ScriptOrigin::new(scope, label, -before, 0, false, -1, None, false, false, false, None);
+        let mut source = v8::script_compiler::Source::new(text, Some(&origin));
+        let (options, reason) = (v8::script_compiler::CompileOptions::NoCompileOptions, v8::script_compiler::NoCacheReason::NoReason);
+        v8::script_compiler::compile_function(scope, &mut source, &params, &[], options, reason).map(|f| v8::Global::new(scope, f))
+    };
+    // (…a text that is no function body by itself, which only one with a `}` can hide: `}, onclick() {`)
+    if text.contains(&u16::from(b'}')) && compile(scope, &text, &[], 0).is_none() {
+        return;
+    }
+    let names: Vec<String> = (0..scopes.len()).map(|i| format!("$scope{i}")).collect();
+    let withs: String = names.iter().map(|n| format!("with ({n}) ")).collect();
+    let factory: Vec<u16> = format!("{withs}{{ return {{ {name}: function ({params}) {{\n").encode_utf16().chain(text.iter().copied()).chain(format!("\n}} }}.{name}; }}").encode_utf16()).collect();
+    let Some(factory) = compile(scope, &factory, &names, 1) else { return };
+    let undefined = v8::undefined(scope).into();
+    if let Some(handler) = v8::Local::new(scope, factory).call(scope, undefined, &scopes) {
+        rv.set(handler);
     }
 }
 // The URL the document the inline script `label` ran in was at: realm `cid`'s, where it ran one of that name, else another's.
@@ -740,6 +782,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "isNativeError", is_native_error_op);
     crate::dom::register(scope, ns, "thrownText", thrown_text_op);
     crate::dom::register(scope, ns, "scriptEnter", script_enter_op);
+    crate::dom::register(scope, ns, "compileHandler", compile_handler_op);
     crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op);
     crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op);
     crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op);

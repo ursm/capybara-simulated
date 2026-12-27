@@ -50,6 +50,7 @@ pub(crate) const OP_CDATA: i32 = 21; // handle, text
 pub(crate) const OP_PI: i32 = 22; // handle, target, data
 pub(crate) const OP_SCRIPT_END: i32 = 23; // script: its end tag, which a parse that runs scripts stops at
 pub(crate) const OP_MALFORMED: i32 = 24; // (none): what the parse made so far out of the document (`Pause::Malformed`)
+pub(crate) const OP_HANDLER_LINE: i32 = 25; // element, the line its event handler content attribute begins on, name
 
 // A namespace by number: the ones the parser ever gives an element or an attribute.
 fn ns_code(ns: &Namespace) -> i32 {
@@ -116,7 +117,7 @@ pub(crate) struct Sink {
     // Whether the parse's document allows declarative shadow roots (HTML's "allow declarative shadow roots"): a
     // navigated-to document's parse and `setHTMLUnsafe`'s, not `innerHTML`'s or DOMParser's.
     declarative: bool,
-    // A page's parse (`htmlParse`)'s count of the lines of its document, for the scripts it makes (`OP_SCRIPT_LINE`) —
+    // A page's parse (`htmlParse`)'s count of the lines of its document, for the scripts and event handlers it makes (`OP_SCRIPT_LINE`, `OP_HANDLER_LINE`) —
     // none for a fragment's or a scriptless document's, whose scripts no line is asked of: the line of its input the
     // tokenizer is at, as the tree builder last told it (`set_current_line`); how many of those the text `document.write`
     // put in had, which are no lines of the document (Chrome, Firefox); and whether the input it takes now is such text
@@ -284,9 +285,21 @@ impl TreeSink for Sink {
         // (…a script's the line of its document its text begins on, which its errors are counted from: its start tag's
         // last)
         let script = &*name.local == "script" && (name.ns == html5ever::ns!(html) || name.ns == html5ever::ns!(svg));
-        if let Some(lines) = self.lines.as_ref().filter(|l| script && !l.in_written.get()) {
-            let line = lines.at.get().saturating_sub(lines.written.get());
-            self.push([Operand::Int(OP_SCRIPT_LINE), Operand::Int(handle as i32), Operand::Int(i32::try_from(line).unwrap_or(i32::MAX))]);
+        let handler = |a: &Attribute| a.name.ns == html5ever::ns!() && a.name.local.starts_with("on");
+        if let Some(lines) = self.lines.as_ref().filter(|l| (script || attrs.iter().any(handler)) && !l.in_written.get()) {
+            let line = |before: u64| Operand::Int(i32::try_from(lines.at.get().saturating_sub(lines.written.get() + before)).unwrap_or(i32::MAX));
+            if script {
+                self.push([Operand::Int(OP_SCRIPT_LINE), Operand::Int(handle as i32), line(0)]);
+            }
+            // (…an event handler's the one its value begins on: as many before the tag's last as there are in the values
+            // from it on — the tokenizer tells of no other line, so one broken between those attributes is not counted)
+            let mut after = 0;
+            for a in attrs.iter().rev() {
+                after += a.value.bytes().filter(|&b| b == b'\n').count() as u64;
+                if handler(a) {
+                    self.push([Operand::Int(OP_HANDLER_LINE), Operand::Int(handle as i32), line(after), Operand::Str(a.name.local.to_string())]);
+                }
+            }
         }
         handle
     }
@@ -924,7 +937,7 @@ pub(crate) fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
         OP_XML_ELEMENT => i + 7 + 4 * count(i + 5)?,
         OP_ADD_ATTRS => i + 3 + 4 * count(i + 2)?,
         OP_SHADOW_ROOT => i + 5,
-        OP_DOCTYPE | OP_PI | OP_APPEND_BASED | OP_APPEND_BASED_TEXT => i + 4,
+        OP_DOCTYPE | OP_PI | OP_APPEND_BASED | OP_APPEND_BASED_TEXT | OP_HANDLER_LINE => i + 4,
         OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED | OP_SCRIPT_END => i + 2,
         _ => i + 3,
     })
@@ -2000,6 +2013,10 @@ impl<'s> Build<'s> {
                 OP_SCRIPT_LINE => {
                     let (id, line) = (self.node(int(ops.next())?)?, int(ops.next())?);
                     crate::dom::realm(scope, self.cid).script_lines.insert(id, line as u32);
+                }
+                OP_HANDLER_LINE => {
+                    let (id, line, name) = (self.node(int(ops.next())?)?, int(ops.next())?, string(ops.next())?);
+                    crate::dom::realm(scope, self.cid).handler_lines.entry(id).or_default().push((name.to_owned(), line as u32));
                 }
                 OP_SCRIPT_END => {
                     let handle = int(ops.next())?;

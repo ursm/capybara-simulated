@@ -1155,6 +1155,8 @@ pub(crate) struct RealmArena {
     // The line of its document each script the parser made begins on (html_parse.rs `OP_SCRIPT_LINE`), until it runs
     // (script.rs `scriptEnter`).
     pub(crate) script_lines: rustc_hash::FxHashMap<NodeId, u32>,
+    // …and each event handler content attribute's value, until its steps run (event_handlers.rs `inlineHandler`).
+    pub(crate) handler_lines: rustc_hash::FxHashMap<NodeId, Vec<(String, u32)>>,
     // The URLs of the classic scripts its realms fetched whose errors are muted (HTML "muted errors": a response of
     // another origin), as each was last fetched.
     pub(crate) muted_scripts: std::collections::HashSet<String>,
@@ -1879,6 +1881,7 @@ impl RealmArena {
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
+        self.handler_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
         self.svg_timelines.retain(|id, _| live(slots, id));
@@ -2212,6 +2215,9 @@ impl RealmArena {
         }
         if !self.script_lines.is_empty() {
             self.script_lines.remove(&id);
+        }
+        if !self.handler_lines.is_empty() {
+            self.handler_lines.remove(&id);
         }
         if !self.explicitly_enabled.is_empty() {
             self.explicitly_enabled.remove(&id);
@@ -3397,10 +3403,8 @@ pub(crate) struct Dom {
     // …and the streams a `compileStreaming()` awaits the bytes of.
     pub(crate) wasm_streams: rustc_hash::FxHashMap<u32, crate::wasm::Stream>,
     pub(crate) next_wasm_stream: u32,
-    // Whether any document of the isolate has had a CSP list, and how many strings compiled next are the driver's own
-    // (csp.rs `csim_codegen_blocked`, `trustedCompile`): what lets `eval` on a page with no policy ask nothing more.
+    // Whether any document of the isolate has had a CSP list (csp.rs `csim_codegen_blocked`): what lets `eval` on a page with no policy ask nothing more.
     pub(crate) csp_seen: bool,
-    pub(crate) trusted_compiles: u32,
     // The realm a script of the test's runs in (csp.rs `asDriverScript`), none where none does.
     pub(crate) driver_script: Option<i32>,
     // Every live range's boundary points (ranges.rs).

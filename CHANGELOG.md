@@ -425,6 +425,7 @@
 - An error's `stack` has the page's own frames alone, none of the driver's (`<snapshot>`), on a page and in a worker.
   The driver's are not counted to `Error.stackTraceLimit` in a listener, a timer or an observer, and an error made within
   `Error.prepareStackTrace` has none of them either.
+- An error of an event handler attribute (`onclick="…"`) is reported at its line of the document.
 - `innerHTML`, `outerHTML` and `page.html` have the text of a `<noscript>` as it is written (`<noscript><img …></noscript>`), not escaped.
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the

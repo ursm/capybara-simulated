@@ -586,9 +586,7 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     arena.response_status = status;
     let (navigated, content_type) = (list(scope, init, "navigated"), text(scope, "contentType"));
     crate::navigation_timing::created(scope, cid, &url, navigated, content_type);
-    // (…and no compile of the driver's left over from a script a navigation cut short)
     let dom = crate::dom::dom(scope);
-    dom.trusted_compiles = 0;
     dom.driver_script = dom.driver_script.filter(|running| *running != cid);
 }
 
