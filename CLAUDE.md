@@ -567,7 +567,11 @@ Firefox 162, but for those that give a date:
   an inline-level box before any line has opened is not aligned; and `end` does not move one amid text that runs against its
   block's direction (`layout_abspos_static_position_spec.rb`; 2026-12-27).
 - A `column-span: all` box is not moved by the relative boxes round it, sticks for as long as its multi-column container goes
-  on, and has its `offsetLeft` / `offsetTop` from there (`multicol_spec.rb`; 2026-12-27).
+  on, and has its `offsetLeft` / `offsetTop` from there; and it is drawn, clipped, stacked and hit as the container's own: no
+  `opacity`, `clip-path`, `overflow` or `z-index` of a box between the two applies to it (`multicol_spec.rb`; 2026-12-27).
+- In the Sanitizer API (`sanitizer_spec.rb`; 2026-12-27): the default configuration has no MathML `a`; and an SVG animation's
+  `attributeName` of `href` with any one prefix, declared or not, is taken out where `javascript:` URLs are, where the text has
+  `href` and `xlink:href` alone.
 - The event of an SVG element's inline handler is named `evt`, HTML's `event` for every element
   (`event_handler_attributes_spec.rb`; 2026-12-27).
 - A `<textarea>` scrolls whatever its `overflow`, `visible` too; and a page whose root becomes `display: none` is scrolled
