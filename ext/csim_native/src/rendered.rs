@@ -1018,7 +1018,7 @@ impl Walk<'_> {
         let starts = start == id && is_blank(parted(from).1);
         let ends = end == id && {
             let (before, after) = parted(to);
-            is_blank(before) && (!is_blank(after) || self.shows_after(id, hidden) || self.in_blank_item(id))
+            if hidden { self.ends_blank_line(id, 0) } else { is_blank(before) && (!is_blank(after) || self.shows_after(id, hidden) || self.in_blank_item(id) || self.ends_blank_line(id, 0)) }
         };
         [starts, ends]
     }
@@ -1028,7 +1028,35 @@ impl Walk<'_> {
         let siblings = arena.parent_of(id).and_then(|p| arena.get(p)).map_or(&[][..], |p| &p.children);
         siblings.iter().skip_while(|&&c| c != id).skip(1).any(|&c| self.shows(c, hidden))
     }
-    // Whether anything of `id` shows that a selection could go on with: text, a line break or a replaced element, or white space
+    // Whether no text shows on the line the selection ends on before child `to` of `id`, where it ends, but something does after
+    // that, there or further on: the breaks before the line are the selection's (Chrome, Firefox).
+    fn ends_blank_line(&mut self, id: NodeId, to: usize) -> bool {
+        let arena = self.arena;
+        let mut split = to;
+        let mut at = id;
+        // (…still on that line, and whether it starts after another block of the one it is in)
+        let (mut on_line, mut alone) = (true, false);
+        while let Some(node) = arena.get(at) {
+            let hidden = arena.is_element(at) && hides_by_visibility(arena, at, false);
+            let (before, after) = node.children.split_at(split.min(node.children.len()));
+            let last = if on_line && !alone { before.iter().rev().find(|&&c| !is_blank(&arena.text_content(c)) && self.shows(c, hidden)) } else { None };
+            if let Some(&last) = last {
+                if !arena.is_element(last) || !block_display(arena, last) || leaves_flow(arena, last) {
+                    return false;
+                }
+                alone = true;
+            }
+            if after.iter().any(|&c| self.shows(c, hidden)) {
+                return true;
+            }
+            on_line &= !arena.is_element(at) || primary_style(arena, at).is_some_and(|s| crate::style::in_line(arena, at, &s));
+            // (…with nothing after it there, the end of that block alone)
+            let Some(parent) = arena.parent_of(at).filter(|_| on_line || !alone) else { break };
+            (at, split) = (parent, arena.child_index(at) + 1);
+        }
+        false
+    }
+    // Whether anything of `id` shows that a selection could go on with: text, a line break, a rule or a replaced element, or white space
     // for all there is in a cell or a list item.
     fn shows(&mut self, id: NodeId, hidden: bool) -> bool {
         let arena = self.arena;
@@ -1040,7 +1068,7 @@ impl Walk<'_> {
                 if !generates_text_box(self.engine, arena, id, node, self.now) || selects_none(arena, id, &mut self.selectable) {
                     return false;
                 }
-                !hidden && (tag(node) == "br" || !node.children.is_empty() && is_item(arena, id) && is_blank(&arena.text_content(id)) || is_replaced_inline(node)) || node.children.iter().any(|&c| on_deep_stack(|| self.shows(c, hidden)))
+                !hidden && (matches!(tag(node), "br" | "hr") || !node.children.is_empty() && is_item(arena, id) && is_blank(&arena.text_content(id)) || is_replaced_inline(node)) || node.children.iter().any(|&c| on_deep_stack(|| self.shows(c, hidden)))
             }
             _ => false,
         }
@@ -1050,10 +1078,10 @@ impl Walk<'_> {
     fn ends_before(&mut self, id: NodeId, kids: &[NodeId], hidden: bool) -> bool {
         let Some((_, (_, to))) = self.clip.filter(|&(_, (end, _))| end == id && self.reading.is_selected()) else { return false };
         let after = kids.get(to as usize..).unwrap_or(&[]);
-        self.in_blank_item(id) || to == 0 && after.iter().any(|&c| !is_blank(&self.arena.text_content(c))) || after.iter().any(|&c| self.shows(c, hidden))
+        self.in_blank_item(id) || self.ends_blank_line(id, to as usize) || to == 0 && after.iter().any(|&c| !is_blank(&self.arena.text_content(c))) || after.iter().any(|&c| self.shows(c, hidden))
     }
-    // Whether `id` is or is in a table cell or a list item with no text but white space, whose line the selection is on all the
-    // same (Chrome, Firefox; an empty block of another kind Firefox alone).
+    // Whether `id` is or is in a table cell or a list item with no text but white space, whose line the selection is on whatever
+    // is after it (Chrome, Firefox; with nothing after it, that of an empty block of another kind Firefox alone).
     fn in_blank_item(&self, id: NodeId) -> bool {
         let arena = self.arena;
         let mut up = std::iter::successors(Some(id), |&n| arena.parent_of(n)).take_while(|&n| is_blank(&arena.text_content(n)));
@@ -1504,6 +1532,12 @@ pub(crate) fn place_firsts(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeI
 // nothing (Chrome, Firefox) — and a space the range starts or ends with kept where the line shows it, between what is
 // before and after the range (`abc |def` selected from the space is ` def`), Chrome and Firefox.
 pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), reading: Reading, now: f64) -> Vec<u16> {
+    // (…in what no line shows, outside of that, where all of the range is not in it: where it starts, the breaks before that
+    // place still its own)
+    let outside = [(start, false), (end, true)].map(|(point, is_end)| out_of_hidden(engine, arena, point, is_end, now));
+    let before = |a: (NodeId, u32), b: (NodeId, u32)| crate::ranges::compare_points(arena, a, b) == Some(std::cmp::Ordering::Less);
+    let shown = before(outside[0], outside[1]);
+    let [first, end] = if shown { outside } else { [start, end] };
     let common = crate::ranges::common_ancestor(arena, start.0, end.0);
     let root = if arena.is_element(common) || arena.get(common).is_some_and(|n| n.kind == NodeKind::Document) { common } else { arena.parent_of(common).unwrap_or(common) };
     if arena.is_element(root) && selects_none(arena, root, &mut FxHashMap::default()) {
@@ -1524,27 +1558,48 @@ pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (N
         let Some(d) = data(node) else { return false };
         let k = (offset as usize).min(d.len());
         // (…the range's first or last unit a space, and content on its line on either side of it, in the range and out of it)
-        let (before, after) = d.split_at(k);
+        let (ahead, after) = d.split_at(k);
         let content = |part: &[u16], forward: bool| part.iter().any(|&u| !space(u)) || crate::editing::line_edge(arena, node, forward) == crate::editing::Edge::Content;
-        if forward { before.last() } else { after.first() }.is_some_and(|&u| space(u))
-            && content(before, false)
+        if forward { ahead.last() } else { after.first() }.is_some_and(|&u| space(u))
+            && if forward { before(first, (node, k as u32)) } else { before((node, k as u32), end) }
+            && content(ahead, false)
             && content(after, true)
             && crate::rendered::collapses_white_space(arena, arena.parent_of(node))
     };
-    if edge(start, false) && text.first() != Some(&SPACE) {
+    if shown && edge(first, false) && text.first() != Some(&SPACE) {
         text.insert(0, SPACE);
     }
-    if edge(end, true) && text.last() != Some(&SPACE) {
+    if shown && edge(end, true) && text.last() != Some(&SPACE) {
         text.push(SPACE);
     }
     text
 }
+// Where a boundary `point` of a selection in what no line shows is on the page: at the outside of an element that is not
+// rendered, or of a `visibility: hidden` inline one — before it, where it is the `end`, or after (Chrome, Firefox).
+fn out_of_hidden(engine: &mut StyleEngine, arena: &RealmArena, point: (NodeId, u32), end: bool, now: f64) -> (NodeId, u32) {
+    let mut out = None;
+    let mut unseen = true;
+    for id in std::iter::successors(Some(point.0), |&id| arena.parent_of(id)) {
+        let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { continue };
+        unseen &= hides_by_visibility(arena, id, false) && primary_style(arena, id).is_some_and(|s| crate::style::in_line(arena, id, &s));
+        if unseen || !generates_text_box(engine, arena, id, n, now) {
+            out = Some(id);
+        }
+    }
+    let outside = out.and_then(|id| Some((arena.parent_of(id)?, arena.child_index(id) as u32 + u32::from(!end))));
+    outside.unwrap_or(point)
+}
 // The text a range's boundary `point` is at the edge of — the point itself in a text node, else the first in the child it
 // starts at, the last in the one it ends after (`end`).
-fn text_at_edge(arena: &RealmArena, (node, offset): (NodeId, u32), end: bool) -> Option<(NodeId, u32)> {
-    let n = arena.get(node)?;
+fn text_at_edge(arena: &RealmArena, (mut node, mut offset): (NodeId, u32), end: bool) -> Option<(NodeId, u32)> {
+    let mut n = arena.get(node)?;
     if n.kind == NodeKind::Text {
         return Some((node, offset));
+    }
+    // (…at the very edge of an inline element, that of what is beside it)
+    while offset as usize == if end { 0 } else { n.children.len() } && primary_style(arena, node).is_some_and(|s| crate::style::in_line(arena, node, &s)) {
+        (node, offset) = (arena.parent_of(node)?, arena.child_index(node) as u32 + u32::from(!end));
+        n = arena.get(node)?;
     }
     let mut at = if end { n.children.get((offset as usize).checked_sub(1)?) } else { n.children.get(offset as usize) };
     while let Some(&id) = at {
