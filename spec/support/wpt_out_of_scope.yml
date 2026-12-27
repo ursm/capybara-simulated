@@ -90183,6 +90183,25 @@ service-workers/service-worker/partitioned.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+service-workers/service-worker/resource-timing-cross-origin.https.html:
+- name: Test that timing allow check fails when service worker changes origin from same
+    to cross origin (cors).
+  reason: 'The test wants an opaque entry''s connection times to be its `fetchStart`
+    and its `transferSize` 300. The current draft (Resource Timing §3.6.1) says otherwise:
+    "for an opaque entry, the following attributes will always return zero or the
+    empty string: redirectStart, … domainLookupStart, domainLookupEnd, connectStart,
+    connectEnd, … responseStart, secureConnectionStart". Chrome 159 and Firefox 162
+    both have 0 for each of them, `transferSize` too (measured 2026-12-28), as the
+    driver does. CLAUDE.md rule 1, cases 3 and 4.'
+- name: Test that timing allow check fails when service worker changes origin from same
+    to cross origin (no-cors).
+  reason: 'The test wants an opaque entry''s connection times to be its `fetchStart`
+    and its `transferSize` 300. The current draft (Resource Timing §3.6.1) says otherwise:
+    "for an opaque entry, the following attributes will always return zero or the
+    empty string: redirectStart, … domainLookupStart, domainLookupEnd, connectStart,
+    connectEnd, … responseStart, secureConnectionStart". Chrome 159 and Firefox 162
+    both have 0 for each of them, `transferSize` too (measured 2026-12-28), as the
+    driver does. CLAUDE.md rule 1, cases 3 and 4.'
 service-workers/service-worker/same-site-cookies.https.html:
 - name: cross-site, form post with fallback
   reason: 'Holds RFC 6265bis''s Lax by default, draft -22 (IESG-approved, in the RFC

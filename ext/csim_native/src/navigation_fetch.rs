@@ -664,13 +664,13 @@ impl NavigationFetch {
     }
     // How the document its last response makes came, its body of `encoded` bytes on the wire and `decoded` undone — a local
     // scheme's of no response of the network's, its status 200 — its servers having taken `took` over it
-    // (navigation_timing.rs).
+    // (navigation_timing.rs), its service worker's part of it the host's to add (navigate.rs `navigated`).
     pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> crate::navigation_timing::Fetched {
         let st = self.st.borrow();
         let hidden = st.chain.ref_policy.as_deref() == Some("no-referrer");
         let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.allow, hidden);
         let (status, content_encoding, server_timing) = st.answered.clone();
-        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing, took, cached }
+        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing, took, cached, ..Default::default() }
     }
     // …and what the entry its container's document files of it is told of its hops.
     pub(crate) fn timing(&self) -> crate::resource_timing::Chain {

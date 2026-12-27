@@ -87,6 +87,8 @@ struct FrameNavigation {
     // …and the response it has, held — with when its fetch began, and of which navigation — until the event loop comes to
     // the time its server took (frame_response.rs `FRAME_LATER`).
     held: Option<(u32, f64, v8::Global<v8::Value>)>,
+    // …or, parked on a service worker still activating, when it began and was offered to it (`park_frame_navigation`).
+    parked: Option<(f64, f64)>,
     // …and the navigation the host plans to make of it, by the order it was planned in (`HostNavigation`).
     host: Option<(u64, HostNavigation)>,
     // …and a navigation of it begun before a form's submission planned in its place — a `location`'s, a hyperlink's, its
@@ -1871,6 +1873,7 @@ impl RealmArena {
         nav.error_document = None;
         nav.javascript.clear();
         nav.flags &= !(LOAD_OWED | BUILD_QUEUED);
+        nav.parked = None;
         if nav.held.take().is_some() {
             let realm = self.get(container).map(|n| n.realm);
             if let Some(state) = realm.and_then(|r| self.realm_state_mut(r)) {
@@ -1892,6 +1895,14 @@ impl RealmArena {
         let nav = self.frame_navigation(container);
         nav.awaiting_response = true;
         nav.held = Some((generation, started, response));
+    }
+    // (…parked before any response, on a service worker still activating: when it began and was offered to it, which the
+    // navigation made again as the worker activates goes on from)
+    pub(crate) fn park_frame_navigation(&mut self, container: NodeId, started: f64, offered: f64) {
+        self.frame_navigation(container).parked = Some((started, offered));
+    }
+    pub(crate) fn take_parked_frame_navigation(&mut self, container: NodeId) -> Option<(f64, f64)> {
+        self.frame_navigations.0.get_mut(&container).and_then(|nav| nav.parked.take())
     }
     pub(crate) fn frame_response_held(&self, container: NodeId) -> bool {
         self.frame_navigations.0.get(&container).is_some_and(|nav| nav.held.is_some())

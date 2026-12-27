@@ -3696,12 +3696,14 @@ module Capybara
       end
       # …a synchronous fetch's server time `slept` (`server_timed_sleeps`), which what is waiting inside it waits through: the
       # page's clock moved on by it as the server took it — none of the time it really took its scripts' (`agentExcuse`), as
-      # a script's own fetch's is none (`script_fetch_start`). Where the clock can't move now (a step of the event loop's
-      # under way, a script on the stack) the real time stays its scripts', which is all the time it had.
+      # a script's own fetch's is none (`script_fetch_start`). Where no task may run in it (a step of the event loop's under
+      # way, a script on the stack) the clock alone moves.
       def server_time_waited(slept)
-        return unless slept.positive? && !@ticking && !@runtime.call('scriptOnStack')
+        return unless slept.positive?
 
         @runtime.call('agentExcuse', slept)
+        return clock_moved_by(slept) if @ticking || @runtime.call('scriptOnStack')
+
         server_slept_ms(slept)
       end
       # How long the servers of the requests made on this thread have slept, in ms: a fetch's between two points of it
@@ -4041,15 +4043,16 @@ module Capybara
       # A module a graph fetched (`module_fetch_take`) — collected so the bridge can file its 'script' Resource Timing entry:
       # the facts of its response (`meta`) or a controlling service worker's answer (`answer`), and its fetch's times
       # (`take_module_rt`). One per URL, as the browser files it.
-      # (…`kind` the consumer kind it is filed as — a modulepreload's link's — none a module script's)
-      def note_module_fetch(url, times:, meta: nil, answer: nil, kind: 0)
+      # (…`kind` the consumer kind it is filed as — a modulepreload's link's — none a module script's; `leg` its time with the
+      # service worker it was offered to: resource_timing.rs `WorkerLeg`)
+      def note_module_fetch(url, times:, meta: nil, answer: nil, kind: 0, leg: nil)
         return unless meta || answer
 
         url  = url.to_s
         list = (@module_rt[Thread.current] ||= [])
         return if list.any? {|m| m['url'] == url }
 
-        list << {'url' => url, 'meta' => meta, 'answer' => answer, 'times' => times, 'kind' => kind.to_i}
+        list << {'url' => url, 'meta' => meta, 'answer' => answer, 'times' => times, 'kind' => kind.to_i, 'worker' => leg}
       end
       # The modules fetched since the last call, for the bridge to time as 'script' — cleared on read — each with when its
       # fetch began and ended on the page's clock (`startTime`, `endTime`): one whose fetch was a slot (`[:page, started,
@@ -4060,7 +4063,7 @@ module Capybara
         now = nil
         list.map {|m|
           kind, began, ended = m['times']
-          entry = {'url' => m['url'], 'meta' => m['meta'], 'answer' => m['answer'], 'kind' => m['kind']}
+          entry = {'url' => m['url'], 'meta' => m['meta'], 'answer' => m['answer'], 'kind' => m['kind'], 'worker' => m['worker']}
           next entry.merge!('startTime' => began, 'endTime' => ended) if kind == :page
 
           now ||= Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -5433,7 +5436,7 @@ module Capybara
       # `client_origin` (its creator's, which an about:blank creator's URL does not say; 'null' for an opaque one — a
       # sandboxed frame's — which no script is same-origin with: a network error).
       #
-      # Returns {body:, url:, controller:, policy:, csp:, reporting:, timing:} — `url` the FINAL RESPONSE URL, which becomes the worker's
+      # Returns {body:, url:, controller:, policy:, csp:, reporting:, timing:, passed:, answered:} — `url` the FINAL RESPONSE URL, which becomes the worker's
       # self.location and the base its importScripts()/fetch() resolve against (a SW respondWith(fetch(elsewhere)) moves
       # it — Case #3's subdir); `controller` the SW that got the LAST fetch event, which controls the worker even where the
       # final URL left every scope, nil for none; `policy` the referrer policy its response sets ('' none), `csp` its CSP list,
@@ -5445,19 +5448,23 @@ module Capybara
       # redirect loop) — it must fail the worker start, never fall back to the network.
       # (…`site` the top-level site of its storage key: its record's)
       def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, referrer_policy:, csp:, shared: false, creator_client: nil)
-        fetch = Native::WorkerScriptFetch.new(url.to_s, client_origin.to_s.empty? ? url_origin(client_url).to_s : client_origin.to_s, shared, csp)
+        fetch  = Native::WorkerScriptFetch.new(url.to_s, client_origin.to_s.empty? ? url_origin(client_url).to_s : client_origin.to_s, shared, csp)
+        passed = nil
+        began  = virtual_clock
         loop do
           current = fetch.begin_hop or return :error
-          sw = worker_hop_controller(current, site, client_handle) or break
+          offered = virtual_clock
+          sw      = worker_hop_controller(current, site, client_handle) or break
 
           # (…the worker's answer judged by the engine: nil where it let the hop through, or gave none — the network's
           # then)
           step, body = fetch.worker_reply(sw, sw_script_fetch_event(sw, current, client_handle, shared:, creator_client:, credentials:))
+          passed     = [offered - began, virtual_clock - began]
           next if step == 'follow'
           break unless step
 
           Native.csp_response_hashed(csp, url.to_s, shared ? 'sharedworker' : 'worker', '', body.to_s) unless step == 'fail'
-          return worker_script_answer(step) { worker_script_facts(fetch, body, fetch.answer_timing) }
+          return worker_script_answer(step) { worker_script_facts(fetch, body, fetch.answer_timing, passed, answered: true) }
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
                                                                                referrer_policy: referrer_policy, csp: csp, dest: shared ? 'sharedworker' : 'worker',
@@ -5469,10 +5476,12 @@ module Capybara
         policy  = Array(header_field(headers, 'referrer-policy')).join(',')
         fields  = %w[content-security-policy content-security-policy-report-only reporting-endpoints].map {|name| Array(header_field(headers, name)).map(&:to_s) }
         worker_script_answer(fetch.network(res['status'].to_i, res['url'].to_s, policy, *fields)) {
-          worker_script_facts(fetch, res['body'].to_s, (Native.resource_timing_meta(res) if fetch.timed?))
+          worker_script_facts(fetch, res['body'].to_s, (Native.resource_timing_meta(res) if fetch.timed?), passed)
         }
       end
-      private def worker_script_facts(fetch, body, timing)
+      # (…`passed` when after its request was made its last hop was offered to a service worker, and that one answered or let
+      # it go, as `sw_chain_answer` tells it; `answered` whether it is its answer)
+      private def worker_script_facts(fetch, body, timing, passed, answered: false)
         {
           body:       body,
           url:        fetch.target,
@@ -5480,7 +5489,9 @@ module Capybara
           policy:     fetch.referrer_policy,
           csp:        fetch.csp,
           reporting:  fetch.reporting,
-          timing:     timing
+          timing:     timing,
+          passed:     passed,
+          answered:   answered
         }
       end
 
@@ -5581,13 +5592,32 @@ module Capybara
           client:          client,
           binary:          binary
         )
-        # (…each hop's reply the engine's to judge and shape for its consumer: `SwChain#take`)
-        step = chain.wire
-        step = chain.take(sw_direct_reply(handle.to_i, step, -handle.to_i, follower:)) while step.is_a?(String)
-        return step if step
+        sw_chain_answer(chain, -> { follower.virtual_clock }, ->(request) { sw_hop_from_network(request, follower) }) {|wire|
+          sw_direct_reply(handle.to_i, wire, -handle.to_i, follower:)
+        }
+      end
 
-        at = chain.fallthrough or return nil
-        chain.network(sw_hop_from_network(JSON.parse(at), follower))
+      # The answer of `chain` (`Native::SwChain`), each hop's reply the block's of its wire, which the engine judges and shapes
+      # for its consumer (`SwChain#take`): the worker's, or — a hop past the first let through — `network`'s of the request at
+      # it; nil where the worker let the first through. With what a Resource Timing entry tells of a chain of hops
+      # (`'passed'`): how long after its request was made, on `clock`, the last was offered to the worker, and it answered or
+      # let it go.
+      private def sw_chain_answer(chain, clock, network)
+        began = offered = clock.call
+        hops  = 0
+        step  = chain.wire
+        while step.is_a?(String)
+          offered = clock.call
+          hops   += 1
+          step    = chain.take(yield(step))
+        end
+        left = clock.call
+        unless step
+          at   = chain.fallthrough or return nil
+          step = chain.network(network.call(JSON.parse(at)))
+        end
+        step['passed'] = [offered - began, left - began] if hops > 1
+        step
       end
 
       # …the network's response to the request at a hop the worker let through (`Native::SwChain#fallthrough`: the request
@@ -5616,18 +5646,14 @@ module Capybara
 
       # …a worker's request through its controller `sw_handle`, hop by hop (`Native::SwChain`, `params` its request's):
       # the answer its consumer takes, or nil where the worker let its first hop through — a later one's the network's,
-      # the request as it stands at it fetched by the block.
+      # the request as it stands at it fetched by the block, `network`.
       # (…the worker `client_handle` the request's client, which it refers by where `params` names no other: worker_records.rs
       # `worker_request_client` — and checked by its Content Security Policy where no other's, `csp`, governs it)
-      private def sw_worker_chain(sw_handle, client_handle, csp: @worker_host.worker_csp_check(client_handle.to_i), **params)
+      private def sw_worker_chain(sw_handle, client_handle, csp: @worker_host.worker_csp_check(client_handle.to_i), **params, &network)
         client = @worker_host.worker_request_client(client_handle.to_i) or return nil
         chain  = Native::SwChain.new({client_id: @worker_host.worker_client_id(client_handle.to_i), client: [*client, csp], referrer_source: client[3], **params})
-        step   = chain.wire
-        step   = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
-        return step if step
-
-        at = chain.fallthrough or return nil
-        chain.network(yield(JSON.parse(at)))
+        clock  = -> { @worker_host.worker_now(client_handle.to_i).to_f }
+        sw_chain_answer(chain, clock, network) {|wire| sw_worker_client_fetch(sw_handle, wire, client_handle) }
       end
 
       NETWORK_ERROR_REPLY = '{"networkError":true}'
@@ -5771,6 +5797,8 @@ module Capybara
           deliver_worker_messages
         end
       end
+      # This window's virtual clock, where it stands.
+      def virtual_clock = @runtime.clock
       # …this window's clock moved on by `ms`, no task of its run.
       def clock_moved_by(ms) = ms.positive? && clock_at_least(@runtime.clock + ms)
       # …this window's clock moved to `at` where it stands before it, no task of its run: whether it moved.
@@ -6056,8 +6084,10 @@ module Capybara
           @worker_host.answer(fid, with_took(resp, took))
           return
         end
-        win  = @worker_host.race_winner(realm_id.to_i, fid, resp)
+        # (…the network's as long after its ask as its server took, no sooner than the handler was through)
+        win, slept = @worker_host.race_winner(realm_id.to_i, fid, resp)
         resp = win if win
+        took = [took, slept].max if win
         outbox << {handle: handle, kind: 'fetch_response', fetch_id: fetch_id, resp: resp, realm_id: realm_id, spent: spent, took: took}
       end
 
@@ -7102,8 +7132,8 @@ module Capybara
       # secure context (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A
       # request into the scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the
       # iframe build) can't block for it, the settling message perhaps this very page's script's to send:
-      # `{'deferred' => true}`, the caller parking its build until its activation makes it again
-      # (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads body / headers / url /
+      # `{'deferred' => true, 'offered'}`, the caller parking its build until its activation makes it again
+      # (swRetryDeferredNavs), offered to that worker then (`offered_at`). Returns rackFetch's response wire shape (the JS frame builder reads body / headers / url /
       # redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network error / redirect
       # loop / a blocked opener policy), its URL the hop it failed at — or `{'no_document' => true}` for one that made
       # none: a 204 / 205, a hand-off, a `download` (saved by the container's document, `download_realm`).
@@ -7122,7 +7152,8 @@ module Capybara
         sandbox: nil,
         download_realm: container_realm,
         user_activated: false,
-        replaces_realm: nil
+        replaces_realm: nil,
+        offered_at: nil
       )
         # (…a `data:` URL's here only one that makes no document — frame_response.rs: saved as a download is below)
         if url.to_s.match?(/\Adata:/i)
@@ -7148,7 +7179,7 @@ module Capybara
           replaced = replaces_realm ? sw_replaced_document(replaces_realm) : [mint_resulting_client_id, document_origin(container_realm)]
           [secure_ancestors, blob_partition_site(container_realm.to_i), replaced]
         }
-        run_navigation(navigation, NavigationHost.new(kind: :container, realm: container_realm.to_i, sandbox: sandbox, download_realm: download_realm))
+        run_navigation(navigation, NavigationHost.new(kind: :container, realm: container_realm.to_i, sandbox: sandbox, download_realm: download_realm, times: NavigationTimes.new(offered_at)))
       end
       # A navigation (navigate.rs `Navigation`) of `params`, with what every one takes of the session — the space its
       # reserved client ids are made in, its cookie jar, whether its default host is the loopback one's stand-in — and, where a service worker registration could answer it, what
@@ -7183,7 +7214,7 @@ module Capybara
         # entry its response's: frame_response.rs)
         when 'none'
           response = Native.response_wire(hop.status.to_i, hop.headers, '', target, redirected: fetch.redirected?, status_text: hop.status_text) if [204, 205].include?(hop&.status.to_i)
-          return {**response, 'no_document' => true, 'timing' => fetch.timing(hop.redirected, hop.responded)} if response
+          return {**response, 'no_document' => true, **container_timing(fetch, host.times)} if response
 
           return {'no_document' => true}
         # (…nor of a download, handed off — saved — the frame staying at the document it is at: HTML "navigate"; the
@@ -7210,10 +7241,20 @@ module Capybara
         # the referrer of the document it makes)
         out['method'] = fetch.request_method
         out['navigated'] = navigated
-        out['timing'] = fetch.timing(hop.redirected, hop.responded)
+        out.merge!(container_timing(fetch, host.times))
         sent = fetch.referrer
         out['referrer'] = sent if sent
         out
+      end
+
+      # …what the entry its container's document files of it is told (frame_response.rs): of its hops, the last one's time with
+      # a service worker, and whether that one's answer it is.
+      private def container_timing(fetch, times)
+        redirected, responded, = times.took(server_slept)
+        return {'timing' => fetch.timing(redirected, responded)} unless times.worker
+
+        # (…its redirects' time before that hop was offered)
+        {'timing' => fetch.timing(0.0, responded), 'worker' => [redirected, redirected + times.worker.last, times.worker.first.nil?], 'answered' => times.answer}
       end
 
       # HTML "navigate" as the engine runs it (navigate.rs `Navigation`), one algorithm for every navigable's navigation
@@ -7228,6 +7269,7 @@ module Capybara
       private def run_navigation(navigation, host)
         hop    = host.hop = NavigationHop.new
         answer = nil
+        host.times ||= NavigationTimes.new
         while (command = navigation.next(answer, cookie_now))
           answer = run_navigation_step(navigation, host, hop, *command)
         end
@@ -7240,10 +7282,8 @@ module Capybara
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
       # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`), its body's size as the
-      # server sent it (`encoded_size`) and how long the navigation's servers had slept (`server_slept`) as its first
-      # request was made, as its last was, and as that one's response came (`began_at`, `asked_at`, `answered_at`) —
-      # whether it came of a cache (`cached`), and what a GET sent to the network presented, which the HTTP cache stores
-      # its response by.
+      # server sent it (`encoded_size`), whether it came of a cache (`cached`), and what a GET sent to the network
+      # presented, which the HTTP cache stores its response by.
       NavigationHop = Struct.new(
         :status,
         :headers,
@@ -7253,17 +7293,77 @@ module Capybara
         :document_type,
         :status_text,
         :encoded_size,
-        :began_at,
-        :asked_at,
-        :answered_at,
         :cached,
         :presented,
         :embedded
-      ) {
-        # How long its redirects took their servers and its last response's headers after them, in ms.
-        def redirected = asked_at ? asked_at - began_at : 0.0
-        def responded = asked_at ? answered_at - asked_at : 0.0
-      }
+      )
+      # When a navigation's steps were, in ms, as its document's timing and its container's entry of it have them
+      # (navigation_timing.rs, resource_timing.rs): its hops one after another, each a service worker's, where one could
+      # answer it — offered to it, waited for until it activated, answered or let go (Service Workers "Handle Fetch") — or,
+      # let go or none's, the network's, told by how long the navigation's servers had slept (`Browser#server_slept`).
+      class NavigationTimes
+        # The last hop's time with the service worker it was offered to, `[its fetch event's dispatch, its answer or its
+        # letting go]` since it was offered, the first nil where the worker was gone in the wait for it — nil for one offered
+        # to none; what the last response is: a service worker's own (`'made'`), one of the network's it handed on
+        # (`'relayed'`), nil the network's; and when the navigation began, on its window's clock (agent_clock.rs
+        # `navigationClock`), nil where no worker was asked — and when the last hop was offered to one there.
+        attr_reader :worker, :answer, :began, :offered_at
+
+        # (…`offered_at` the first hop's, where a container's navigation parked then: `container_deferred`)
+        def initialize(offered_at = nil)
+          @redirected = 0.0
+          @offered_at = offered_at
+          @began      = offered_at
+        end
+
+        # A hop offered to a service worker at `now`, of the navigation's window (one it waits on already offered then), its
+        # servers having slept `slept`, `counted` of it no time of that clock's.
+        def offered(now, slept, counted)
+          return if @offered_at && !@worker
+
+          hop_ended slept
+          @offered_at = now
+          @began ||= now + counted - @redirected
+        end
+
+        # …which took it up as its fetch event was `dispatched`, and answered it with the head of a response `left` ms after
+        # it was offered, its body in `received` after that — or let it go then, `answer` nil.
+        def answered(dispatched, left, received, answer)
+          @worker   = [dispatched, left]
+          @received = received
+          @answer   = answer
+        end
+
+        # A hop asked of the network, at `slept` — `now` where it had waited for a worker — its response's headers in at
+        # `responded`.
+        def asked(slept, now = nil)
+          if waiting?
+            # (…the worker it waited on gone, or not activated in the wait: let go of then)
+            answered nil, now - @offered_at, 0.0, nil
+          elsif @asked_at || @answer
+            hop_ended slept
+          end
+          @asked_at = @responded_at = slept
+        end
+        def responded(slept) = @responded_at = slept
+        def waiting? = !@offered_at.nil? && @worker.nil?
+
+        # How long its redirects took, its last response's headers after them — past its time with a service worker — and its
+        # body after those, at `slept`.
+        def took(slept)
+          return [@redirected, 0.0, @received] if @answer
+          return [@redirected, 0.0, 0.0] unless @asked_at
+
+          [@redirected, @responded_at - @asked_at, slept - @responded_at]
+        end
+
+        private def hop_ended(slept)
+          @redirected += @worker.last if @worker
+          @redirected += @received if @answer
+          @redirected += slept - @asked_at if @asked_at
+          @worker = @answer = @asked_at = @offered_at = nil
+        end
+      end
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
       # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and
@@ -7281,6 +7381,7 @@ module Capybara
         :download_realm,
         :started,
         :hop,
+        :times,
         :result,
         keyword_init: true
       )
@@ -7298,7 +7399,9 @@ module Capybara
         when 'prompt'
           host.started = true
           navigation_prompt(host, *args)
-        when 'wait_sw' then sw_activation_awaited(*args)
+        when 'wait_sw'
+          hop_offered host.times
+          sw_activation_awaited(*args)
         when 'defer'
           Native.sw_defer_navigation(@sw_partition)
           @sw_deferred_navigations << [navigation, host]
@@ -7314,8 +7417,10 @@ module Capybara
           blob = blob_snapshot(args[0])
           blob && [blob[:type], blob[:bytes].to_s]
         when 'awaited' then @runtime.realm_call(host.realm, 'navigationAwaited') == true
-        when 'sw_fetch' then navigation_worker_hop(hop, *args)
-        when 'network' then navigation_network_hop(hop, *args)
+        when 'sw_fetch'
+          target, request = args
+          sw_host.sw_soft_updating(target, request[:site]) { navigation_worker_hop(hop, host.times, target, request) }
+        when 'network' then navigation_network_hop(hop, host.times, *args)
         when 'kept'
           # (…the response its session history entry kept of a POST: http_cache.rs `Posted`)
           hop.status, hop.headers, hop.document = args
@@ -7349,7 +7454,8 @@ module Capybara
           nil
         when 'deferred'
           Native.sw_defer_navigation(@sw_partition)
-          host.result = {'deferred' => true}
+          hop_offered host.times
+          host.result = {'deferred' => true, 'offered' => host.times.offered_at}
           nil
         when 'commit'
           step, hop.client_id, type, = args
@@ -7363,16 +7469,34 @@ module Capybara
       # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers, URL]`, its body
       # the document's — nil where it falls through to the network, false a network error (`Native.sw_navigation_answer`).
       # Its Rack body before it let go.
-      private def navigation_worker_hop(hop, target, request)
+      private def navigation_worker_hop(hop, times, target, request)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = hop.presented = nil
         hop.cached = false
-        answer = sw_host.sw_soft_updating(target, request[:site]) { sw_host.service_worker_navigation_fetch(target, **request) }
-        return answer unless answer
+        # (…none with no `fetch` listener, nor one gone in the wait for it)
+        handle, scope = sw_host.sw_navigation_match(target, request[:site])
+        return unless handle
 
-        hop.status, hop.headers, hop.document, url = answer
-        [hop.status, hop.headers, url]
+        hop_offered times
+        # (…how long it waited since, the worker's window's clock another's than this one's where that is another window)
+        waited = navigation_clock - times.offered_at
+        asked  = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
+        answer, kind, dispatched, left, received = sw_host.service_worker_navigation_fetch(target, handle, scope, waited, **request)
+        # (…back at the navigation no earlier than it came: agent_clock.rs `navigationAnswered` — the real time it took none
+        # of a script's here, whose clock that is)
+        @runtime.call 'agentExcuse', Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - asked
+        @runtime.call 'navigationAnswered', times.offered_at + left + received if left
+        hop.status, hop.headers, hop.document, url = answer if answer
+        # (…let go with no word of it: a worker stalled, or gone in the wait)
+        times.answered dispatched || waited, left || navigation_clock - times.offered_at, received || 0.0, kind
+        answer && [hop.status, hop.headers, url]
       end
+      # …offered to one now, or as its wait for one still activating began.
+      private def hop_offered(times)
+        times.offered navigation_clock, server_slept, Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || 0.0 unless times.waiting?
+      end
+      # This window's clock, on the scale its agent's messages carry their times on (agent_clock.rs `navigationClock`).
+      def navigation_clock = @runtime.call('navigationClock').to_f
       # The destinations of a navigation's request, as a service worker that makes it again has them.
       NAVIGATION_DESTINATIONS = %w[document iframe frame embed object].freeze
       # …and to the network (`network`): its response `[status, headers]`, its body held unread — nil a network error (a
@@ -7380,11 +7504,10 @@ module Capybara
       # (…one the HTTP cache has fresh its answer where it may be, `cacheable` — any but a reload's and one that
       # began as a POST: Chrome 159 and Firefox 162, a page a prefetch or a script fetched as one navigated to before, a
       # `visit`'s too; `embedded` a frame's under another site's page)
-      private def navigation_network_hop(hop, target, method, headers, body, content_type, cookie_context, cacheable, embedded)
+      private def navigation_network_hop(hop, times, target, method, headers, body, content_type, cookie_context, cacheable, embedded)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = nil
-        hop.asked_at = hop.answered_at = server_slept
-        hop.began_at ||= hop.asked_at
+        times.asked server_slept, (navigation_clock if times.waiting?)
         env = navigation_hop_env(target, method, headers, body: body, content_type: content_type, cookie_context: cookie_context)
         hop.presented = method == 'GET' ? presented_fields(env, target) : nil
         hop.embedded = embedded
@@ -7395,7 +7518,8 @@ module Capybara
           return [hop.status, hop.headers]
         end
         response = dispatch_navigation_hop(target, env, method, body: body) or return nil
-        hop.status, hop.headers, hop.rack_body, hop.status_text, hop.answered_at = response
+        times.responded response[4]
+        hop.status, hop.headers, hop.rack_body, hop.status_text, = response
         app_served(target) if reaches_app?(target)
         # (…a redirect stored as it is followed, no body of its own read)
         if hop.presented && hop.status.between?(300, 399) && Native.http_fresh(hop.status, hop.headers)
@@ -7506,7 +7630,7 @@ module Capybara
         # (…a document's body read as its response was: `read_body`)
         document = hop.document if hop && name == 'document'
         blob &&= {type: blob[0], bytes: blob[1]}
-        navigated = document_navigated(navigation, step, hop, document, blob)
+        navigated = document_navigated(navigation, step, hop, host.times, document, blob)
         made[:navigated] = navigated if made
         case host.kind
         when :page
@@ -7519,11 +7643,11 @@ module Capybara
       # …how it came to that document, as the document's timing has it (navigation_timing.rs): its response's body sizes, as
       # it came and as it is read — a local scheme's the one, a worker's too — and its servers' time; none for one no
       # response made.
-      private def document_navigated(navigation, (name, _, payload), hop, document, blob)
+      private def document_navigated(navigation, (name, _, payload), hop, times, document, blob)
         body    = document || payload || blob&.fetch(:bytes)
         decoded = body.is_a?(String) ? body.bytesize : 0
-        took    = hop&.answered_at ? [hop.redirected, hop.responded, server_slept - hop.answered_at] : [0.0, 0.0, 0.0]
-        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, took, !!hop&.cached)
+        times   = NavigationTimes.new unless hop
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(server_slept), !!hop&.cached, times.worker, times.answer, times.began)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -7546,7 +7670,7 @@ module Capybara
       # beat) routes — the dispatch falls through if it turns out to have none; one known to have none (messaging/push
       # only) doesn't, unless it registered Static Routing rules (static-router-no-fetch-handler), nor does a dead one,
       # which would stall the navigation for the full round-trip budget with no one to answer.
-      private def sw_navigation_match(url, site)
+      def sw_navigation_match(url, site)
         handle, _, _, scope = Native.sw_match_worker(@sw_partition, site.to_s, url.to_s, 'navigation')
         handle && [handle, scope]
       end
@@ -7565,8 +7689,14 @@ module Capybara
       # committed).
       # (…`origin_url` the initiating document's URL where it is not the referrer source's — an about:blank one's creator's
       # — whose origin is the request's initiator and whose site the preload's Sec-Fetch-Site compares)
+      # With when, in ms since the request was offered to the worker, `waited` ms ago, its fetch event was dispatched, the
+      # head of its answer — or its letting the request go — came, and how long after that the rest did: none where no
+      # answer came.
       def service_worker_navigation_fetch(
         url,
+        handle,
+        preload_scope,
+        waited,
         site:,
         is_reload: false,
         is_history: false,
@@ -7587,9 +7717,7 @@ module Capybara
         resulting_client_id:,
         origin_url: referrer_source
       )
-        match = sw_navigation_match(url, site) or return nil
-        handle, preload_scope = match
-        w      = @workers[handle] or return nil
+        w = @workers[handle] or return
         # Navigation Preload: when the controlling registration has it enabled, issue the parallel
         # preload request NOW (main thread, before dispatching the event) and hand the response to the
         # SW as `event.preloadResponse`. GET only (the feature does not support other methods). The SW
@@ -7602,7 +7730,9 @@ module Capybara
         # the preload request must report the navigation's own Sec-Fetch-Dest; its cookies are
         # the navigation hop's (`cookie_context`).
         enabled, header = Native.sw_navigation_preload(@sw_partition, site.to_s, preload_scope) if preload_scope && method.to_s.upcase == 'GET'
-        preload         = navigation_preload_response(url, network_headers, header, cookie_context: cookie_context) if enabled
+        # (…its server's sleeps counted: the worker's own time, on which the preload comes in beside its handler — workers.js
+        # `preloaded`)
+        preload, slept  = server_timed_sleeps { navigation_preload_response(url, network_headers, header, cookie_context: cookie_context) } if enabled
         # A form submission navigates with the form's method + encoded body (a POST nav the SW reads via
         # `event.request.text()`); the Content-Type the form's enctype implies rides its headers.
         req = Native.sw_request(
@@ -7651,11 +7781,13 @@ module Capybara
           resulting_client_id:   resulting_client_id,
           # The Navigation Preload response (nil unless preload is enabled), surfaced to the handler as
           # `event.preloadResponse`.
-          preload:               preload
+          preload:               preload,
+          preload_slept:         slept.to_f
         )
         fetch_id = @worker_host.await_navigation
+        asked    = navigation_clock
         reply    = begin
-          w[:inbox] << {kind: 'fetch', req:, fetch_id:}
+          w[:inbox] << {kind: 'fetch', req:, fetch_id:, asked:}
           await_worker_reply(fetch_id, handle, budget: WORKER_ANSWER_GUARD, stops_window: true)
         ensure
           @worker_host.forget_reply(fetch_id)
@@ -7666,8 +7798,13 @@ module Capybara
         # or the handler fell through; one the SW never answered within budget is the network's answer already in hand
         # (otherwise nil → the caller loads from the network itself). What the navigation takes of either — a network
         # error, an opaque redirect's real redirect written in — the engine's (`Native.sw_navigation_answer`).
-        leg = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH)
-        Native.sw_navigation_answer(leg || reply, !leg.nil?)
+        # (…the leg's response in as long after the event as its server took: it was fetched beside it)
+        leg, slept = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH)
+        return [Native.sw_navigation_answer(leg, true), 'relayed', waited, waited + slept, 0.0] if leg
+
+        dispatched, head, answered = Native.sw_answer_times(reply).map {|at| waited + at - asked }
+        answer = Native.sw_navigation_answer(reply, false)
+        [answer, (answer[3] ? 'relayed' : 'made' if answer), dispatched, head, answered && answered - head]
       end
 
       def worker_terminate(handle)
@@ -8748,14 +8885,12 @@ module Capybara
         wait || slot[:slept]
       end
       # …a controlling service worker's answer to a module's request of `integrity` metadata, asked now (`sw` its worker
-      # context): its answer, timed — or, where the worker lets the request through, the network's, through the asset cache.
+      # context) — none where the worker lets the request through, the network's then, through the asset cache.
       private def module_worker_answer(url, integrity, result)
         handle, client_id, client_url, credentials, policy, client = result[:worker]
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         _, _, referrer, dest = result[:network]
-        answer = sw_script_subresource_fetch(handle, url, client_id, referrer || client_url, dest, 'cors', credentials || 'same-origin', binary: true, integrity: integrity,
+        sw_script_subresource_fetch(handle, url, client_id, referrer || client_url, dest, 'cors', credentials || 'same-origin', binary: true, integrity: integrity,
                                                                                                                                    referrer_policy: policy, client: client)
-        answer && {sw: answer, times: [started, Process.clock_gettime(Process::CLOCK_MONOTONIC)]}
       end
       # …or, the worker letting the request through, the network's — of realm `realm`'s — a slot of its own filed as `id`,
       # made now and dated `began` (its landing's), its server's sleeps counted in it — answered at once where a memo has it
@@ -8790,11 +8925,20 @@ module Capybara
         store_kept_cookies(slot[:cookies])
         result = slot[:result] or return nil
         if result[:worker]
-          worker = result
-          result = module_worker_answer(url, r['integrity'].to_s, worker)
+          worker  = result
+          asked   = virtual_clock
+          answer  = module_worker_answer(url, r['integrity'].to_s, worker)
+          now     = r['now'].to_f
+          offered, left = answer&.fetch('passed', nil)
+          over    = now + virtual_clock - asked
+          leg     = [offered ? now + offered : 0.0, left ? now + left : over]
+          result  = answer && {sw: answer}
           unless result
             landed = module_passthrough(url, slot[:realm], worker[:network], id, slot[:began])
-            return landed if landed.is_a?(Float)
+            if landed.is_a?(Float)
+              @script_fetches[id][:leg] = leg
+              return landed
+            end
 
             if landed.is_a?(Hash) && landed.key?(:began)
               slot = @script_fetches.delete(id)
@@ -8806,9 +8950,9 @@ module Capybara
           end
         end
         if (answer = result[:sw])
+          note_module_fetch(url, answer: answer, times: [:page, r['started'].to_f, over], kind: kind, leg: leg)
           return nil if answer['blocked']
 
-          note_module_fetch(url, answer: answer, times: result[:times], kind: kind)
           source, content_type = answer['bytes'], answer['contentType']
           base = answer['url'].to_s.empty? ? url : answer['url'].to_s
         else
@@ -8819,7 +8963,7 @@ module Capybara
           times = [:page, started, [r['now'].to_f, started + request_ms(result[:times])].max]
           text, meta, raw = result[:answered] || asset_answer(slot[:request], result.merge(times: times))
           # (…its entry filed whatever came in, a 404's too: Chrome and Firefox)
-          note_module_fetch(url, meta: meta, times: times, kind: kind)
+          note_module_fetch(url, meta: meta, times: times, kind: kind, leg: leg || slot[:leg])
           # (…its bytes, where its text was decoded by a charset: a module script's are UTF-8 whatever its Content-Type,
           # its element or its document says — HTML "fetch a single module script", WPT module/charset-01, -03)
           source = raw || text
@@ -9596,9 +9740,10 @@ module Capybara
             key = [realm_id.to_i, fid]
             if fid.positive?
               if kind.to_s == 'start'
-                if (win = @worker_host.race_winner(realm_id.to_i, fid, nil))
+                win, slept = @worker_host.race_winner(realm_id.to_i, fid, nil)
+                if win
                   sw_race_dropped_streams[key] = true
-                  sw_deliver_fetch_response(handle, fid, win, outbox, realm_id.to_i)
+                  sw_deliver_fetch_response(handle, fid, win, outbox, realm_id.to_i, spent.to_f, [took.to_f, slept].max)
                   next nil
                 end
               elsif sw_race_dropped_streams[key]
@@ -9727,13 +9872,13 @@ module Capybara
           # (…its policy container made of its response: HTML "run a worker")
           @worker_host.worker_script_policy(handle, fetched[:policy], fetched[:csp], fetched[:reporting])
 
-          # (…its fetch's Resource Timing entry its creator's to file, in the realm its Worker is of, named by the URL it
-          # requested: workers.js `deliverWorkerEvent`)
-          outbox << {handle: handle, kind: '__timing', url: url, meta: fetched[:timing]} if fetched[:timing]
           # The script runs at the time its response came, the window's now — the time the wait took no time of the
           # script's own: a timer it sets starts from there, not owed the wait.
           worker_clock_step.call(window_clock.now)
           took = slept + window_clock.now - fetch_began
+          # (…its fetch's Resource Timing entry its creator's to file, in the realm its Worker is of, named by the URL it
+          # requested, once that time is over: workers.js `recordWorkerTiming`)
+          outbox << {handle: handle, kind: '__timing', url: url, took: took, meta: fetched[:timing], passed: fetched[:passed], answered: fetched[:answered]} if fetched[:timing]
           body = RuntimeShared.utf8_text(fetched[:body])
           # Across a redirect chain the worker's identity moves: its location becomes the
           # FINAL RESPONSE URL (the base importScripts()/fetch() resolve against), and its
@@ -10062,7 +10207,7 @@ module Capybara
               @worker_host.fetch_taken(handle, fid) if fid.negative? || WorkerHost.direct?(fid)
               sw_fetch_event_begun(handle, msg[:realm_id].to_i, fid)
               begin
-                rt.call('swDispatchFetch', msg[:req], fid, msg[:realm_id], fid.negative? || WorkerHost.direct?(fid))
+                rt.call('swDispatchFetch', msg[:req], fid, msg[:realm_id], fid.negative? || WorkerHost.direct?(fid), msg[:asked])
                 dispatched = true
               ensure
                 sw_deliver_fetch_response(handle, fid, WorkerHost::FALLTHROUGH, outbox, msg[:realm_id].to_i) unless dispatched
@@ -12946,8 +13091,9 @@ module Capybara
         # The UA transparently decodes a Content-Encoding'd body before the SW's `event.preloadResponse.text()` sees it —
         # the header stays, the bytes are inflated (as the regular fetch path does), one that fails a network error, as
         # a preload that fails is: `event.preloadResponse` rejects (Service Workers "Handle Fetch").
-        body = decode_content_encoding(read_rack_body(resp_body), headers) or return NETWORK_ERROR_REPLY
-        Native.preload_response_wire(status.to_i, headers, body, url.to_s, reason, cut_short) || NETWORK_ERROR_REPLY
+        raw  = read_rack_body(resp_body)
+        body = decode_content_encoding(raw, headers) or return NETWORK_ERROR_REPLY
+        Native.preload_response_wire(status.to_i, headers, body, url.to_s, reason, cut_short, raw.bytesize) || NETWORK_ERROR_REPLY
       rescue StandardError
         NETWORK_ERROR_REPLY
       end

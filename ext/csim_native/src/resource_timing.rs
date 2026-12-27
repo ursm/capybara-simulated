@@ -145,10 +145,10 @@ pub(crate) struct Chain {
 }
 impl Chain {
     // …of a response no plan of the host's hops made (a service worker's answer, a held connection's), as its URL — the
-    // one it ended at where that is another, `final_url` — and its `Timing-Allow-Origin` say.
-    fn of_response(name: &str, final_url: &str, document_origin: &str, tao: Option<&str>) -> Self {
+    // one it ended at where that is another, `final_url` — whether it is another origin's all the same (`foreign`) and its `Timing-Allow-Origin` say.
+    fn of_response(name: &str, final_url: &str, foreign: bool, document_origin: &str, tao: Option<&str>) -> Self {
         let here = (!document_origin.is_empty()).then_some(document_origin);
-        let crossed = [name, final_url].iter().any(|url| ada_url::Url::parse(url, None).is_ok_and(|u| Some(u.origin().as_str()) != here));
+        let crossed = foreign || [name, final_url].iter().any(|url| ada_url::Url::parse(url, None).is_ok_and(|u| Some(u.origin().as_str()) != here));
         Chain { allowed: !crossed || tao.is_some_and(|t| timing_allowed(t, here.unwrap_or_default())), crossed, ..Chain::default() }
     }
     // …of a frame's document, whose request — of origin `origin` — went through `urls`, each response's
@@ -169,12 +169,42 @@ impl Chain {
     }
 }
 
+// A request's time with the service worker it was offered to (Service Workers "Handle Fetch"): when the hop it ended on
+// was offered to it — 0 for its first, offered as it was made — and when the worker answered or let it go, on its client's
+// clock; and whether it was `gone` by then, a navigation's wait for one still activating over with no fetch event of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct WorkerLeg {
+    from: f64,
+    left: f64,
+    gone: bool,
+}
+impl WorkerLeg {
+    // …as the bindings have it, `[from, left, gone]` (sw-client.js `swFetchChain`, whose workers never are),
+    // and as they are told it: undefined for none.
+    pub(crate) fn of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Self> {
+        let pair = v8::Local::<v8::Array>::try_from(value).ok()?;
+        let [from, left] = [0, 1].map(|i| pair.get_index(scope, i).and_then(|t| t.number_value(scope)).unwrap_or(0.0));
+        let gone = pair.get_index(scope, 2).is_some_and(|gone| gone.is_true());
+        Some(WorkerLeg { from, left, gone })
+    }
+    // …told since its request was made, at `start`.
+    pub(crate) fn after(self, start: f64) -> Self {
+        WorkerLeg { from: start + self.from, left: start + self.left, ..self }
+    }
+    pub(crate) fn value<'s>(scope: &mut v8::PinScope<'s, '_>, leg: Option<Self>) -> v8::Local<'s, v8::Value> {
+        let Some(WorkerLeg { from, left, gone }) = leg else { return v8::undefined(scope).into() };
+        let [from, left] = [from, left].map(|t| v8::Number::new(scope, t).into());
+        let gone = v8::Boolean::new(scope, gone).into();
+        v8::Array::new_with_elements(scope, &[from, left, gone]).into()
+    }
+}
+
 // What a fetch tells its entry (Resource Timing §4.6 "mark resource timing" — the response's facts as the host has them):
 // its URL, what its hops let the document see of it (`Chain`), whether it is opaque, a frame's document or a no-cors
 // element load, when it started and ended, whether it came from the cache ("cache") or
 // was revalidated ("validated"), its body's encoded and decoded sizes, whether it was redirected, its status, its
 // `Content-Type`, `Content-Encoding` and `Server-Timing` headers, whether it blocked rendering; and whether it failed
-// (a network error: nothing but its times).
+// (a network error: nothing but its times); its time with a service worker, and whether that one answered it.
 pub(crate) struct Facts {
     pub(crate) name: String,
     pub(crate) chain: Chain,
@@ -193,6 +223,30 @@ pub(crate) struct Facts {
     pub(crate) server_timing: Option<String>,
     pub(crate) render_blocking: bool,
     pub(crate) failed: bool,
+    pub(crate) worker: Option<WorkerLeg>,
+    pub(crate) answered: Option<Answer>,
+}
+// Whose response a service worker answered with: one of its own making, or — a navigation's — the network's, handed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Made,
+    Relayed,
+}
+impl Answer {
+    // …as the host names them (Browser's `NavigationTimes`).
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        match name {
+            "made" => Some(Self::Made),
+            "relayed" => Some(Self::Relayed),
+            _ => None,
+        }
+    }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Made => "made",
+            Self::Relayed => "relayed",
+        }
+    }
 }
 // …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its `transferSize` and
 // its `Server-Timing`; a status, a type, a coding and a body's sizes not exposed — an opaque response's, one of another
@@ -200,7 +254,14 @@ pub(crate) struct Facts {
 // timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start
 // and the time its servers took after it (the network the driver models is instantaneous): a redirect's, then the last
 // response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was; its `transferSize` the
-// body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a revalidation.
+// body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a revalidation. A service
+// worker's answer came over no connection (its protocol '', its `transferSize` 0, where the text has the 300 octets:
+// Chrome and Firefox, whatever the worker made it of — but for a navigation answered with a response of the network's,
+// where they part, Firefox's 0) and is a response from the time it answered; a request it let go is
+// the network's from then. `workerStart` is when its last hop was offered to it, told a page of any resource of its own
+// but a frame's document that may not be timed: it is the page's own worker's (Chrome, and WPT
+// service-workers/resource-timing.sub; the text's "opaque timing info" has none; no `workerStart` in Firefox 162), and
+// none of a network error's.
 const REDIRECT_MS: f64 = 0.1;
 pub(crate) enum Field {
     Number(f64),
@@ -212,31 +273,42 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     let allowed = !f.failed && f.chain.allowed;
     let exposed = !f.failed && !f.opaque && !(f.chain.crossed && (f.document || f.no_cors));
     // (…a redirect's a tick of the clock at least, as its answer took time to come)
-    let fetched = if allowed && f.redirected { (f.start + f.chain.redirected.max(REDIRECT_MS)).min(f.end) } else { f.start };
-    let responded = (fetched + f.chain.responded).min(f.end);
+    // (…those a worker answered with followed, its last hop's start)
+    let leg = f.worker.map_or(WorkerLeg { from: f.start, left: f.start, gone: true }, |w| WorkerLeg { from: w.from.max(f.start), left: w.left.max(f.start), ..w });
+    let redirected = allowed && f.redirected;
+    let hopped = leg.from > f.start && f.chain.redirected == 0.0;
+    let fetched = match redirected {
+        true if hopped => leg.from.min(f.end),
+        true => (leg.left + f.chain.redirected.max(REDIRECT_MS)).min(f.end),
+        false => f.start,
+    };
+    let requested = if f.answered.is_some() { fetched } else { leg.left.max(fetched).min(f.end) };
+    let responded = if f.answered.is_some() { leg.left.max(fetched).min(f.end) } else { (requested + f.chain.responded).min(f.end) };
+    let offered = !leg.gone && !f.failed && (allowed || !f.document);
     let only = |yes: bool, time: f64| Number(if yes { time } else { 0.0 });
     let at = |yes: bool| only(yes, fetched);
     let cached = f.cached.as_deref();
     let (encoded, decoded) = if exposed { (f.encoded, f.decoded) } else { (0.0, 0.0) };
     let transfer = match (allowed, cached) {
         (false, _) | (true, Some("cache")) => 0.0,
+        _ if f.answered == Some(Answer::Made) => 0.0,
         (true, Some("validated")) => 300.0,
         (true, _) => encoded + 300.0,
     };
     let shown = |yes: bool, s: String| Text(if yes { s } else { String::new() });
     vec![
         ("deliveryType", shown(allowed && cached.is_some(), "cache".to_owned())),
-        ("nextHopProtocol", shown(allowed, "http/1.1".to_owned())),
-        ("workerStart", Number(0.0)),
-        ("redirectStart", only(allowed && f.redirected, f.start)),
-        ("redirectEnd", at(allowed && f.redirected)),
+        ("nextHopProtocol", shown(allowed && f.answered.is_none(), "http/1.1".to_owned())),
+        ("workerStart", only(offered, leg.from.min(fetched))),
+        ("redirectStart", only(redirected, f.start)),
+        ("redirectEnd", at(redirected)),
         ("fetchStart", Number(fetched)),
         ("domainLookupStart", at(allowed)),
         ("domainLookupEnd", at(allowed)),
         ("connectStart", at(allowed)),
         ("connectEnd", at(allowed)),
         ("secureConnectionStart", at(allowed && f.name.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")))),
-        ("requestStart", at(allowed)),
+        ("requestStart", only(allowed, requested)),
         ("finalResponseHeadersStart", only(allowed, responded)),
         ("firstInterimResponseStart", Number(0.0)),
         ("responseStart", only(allowed, responded)),
@@ -289,12 +361,13 @@ fn flag_of(scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Objec
 }
 // The kinds of a fetch only a Resource Timing entry is filed for, which no consumer of the judge's or the plan's makes: a
 // frame's document; a dedicated worker's main script (`WORKER_MODULE` a module worker's); a `fetch()` (`FETCH_BEACON`
-// `sendBeacon`'s); an XMLHttpRequest; an EventSource's connection. (constants.js imports them.)
+// `sendBeacon`'s); an XMLHttpRequest; an EventSource's connection; a navigation's preload, its service worker's to file. (constants.js imports them.)
 pub(crate) const J_FRAME: u32 = 16;
 pub(crate) const J_WORKER_SCRIPT: u32 = 17;
 pub(crate) const J_FETCH: u32 = 18;
 pub(crate) const J_XHR: u32 = 19;
 pub(crate) const J_EVENT_SOURCE: u32 = 20;
+pub(crate) const J_PRELOAD: u32 = 21;
 const WORKER_MODULE: u32 = 1;
 const FETCH_BEACON: u32 = 1;
 // The initiator type of an entry of `kind` (the detail in its high bits), of its element `nid` (Resource Timing
@@ -321,6 +394,7 @@ fn initiator_of(realm: &crate::dom::RealmArena, kind: u32, nid: Option<crate::do
         J_FRAME => nid.map_or("iframe", |container| crate::frame_navigation::destination(realm, container)),
         J_WORKER_SCRIPT if detail & WORKER_MODULE != 0 => "script",
         J_WORKER_SCRIPT | J_EVENT_SOURCE => "other",
+        J_PRELOAD => "navigation",
         J_FETCH if detail & FETCH_BEACON != 0 => "beacon",
         J_FETCH => "fetch",
         J_XHR => "xmlhttprequest",
@@ -374,9 +448,9 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
 // initiatorType, startTime, endTime, resp, answer, body, renderBlocking, noCors, cached, encoded, decoded, status,
 // headers, type, redirected, broken }`, `resp` a response hash (status / headers / bytes / encoded / cached / redirected / type /
 // url / tao / timing / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of
-// its times alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body, status, type,
-// contentType, headers}`, `{blocked[, status]}` for none that is a response, sw-client.js), `body` a text body of the
-// asset cache's that sizes one with no hash — its
+// its times alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body | size, status, type,
+// contentType, headers, tao}`, `{blocked[, status]}` for none that is a response, sw-client.js), `body` a text body of the
+// asset cache's that sizes one with no hash, `worker` its time with a service worker (`WorkerLeg`) — its
 // end now, where no `endTime` says. The document's origin is the calling realm's.
 fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
@@ -410,11 +484,12 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let (mut encoded, mut decoded) = (0.0, 0.0);
     if answer.is_some() && !blocked {
         let bytes = member(scope, answer, "bytes").and_then(|v| v8::Local::<v8::ArrayBufferView>::try_from(v).ok());
-        let size = match bytes {
-            Some(b) => b.byte_length() as f64,
-            None => string_of(scope, answer, "body", false).map_or(0.0, |b| b.len() as f64),
+        let size = match (bytes, member(scope, answer, "size").and_then(|n| n.number_value(scope))) {
+            (_, Some(size)) => size,
+            (Some(b), _) => b.byte_length() as f64,
+            (None, None) => string_of(scope, answer, "body", false).map_or(0.0, |b| b.len() as f64),
         };
-        (encoded, decoded) = (size, size);
+        (encoded, decoded) = (int_of(scope, answer, "encoded").unwrap_or(size), size);
     } else if answer.is_none() && !failed {
         if let Some(body) = string_of(scope, desc, "body", false) {
             (encoded, decoded) = (body.len() as f64, body.len() as f64);
@@ -429,8 +504,8 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         Some(n) => n,
         None => int_of(scope, resp, "status").unwrap_or(0.0),
     };
-    // (…a response's, or a worker's answer the client followed redirects to: sw-client.js `workerAnswerFacts`, the one
-    // answer that says it — a redirect a worker followed inside its answer none of the entry's, so no other answer may)
+    // (…a response's, or a worker's answer the client followed redirects to: sw-client.js `workerAnswerFacts`, sw_request.rs
+    // `SwChain#take` — a redirect a worker followed inside its answer none of the entry's, so no other answer may say it)
     let redirected_resp = flag_of(scope, resp.or(answer), "redirected");
     let final_url = if redirected_resp { string_of(scope, resp.or(answer), "url", true) } else { None };
     let mut initiator = string_of(scope, desc, "initiatorType", true).unwrap_or_else(|| "other".to_owned());
@@ -476,16 +551,25 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         end = crate::agent_clock::perf_answered(crate::dom::dom(scope), cid, start);
     }
     let opaque = response_type.as_deref() == Some("opaque");
-    let (chain, redirected) = match member(scope, resp, "timing").and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) {
+    let worker = member(scope, desc, "worker").and_then(|leg| WorkerLeg::of(scope, leg));
+    let told = member(scope, resp.or(answer), "timing");
+    let answered = match string_of(scope, desc, "answered", true) {
+        Some(name) => Answer::of(&name),
+        None => (answer.is_some() && told.is_none()).then_some(Answer::Made),
+    };
+    let (chain, redirected) = match told.and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) {
         Some(told) => {
             let item = |i: u32| told.get_index(scope, i).map_or((false, 0.0), |v| (v.is_true(), v.number_value(scope).unwrap_or(0.0)));
             // (…redirected too where its response, an opaque one, does not say it)
             (Chain { allowed: item(0).0, crossed: item(1).0, redirected: item(3).1, responded: item(4).1 }, redirected || item(2).0)
         }
         None => {
-            let tao = string_of(scope, resp, "tao", false).or(tao_header);
-            let chain = Chain::of_response(&name, final_url.as_deref().unwrap_or(&name), crate::dom::realm(scope, cid).location.origin(), tao.as_deref());
-            (Chain { allowed: chain.allowed && !opaque, ..chain }, redirected)
+            let tao = string_of(scope, resp.or(answer), "tao", false).or(tao_header);
+            // (…a worker's answer of another origin's too, whatever URL it answers: Chrome and Firefox, where the text's
+            // "TAO check" is passed by a request of its own origin's)
+            let foreign = matches!(response_type.as_deref(), Some("cors" | "opaque"));
+            let chain = Chain::of_response(&name, final_url.as_deref().unwrap_or(&name), foreign, crate::dom::realm(scope, cid).location.origin(), tao.as_deref());
+            (chain, redirected)
         }
     };
     let facts = Facts {
@@ -505,6 +589,8 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         server_timing: string_of(scope, resp, "serverTiming", false).or(timing_header),
         render_blocking: flag_of(scope, desc, "renderBlocking"),
         failed,
+        worker,
+        answered,
         name,
     };
     let out = v8::Object::new(scope);
@@ -567,6 +653,8 @@ mod tests {
             server_timing: Some("db;dur=5".into()),
             render_blocking: true,
             failed: false,
+            worker: None,
+            answered: None,
         }
     }
     fn number(fields: &[(&str, Field)], key: &str) -> f64 {
@@ -602,6 +690,29 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_shows_its_time_with_a_service_worker() {
+        let times = |f: Facts| {
+            let fields = entry_fields(&f);
+            ["workerStart", "redirectEnd", "fetchStart", "requestStart", "responseStart", "responseEnd", "transferSize"].map(|key| number(&fields, key))
+        };
+        let offered = |from, left, answered| Facts { worker: Some(WorkerLeg { from, left, gone: false }), answered, end: 30.0, ..facts() };
+        // (…its worker's answer from then, let go the network's from then)
+        assert_eq!(times(offered(10.0, 15.0, Some(Answer::Made))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 0.0]);
+        assert_eq!(times(offered(10.0, 15.0, Some(Answer::Relayed))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 400.0]);
+        let answered = Chain { allowed: true, responded: 5.0, ..Chain::default() };
+        assert_eq!(times(Facts { chain: answered.clone(), ..offered(10.0, 15.0, None) }), [10.0, 0.0, 10.0, 15.0, 20.0, 30.0, 400.0]);
+        // (…waited for in vain, the network's from then all the same)
+        let gone = Some(WorkerLeg { from: 10.0, left: 15.0, gone: true });
+        assert_eq!(times(Facts { chain: answered, worker: gone, ..offered(10.0, 15.0, None) }), [0.0, 0.0, 10.0, 15.0, 20.0, 30.0, 400.0]);
+        // (…the last hop's)
+        assert_eq!(times(Facts { redirected: true, ..offered(20.0, 25.0, Some(Answer::Made)) }), [20.0, 20.0, 20.0, 20.0, 25.0, 30.0, 0.0]);
+        // (…a cross-origin one's too, but a frame's document's)
+        let hidden = |document| Facts { chain: Chain { crossed: true, ..Chain::default() }, document, ..offered(10.0, 15.0, None) };
+        assert_eq!((times(hidden(false))[0], times(hidden(true))[0], times(hidden(false))[4]), (10.0, 0.0, 0.0));
+        assert_eq!(times(Facts { failed: true, ..offered(10.0, 15.0, None) })[0], 0.0);
+    }
+
+    #[test]
     fn a_chain_is_timed_where_every_response_that_has_to_lets_it() {
         let of = |hops: &[(&str, Option<&str>)]| {
             let urls: Vec<String> = hops.iter().map(|(url, _)| format!("https://{url}.test/")).collect();
@@ -619,7 +730,7 @@ mod tests {
         assert_eq!(of(&[("a", None), ("b", None), ("a", any)]), (false, true));
         assert_eq!(of(&[("a", None), ("b", any), ("a", any)]), (true, true));
         assert_eq!(of(&[("a", None), ("b", own), ("a", own)]), (false, true));
-        let answered = |final_url, tao| Chain::of_response("https://a.test/x", final_url, "https://a.test", tao);
+        let answered = |final_url, tao| Chain::of_response("https://a.test/x", final_url, false, "https://a.test", tao);
         assert!(answered("https://a.test/x", None).allowed && !answered("https://b.test/y", None).allowed && answered("https://b.test/y", any).allowed);
     }
 

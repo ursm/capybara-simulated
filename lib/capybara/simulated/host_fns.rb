@@ -181,7 +181,8 @@ module Capybara
               kept_origin:      r['keptOrigin'],
               sandbox:          [r['sandbox']],
               user_activated:   r['activated'] == true,
-              replaces_realm:   r['replacesRealm']
+              replaces_realm:   r['replacesRealm'],
+              offered_at:       r['offered']
             )
           }
           r['serverTimed'] == true ? b.server_timed(&fetch) : fetch.call

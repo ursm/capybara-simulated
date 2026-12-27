@@ -20,8 +20,9 @@ use std::rc::Rc;
 
 use crate::dom::{realm, NodeId};
 use crate::font_files::Terminated;
+use crate::resource_timing::WorkerLeg;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
-use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
+use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE};
 use crate::subresource_plan::{destination_bits, plan_in, PLAN_REQUEST};
 
 // A sheet's owner, and its node document (its request's client's).
@@ -38,8 +39,8 @@ pub(crate) struct SheetRequest {
     verdicts: FxHashMap<u32, u32>,
     // (…the preload it took, by request — `"{plan & PLAN_REQUEST} {url}"` — None for a network error)
     preload: Option<(String, Option<Rc<crate::preload_map::Response>>)>,
-    // (…a controlling service worker's answers, by request: none where it let the request through)
-    answers: HashMap<String, Option<v8::Global<v8::Value>>>,
+    // (…a controlling service worker's answers, by request)
+    answers: HashMap<String, WorkerAnswer>,
     // (…a fetch through the asset cache that failed, and what it answered)
     failed: Option<(String, Option<v8::Global<v8::Value>>)>,
     // (…and what the fetch its link began as it was connected answered — the cache's at once, or its slot's as its load task
@@ -84,7 +85,7 @@ pub(crate) struct RealmSheets {
     // …and the `@import` tree of an owner's sheet as it was last made, which its load waits for (`imports_due`).
     trees: FxHashMap<NodeId, ImportTree>,
     encodings: HashMap<String, &'static str>,
-    answers: HashMap<String, Option<v8::Global<v8::Value>>>,
+    answers: HashMap<String, WorkerAnswer>,
     blob_texts: HashMap<String, Option<String>>,
     // The locations of its sheets that are not origin-clean (`tells_of_fetches`).
     unclean: rustc_hash::FxHashSet<String>,
@@ -360,8 +361,8 @@ fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
 // `fetched_sheet`, `hand_over`) — whether it is CORS-same-origin, which makes the sheet origin-clean (CSSOM; HTML's link "process the
 // linked resource": a response of type `basic` or `cors`, an HTTP error's too, none of another origin nor a network
 // error), its location (the URL its response came from — a redirect's last, a worker's answer's — `url` for a
-// scheme's), its `Referrer-Policy`, the host's facts of the response (`meta`) and the worker's answer (`answer`), and
-// whether the network answered.
+// scheme's), its `Referrer-Policy`, the host's facts of the response (`meta`) and the worker's answer (`answer`), its
+// request's time with that worker (`leg`), and whether the network answered.
 pub(crate) struct Sheet {
     pub(crate) text: Option<String>,
     pub(crate) clean: bool,
@@ -369,16 +370,17 @@ pub(crate) struct Sheet {
     policy: Option<String>,
     meta: Option<v8::Global<v8::Value>>,
     answer: Option<v8::Global<v8::Value>>,
+    leg: Option<WorkerLeg>,
     network: bool,
 }
 impl Sheet {
     fn none(url: &str) -> Sheet {
-        Sheet { text: None, clean: false, location: url.to_owned(), policy: None, meta: None, answer: None, network: false }
+        Sheet { text: None, clean: false, location: url.to_owned(), policy: None, meta: None, answer: None, leg: None, network: false }
     }
     // …of `verdict` on a response whose text is `text`.
     fn of_verdict(verdict: u32, text: Option<String>, location: String) -> Sheet {
         let text = text.filter(|_| verdict & V_OK != 0);
-        Sheet { text, clean: verdict & (V_FETCHED | V_CROSS_ORIGIN) == V_FETCHED, location, policy: None, meta: None, answer: None, network: false }
+        Sheet { text, clean: verdict & (V_FETCHED | V_CROSS_ORIGIN) == V_FETCHED, location, policy: None, meta: None, answer: None, leg: None, network: false }
     }
 }
 
@@ -534,10 +536,11 @@ fn style_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     if let Some(sheet) = preloaded_sheet(scope, cid, host, &env, url, owner, environment, referrer)? {
         return Ok(sheet);
     }
-    if let Some(sheet) = worker_sheet(scope, cid, host, &env, url, owner, referrer)? {
+    let (sheet, leg) = worker_sheet(scope, cid, host, &env, url, owner, referrer)?;
+    if let Some(sheet) = sheet {
         return Ok(sheet);
     }
-    Ok(Sheet { network: true, ..network_sheet(scope, cid, host, &env, url, owner, environment, referrer)? })
+    Ok(Sheet { network: true, leg, ..network_sheet(scope, cid, host, &env, url, owner, environment, referrer)? })
 }
 
 // The plan of a sheet's request: its owner's (its `crossorigin`, its `referrerpolicy`), else the importing sheet's policy.
@@ -647,11 +650,12 @@ pub(crate) fn owner_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
 }
 
 // …a controlling service worker's answer — its sheet at the URL of the response it answered with, its text as it
-// answered it — None where none controls the document, or none answered.
-fn worker_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, referrer: Option<&str>) -> Result<Option<Sheet>, Terminated> {
+// answered it — None where none controls the document, or none answered — and its request's time with the worker.
+fn worker_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, referrer: Option<&str>) -> Result<(Option<Sheet>, Option<WorkerLeg>), Terminated> {
     let plan = sheet_plan(scope, cid, owner, referrer);
     let integrity = owner.map(|o| request_of(realm(scope, cid), o.id).integrity.clone()).unwrap_or_default();
-    let Some(answer) = worker_answer(scope, cid, host, url, plan, &integrity, referrer, owner, false)? else { return Ok(None) };
+    let (answer, leg) = worker_answer(scope, cid, host, url, plan, &integrity, referrer, owner, false)?;
+    let Some(answer) = answer else { return Ok((None, leg)) };
     let local = v8::Local::new(scope, &answer);
     let obj = v8::Local::<v8::Object>::try_from(local).ok();
     let body = string_member(scope, obj, "body");
@@ -663,17 +667,19 @@ fn worker_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     let location = string_member(scope, obj, "url").filter(|u| !u.is_empty()).unwrap_or_else(|| url.to_owned());
     let mut sheet = Sheet::of_verdict(verdict, body, location);
     sheet.policy = string_member(scope, obj, "referrerPolicy");
-    sheet.answer = Some(answer);
-    Ok(Some(sheet))
+    (sheet.answer, sheet.leg) = (Some(answer), leg);
+    Ok((Some(sheet), leg))
 }
 // …the answer itself, asked once per request: for the sheet its owner obtains, or (an `@import`'s, a CSS module script's)
 // per controller, integrity and referrer in the realm — none asked of an uncontrolled document (a claim since may make it
-// controlled: none kept then). Its body its text `body`, or its bytes `bytes` where `binary`.
+// controlled: none kept then) — with its request's time with the worker (none answered: it let the request through).
+// Its body its text `body`, or its bytes `bytes` where `binary`.
+type WorkerAnswer = (Option<v8::Global<v8::Value>>, Option<WorkerLeg>);
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, integrity: &str, referrer: Option<&str>, owner: Option<Owner>, binary: bool) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
+pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, integrity: &str, referrer: Option<&str>, owner: Option<Owner>, binary: bool) -> Result<WorkerAnswer, Terminated> {
     let ctrl = call(scope, host, H_CONTROLLER, &[])?.and_then(|c| v8::Local::new(scope, c).uint32_value(scope)).unwrap_or(0);
     if ctrl == 0 {
-        return Ok(None);
+        return Ok((None, None));
     }
     let key = match owner {
         Some(_) => format!("{} {url}", plan & PLAN_REQUEST),
@@ -691,7 +697,7 @@ pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
         None => v8::null(scope).into(),
     };
     let args = [text_value(scope, url), v8::Integer::new_from_unsigned(scope, plan).into(), r, v8::undefined(scope).into(), v8::Boolean::new(scope, binary).into(), text_value(scope, integrity)];
-    let answer = call(scope, host, H_SW_ANSWER, &args)?;
+    let answer = crate::subresource_obtain::sw_answer(scope, host, crate::subresource_obtain::H_SW_ANSWER, &args)?;
     match owner {
         Some(o) => {
             request_of(realm(scope, cid), o.id).answers.insert(key, answer.clone());
@@ -820,7 +826,7 @@ pub(crate) fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: 
         }
         _ => {
             let plan = plan_in(realm(scope, cid), J_CSS_MODULE, None, None, None);
-            if let Some(answer) = worker_answer(scope, cid, host, url, plan, "", None, None, true)? {
+            if let (Some(answer), _) = worker_answer(scope, cid, host, url, plan, "", None, None, true)? {
                 let local = v8::Local::new(scope, &answer);
                 let obj = v8::Local::<v8::Object>::try_from(local).ok();
                 let raw = obj.and_then(|o| member(scope, o, "bytes"));
@@ -1009,6 +1015,8 @@ fn file_import(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functio
     set(scope, "kind", kind);
     let start = v8::Number::new(scope, started).into();
     set(scope, "startTime", start);
+    let worker = WorkerLeg::value(scope, sheet.leg);
+    set(scope, "worker", worker);
     match (&sheet.answer, &sheet.meta) {
         (Some(answer), _) => {
             let answer = v8::Local::new(scope, answer);

@@ -137,7 +137,7 @@ impl SwRequest {
 // `params` (symbol keys): `kind`, `url`, `method` (GET), `headers` (a Hash), `body` (its bytes), `destination`, `mode`,
 // `credentials`, `integrity`, `referrer_source` (nil for none; the key absent, the request's referrer its client,
 // `about:client`) and the `referrer_policy` it is made under, `reload`, `history`, `initiator`, `site_seed`, `origin_null`, `cookie_cross_site`,
-// `navigation_cross_site`, `client_id`, `resulting_client_id`, `replaces_client_id`, `preload` (its JSON).
+// `navigation_cross_site`, `client_id`, `resulting_client_id`, `replaces_client_id`, `preload` (its JSON), `preload_slept` (how long its server took of it, in ms).
 pub(crate) fn sw_request_for_ruby(ruby: &Ruby, params: RHash) -> Result<String, Error> {
     Ok(request_of(ruby, params)?.wire())
 }
@@ -178,6 +178,9 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
     }
     if let Some(preload) = option("preload")? {
         r.preload = serde_json::from_str(&preload).ok();
+        if let (Some(Json::Object(preload)), Some(slept)) = (&mut r.preload, Some(get("preload_slept")?).filter(|v| !v.is_nil())) {
+            preload.insert("slept".into(), f64::try_convert(slept)?.into());
+        }
     }
     let given = |slot: &mut String, value: &str| {
         if slot.is_empty() {
@@ -295,7 +298,12 @@ impl RbSwChain {
                         answer.url = hop_url;
                     }
                 }
-                Ok(rb_self.consumer_answer(ruby, answer)?.as_value())
+                let out = rb_self.consumer_answer(ruby, answer)?;
+                // (…what tells its entry of them: resource_timing.rs `entry_op`)
+                if hops > 0 {
+                    out.aset("redirected", true)?;
+                }
+                Ok(out.as_value())
             }
             ChainStep::OpaqueRedirect(_) | ChainStep::Fail(_) => Ok(blocked(ruby)?.as_value()),
         }
@@ -325,13 +333,21 @@ impl RbSwChain {
             url: url.unwrap_or_else(|| rb_self.chain.borrow().request.url.clone()),
             redirected: true,
             headers: field("headers")?.map(RHash::try_convert).transpose()?.unwrap_or_else(|| ruby.hash_new()),
+            tao: field("tao")?.map(String::try_convert).transpose()?,
             body: match bytes("body_bytes")? {
                 Some(body) => body,
                 None => bytes("body")?.unwrap_or_default(),
             },
             render,
         };
-        rb_self.consumer_answer(ruby, answer)
+        let out = rb_self.consumer_answer(ruby, answer)?;
+        // (…what tells its entry it came over the network: resource_timing.rs `entry_op`)
+        for key in ["timing", "encoded"] {
+            if let Some(told) = field(key)? {
+                out.aset(key, told)?;
+            }
+        }
+        Ok(out)
     }
     // The answer a subresource's consumer takes of a worker's `answer` to it, its request's mode, destination and
     // integrity metadata the chain's: `{blocked: true}` for a response Fetch does not let answer the request in its mode
@@ -360,6 +376,7 @@ impl RbSwChain {
         let unsafe_status = if opaque { answer.render.as_ref().and_then(|r| r.status).unwrap_or(200) } else { status };
         let out = ruby.hash_new();
         out.aset("type", answer.response_type.as_str())?;
+        out.aset("tao", answer.tao.as_deref())?;
         if self.consumer == Consumer::Import {
             let (headers, bytes) = match answer.render {
                 Some(render) if opaque => (hidden_headers(ruby, &render)?, render.bytes),
@@ -440,7 +457,10 @@ pub(crate) struct WireReply(Json);
 impl WireReply {
     pub(crate) fn of(reply: Option<magnus::RString>) -> Option<Self> {
         // SAFETY: the bytes are parsed before any Ruby code runs.
-        reply.and_then(|r| serde_json::from_slice::<Json>(unsafe { r.as_slice() }).ok()).map(WireReply)
+        reply.and_then(|r| Self::parsed(unsafe { r.as_slice() }))
+    }
+    pub(crate) fn parsed(reply: &[u8]) -> Option<Self> {
+        serde_json::from_slice(reply).ok().map(WireReply)
     }
     // Whether it holds `key`, other than as null or false.
     pub(crate) fn given(&self, key: &str) -> bool {
@@ -520,6 +540,8 @@ struct WorkerAnswer {
     url: String,
     redirected: bool,
     headers: RHash,
+    // (…its network response's `Timing-Allow-Origin`, which its headers may hide: what a Resource Timing entry is timed by)
+    tao: Option<String>,
     body: Vec<u8>,
     render: Option<Render>,
 }
@@ -548,6 +570,7 @@ impl WorkerAnswer {
             url: reply.text("url").to_owned(),
             redirected: reply.redirected(),
             headers,
+            tao: reply.given("tao").then(|| reply.text("tao").to_owned()),
             body: reply.bytes("body_b64").unwrap_or_default(),
             // (…an empty body's none of bytes, but its status still)
             render: (reply.given("render_b64") || reply.given("render_status")).then(|| Render {
@@ -599,6 +622,14 @@ pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RStr
     Ok(out.as_value())
 }
 
+// Capybara::Simulated::Native.sw_answer_times(reply) -> when the fetch event of a navigation its worker's `reply` answers
+// was dispatched, and when the head of the answer and the whole of it came (workers.js `swDispatchFetch`'s `t`), empty for
+// a reply that has none.
+fn answer_times_for_ruby(reply: Option<magnus::RString>) -> Vec<f64> {
+    let times = WireReply::of(reply).and_then(|reply| reply.0.get("t").and_then(Json::as_array).cloned()).unwrap_or_default();
+    times.iter().filter_map(Json::as_f64).collect()
+}
+
 // Capybara::Simulated::Native.race_leg_wire(response) -> the network leg of a race-network-and-fetch-handler route
 // (`rack_fetch`'s Hash) as a worker's reply carries a response, JSON (response-wire.js `rawFromWire` takes it back): its
 // fields as they are, its bytes base64 — its text's where the Hash holds no bytes beside it (a pure-ASCII text body) —
@@ -611,7 +642,8 @@ pub(crate) fn race_leg_wire_for_ruby(response: RHash) -> Result<String, Error> {
         match key.as_str() {
             "body_bytes" if !value.is_nil() => bytes = Some(crate::fetch_rules::ruby_bytes(magnus::RString::try_convert(value)?)),
             "opaque_render" if !value.is_nil() => render = Some(crate::fetch_rules::ruby_bytes(magnus::RString::try_convert(value)?)),
-            "body_bytes" | "opaque_render" => {}
+            // (…nor what a network response's entry is timed by: a worker's answer, as the client has it)
+            "body_bytes" | "opaque_render" | "timing" => {}
             _ => {
                 if key == "body" {
                     text = Some(crate::fetch_rules::ruby_bytes(value.funcall("to_s", ())?));
@@ -690,6 +722,7 @@ fn ruby_of(ruby: &Ruby, json: &Json) -> Result<Value, Error> {
 
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_navigation_answer", magnus::function!(navigation_answer_for_ruby, 2))?;
+    native.define_module_function("sw_answer_times", magnus::function!(answer_times_for_ruby, 1))?;
     native.define_module_function("race_leg_wire", magnus::function!(race_leg_wire_for_ruby, 1))?;
     let class = native.define_class("SwChain", ruby.class_object())?;
     class.define_singleton_method("new", magnus::function!(RbSwChain::new, 1))?;

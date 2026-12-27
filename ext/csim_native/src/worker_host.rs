@@ -294,13 +294,15 @@ impl WorkerHost {
         }
         state.raced.insert((realm, fetch_id), Leg { response, server_ms, started: Instant::now() });
     }
-    // #race_winner(realm, fetch_id, handler_response) -> the network leg's response where it wins over the handler's —
-    // the handler fell through, or the time its server took is shorter than the handler's dispatch took — nil where
+    // #race_winner(realm, fetch_id, handler_response) -> `[the network leg's response, the time its server took]` where it wins
+    // over the handler's — the handler fell through, or that time is shorter than the handler's dispatch took — nil where
     // the handler's stands or no leg ran. The leg is let go of either way: the race is decided once.
-    fn race_winner(&self, realm: i64, fetch_id: i64, handler_response: Option<String>) -> Option<String> {
+    fn race_winner(&self, realm: i64, fetch_id: i64, handler_response: Option<String>) -> Option<(String, f64)> {
         let leg = self.lock().raced.remove(&(realm, fetch_id))?;
         let handler_ms = leg.started.elapsed().as_secs_f64() * 1000.0;
-        (handler_response.as_deref() == Some(FALLTHROUGH) || leg.server_ms < handler_ms).then_some(leg.response)
+        // (…a mark that may have its times beside it: `WireReply`)
+        let fell_through = || handler_response.and_then(|r| crate::sw_request::WireReply::parsed(r.as_bytes())).is_some_and(|r| r.given("fallthrough"));
+        (leg.server_ms < handler_ms || fell_through()).then_some((leg.response, leg.server_ms))
     }
     // #races_clear — every leg let go of: a realm's fetch ids begin again with a new document.
     fn races_clear(&self) {
@@ -562,13 +564,16 @@ mod tests {
         let host = WorkerHost::new(String::new());
         host.race_leg(0, 1, "net".into(), 0.0);
         std::thread::sleep(Duration::from_millis(2));
-        assert_eq!(host.race_winner(0, 1, Some("handler".into())).as_deref(), Some("net"));
-        assert_eq!(host.race_winner(0, 1, Some("handler".into())), None);
+        let won = |id, handler: &str| host.race_winner(0, id, Some(handler.into())).map(|(response, _)| response);
+        assert_eq!(won(1, "handler").as_deref(), Some("net"));
+        assert_eq!(won(1, "handler"), None);
         // (…a slower server loses to the handler, but not to one that fell through)
         host.race_leg(0, 2, "net".into(), 60_000.0);
-        assert_eq!(host.race_winner(0, 2, Some("handler".into())), None);
-        host.race_leg(0, 3, "net".into(), 60_000.0);
-        assert_eq!(host.race_winner(0, 3, Some(FALLTHROUGH.into())).as_deref(), Some("net"));
+        assert_eq!(won(2, "handler"), None);
+        for (id, reply) in [(3, FALLTHROUGH), (4, r#"{"took":1,"fallthrough":true,"t":[0,0,0]}"#)] {
+            host.race_leg(0, id, "net".into(), 60_000.0);
+            assert_eq!(won(id, reply).as_deref(), Some("net"));
+        }
     }
 
     #[test]
@@ -577,7 +582,7 @@ mod tests {
         let id = host.await_navigation();
         host.race_leg(0, id, "net".into(), 0.0);
         host.forget_reply(id);
-        assert_eq!(host.race_winner(0, id, Some(FALLTHROUGH.into())).as_deref(), Some("net"));
+        assert_eq!(host.race_winner(0, id, Some(FALLTHROUGH.into())), Some(("net".into(), 0.0)));
         host.race_leg(0, id, "late".into(), 0.0);
         assert!(host.lock().raced.is_empty());
     }

@@ -239,8 +239,7 @@ impl WorkerScriptFetch {
         !self.shared && self.st.borrow().from_network
     }
     // #answer_timing -> …and, a service worker's answer the script, the facts its entry is made of, as
-    // Native.resource_timing_meta gives a response's (Chrome 156 files one: initiator type 'other', a worker start);
-    // nil for none.
+    // resource_timing.rs takes a worker's `answer`; nil for none.
     fn answer_timing(ruby: &Ruby, rb_self: &Self) -> Result<Option<RHash>, Error> {
         let st = rb_self.st.borrow();
         let Some((status, url, content_type, size)) = st.worker_answer.as_ref().filter(|_| !rb_self.shared) else { return Ok(None) };
@@ -250,8 +249,7 @@ impl WorkerScriptFetch {
         meta.aset("url", url.as_str())?;
         meta.aset("status", *status)?;
         meta.aset("headers", headers)?;
-        meta.aset("bytes", *size)?;
-        meta.aset("encoded", *size)?;
+        meta.aset("size", *size)?;
         Ok(Some(meta))
     }
 }
