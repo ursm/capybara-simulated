@@ -523,6 +523,7 @@ fn mapping_url(tail: &[u16]) -> Option<Vec<u16>> {
 unsafe extern "C" {
     fn csim_bound_target(f: *const v8::Function) -> *const v8::Function;
     fn csim_script_id(script: *const v8::Script) -> i32;
+    fn csim_hide_driver_frames(isolate: v8::UnsafeRawIsolatePtr);
 }
 // The name of the script the function `f` was compiled in — a bound one's or a callable proxy's target's — where it is a
 // page script's of a URL (`page_script`).
@@ -797,6 +798,15 @@ unsafe extern "C" fn count_compilation_cache_clear(_isolate: v8::UnsafeRawIsolat
 // …counted in `isolate` from now on: once an isolate, as its engine state is made (dom.rs `dom`).
 pub(crate) fn count_compilation_cache_clears(isolate: &mut v8::Isolate) {
     isolate.add_gc_prologue_callback(count_compilation_cache_clear, std::ptr::null_mut(), v8::GCType::kGCTypeMarkSweepCompact);
+}
+
+// The driver's own frames left out of the errors' `stack` in `isolate` (v8_shim.cc `page_stack`), once an isolate, as its
+// engine state is made — but under `CSIM_DRIVER_FRAMES`, for work on the driver.
+pub(crate) fn hide_driver_frames(isolate: &mut v8::Isolate) {
+    if !crate::style::env_flag("CSIM_DRIVER_FRAMES") {
+        // SAFETY: an isolate's own pointer, which the callback outlives.
+        unsafe { csim_hide_driver_frames(isolate.as_raw_isolate_ptr()) };
+    }
 }
 
 // __dom.runClassicScript(label, source, referring, cache, stale) — HTML "run a classic script": `source` compiled as a

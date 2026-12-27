@@ -3512,6 +3512,7 @@ pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
         None => {
             scope.set_slot(Dom::default());
             crate::script::count_compilation_cache_clears(scope);
+            crate::script::hide_driver_frames(scope);
         }
         Some(d) if d.arena.external.abs() >= EXTERNAL_STEP => {
             let delta = std::mem::take(&mut d.arena.external);

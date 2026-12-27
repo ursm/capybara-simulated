@@ -275,7 +275,7 @@ not as configuration to keep:
 
 The other `CSIM_*` variables the source reads are internal: diagnostics for working on the driver itself
 (`CSIM_V8_PROF`, `CSIM_HEAP_DIAG`, `CSIM_HOSTFN_TRACE`, `CSIM_SCRIPT_CACHE_DEBUG`, `CSIM_STYLE_VERIFY`,
-`CSIM_ARENA_VERIFY`, `CSIM_NL_REUSE_VERIFY`) and a hook for its own test harness (`CSIM_LOCAL_ALL_HOSTS`). They may
+`CSIM_ARENA_VERIFY`, `CSIM_NL_REUSE_VERIFY`, `CSIM_DRIVER_FRAMES`) and a hook for its own test harness (`CSIM_LOCAL_ALL_HOSTS`). They may
 change or go without notice.
 
 ## Trace
