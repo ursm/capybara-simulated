@@ -2783,15 +2783,19 @@ impl<'a> Placing<'a> {
                 }
             } else if n.spans() {
                 let k = self.used.spanners.iter().position(|s| s.0 == c - self.of);
+                // (…moved by its own offsets, and by none of a relative box it is in, inline or not: Chrome and Firefox — all
+                // in one move, which cuts a box in it that hangs from the columns into them)
+                let around = k.map_or([0.0; 2], |_| [rel[0] + n.chain_shift[0], rel[1] + n.chain_shift[1]]);
+                let own = [own[0] - around[0], own[1] - around[1]];
                 let across = k.map_or(0.0, |k| self.used.left + self.used.spanners[k].1 - rect[0]);
                 if self.used.lane(outside(c - self.of)).is_some() {
-                    self.whole(c, [across, 0.0]);
+                    self.whole(c, [across - around[0], -around[1]]);
                     self.block(c, &n, [rect[0] + across, rect[1], rect[2], rect[3]], own, false, false);
                 } else {
                     // (…in its own row, where one of no height is where the next starts too)
                     let row = k.and_then(|k| self.used.rows.iter().filter(|r| r.spanner).nth(k));
                     let [row, down] = row.map_or_else(|| self.course().shift(rect[1]), |r| [r.across, r.at - r.stretches[0].from].map(exact));
-                    self.whole(c, [across + row, down]);
+                    self.whole(c, [across + row - around[0], down - around[1]]);
                 }
             } else if lines && n.float_kind == 0 {
                 // (…an atomic inline, with its line)

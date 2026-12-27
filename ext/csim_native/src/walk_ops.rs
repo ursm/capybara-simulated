@@ -166,7 +166,12 @@ fn settles(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<b
     arena.anchors.laid_out(moved);
     // (…a root of `display: none` has no box, and nothing below it one, nor has anything in a frame that is not rendered: no
     // page the walk declines, but an empty one)
-    if arena.window_viewport.unrendered() || crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
+    let unboxed = crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none());
+    if unboxed && arena.get(root).is_some_and(|n| n.scroll != [0.0; 2]) {
+        // (…and a page without one is scrolled over nothing, and starts over: Chrome and Firefox)
+        arena.rewind_scroll(root);
+    }
+    if unboxed || arena.window_viewport.unrendered() {
         crate::geometry::lay_out_nothing(scope, cid, root);
         return Ok(true);
     }

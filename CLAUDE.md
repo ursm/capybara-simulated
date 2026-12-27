@@ -553,6 +553,18 @@ Firefox 162, but for those that give a date:
   one: `I am` is `Iam` (`first_letter_spec.rb`; 2026-12-27).
 - The `innerText` of an option of a closed drop-down is its text as written (`inner_text_breaks_spec.rb`;
   2026-12-27).
+- Scroll anchoring does not count what a positioned box reaches as its static parent's (`scroll_anchoring_spec.rb`;
+  2026-12-27).
+- An absolutely positioned box at its static position in a block container is not moved by the container's `align-items`,
+  nor, in a line, by its `justify-items`; `justify-self: left` and `baseline` are the start side in a right-to-left one too;
+  an inline-level box before any line has opened is not aligned; and `end` does not move one amid text that runs against its
+  block's direction (`layout_abspos_static_position_spec.rb`; 2026-12-27).
+- A `column-span: all` box is not moved by the relative boxes round it, sticks for as long as its multi-column container goes
+  on, and has its `offsetLeft` / `offsetTop` from there (`multicol_spec.rb`; 2026-12-27).
+- The event of an SVG element's inline handler is named `evt`, HTML's `event` for every element
+  (`event_handler_attributes_spec.rb`; 2026-12-27).
+- A `<textarea>` scrolls whatever its `overflow`, `visible` too; and a page whose root becomes `display: none` is scrolled
+  back to its start (`scroll_boxes_spec.rb`; 2026-12-27).
 - In css-anchor-position-1 (`anchor_positioning_spec.rb`, `native_layout_anchor_spec.rb`; 2026-12-26):
   the anchor of a name is the last acceptable box of that name in tree order, a near ancestor's no
   sooner (csswg-drafts#13364), and one that is not the default anchor, nor scrolled with it, is where it

@@ -33,6 +33,7 @@ use style::computed_values::{
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::{Length, LengthPercentage};
+use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -1218,9 +1219,9 @@ fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
     }
 }
 // …`safe` (CSS Box Alignment 3 §5.4): not past the room's start where the box does not fit in it.
-fn safe_code(flags: style::values::specified::align::AlignFlags, code: u8) -> u8 {
+fn safe_code(flags: AlignFlags, code: u8) -> u8 {
     use crate::layout::{GRID_CENTER, GRID_END, GRID_SAFE};
-    let safe = flags.contains(style::values::specified::align::AlignFlags::SAFE) && matches!(code, GRID_CENTER | GRID_END);
+    let safe = flags.contains(AlignFlags::SAFE) && matches!(code, GRID_CENTER | GRID_END);
     if safe { code | GRID_SAFE } else { code }
 }
 // …a grid's anonymous item's, `auto` in both axes: its container's `justify-items` / `align-items`.
@@ -1278,7 +1279,7 @@ fn max_size_kw(size: &style::values::computed::MaxSize) -> u8 {
         _ => 0,
     }
 }
-fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
+fn align_kw(flags: AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
     match flags.value() {
         F::AUTO => Kw::Auto,
@@ -1303,7 +1304,7 @@ fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     }
 }
 // `align-content` as the code the layout reads.
-fn align_content_code(flags: style::values::specified::align::AlignFlags) -> u8 {
+fn align_content_code(flags: AlignFlags) -> u8 {
     match align_kw(flags) {
         Kw::FlexStart | Kw::Baseline => 0,
         Kw::Center => 1,
@@ -1453,7 +1454,7 @@ impl FlexPlan {
     }
     // `justify-content` as the code the layout reads: `left` / `right` resolved against the
     // main axis, a flow-relative keyword turned by a reversed direction — of a container of writing mode `wm`.
-    fn justify_code(&self, flags: style::values::specified::align::AlignFlags, wm: u8) -> u8 {
+    fn justify_code(&self, flags: AlignFlags, wm: u8) -> u8 {
         let mut k = align_kw(flags);
         let mut physical = false;
         if matches!(k, Kw::Left | Kw::Right) {
@@ -1829,7 +1830,6 @@ fn plain_percentage(lp: &LengthPercentage) -> Option<f64> {
 // `align-content: center` in the UA sheet for that, which would centre the rows of a `display: grid` button too, and leave
 // one of `all: unset` uncentred; `getComputedStyle` reports `normal` in every engine.
 fn block_align(style: &ComputedValues, button: bool) -> u8 {
-    use style::values::specified::align::AlignFlags;
     let flags = style.get_position().align_content.primary();
     let at = match align_kw(flags) {
         Kw::Normal if button => BLOCK_CENTER,
@@ -2712,7 +2712,6 @@ impl<'a> Walk<'a> {
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
     // column and is 100 tall); a baseline the side it falls back to, flagged (`GRID_BASELINE`).
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
-        use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
         // — but for one the UA style sizes, and an image button showing its image: Chrome's keeps its 50x30 at the start
@@ -2745,10 +2744,43 @@ impl<'a> Walk<'a> {
         ]
     }
 
+    // …and that of the out-of-flow box `id`, of record `at`, at its static position in a BLOCK CONTAINER, which `justify-self`
+    // moves along the lines and `align-self` across them (CSS Positioned Layout 3 §3.5.3: Chrome; Firefox has none of it),
+    // `auto` as `items` has it, its container's `justify-items` between blocks — and nothing in a line, nor by `align-items`,
+    // against the text of CSS Box Alignment 3 §6: Chrome and Firefox. A `left` or a `baseline` is the start whichever way
+    // the lines run, in both; and among text, `in_line`, a `self-start` or a `self-end` goes by the box's own direction as if the
+    // lines ran from the left (Chrome, and Firefox where that is the start).
+    fn static_self(&mut self, at: i32, id: NodeId, items: AlignFlags, in_line: bool) -> Step {
+        let style = self.raw_style(id)?;
+        let pos = style.get_position();
+        let across = if pos.justify_self.0.value() == AlignFlags::AUTO { items } else { pos.justify_self.0 };
+        let at_start = |flags| matches!(align_kw(flags), Kw::Normal | Kw::Auto | Kw::Other | Kw::Stretch | Kw::Start | Kw::FlexStart | Kw::Left | Kw::Baseline);
+        if at_start(across) && at_start(pos.align_self.0) {
+            return Ok(());
+        }
+        let frame = self.outer_wm(id);
+        let container = self.raw_style(self.layout_parent(id).ok_or("staticParent")?)?;
+        let (flow, own) = (Flow::in_frame(&container, frame), Flow::in_frame(&style, frame));
+        let far = |side| matches!(side, Side::Right | Side::Bottom);
+        let own_far = far(own.starts[0]);
+        // (…`safe` whichever side its alignment comes to: the room may start at the other)
+        let code = |flags: AlignFlags, code: u8| if flags.contains(AlignFlags::SAFE) { code | crate::layout::GRID_SAFE } else { code };
+        let aligned = [(across, 0), (pos.align_self.0, 1)].map(|(flags, axis)| match align_kw(flags) {
+            _ if at_start(flags) => crate::layout::GRID_STRETCH,
+            kw @ (Kw::SelfStart | Kw::SelfEnd) if in_line && axis == 0 => match (kw == Kw::SelfEnd) != own_far {
+                true => code(flags, self_code(Kw::End, false, far(flow.starts[0]), own_far)),
+                false => crate::layout::GRID_STRETCH,
+            },
+            Kw::Right if flow.line_left == Side::Bottom => crate::layout::GRID_START,
+            kw => code(flags, self_code(kw, false, far(flow.starts[axis]), far(own.starts[axis]))),
+        });
+        self.inputs[at as usize].grid_self = aligned;
+        Ok(())
+    }
+
     // Whether `id` is a GRID ITEM stretched explicitly, across and down its container: `justify-self: stretch`, or `auto`
     // under its container's `justify-items: stretch`, and `align-self` / `align-items` likewise (`Input::stretch`).
     fn grid_stretched(&self, id: NodeId, style: &ComputedValues) -> [bool; 2] {
-        use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [false; 2] };
         let (pos, ppos) = (style.get_position(), ps.get_position());
         let stretched = |own: AlignFlags, items: AlignFlags| match own.value() {
@@ -2775,7 +2807,6 @@ impl<'a> Walk<'a> {
     // How a rendered legend sits across its fieldset (`Input::legend_align`): by its `justify-self`
     // where that is `left` / `center` / `right`, by its margins otherwise; 0 for any other element.
     fn legend_align(&self, id: NodeId, style: &ComputedValues) -> u8 {
-        use style::values::specified::align::AlignFlags;
         if !self.rendered_legend(id) {
             return 0;
         }
@@ -2905,7 +2936,7 @@ impl<'a> Walk<'a> {
             return Some(FirstLine { pseudo: own.clone(), root: own.clone() });
         }
         let pseudo = self.firsts.line.as_ref().filter(|_| self.holds_first_line(id, style))?.pseudo.clone();
-        let root = engine.inheriting(self.arena, id, &pseudo, style);
+        let root = engine.inheriting(self.arena, id, &pseudo, style, style);
         Some(FirstLine { pseudo, root })
     }
     // (…the innermost block's where several have one, and none of a control or of a block whose lines run across its own: Chrome
@@ -3134,7 +3165,7 @@ impl<'a> Walk<'a> {
         rec.wm = self.wm(id);
         rec.central_lines = central_lines(rec.wm, &style);
         rec.orthogonal = crate::writing_modes::orthogonal(rec.wm, self.outer_wm(id));
-        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
         rec.form_control = flows;
@@ -3314,7 +3345,14 @@ impl<'a> Walk<'a> {
         for (c, kid) in blocks {
             match kid {
                 Kid::OutOfFlow => {
-                    self.out_of_flow(c, idx)?;
+                    let at = self.out_of_flow(c, idx)?;
+                    // (…between blocks its container's `justify-items` too, but no table's: Chrome and Firefox)
+                    let of_blocks = matches!(style.get_box().clone_display().inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell);
+                    let items = if of_blocks { style.get_position().justify_items.computed.0.0 } else { AlignFlags::NORMAL };
+                    // (…and an inline-level one is not aligned there: Chrome and Firefox)
+                    if self.inputs[at as usize].block_level {
+                        self.static_self(at, c, items, false)?;
+                    }
                 }
                 Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
@@ -4345,7 +4383,7 @@ impl<'a> Walk<'a> {
         self.box_edges(id, &mut rec, &style, true)?;
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
         rec.wm = self.wm(id);
-        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         self.push_record(rec);
         self.rec_index.insert(id, idx);
@@ -5638,7 +5676,6 @@ impl<'a> Walk<'a> {
     // What places the absolutely positioned box `id`, of record `at` — the root's too — in its containing block, `cb`'s or the
     // viewport: which that is, its insets, and its own alignment between them.
     fn positioned(&mut self, id: NodeId, at: i32, cb: Option<NodeId>, style: &ComputedValues) -> Step {
-        use style::values::specified::align::AlignFlags;
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
         let pos = style.get_position();
         for (k, inset) in [&pos.top, &pos.right, &pos.bottom, &pos.left].into_iter().enumerate() {
@@ -6124,6 +6161,8 @@ impl<'a> Walk<'a> {
                     }
                     if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
                         let rec = self.out_of_flow(c, g.idx)?;
+                        self.static_self(rec, c, AlignFlags::NORMAL, true)?;
+                        self.before_first_line(c, g);
                         g.runs.push(Pending::Oof { ws: ws_mode, rec, rel: g.rel.clone() });
                         continue;
                     }
@@ -6140,6 +6179,24 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    // Out-of-flow box `c` a multi-column container holds by itself, about to join the runs of `g`: those that alone come before
+    // it there are in no line, and aligned in none — as if between blocks, all but the last (Chrome, and Firefox, which aligns
+    // no box).
+    fn before_first_line(&mut self, c: NodeId, g: &Gather) {
+        if !multicol(g.block) || !g.runs.iter().all(|r| match r {
+            Pending::Oof { .. } | Pending::Float { .. } => true,
+            Pending::Text { text, .. } => !has_content(text),
+            _ => false,
+        }) || self.layout_parent(c).is_none_or(|p| !self.raw_style(p).is_ok_and(|s| multicol(&s))) {
+            return;
+        }
+        for run in &g.runs {
+            if let Pending::Oof { rec, .. } = run {
+                self.inputs[*rec as usize].grid_self = [crate::layout::GRID_STRETCH; 2];
+            }
+        }
     }
 
     // Where the `::first-letter` `of` is on the line of `kids`, the content `g` is to gather: in the first text on it that has
@@ -6219,7 +6276,7 @@ impl<'a> Walk<'a> {
             Some(first) => first,
             None => self.raw_style(holder)?,
         };
-        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around);
+        let style = engine.inheriting(self.arena, of.block, &of.pseudo, &around, &around);
         let (len, range) = (self.node(c).data.len() as u32, range.start as u32..range.end as u32);
         let letter = crate::dom::LetterBox { block: of.block, text: c, range: range.clone(), style };
         self.arena.first_letters.borrow_mut().insert(at, letter);
@@ -6504,7 +6561,7 @@ impl<'a> Walk<'a> {
         }
         let mut style = parent.and_then(|p| first.boxes.get(&p)).unwrap_or(&first.root).clone();
         for &at in around.iter().rev() {
-            style = engine.inheriting(self.arena, self.generated.box_info(at).map_or(at, |(origin, ..)| origin), &*self.raw_style(at).ok()?, &style);
+            style = engine.inheriting(self.arena, self.generated.box_info(at).map_or(at, |(origin, ..)| origin), &*self.raw_style(at).ok()?, &style, &style);
             first.boxes.insert(at, style.clone());
         }
         Some(style)
@@ -6836,7 +6893,7 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
-        let [x, y] = used_overflow(style);
+        let [x, y] = used_overflow(node, style);
         let mut flags = 0;
         if x != Overflow::Visible || contained {
             flags |= CLIP_X;
@@ -7639,10 +7696,12 @@ pub(crate) fn scrolls(o: Overflow) -> bool {
 }
 // The overflow a box has in each axis: as computed — but a table is never a scroll container (CSS Overflow 3 §3: `overflow`
 // is of block, flex and grid containers). One of `auto` or `scroll` in either axis is ignored there (CSS Tables 3 §3.6.1), and
-// `hidden` clips alone: Firefox throughout, Chrome on a line and in a flex container.
-pub(crate) fn used_overflow(style: &ComputedValues) -> [Overflow; 2] {
+// `hidden` clips alone: Firefox throughout, Chrome on a line and in a flex container. A textarea is one whatever its
+// `overflow`, a `visible` one's text scrolled as an `auto` one's (Chrome and Firefox).
+pub(crate) fn used_overflow(node: &crate::dom::NodeData, style: &ComputedValues) -> [Overflow; 2] {
     let b = style.get_box();
     match [b.overflow_x, b.overflow_y] {
+        computed if node.rendering_tag() == "textarea" => computed.map(|o| if o == Overflow::Visible { Overflow::Auto } else { o }),
         computed if b.clone_display().inside() != DisplayInside::Table => computed,
         [Overflow::Hidden, Overflow::Hidden] => [Overflow::Clip; 2],
         computed if computed.into_iter().any(scrolls) => [Overflow::Visible; 2],

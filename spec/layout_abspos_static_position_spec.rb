@@ -184,3 +184,141 @@ RSpec.describe 'the static position of an abspos box in inline content' do
     end
   end
 end
+
+# CSS Positioned Layout 3 §3.5.3: between blocks, the static position is a rectangle as wide as the container's lines and of
+# no height, which the box's own alignment places it in. The figures are Chrome 159's: Firefox 162 aligns nothing there, so
+# where the box starts at the start is both's.
+RSpec.describe 'the self-alignment of an abspos box at its static position in a block container' do
+  # The box 30x16, 20px down a container 150px wide, 10px into its 200px containing block: its left, top, width and height.
+  def box(style, container: '', before: '<div style="height:20px"></div>', content: '', after: '<div style="height:20px"></div>', size: 'width:30px;height:16px', tag: 'div')
+    body = %(<div style="position:relative;width:200px;height:120px;font:10px/10px monospace"><div style="margin-left:10px;width:150px;#{container}">#{before}<#{tag} id="m" style="position:absolute;#{size};#{style}">#{content}</#{tag}>#{after}</div></div>)
+    s    = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0">#{body}</body>)]] })
+    s.visit '/'
+    s.evaluate_script('(r => [r.x, r.y, r.width, r.height])(m.getBoundingClientRect())')
+  end
+  def at(style, **) = box(style, **).first(2)
+
+  it 'goes along the lines by justify-self' do
+    expect(at('justify-self:center')).to eq([70, 20])
+    expect(at('justify-self:end')).to    eq([130, 20])
+    expect(at('justify-self:right')).to  eq([130, 20])
+    %w[start left normal stretch baseline].each {|value| expect(at("justify-self:#{value}")).to eq([10, 20]), value }
+
+    expect(at('justify-self:end;margin:1px 2px 3px 4px')).to                    eq([128, 21])
+    expect(at('justify-self:self-end;direction:rtl')).to                        eq([10, 20])
+    expect(at('justify-self:end', container: 'direction:rtl')).to               eq([10, 20])
+    expect(at('justify-self:center', container: 'columns:2;column-gap:10px')).to eq([30, 20])
+  end
+
+  it 'goes across them by align-self, about its own place in the flow' do
+    expect(at('align-self:center')).to eq([10, 12])
+    expect(at('align-self:end')).to    eq([10, 4])
+    expect(at('align-self:start')).to  eq([10, 20])
+
+    expect(at('align-self:end;margin:1px 2px 3px 4px')).to eq([14, 1])
+    expect(at('place-self:end', before: '<div style="width:20px"></div>', container: 'writing-mode:vertical-rl;height:100px')).to eq([140, 84])
+  end
+
+  # (…`align-items` in neither browser)
+  it 'follows the justify-items of its container between blocks, and not in a line' do
+    expect(at('', container: 'justify-items:center;align-items:end')).to eq([70, 20])
+    expect(at('', container: 'justify-items:legacy right')).to           eq([130, 20])
+    expect(at('', container: 'justify-items:center', before: 'text')).to eq([10, 10])
+  end
+
+  # (…an inline-level one's rectangle is as tall as its line and of no width, where the line has come to: Firefox has it at
+  # [64, 0] whatever it says.)
+  it 'aligns an inline-level box in the height of its line, about its place along it' do
+    word = ->(style) { at(style, before: 'some text ', tag: 'span') }
+
+    expect(word.('align-self:center')).to   eq([64, -3])
+    expect(word.('align-self:end')).to      eq([64, -6])
+    expect(word.('justify-self:center')).to eq([49, 0])
+    expect(word.('justify-self:end')).to    eq([34, 0])
+    expect(word.('')).to                    eq([64, 0])
+  end
+
+  # (…Chrome's, and Firefox's where it is at 112.)
+  it 'aligns an inline-level box among text that runs against its block, by a self-end of its own direction' do
+    word = ->(style, after = '') { at(style, before: 'abc ', after:, tag: 'span', container: 'direction:rtl') }
+
+    expect(word.('justify-self:end')).to                     eq([142, 0])
+    expect(word.('justify-self:end', 'def')).to              eq([112, 0])
+    expect(word.('justify-self:center', 'def')).to           eq([127, 0])
+    expect(word.('justify-self:self-end')).to                eq([112, 0])
+    expect(word.('justify-self:self-start;direction:ltr')).to eq([112, 0])
+  end
+
+  # (…Chrome's and Firefox's.)
+  it 'goes by the direction of the block, whatever the one its text gives the line is' do
+    expect(at('justify-self:end', before: 'abc ', after: 'def', tag: 'span', container: 'direction:rtl;unicode-bidi:plaintext')).to eq([4, 0])
+  end
+
+  it 'aligns no inline-level box before anything has opened a line' do
+    ['', '<div style="height:20px"></div>'].each do |before|
+      expect(at('place-self:center', before:, tag: 'span')).to eq([10, before.empty? ? 0 : 20]), before
+    end
+  end
+
+  # (…Chrome's, whose columns have all but the last of them between blocks; at 0 in Firefox too, but for that one.)
+  it 'aligns of the boxes before the first line of a multi-column container the last alone' do
+    two = '<i style="position:absolute;width:4px;height:4px;align-self:center"></i>' * 2
+    ys  = lambda {|style, content|
+      session = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [%(<!doctype html><meta charset="utf-8"><body style="margin:0;font:10px/25px monospace"><div style="width:100px;#{style}">#{content}</div>)]] })
+      session.visit '/'
+      session.evaluate_script("[...document.querySelectorAll('i')].map((i) => i.getBoundingClientRect().y)")
+    }
+
+    expect(ys.('columns:2', "#{two}ab")).to            eq([0, 10.5])
+    expect(ys.('columns:2', "<div>#{two}ab</div>")).to eq([10.5, 10.5])
+    expect(ys.('columns:2', "ab#{two}")).to            eq([10.5, 10.5])
+    expect(ys.('', "#{two}ab")).to                     eq([10.5, 10.5])
+  end
+
+  # (…and a block-level one's is where a line after that would start, as tall as the one it ends — or as the one that opens
+  # there: Firefox has it at [10, 10], and at [10, 0] before the text.)
+  it 'aligns a block-level box after text under its line, about the start of that' do
+    small = ->(style) { at(style, before: 'some text ', size: 'width:30px;height:6px') }
+
+    expect(small.('align-self:center')).to              eq([10, 12])
+    expect(small.('align-self:end')).to                 eq([10, 14])
+    expect(small.('justify-self:center')).to            eq([-5, 10])
+    expect(small.('justify-self:end')).to               eq([-20, 10])
+    expect(at('place-self:end', before: 'some text ')).to eq([-20, 4])
+  end
+
+  it 'aligns a block-level box before text in the line that opens there' do
+    line = ->(style) { box(style, before: '', size: 'width:30px;height:6px', after: 'some text').first(2) }
+
+    expect(line.('align-self:end')).to    eq([10, 4])
+    expect(line.('place-self:center')).to eq([-5, 2])
+  end
+
+  it 'has the room between where it is aligned and the edge of its containing block' do
+    expect(box('justify-self:end', size: 'width:stretch;height:9px')).to    eq([0, 20, 160, 9])
+    expect(box('justify-self:center', size: 'width:stretch;height:9px')).to eq([0, 20, 170, 9])
+  end
+
+  it 'overflows its containing block as its alignment has it, but where that is safe' do
+    wide = 'width:300px;height:16px'
+
+    expect(at('justify-self:center', size: wide)).to   eq([-65, 20])
+    expect(at('justify-self:end', size: wide)).to      eq([-140, 20])
+    expect(at('justify-self:safe end', size: wide)).to eq([0, 20])
+
+    # (…`safe` from the side the lines of the containing block start at)
+    expect(at('justify-self:safe end', container: 'direction:rtl', size: wide)).to                                   eq([10, 20])
+    expect(at('justify-self:safe end', container: 'position:relative;margin:0;width:200px;direction:rtl', size: wide)).to eq([-100, 20])
+  end
+
+  # (…its insets are what place it in the other axis)
+  it 'aligns it only in an axis neither of whose insets is given' do
+    expect(at('justify-self:end;align-self:end;top:5px')).to  eq([130, 5])
+    expect(at('justify-self:end;align-self:end;left:5px')).to eq([5, 4])
+  end
+
+  # §4.4 of CSS Box Alignment 3: Chrome puts it at 10, Firefox where the text does.
+  it 'takes right for the side of the page it is' do
+    expect(at('justify-self:right', container: 'direction:rtl')).to eq([130, 20])
+  end
+end

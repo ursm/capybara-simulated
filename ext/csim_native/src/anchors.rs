@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use style::computed_value_flags::ComputedValueFlags;
 use style::computed_values::visibility::T as Visibility;
 use style::data::ElementStyles;
 use style::logical_geometry::{PhysicalAxis, PhysicalSide, WritingMode};
@@ -36,7 +37,7 @@ use style::Atom;
 
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{self, box_style};
-use crate::style::StyleEngine;
+use crate::style::{boxless, layout_relevant_change, StyleEngine};
 use crate::walk::Side;
 
 // The realm's anchors and the boxes placed by them.
@@ -50,7 +51,9 @@ pub(crate) struct Anchors {
     styled: Cell<bool>,
     // The boxes placed by an anchor, None for one the walk came to since the last settling.
     boxes: RefCell<FxHashMap<NodeId, Option<Rc<Anchored>>>>,
-    // …of which some are hidden (`position-visibility`).
+    // The elements and generated boxes in them that inherit what they were resolved to.
+    heirs: RefCell<FxHashMap<NodeId, Heir>>,
+    // …of which boxes some are hidden (`position-visibility`).
     hides: Cell<bool>,
     // Whether what they are resolved from may have moved since they were: a pass, the top layer, a rendering update.
     stale: Cell<bool>,
@@ -65,7 +68,7 @@ pub(crate) struct Anchors {
 // A box as it was last resolved.
 #[derive(Clone)]
 struct Anchored {
-    // The cascade's style of it, and that with its position option applied.
+    // The style it is resolved from (`base_style`), and that with its position option applied.
     base: Arc<ComputedValues>,
     option: usize,
     styled: Arc<ComputedValues>,
@@ -82,6 +85,16 @@ struct Anchored {
     shift: [f64; 2],
     // Whether its `position-visibility` hides it.
     hidden: bool,
+}
+
+// What takes a property that is not inherited by itself — `height: inherit` — from a box placed by an anchor, or from another
+// such heir: the property's computed value there, the length its anchor functions or its position option came to (Chrome;
+// Firefox has the cascade's).
+struct Heir {
+    // The cascade's style of it, the resolved one of its parent, and what the one's rules come to under the other.
+    base: Arc<ComputedValues>,
+    parent: Arc<ComputedValues>,
+    used: Arc<ComputedValues>,
 }
 
 // What a position option comes to where its anchors are.
@@ -166,11 +179,19 @@ const MOST_ROUNDS: u32 = 200;
 const SIDES: [PhysicalSide; 4] = [PhysicalSide::Top, PhysicalSide::Right, PhysicalSide::Bottom, PhysicalSide::Left];
 
 impl Anchors {
-    // The style box `id` is resolved to, `base` being the cascade's of it.
+    // The style `id` is resolved to, a box placed by an anchor or an heir of one, `base` being the cascade's of it.
     #[inline]
     pub(crate) fn resolved_style(&self, id: NodeId, base: Arc<ComputedValues>) -> Arc<ComputedValues> {
+        let base = self.inherited(id, base);
         match self.get(id) {
             Some(anchored) if Arc::ptr_eq(&anchored.base, &base) => anchored.resolved.used.clone(),
+            _ => base,
+        }
+    }
+    // …and the one that is resolved from: the cascade's, or an heir's.
+    fn inherited(&self, id: NodeId, base: Arc<ComputedValues>) -> Arc<ComputedValues> {
+        match self.heirs.borrow().get(&id) {
+            Some(heir) if Arc::ptr_eq(&heir.base, &base) => heir.used.clone(),
             _ => base,
         }
     }
@@ -229,6 +250,9 @@ impl Anchors {
     pub(crate) fn forget(&mut self, id: NodeId) {
         if !self.is_empty() {
             self.boxes.get_mut().remove(&id);
+        }
+        if !self.heirs.get_mut().is_empty() {
+            self.heirs.get_mut().remove(&id);
         }
         if !self.named.get_mut().is_empty() {
             self.named.get_mut().remove(&id);
@@ -827,7 +851,7 @@ impl Settling<'_> {
     // it is to be laid out again.
     fn settled(&self, id: NodeId, was: Option<&Anchored>) -> Option<(Anchored, bool)> {
         let arena = self.arena();
-        let base = crate::style::cascaded_style(arena, id).filter(|s| is_anchored(s))?;
+        let base = base_style(arena, id).filter(|s| is_anchored(s))?;
         let ContainingBlock { id: around, wm: block, corner, .. } = containing_block(arena, id, false)?;
         let same_base = was.filter(|was| Arc::ptr_eq(&was.base, &base) || same_positions(&was.base, &base));
         let Some(was) = same_base else {
@@ -970,6 +994,10 @@ fn is_out_of_sight(arena: &RealmArena, anchor: NodeId, of: NodeId) -> bool {
     });
     clipped
 }
+// The style box `id` is resolved from.
+fn base_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    crate::style::cascaded_style(arena, id).map(|style| arena.anchors.inherited(id, style))
+}
 // Whether two cascaded styles place a box alike: neither "fallback-sensitive change" (§6.5.1) between them.
 fn same_positions(a: &ComputedValues, b: &ComputedValues) -> bool {
     a.get_position() == b.get_position()
@@ -1040,11 +1068,51 @@ fn settle(engine: &StyleEngine, arena: &RealmArena, rounds: u32) -> bool {
     let hides = anchors.boxes.borrow().values().flatten().any(|b| b.hidden);
     anchors.hides.set(hides);
     settling.moved.iter().for_each(|&id| arena.note_restyled(geometry::originating_element(arena, id)));
-    let again = !settling.moved.is_empty();
+    let again = pass_on(engine, arena) && rounds < most_rounds || !settling.moved.is_empty();
     if !again {
         anchors.rounds.set(0);
     }
     again
+}
+
+// What the boxes an anchor places were resolved to passed on to their heirs: whether any is to be laid out otherwise.
+fn pass_on(engine: &StyleEngine, arena: &RealmArena) -> bool {
+    let anchors = &arena.anchors;
+    let was = anchors.heirs.take();
+    let mut heirs = FxHashMap::default();
+    let mut moved = false;
+    let mut left: Vec<(NodeId, Arc<ComputedValues>, Arc<ComputedValues>)> =
+        anchors.boxes.borrow().iter().filter_map(|(&id, b)| b.as_ref().map(|b| (id, b.resolved.used.clone(), b.resolved.used.clone()))).collect();
+    while let Some((of, parent, around)) = left.pop() {
+        let Some(node) = arena.get(of).filter(|n| n.generated_of.is_none()) else { continue };
+        for id in node.generated_boxes().chain(geometry::flat_children(arena, node).iter().copied()) {
+            let inherits = |style: &Arc<ComputedValues>| style.flags.contains(ComputedValueFlags::INHERITS_RESET_STYLE);
+            let Some(base) = crate::style::cascaded_style(arena, id).filter(inherits) else { continue };
+            let old = was.get(&id);
+            let used = match old.filter(|old| Arc::ptr_eq(&old.base, &base) && Arc::ptr_eq(&old.parent, &parent)) {
+                Some(same) => same.used.clone(),
+                None => engine.inheriting(arena, geometry::originating_element(arena, id), &base, &parent, &around),
+            };
+            if layout_relevant_change(old.map_or(&base, |old| &old.used), &used) {
+                arena.note_restyled(geometry::originating_element(arena, id));
+                moved = true;
+            }
+            // (…one an anchor places as well passes on what that has made of it)
+            if anchors.get(id).is_none() {
+                left.push((id, used.clone(), if boxless(&used) { around.clone() } else { used.clone() }));
+            }
+            heirs.insert(id, Heir { base, parent: parent.clone(), used });
+        }
+    }
+    // (…and one that is none any more, with what the cascade gave it again)
+    for (&id, old) in was.iter().filter(|(id, _)| !heirs.contains_key(id)) {
+        if crate::style::cascaded_style(arena, id).is_some_and(|style| layout_relevant_change(&old.used, &style)) {
+            arena.note_restyled(geometry::originating_element(arena, id));
+            moved = true;
+        }
+    }
+    anchors.heirs.replace(heirs);
+    moved
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -1100,18 +1168,25 @@ pub(crate) fn removed(arena: &RealmArena, root: NodeId) {
 // The boxes whose cascaded style moved since they were resolved, resolved from the new one off the last layout: what is
 // asked of their style before the next.
 pub(crate) fn restyled(engine: &StyleEngine, arena: &RealmArena) {
+    if arena.anchors.is_empty() {
+        return;
+    }
+    resolve_restyled(engine, arena);
+    pass_on(engine, arena);
+}
+fn resolve_restyled(engine: &StyleEngine, arena: &RealmArena) {
     let anchors = &arena.anchors;
     // (…one that is no box any more placed anew when it is one again: "whenever that element begins generating boxes", §3.3)
-    let is_box = |id: NodeId| crate::style::cascaded_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_none());
+    let is_box = |id: NodeId| base_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_none());
     anchors.boxes.borrow_mut().retain(|&id, _| is_box(id));
     let moved: Vec<(NodeId, Rc<Anchored>)> = anchors.boxes.borrow().iter().filter_map(|(&id, was)| Some((id, was.clone()?))).collect();
-    let moved: Vec<_> = moved.into_iter().filter(|(id, was)| crate::style::cascaded_style(arena, *id).is_some_and(|base| !Arc::ptr_eq(&base, &was.base))).collect();
+    let moved: Vec<_> = moved.into_iter().filter(|(id, was)| base_style(arena, *id).is_some_and(|base| !Arc::ptr_eq(&base, &was.base))).collect();
     if moved.is_empty() {
         return;
     }
     let settling = Settling { finder: Finder::new(engine, arena), moved: FxHashSet::default(), anew: false };
     for (id, was) in moved {
-        let Some(base) = crate::style::cascaded_style(arena, id).filter(|base| same_positions(base, &was.base)) else { continue };
+        let Some(base) = base_style(arena, id).filter(|base| same_positions(base, &was.base)) else { continue };
         let Some(block) = containing_block(arena, id, false) else { continue };
         let Some(styled) = settling.option(id, &base, was.option, block.wm) else { continue };
         if let Some(resolved) = resolve(&settling.finder, id, &styled, was.resolved.remembered.clone()) {

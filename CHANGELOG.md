@@ -171,6 +171,8 @@
 - An absolutely positioned box whose `left` and `right` (or `top` and `bottom`) cross stays at the side its containing block's
   text starts from, its percentage margins and padding are of that block's inline size, and one of another writing mode is as
   wide as its `width: max-content` has it between two insets too.
+- `justify-self`, `align-self` and the container's `justify-items` align an absolutely positioned box with no insets where it
+  would have been in a block container, as in Chrome (Firefox leaves it at the start).
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
   numbers with a space between them (`12 34`) too.
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
@@ -236,6 +238,10 @@
 - **Scroll snapping** (`scroll-snap-type`, `-align`, `-stop`): a carousel scrolled by a script, or by a scroll into view,
   comes to rest at a slide, and stays at it as the layout around it moves. `scroll-padding` keeps what is scrolled into
   view, by a click too, out from under a sticky header.
+- **Scroll anchoring** keeps the page in place under a fixed or an absolutely positioned header too, and where what it shows
+  is taken out and put back.
+- **A box that is no scroll container for now** (`overflow: visible`, `display: none` or `table`) reads a `scrollTop` of 0,
+  moves its content by none, and is where it was once it scrolls again.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
 - **A `line-height` keeps its fraction**: lines of `15px` at `1.5` are 22.5px apart, not 23, so what is below them moves up,
@@ -354,6 +360,8 @@
   their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
   frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
   `notRestoredReasons` is there.
+- **What an inline event handler calls by its own name is the page's**: `<body onload="onload()">` ran itself for ever. An
+  SVG element's handler has its event as `evt`.
 - A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose
   body fails to decode resolves, and reading its body rejects. A request's own `Cache-Control: no-cache` or `max-age=0` has
   the cached response validated.

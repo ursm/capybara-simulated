@@ -10,7 +10,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
-use crate::hit_test::box_parent_or_inline;
+use crate::hit_test::{box_parent, box_parent_or_inline};
 use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
@@ -152,6 +152,8 @@ pub(crate) struct Memo {
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
     // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
     escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    // …and those deeper in each than its children that are its own content, where it has any (`contained`).
+    contained: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     // …and the box an SVG `<use>`'s instance, or a `<text>`, may take a point in (svg_geometry.rs `kept_box`).
     graphics: rustc_hash::FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and the offset transform of a box with an `offset-path` (`offset_transform`).
@@ -200,6 +202,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.boxes_epoch = boxes_epoch;
         memo.extents.clear();
         memo.escaping.clear();
+        memo.contained.clear();
         memo.graphics.clear();
         memo.offsets.clear();
     }
@@ -259,7 +262,8 @@ pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<(NodeId, boo
     let b = laid(arena, node);
     let by = match b {
         Some(b) if b.out_of_flow != 0 => node.containing_block.or(arena.layout_root),
-        _ => flat_parent(arena, id),
+        // (…a spanner's the container whose columns it spans: Chrome and Firefox)
+        _ => spanned_columns(arena, id).or_else(|| flat_parent(arena, id)),
     };
     Some((by?, !b.is_some_and(|b| b.legend)))
 }
@@ -277,6 +281,10 @@ pub(crate) fn scrolls_with_page(arena: &RealmArena, id: NodeId) -> bool {
 // Whether `node`, laid out as `b`, moves what is in it by its scroll offset: a scroll container, or a text field its line.
 pub(crate) fn scrolls_content(node: &crate::dom::NodeData, b: &Box) -> bool {
     b.clip & CLIP_SCROLLS != 0 || crate::walk::edits_line(node)
+}
+// …and whether box `id` has a scroll offset as it is laid out: it does so, or it is the root, whose is the viewport's.
+pub(crate) fn has_offset(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).and_then(|node| Some((node, laid(arena, node)?))).is_some_and(|(node, b)| scrolls_content(node, b) || Some(id) == arena.layout_root)
 }
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
@@ -363,7 +371,8 @@ fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
 }
 // `id` as a sticky box — its border box, its margins and whether it is a rendered legend — None for any other. An INLINE
 // box is one too (§2.1: `sticky` "applies to: all elements except table-column-group and table-column boxes"): the box
-// around its fragments, which stick together.
+// around its fragments, which stick together. One broken over columns has its size of itself, from where it starts
+// (`own_box`), as its containing block has (`containing_rect`): Chrome's; Firefox goes by boxes around the pieces.
 struct StickyBox {
     rect: [f64; 4],
     margins: [f64; 4],
@@ -373,7 +382,7 @@ fn sticky_box(arena: &RealmArena, id: NodeId) -> Option<StickyBox> {
     let node = arena.get(id)?;
     if let Some(b) = laid(arena, node) {
         let margins = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
-        return (b.position == POSITION_STICKY).then_some(StickyBox { rect: [b.x, b.y, b.w, b.h], margins, legend: b.legend });
+        return (b.position == POSITION_STICKY).then(|| own_box(arena, id)).flatten().map(|rect| StickyBox { rect, margins, legend: b.legend });
     }
     if !arena.sticky_inline_seen.get() || line_frags(arena, node).is_none_or(<[_]>::is_empty) {
         return None;
@@ -432,8 +441,12 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
 }
 
 // A sticky box's containing block: its nearest BLOCK CONTAINER — past a box-less ancestor, past the table parts it sits
-// in (a sticky `<th>` holds for the whole TABLE in a browser, not just its row), and past the inline boxes it sits in.
+// in (a sticky `<th>` holds for the whole TABLE in a browser, not just its row), and past the inline boxes it sits in; a
+// spanner's the container whose columns it spans (CSS Multi-column Layout 1 §6.1).
 fn sticky_containing_block(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    if let Some(columns) = spanned_columns(arena, id) {
+        return Some(columns);
+    }
     let display = |at: NodeId| {
         let node = arena.get(at)?;
         Some(box_style(arena, at)?.get_box().walk_display(node.rendering_tag()))
@@ -454,10 +467,10 @@ fn sticky_containing_block(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 // The rect a sticky box may not leave, its containing block's content box — all of it a SCROLL CONTAINER scrolls
 // through, where it is one: a sticky child of a scroller sticks for as long as the scroller has content to scroll
 // (Chrome and Firefox: stuck 5px into a 200px scroller scrolled 250px down, where the content box alone let it go),
-// short of its padding.
+// short of its padding. One broken over columns has its size of itself, from where it starts.
 fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
     let b = laid(arena, arena.get(cb)?)?;
-    let [x, y, w, h] = content_box(b);
+    let [x, y, w, h] = within(own_box(arena, cb)?, &b.edges.unwrap_or([0.0; 12]));
     if b.clip & CLIP_SCROLLS == 0 || Some(cb) == arena.layout_root {
         return Some([x, y, w, h]);
     }
@@ -599,11 +612,15 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
 }
 
 // Every scroll offset the page holds, clamped to the range its box has now — a scroller whose content shrank shows its
-// end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one with no box kept as it is, for the
-// box it gets back (Chrome: a scroller hidden with `display: none` and shown again is where it was).
+// end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one whose box has none now kept as it is,
+// for the box it gets back (Chrome and Firefox: a scroller made `display: none`, a table or `overflow: visible`, and a
+// scroller again, is where it was), as is one whose contents are skipped (Firefox; Chrome has none to show meanwhile).
 pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
     let mut moved = false;
     for id in arena.scrolled_nodes.clone() {
+        if !has_offset(arena, id) || matches!(contents_skipped(arena, id), Skips::All) {
+            continue;
+        }
         let Some(range) = scroll_range(arena, id) else { continue };
         let Some(node) = arena.get_mut_quietly(id) else { continue };
         for (axis, [min, max]) in range.into_iter().enumerate() {
@@ -758,8 +775,12 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     if arena.in_top_layer(id) {
         return std::iter::successors(flat_parent(arena, id), |&p| flat_parent(arena, p)).find(|&p| is_body(arena, p));
     }
-    let static_id = style.get_box().clone_position() == Position::Static;
-    let mut at = flat_parent(arena, id);
+    let position = style.get_box().clone_position();
+    let static_id = position == Position::Static;
+    // (…by way of what contains a spanner, the multi-column container, past a positioned box between, but for an absolute one in
+    // it: the offsets are from there in Chrome and Firefox, whose `offsetParent` alone goes with them)
+    let around = |p: NodeId| spanned_columns(arena, p).filter(|_| !position.is_absolutely_positioned()).or_else(|| render_parent(arena, p));
+    let mut at = spanned_columns(arena, id).or_else(|| flat_parent(arena, id));
     while let Some(p) = at {
         let pn = arena.get(p)?;
         if pn.kind != crate::dom::NodeKind::Element {
@@ -777,7 +798,7 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         if !hidden && qualifies {
             return Some(p);
         }
-        at = render_parent(arena, p);
+        at = around(p);
     }
     None
 }
@@ -804,12 +825,19 @@ pub(crate) fn box_in_flow(arena: &RealmArena, id: NodeId, around: Option<NodeId>
     let Some([x, y, w, h]) = unbroken(arena, id) else { return placed_box(arena, id) };
     Some([x - flow[0] + corner[0], y - flow[1] + corner[1], w, h])
 }
-// The multi-column container whose columns `id` spans from in a box of one of them, None for any other box: what is in the
+// The multi-column container whose columns `id` spans, out of a box in one of them or right in it, None for any other box: what is in the
 // columns by itself is kept as it is there (`RealmState::stitched`), all but the spanners.
 pub(crate) fn spanned_columns(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    let spans = !arena.stitched.is_empty() && !arena.stitched.contains_key(&id) && arena.get(id).is_some_and(|n| laid(arena, n).is_some());
-    let around = box_parent_or_inline(arena, id).filter(|p| spans && arena.stitched.get(p).is_some_and(|flow| flow.open))?;
-    std::iter::successors(Some(around), |&at| box_parent_or_inline(arena, at)).find(|at| arena.column_gaps.contains_key(at))
+    if arena.column_gaps.is_empty() || arena.stitched.contains_key(&id) || laid(arena, arena.get(id)?).is_none() {
+        return None;
+    }
+    // (…nor one out of the flow, which hangs from the columns)
+    if box_style(arena, id)?.get_box().clone_position().is_absolutely_positioned() {
+        return None;
+    }
+    let holds = |p: &NodeId| arena.column_gaps.contains_key(p) || arena.stitched.get(p).is_some_and(|flow| flow.open);
+    let around = box_parent(arena, id).filter(holds)?;
+    std::iter::successors(Some(around), |&at| box_parent(arena, at)).find(|at| arena.column_gaps.contains_key(at))
 }
 // …where it is with those columns one after the other in one, None for one in none of them: a spanner, and all it holds.
 fn unbroken(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
@@ -1739,16 +1767,13 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         let [t, r, bottom, l] = sides;
         union(&mut e.inflow, [l, t, r, bottom]);
     }
-    escaping.retain(|&c| {
-        let further = Some(id) != arena.layout_root && !held(c);
-        if !further {
-            if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))).filter(|&r| !unreachable(r)) {
-                union(&mut e.outer, reach);
-                union(&mut e.kids, reach);
-            }
+    let (escaping, contained): (Vec<NodeId>, Vec<NodeId>) = escaping.into_iter().partition(|&c| Some(id) != arena.layout_root && !held(c));
+    for &c in &contained {
+        if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))).filter(|&r| !unreachable(r)) {
+            union(&mut e.outer, reach);
+            union(&mut e.kids, reach);
         }
-        further
-    });
+    }
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
     if Some(id) == arena.layout_root {
@@ -1771,6 +1796,9 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     memo.extents.insert(id, e);
     if !escaping.is_empty() {
         memo.escaping.insert(id, escaping);
+    }
+    if !contained.is_empty() {
+        memo.contained.insert(id, contained);
     }
     Some(e)
 }
@@ -1799,20 +1827,15 @@ fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>)
     // `left: 200px`, a menu collapsed to `height: 0; overflow: hidden`, a `scale(0)` one)
     (reach[0] < reach[2] && reach[1] < reach[3]).then_some(reach)
 }
-// How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
-// with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`), and with that of the
-// positioned boxes in it that are content of a box further out ("any space occupied by the element's positioned
-// descendants", WPT css-scroll-anchoring/abspos-contributes-to-static-parent-bounds) — measured from its deepest box up, so
-// on a deep stack of the caller's (deep_stack.rs).
+// How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates (`Extent::outer`): its
+// border box unioned with its content's reach, a clipping box's taken at its box in the axes it clips — measured from its
+// deepest box up, so on a deep stack of the caller's (deep_stack.rs), as is `contained`.
 pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let mut all = extent(arena, id)?.outer;
-    let escaping = memo(arena).escaping.get(&id).cloned().unwrap_or_default();
-    for c in escaping {
-        if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))) {
-            union(&mut all, reach);
-        }
-    }
-    Some(all)
+    extent(arena, id).map(|e| e.outer)
+}
+// …the positioned boxes box `id` is the containing block of that are deeper in it than its children, in tree order.
+pub(crate) fn contained(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
+    extent(arena, id).and_then(|_| memo(arena).contained.get(&id).cloned()).unwrap_or_default()
 }
 // The boxes an element's box holds: its `::marker`, its `::before`, its flat-tree children — a box-less one replaced by
 // its own, and a container inside an `<svg>` by the `<foreignObject>`s it holds — and its `::after`, each one the current
@@ -2402,7 +2425,7 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
 fn declared_by_style(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let style = box_style(arena, id)?;
     let basis = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.cb_w).or_else(|| {
-        let p = crate::hit_test::box_parent(arena, id)?;
+        let p = box_parent(arena, id)?;
         Some(content_box(laid(arena, arena.get(p)?)?)[2])
     }).unwrap_or(0.0);
     let (lps, _) = crate::walk::edge_lps(&style).ok()?;

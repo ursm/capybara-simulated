@@ -79,6 +79,79 @@ RSpec.describe 'Event handler content attributes' do
     expect(got).to eq(['function', %w[live live]])
   end
 
+  # The function is named after its handler, but its name is no binding of its scope (HTML makes it with
+  # OrdinaryFunctionCreate): what the body calls by that name is the page's function, the element's or the window's handler
+  # — `<body onload="onload()">` recursed for ever (Chrome 159 and Firefox 162, every figure).
+  it 'binds no name of its own in the scope of its function' do
+    html = <<~HTML
+      <!DOCTYPE html><meta charset=utf-8>
+      <script>var log = []; function onload() { log.push('page') } let onresize = () => log.push('let');</script>
+      <body onload="log.push(onload === arguments.callee); onload()" onresize="onresize()">
+      <a onclick="onclick = null; log.push(this.onclick)"></a>
+      <b onclick="var onclick; log.push(typeof onclick)"></b>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const [a, b] = ['a', 'b'].map((name) => document.querySelector(name));
+        const {name, length} = b.onclick, source = b.onclick.toString();
+        dispatchEvent(new Event('resize'));
+        a.click();
+        b.click();
+        return [log, name, length, source];
+      })()
+    JS
+    expect(got).to eq([[false, 'page', 'let', nil, 'undefined'], 'onclick', 1, "function onclick(event) {\nvar onclick; log.push(typeof onclick)\n}"])
+  end
+
+  # A body that is no function body by itself is a syntax error, whatever it would be in the middle of a script (Chrome 159
+  # and Firefox 162: null, and an `error` event).
+  it 'makes no handler of a source that is no function body' do
+    got = session.evaluate_script(<<~JS)
+      ['foo(', '}, x: function () {', '} + function () {'].map((source) => {
+        const div = document.createElement('div');
+        let errors = 0;
+        window.onerror = () => { errors++; return true; };
+        div.setAttribute('onclick', source);
+        return [div.onclick, errors];
+      })
+    JS
+    expect(got).to eq([[nil, 1]] * 3)
+  end
+
+  # (Chrome 159 and Firefox 162; HTML names it `event` for every element.)
+  it "calls the event of an SVG element's handler evt" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('onclick', 'seen = [evt === event, arguments.length]');
+        g.dispatchEvent(new Event('click'));
+        return [seen, g.onclick.toString()];
+      })()
+    JS
+    expect(got).to eq([[true, 1], "function onclick(evt) {\nseen = [evt === event, arguments.length]\n}"])
+  end
+
+  it "lends a page whose policy refuses eval none of the driver's own compiling" do
+    csp = "script-src 'unsafe-inline'"
+    s   = simulated_session(->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => csp}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><body><script>
+        const got = [];
+        const tried = () => { try { return eval('1 + 1'); } catch (e) { return e.name; } };
+        window.onerror = () => { got.push(tried()); return true; };
+        const div = document.createElement('div');
+        for (const source of ['}', '}, onclick() {', '(']) {
+          div.setAttribute('onclick', source);
+          got.push(div.onclick);
+        }
+        document.title = JSON.stringify(got);
+      </script>
+    HTML
+    s.visit '/'
+    expect(s.title).to eq('["EvalError",null,"EvalError",null,"EvalError",null]')
+  end
+
   # A body adopted from or into a frame's document forwards to its new document's Window, the handler that Window's own
   # (Chrome 155 alike).
   it "forwards an adopted body's handlers to its document's Window" do

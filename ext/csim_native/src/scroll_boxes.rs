@@ -48,7 +48,7 @@ pub(crate) fn scrolling_element(engine: &mut StyleEngine, arena: &RealmArena, do
 // overflow says — that PROPAGATES to the viewport, whose offset the root keeps — and any rendered scroll container: a text input,
 // or a box that is no non-replaced inline (Chrome refuses the write on a `<span>` whose overflow computes to `auto`, and
 // on an `<img>`) and scrolls in an axis by its overflow as propagated. Everything else refuses the write and reads 0:
-// `overflow: visible` or `clip`, the body whose overflow went to the viewport, a box `display: none` left out.
+// `overflow: visible` or `clip`, the body whose overflow went to the viewport, a box `display: none` or `contents` left out.
 pub(crate) fn holds_scroll_offset(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, quirks: bool, now: f64) -> bool {
     let doc = arena.root_of(id);
     if arena.get(doc).is_some_and(|d| d.kind == NodeKind::Document) && scrolling_element(engine, arena, doc, quirks, now) == Some(id) {
@@ -60,7 +60,7 @@ pub(crate) fn holds_scroll_offset(engine: &mut StyleEngine, arena: &RealmArena, 
         engine.flush(arena, now);
         let Some(style) = primary_style(arena, id) else { return false };
         if !propagated_overflow(arena, id, &style).into_iter().any(scrolls)
-            || style.get_box().walk_display(node.rendering_tag()) == Display::Inline
+            || matches!(style.get_box().walk_display(node.rendering_tag()), Display::Inline | Display::Contents)
         {
             return false;
         }
@@ -90,6 +90,7 @@ pub(crate) fn scroll_holder(engine: &mut StyleEngine, arena: &RealmArena, id: No
 // { overflow: auto }` neither clips nor keeps an offset, while under `html { overflow: hidden }` the body scrolls).
 fn propagated_overflow(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> [Overflow; 2] {
     const VISIBLE: [Overflow; 2] = [Overflow::Visible, Overflow::Visible];
+    let Some(node) = arena.get(id) else { return VISIBLE };
     let doc = arena.root_of(id);
     if arena.get(doc).is_some_and(|d| d.kind == NodeKind::Document) {
         let root = document_element(arena, doc);
@@ -100,7 +101,7 @@ fn propagated_overflow(arena: &RealmArena, id: NodeId, style: &ComputedValues) -
             return VISIBLE;
         }
     }
-    used_overflow(style)
+    used_overflow(node, style)
 }
 
 // Whether a user scrolls the box `id` along each axis, as its keys do: `overflow: auto` or `scroll`, and the viewport, the
@@ -252,13 +253,11 @@ pub(crate) fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId,
 fn offset_scale(arena: &RealmArena, cid: i32, id: NodeId) -> f64 {
     if viewport_box(arena, cid) == Some(id) { 1.0 } else { crate::geometry::zoom_of(arena, id) }
 }
-// The scroll offset box `id` shows in `axis` as laid out: what it keeps, or 0 while it has no box (CSSOM View: `scrollTop`
-// of an element with no associated box is zero — Chrome reads 0 under `display: none` and the kept offset again once it is
-// shown).
-fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
-    let viewport = arena.layout_root == Some(id) && !arena.window_viewport.unrendered();
-    let shown = arena.get(id).filter(|node| viewport || crate::geometry::laid(arena, node).is_some());
-    shown.map_or(0.0, |node| node.scroll[axis])
+// The scroll offset box `id` shows in `axis` as laid out: what it keeps, or 0 while it has none to show (CSSOM View:
+// `scrollTop` of an element with no associated box is zero — Chrome and Firefox read 0 under `display: none` or `overflow:
+// visible`, and the kept offset again once it is a scroller again).
+pub(crate) fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
+    arena.get(id).filter(|_| crate::geometry::has_offset(arena, id)).map_or(0.0, |node| node.scroll[axis])
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
 // (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in

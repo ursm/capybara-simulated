@@ -3690,9 +3690,10 @@ impl StyleEngine {
     pub(crate) fn first_line_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
         self.first_lines.get(&id)
     }
-    // …and the style a box of `style` — `element`'s, or one of its pseudo-elements' — has on a first line, in one of style
-    // `parent` there: what it declares, and what it inherits from that.
-    pub(crate) fn inheriting(&self, arena: &RealmArena, element: NodeId, style: &ComputedValues, parent: &ComputedValues) -> Arc<ComputedValues> {
+    // …and the style a box of `style` — `element`'s, or one of its pseudo-elements' — has where what it is in has the style
+    // `parent`, on a first line or in a box placed by an anchor, laid out in a box of `layout_parent`: what it declares, and
+    // what it inherits from that.
+    pub(crate) fn inheriting(&self, arena: &RealmArena, element: NodeId, style: &ComputedValues, parent: &ComputedValues, layout_parent: &ComputedValues) -> Arc<ComputedValues> {
         in_arena(arena, self, || {
             let guard = self.lock.read();
             let inputs = CascadeInputs {
@@ -3707,7 +3708,7 @@ impl StyleEngine {
                 &inputs,
                 &StylesheetGuards::same(&guard),
                 Some(parent),
-                Some(parent),
+                Some(layout_parent),
                 FirstLineReparenting::No,
                 &PositionTryFallbacksTryTactic::default(),
                 None,
@@ -4577,7 +4578,7 @@ pub(crate) fn letter_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Compute
     arena.first_letters.borrow().get(&id).map(|letter| letter.style.clone())
 }
 // Whether an element of `style` generates no box but its contents do: `display: contents`.
-fn boxless(style: &ComputedValues) -> bool {
+pub(crate) fn boxless(style: &ComputedValues) -> bool {
     style.get_box().clone_display().is_contents()
 }
 // Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
@@ -4662,7 +4663,7 @@ impl RegisteredSpeculativePainters for NoPainters {
 // is checked against its `ComputedValuesInner`.
 const COMPUTED_VALUES_SIZE: usize = 248;
 const _: () = assert!(std::mem::size_of::<ComputedValues>() == COMPUTED_VALUES_SIZE, "stylo's ComputedValues changed: check `layout_relevant_change` lists every style struct");
-fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues) -> bool {
+pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues) -> bool {
     // (…a struct equal to `new`'s once its paint-only fields are `new`'s)
     macro_rules! same_but {
         ($get:ident) => {{
