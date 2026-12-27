@@ -474,6 +474,7 @@
   (CVE-2023-49092).
 - **The Sanitizer API**: `Element.setHTML()`, `ShadowRoot.setHTML()` and `Document.parseHTML()`, the `sanitizer` option of
   the methods named Unsafe, and `Sanitizer`.
+- Quitting a session whose page had drawn on a canvas could crash the process.
 
 ### Customizable selects
 
