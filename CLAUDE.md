@@ -623,6 +623,11 @@ Firefox 162, but for those that give a date:
   `chapters` track is shown; a cue whose time is set goes after its equals; one its new times take from the position has no
   `exit`; and one that ends before it starts enters and exits as playback comes to its start.
 - A media element removed from its document is paused from a task, HTML's a microtask (`media_playback_spec.rb`; 2026-12-27).
+- A `list-style-image` of no size of its own is about 0.4em, where CSS Lists 3 §3.3 sizes it by a default object size of 1em square
+  (`content_images_spec.rb`; 2026-12-27).
+- An `em` in a canvas context's `filter` is of the context's own `font`, HTML's the canvas element's; and a `url()` there of a
+  `<filter>` with no primitives draws as with none, where Filter Effects 1 §9.3 has nothing drawn (`canvas_filter_spec.rb`;
+  2026-12-27).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
