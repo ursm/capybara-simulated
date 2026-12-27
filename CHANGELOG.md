@@ -89,6 +89,8 @@
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- A `min-content` box holds the padding of an empty inline box after its last space, or after a space of `break-spaces` text,
+  and no longer counts it with the word after that.
 - `text-transform` follows the language of the text: Turkish and Azeri `i` is `İ`, Greek capitals lose their accents, a Dutch
   `ijs` is `IJs`, a Lithuanian `i` keeps its dot under an accent. What is several letters in its other case (`ß`, `ﬁ`) is laid
   out and painted so, and the label of an `<input type=button>` is as wide as its case is.

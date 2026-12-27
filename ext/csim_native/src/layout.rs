@@ -12104,6 +12104,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // common ancestor with the next is — no deeper than any box closed since (0, the block).
     let mut open_ws: smallvec::SmallVec<[u8; 8]> = smallvec::SmallVec::new();
     let (mut boundary, mut after) = (0usize, After::Nothing);
+    // …and how deep the text before the one at hand is common with it.
+    let mut shared: usize;
     macro_rules! boundary_wraps {
         () => {{
             let d = boundary.min(open_ws.len());
@@ -12114,30 +12116,22 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // the edges of all of them come to: every line, and what is between two opportunities, has those too.
     let mut clones: Vec<(usize, f64, f64)> = Vec::new();
     let (mut starts, mut ends) = (0.0f64, 0.0f64);
-    // (…and `last` what the last one closed: a box that closes with nothing placed since has its edge there, after a space at
-    // the end of it, and not with what follows — Chrome and Firefox)
-    let mut last: Option<f64> = None;
-    macro_rules! settle_last {
-        () => {{
-            if let Some(piece) = last.take() {
-                min = min.max(piece + ends);
-            }
-        }};
-    }
-    // (…one between two boxes' content: the opening edges since the last, `lead`, go with what they open — `led`, what the
-    // edges of the boxes around those come to)
+    // The opening edges since the last content, `lead`: an opportunity between two boxes' content falls before them, and they go
+    // with what they open — `led`, what the edges of the boxes around those come to. Any box closed since is before it.
     let mut lead = 0.0f64;
     let mut led = (0.0f64, 0.0f64);
+    // …and whether there is an opportunity after them too, at white space the space before them has collapsed: they are between
+    // two (but where the first space is in an inline box: Chrome and Firefox part there).
+    let mut lead_apart = false;
     macro_rules! no_lead {
         () => {{
-            lead = 0.0;
+            (lead, lead_apart) = (0.0, false);
             led = (starts, ends);
         }};
     }
     macro_rules! opportunity {
         () => {{
-            settle_last!();
-            last = Some(word);
+            min = min.max(word + ends);
             word = starts;
             no_lead!();
         }};
@@ -12145,15 +12139,21 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // The line a forced break ended, how wide its floats are, and its last word, where no box has opened since: one that closes
     // before anything is on the next has its closing edge there, as the line layout has it (Chrome; Firefox measures it on the next).
     let mut ended: Option<(f64, f64, f64)> = None;
-    // Past a space that is an opportunity, with no content since: how many of the inline boxes opened there are still open. An
-    // empty one's edges are a word of their own there (Chrome and Firefox: `aaa <span style="padding: 0 5px"></span>bbbb` is
-    // as wide as `bbbb`; Chrome counts them with what is before the space, which shows only where they are wider than
-    // the difference).
-    let mut empties: Option<usize> = None;
-    macro_rules! boundary_opportunity {
+    // Whether there is an opportunity after what the measure is past, which the next content takes (`place!`): the edges of a box
+    // that closes before that are on the line it ends, where the line layout has them (Chrome; Firefox puts an empty box's after
+    // a space on the next line, but not in an inline box, nor where the space is content: `break-spaces`).
+    let mut awaits = false;
+    macro_rules! place {
         () => {{
-            min = min.max(word - lead + led.1);
-            word = lead + led.0;
+            if std::mem::take(&mut awaits) {
+                min = min.max(word - lead + led.1);
+                word = lead + led.0;
+                if lead_apart {
+                    min = min.max(word);
+                    word = starts;
+                }
+            }
+            no_lead!();
         }};
     }
     macro_rules! end_line {
@@ -12162,14 +12162,13 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
             let beside = above.max(std::mem::take(&mut floats).width());
             max = max.max(line + ends + beside);
             min = min.max(word + ends);
-            settle_last!();
             ended = Some((line, beside, word));
             above = 0.0;
             line = starts;
             word = starts;
             no_lead!();
             pending_space = 0.0;
-            empties = None;
+            awaits = false;
             inline_on_line = false;
             pending_indent = if indent_each_line { if indent_hanging { 0.0 } else { indent_px } }
                              else if indent_hanging { indent_px } else { 0.0 };
@@ -12183,10 +12182,12 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
             if pending_space == 0.0 {
                 (pending_space, pending_joins) = ($w, true);
             }
-            pending_joins &= !wraps;
-            if wraps {
-                opportunity!();
-                empties = Some(0);
+            // (…and closes the word with the edges before it: `a<span style="padding-left: 9px"> b</span>`)
+            if wraps && pending_joins {
+                place!();
+                (awaits, pending_joins) = (true, false);
+            } else {
+                lead_apart |= wraps && awaits && shared == 0;
             }
         }};
     }
@@ -12213,15 +12214,16 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 take_indent!();
                 // (…where its own `white-space` wraps, as the line layout gives it)
                 if wraps {
-                    no_lead!();
+                    place!();
                     after = After::Wbr;
                 }
             }
             // An OUT-OF-FLOW box is not in the flow's inline stream: it contributes no advance to either
             // intrinsic width and brings no break opportunity — it is only a marker of where the flow reached,
             // and an intrinsic measure has no lines for that to mean anything on.
-            // (…though an empty inline box's edges beside one are no word of their own: Firefox, and Chrome but for one after them)
-            RUN_OOF => empties = None,
+            // (…though where it stands past a space, the edges round it and after it are the next line's: Chrome and Firefox)
+            RUN_OOF if awaits => place!(),
+            RUN_OOF => {}
             // A FLOAT packs beside its neighbours as an inline-level box does (a box holding two 50px floats wants
             // 100 at max-content, 50 at min-content), its margins with it — but it is not inline CONTENT: it takes
             // no pending space and brings no break opportunity.
@@ -12241,12 +12243,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 // An inline's EDGES here are the BASIS-LESS ones (`Run::plain`): an intrinsic measure
                 // has no percentage basis, so a `padding: 0 10%` inline contributes nothing where the laid-out
                 // line counts its resolved px.
-                settle_last!();
                 ended = None;
                 line += run.plain;
                 word += run.plain;
                 lead += run.plain;
-                empties = empties.map(|n| n + 1);
                 open_ws.push(run.ws_mode);
                 if inline_clones(run.font as usize) {
                     let close = closing_edge(&runs[ri + 1..]);
@@ -12255,11 +12255,6 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 }
             }
             RUN_CLOSE => {
-                // (…what the last opportunity closed goes on as long as nothing is placed since)
-                let trails = last.filter(|_| word == starts);
-                if trails.is_none() {
-                    settle_last!();
-                }
                 let ended_line = ended.as_mut().filter(|_| !inline_on_line && word == starts);
                 let cloned = clones.pop_if(|c| c.0 == open_ws.len());
                 if let Some((_, start, end)) = cloned {
@@ -12273,20 +12268,9 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                     (line, word) = (starts, starts);
                 } else {
                     line += run.plain;
-                    // (…its opening one on the line it was on)
-                    if let Some(before) = trails {
-                        last = Some(before + run.plain);
-                        word = starts;
-                    } else {
-                        word += run.plain;
-                    }
+                    word += run.plain;
                 }
                 no_lead!();
-                empties = empties.and_then(|n| n.checked_sub(1));
-                if empties.is_some() {
-                    opportunity!();
-                    after = After::Nothing;
-                }
                 open_ws.pop();
                 boundary = boundary.min(open_ws.len());
             }
@@ -12301,11 +12285,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                     _ => Within::of(run),
                 };
                 let opened = after.breaks_before(text, within, boundary_wraps!());
-                if opened {
-                    boundary_opportunity!();
-                }
-                no_lead!();
-                boundary = open_ws.len();
+                awaits |= opened;
+                shared = std::mem::replace(&mut boundary, open_ws.len());
                 // Per-character breaking is the OWNER's mode (the run's `metric`), never conditioned on what the run
                 // holds — a single CJK character in a paragraph must not stop its Latin words from breaking. Whether a
                 // WORD holds a wide character is asked per word below. (A ZWJ binds what follows it into its unit:
@@ -12353,11 +12334,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 } else {
                                     if !seg_open {
                                         // (…and one before a space that is content, where an emergency break may fall)
-                                        if brk_spaces && grapheme && inline_on_line {
-                                            boundary_opportunity!();
-                                        }
+                                        awaits |= brk_spaces && grapheme && inline_on_line;
                                         take_pending!();
-                                        empties = None;
                                         inline_on_line = true;
                                         seg_open = true;
                                     }
@@ -12371,14 +12349,13 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                     // opens one BEFORE and hangs outside the word it follows.
                                     // (…a tab from where the line starts that the last opportunity gives)
                                     if wraps && !brk_spaces {
-                                        opportunity!();
+                                        no_lead!();
                                     } else {
+                                        place!();
                                         word += if brk_spaces && u == 0x09 { measure_at(run, &[u], word)? } else { adv };
                                     }
                                     line += adv;
-                                    if brk_spaces {
-                                        opportunity!();
-                                    }
+                                    awaits |= wraps;
                                 }
                             }
                         } else if break_nl && nl > 0 {
@@ -12387,9 +12364,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                             }
                         } else if !break_nl && break_removed(text, start) {
                             // (…the zero-width space's own opportunity, with nothing beside it but what follows)
-                            if wraps {
-                                opportunity!();
-                            }
+                            awaits |= wraps;
                         } else if inline_on_line {
                             // A collapsed space: pending after content on the line, nothing at all at a line start
                             // — deleted there (CSS Text 3 §4.1.2), and no break opportunity with it: the word is
@@ -12408,8 +12383,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                         // trailing space (a word glued to the previous run, nothing pending, continues that word).
                         // …and the line's indent before it, so a TAB inside the word measures from the indented pen.
                         take_indent!();
+                        place!();
                         take_pending!();
-                        empties = None;
                         let word_wide = run_has_wide && text[start..i].iter().any(|&u| is_wide_unit(u));
                         // A HYPHEN or a zero-width space is an opportunity here too, or min-content would be the whole
                         // hyphenated word where the flow can break it (`well-known` measures `known`, not both halves glued) —
@@ -12443,8 +12418,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                                 if !grapheme && text[u + ulen - 1] == SOFT_HYPHEN {
                                     min = min.max(word + soft_hyphen_width(run)? + ends);
                                 }
-                                if u + ulen < i || units.ends_at(text[i - 1].into()) {
+                                if u + ulen < i {
                                     opportunity!();
+                                } else {
+                                    awaits = units.ends_at(text[i - 1].into());
                                 }
                                 u += ulen;
                             }
@@ -12468,29 +12445,20 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 let (imin, imax) = intrinsic_widths(c, inputs, all_runs, all_texts, grids, children)?;
                 let m = k.decl_margin_x;
                 take_indent!();
-                // (…a space a wrapping run queued was its opportunity already, `pend!`, and one of a run that does not wrap gives
-                // none)
-                let hard = pending_joins;
-                if after.breaks_anyway() {
-                    boundary_opportunity!();
-                }
+                // (…the opportunity of a space a wrapping run queued too, `pend!`, where one of a run that does not wrap gives none —
+                // and nothing where the line holds an inline box's edges alone, which no break leaves behind)
+                awaits |= after.breaks_anyway() || inline_on_line && !pending_joins && boundary_wraps!();
+                place!();
                 take_pending!();
-                empties = None;
-                // (…and nothing where the line holds an inline box's edges alone, which no break leaves behind)
-                if inline_on_line && !hard && boundary_wraps!() {
-                    boundary_opportunity!();
-                }
                 line += imax + m;
                 word += imin + m;
                 min = min.max(word);
                 inline_on_line = true;
                 (boundary, after) = (open_ws.len(), After::Atomic);
-                no_lead!();
             }
             _ => return None, // a run this measure does not model
         }
     }
-    settle_last!();
     // (…the last line closes without a reset)
     widest = widest.max(line);
     max = max.max(line + above.max(floats.width()));
