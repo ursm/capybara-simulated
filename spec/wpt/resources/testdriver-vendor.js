@@ -124,11 +124,17 @@
     return (doc && doc.defaultView) || globalThis;
   }
 
-  // Resolve on a macrotask, as a backend's reply comes, so what the action queued has run before the test reads state.
-  function settleThen() {
-    return new Promise((resolve) => {
-      if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(resolve, 0);
-      else resolve();
+  // Run a backend's action on the next task, as its command comes to it — not in the call: a test that wires up an
+  // EventWatcher after it (`Promise.all([send_keys(...), watcher.wait_for(...)])`: historical-search-event) has its
+  // listeners there first, and one that calls it in a `load` listener has that event over
+  // (navigate-form-userInitiated) — and resolve on a later one, as its reply comes, so what the action queued has run
+  // before the test reads state.
+  function backendTask(action) {
+    return new Promise((resolve, reject) => {
+      globalThis.setTimeout(() => {
+        try { action(); } catch (e) { reject(e); return; }
+        globalThis.setTimeout(resolve, 0);
+      }, 0);
     });
   }
 
@@ -138,41 +144,23 @@
     // go to what is focused)
     const doc = element.ownerDocument;
     const h = doc && element === doc.body ? 0 : w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
-    // Dispatch the keys on the NEXT task, not synchronously — real
-    // test_driver.send_keys is async, so a test that wires up an EventWatcher
-    // AFTER calling send_keys (e.g. `Promise.all([send_keys(...), watcher.wait_for(...)])`,
-    // where send_keys is evaluated first) registers its listeners before the keys
-    // fire (historical-search-event). A second task then resolves.
-    return new Promise((resolve, reject) => {
-      const run = () => {
-        try {
-          // (…WebDriver's "element send keys": the engine reads its keys — a modifier held until the NULL key or the
-          // end, the code points WebDriver names keys by — keys.rs `webdriver_keys`)
-          if (h !== undefined && typeof w.RustyRacer.steps.sendKeys === 'function') w.RustyRacer.steps.sendKeys(h, [{ kind: 'webdriver', value: String(keys == null ? '' : keys) }]);
-        } catch (e) { reject(e); return; }
-        if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(resolve, 0);
-        else resolve();
-      };
-      if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(run, 0);
-      else run();
+    // (…WebDriver's "element send keys": the engine reads its keys — a modifier held until the NULL key or the end, the
+    // code points WebDriver names keys by — keys.rs `webdriver_keys`)
+    return backendTask(() => {
+      if (h !== undefined && typeof w.RustyRacer.steps.sendKeys === 'function') w.RustyRacer.steps.sendKeys(h, [{ kind: 'webdriver', value: String(keys == null ? '' : keys) }]);
     });
   };
 
   window.test_driver.click = function (element) {
-    try {
-      const w = windowOf(element);
-      const h = w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
-      // clickResolve runs the trusted mousedown→mouseup→click sequence
-      // (+ checkbox/radio activation + focus). leavePending keeps any resulting
-      // submit/navigate intent in its pending slot so the driver's drain actions
-      // it — this JS-side click discards the return value the Ruby click path
-      // would otherwise consume (so without it a target=_blank submit is lost).
-      if (h && typeof w.RustyRacer.steps.clickResolve === 'function') {
-        w.RustyRacer.steps.clickResolve(h, null, { leavePending: true });
-      }
-      return settleThen();
-    } catch (e) {
-      return Promise.reject(e);
-    }
+    const w = windowOf(element);
+    const h = w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
+    // clickResolve runs the trusted mousedown→mouseup→click sequence
+    // (+ checkbox/radio activation + focus). leavePending keeps any resulting
+    // submit/navigate intent in its pending slot so the driver's drain actions
+    // it — this JS-side click discards the return value the Ruby click path
+    // would otherwise consume (so without it a target=_blank submit is lost).
+    return backendTask(() => {
+      if (h && typeof w.RustyRacer.steps.clickResolve === 'function') w.RustyRacer.steps.clickResolve(h, null, { leavePending: true });
+    });
   };
 })();

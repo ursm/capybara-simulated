@@ -4714,8 +4714,6 @@ css/motion/parsing/offset-path-shape-parsing.html:
   set the property value
 - e.style['offset-path'] = "shape(nonzero from 0px 0px, line to 10px 10px)" should
   set the property value
-css/selectors/focus-visible-006.html:
-- Focus should always match :focus-visible on content editable divs
 css/selectors/focus-visible-024.html:
 - ":focus-visible matches after accesskey on BUTTON"
 - ":focus-visible matches after accesskey on DIV"
@@ -9441,9 +9439,6 @@ intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
 - Navigation API intercept() focus reset should work if navigation was user-initiated
-- "[harness] TIMEOUT"
-navigation-api/navigate-event/navigate-form-userInitiated.html:
-- "<form> submission fires navigate event"
 navigation-api/navigation-methods/return-value/back-beforeunload.html:
 - back() inside onbeforeunload
 navigation-api/navigation-methods/return-value/forward-beforeunload.html:

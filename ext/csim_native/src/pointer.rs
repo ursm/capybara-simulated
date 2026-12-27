@@ -150,6 +150,7 @@ pub(crate) struct MousePointer {
     drag_mode: u32,
     drag_begun: bool,
     begin_only: bool,
+    into_frame: bool,
     // Where the pointer is, in its viewport, and where the press held was made.
     point: (f64, f64),
     press_point: (f64, f64),
@@ -264,6 +265,9 @@ pub(crate) const ABANDON: u32 = 128;
 // between the two, as the time between a user's `dragstart` and the first `drag` does (what a page schedules at
 // `dragstart` — SortableJS's ghost class, from a timer — has run before anything is dragged over).
 pub(crate) const BEGIN_ONLY: u32 = 64;
+// …and that it is over a frame's document, whose move it is: the container is entered, and has no `pointermove` or
+// `mousemove` of its own (Chrome 159, Firefox 162).
+pub(crate) const INTO_FRAME: u32 = 256;
 // What a gesture's end answers: whether its press's default action was prevented, and whether the pointer is making a
 // drag.
 pub(crate) const DRAGGING: u32 = 2;
@@ -453,6 +457,9 @@ impl MousePointer {
         let got = self.process_pending_capture(arena, -1);
         let Some(target) = self.target() else { return };
         self.boundaries(arena, hovered, target, got, true);
+        if self.into_frame {
+            return;
+        }
         self.fire("pointermove", target, None, -1, 0, When::Always);
         self.fire("mousemove", target, None, 0, 0, When::Compat);
         if let Some(source) = self.drag_source(arena) {
@@ -1384,6 +1391,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     mouse.at = at.or(mouse.at);
     mouse.held = held;
     mouse.begin_only = phases & BEGIN_ONLY != 0;
+    mouse.into_frame = phases & INTO_FRAME != 0;
     (mouse.phases, mouse.button, mouse.detail, mouse.cid) = (phases & (MOVE | PRESS | RELEASE | CANCEL), button, detail, cid);
     if phases & ABANDON != 0 {
         mouse.plan_abandon();
