@@ -46,12 +46,6 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script("[document.activeElement.id, fr.contentDocument.activeElement.tagName, log.join()]")).to eq(['a', 'BODY', ''])
   end
 
-  # `window.focus()` of a window whose document holds the focus — in a frame of it — moves nothing.
-  it 'keeps the focus in a frame as the page calls window.focus()' do
-    session.execute_script("fr.contentDocument.getElementById('x').focus(); log.length = 0; window.focus()")
-    expect(session.evaluate_script("[document.activeElement.id, fr.contentDocument.activeElement.id, fr.contentDocument.hasFocus(), log.join()]")).to eq(['fr', 'x', true, ''])
-  end
-
   # The user's keyboard shows the ring of what a click focused (Selectors 4: "If the user interacts with the page via
   # keyboard, the currently focused element should match :focus-visible").
   it 'shows the focus ring of a clicked button once a key is pressed' do

@@ -144,11 +144,11 @@ RSpec.describe 'Popover and dialog steps' do
     expect(s.evaluate_script('document.activeElement.id')).to eq('trigger')
   end
 
-  # HTML's "allow focus steps": the dialog and popover focusing steps of a cross-origin frame's document, which is not
-  # allowed to use "focus-without-user-activation" (default allowlist 'self') and has no transient activation, move no
-  # focus; its container's `allow` grants the feature. Chrome: ["", ""], ["", ""] (it ignores the `allow` token — the
-  # spec's rule kept), ["b", "c"] for a same-origin frame.
-  it 'runs no focusing steps in a cross-origin frame not allowed to focus', :every_host_local do
+  # HTML's "allow focus steps" of the dialog and popover focusing steps, in a cross-origin frame with no transient
+  # activation: Chrome 159 and Firefox 162 (2026-12-28) let it focus, where the text's default allowlist of
+  # "focus-without-user-activation" is 'self'; one its container's `allow` denies it to moves no focus (Chrome, the text;
+  # Firefox reads no policy).
+  it 'runs the focusing steps in a cross-origin frame, but one not allowed to focus', :every_host_local do
     frame = <<~HTML
       <!doctype html><meta charset=utf-8><dialog id=d><button id=b>b</button></dialog><div popover id=p><button autofocus id=c>c</button></div>
     HTML
@@ -156,17 +156,17 @@ RSpec.describe 'Popover and dialog steps' do
       body = env['SERVER_NAME'].start_with?('b.') || env['PATH_INFO'] == '/same' ? frame : <<~HTML
         <!doctype html><meta charset=utf-8><body>
         <iframe id=plain src="https://b.focus.example.test/"></iframe>
-        <iframe id=allowed allow="focus-without-user-activation" src="https://b.focus.example.test/"></iframe>
+        <iframe id=denied allow="focus-without-user-activation 'none'" src="https://b.focus.example.test/"></iframe>
         <iframe id=same src="/same"></iframe>
       HTML
       [200, {'content-type' => 'text/html'}, [body]]
     }
     s = simulated_session(pages)
     s.visit 'https://a.focus.example.test/'
-    got = %w[plain allowed same].map {|f|
+    got = %w[plain denied same].map {|f|
       s.within_frame(f) { s.evaluate_script('(() => { d.showModal(); const one = document.activeElement.id; d.close(); p.showPopover(); return [one, document.activeElement.id]; })()') }
     }
-    expect(got).to eq([['', ''], %w[b c], %w[b c]])
+    expect(got).to eq([%w[b c], ['', ''], %w[b c]])
   end
 
   # HTML "get the target popover": a `<button commandfor>` with a form owner is no popover's but where its `type` is

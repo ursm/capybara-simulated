@@ -180,16 +180,16 @@ pub(crate) enum By {
 // return"), else the focus update steps from its top-level traversable's current focus chain to the new one. The area
 // focused, where the steps ran to their end (None: a script was terminated).
 pub(crate) fn focusing_steps(scope: &mut v8::PinScope<'_, '_>, target: Target, by: By) -> Option<Option<Entry>> {
-    let area = match target {
+    let (area, asked) = match target {
         Target::Element(el) => {
             let Some(found) = crate::focus::focus_target_of(scope, el)? else { return Some(None) };
             let arena = &crate::dom::dom(scope).arena;
             match crate::focus::child_document_realm(arena, found) {
-                Some(child) => Entry::Viewport(child),
-                None => Entry::Element(found),
+                Some(child) => (Entry::Viewport(child), Some(found)),
+                None => (Entry::Element(found), None),
             }
         },
-        Target::Viewport(realm) => Entry::Viewport(realm),
+        Target::Viewport(realm) => (Entry::Viewport(realm), None),
     };
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(realm) = arena.entry_realm(area) else { return Some(None) };
@@ -208,7 +208,7 @@ pub(crate) fn focusing_steps(scope: &mut v8::PinScope<'_, '_>, target: Target, b
     }
     let old = current.map_or_else(Vec::new, |c| arena.focus_chain_of(c));
     let new = arena.focus_chain_of(area);
-    focus_update(scope, old, new, Some(area), system)?;
+    focus_update(scope, old, new, Some(area), asked, system)?;
     Some(Some(area))
 }
 
@@ -271,62 +271,76 @@ pub(crate) fn deactivate(arena: &mut RealmArena, el: NodeId) {
 // focus in a window without the system focus (`system` false) moves it in that window alone: no Window event, the
 // system focus where it was.
 //
-// Two explicit steps are kept where Chrome and Firefox both part from them: the container in the new chain gets its
-// `focus` and `focusin` (and in the old its `blur`), and a document staying on the chain fires no Window `blur` as the
-// focus goes into a frame of it — both engines fire none at the `<iframe>` and blur the page's Window.
-fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: Vec<Entry>, target: Option<Entry>, system: bool) -> Option<()> {
+// Chrome 159 and Firefox 162 both part from the steps over navigables (measured 2026-12-28), and these with them:
+//
+// - One Window has the focus, that of the document the focused area is in: it hears `blur` as the focus goes into a frame of
+//   its document, `focus` as it comes back, and the Windows between the two hear nothing. HTML's hears `blur` only where its
+//   document leaves the chain, and each one's joining it hears `focus`. (`document.hasFocus()` is HTML's, every document's
+//   on the chain — and so `document.activeElement` in that `blur` is the frame the focus went into, as Chrome has it and
+//   the pages that count the clicks into a frame ask; Firefox's is the body still.)
+// - A container hears nothing as the focus goes into what it contains, or out of it, and is no event's `relatedTarget`. It
+//   does where it is what was focused, `iframe.focus()` (`asked`) from outside it: Chrome's and HTML's, Firefox firing none
+//   there either; then it hears its `blur` as well once the focus leaves it (`container_focused`), wherever in it that went
+//   meanwhile. (Focused with the focus in it already, it is on both chains: nothing, HTML's and Firefox's.)
+fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: Vec<Entry>, target: Option<Entry>, asked: Option<NodeId>, system: bool) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     arena.focus_updates = arena.focus_updates.wrapping_add(1);
     let update = arena.focus_updates;
-    let new_docs: Vec<i32> = new.iter().filter_map(|e| if let Entry::Document(r) = *e { Some(r) } else { None }).collect();
-    let old_docs: Vec<i32> = old.iter().filter_map(|e| if let Entry::Document(r) = *e { Some(r) } else { None }).collect();
-    let system_before = arena.focus_chain();
+    let documents = |chain: &[Entry]| chain.iter().filter_map(|e| if let Entry::Document(r) = *e { Some(r) } else { None }).collect();
+    let moves = Moves { old_docs: documents(&old), new_docs: documents(&new), system_before: arena.focus_chain(), asked, system };
     while !old.is_empty() && old.last() == new.last() {
         old.pop();
         new.pop();
     }
-    let element = |e: Option<&Entry>| if let Some(&Entry::Element(el)) = e { Some(el) } else { None };
-    let related_blur = element(old.last()).and(element(new.last()));
-    let related_focus = element(new.last()).and(element(old.last()));
+    let related = |arena: &RealmArena, chain: &[Entry], joining: bool| match *chain.last()? {
+        Entry::Element(el) if chain.len() == 1 || moves.hears(arena, el, joining) => Some(el),
+        _ => None,
+    };
+    let (leaving, joining) = (related(arena, &old, false), related(arena, &new, true));
+    let (related_blur, related_focus) = (leaving.and(joining), joining.and(leaving));
     let mut committed = false;
     for (k, &entry) in old.iter().enumerate() {
-        match entry {
-            Entry::Element(el) => {
-                let arena = &mut crate::dom::dom(scope).arena;
-                if let Some(realm) = arena.document_realm_of(el).filter(|_| !new_docs.is_empty()) {
-                    if arena.realm_state(realm).and_then(|st| st.focus) == Some(el) {
-                        arena.designate(realm, None);
-                    }
-                }
-                // (…nor is it `:active`, pressed or its Space held as it loses the focus: Chrome, Firefox)
-                deactivate(arena, el);
-                let related = if k + 1 == old.len() { related_blur } else { None };
-                fire_focus_event(scope, "focusLost", el, related)?;
-            },
-            Entry::Document(realm) => {
-                if !committed {
-                    committed = true;
-                    commit(scope, &new_docs, &old_docs, &system_before, system)?;
-                }
-                if system {
-                    window_focus_event(scope, realm, "blur")?;
-                }
-            },
-            Entry::Viewport(_) => {},
+        if k > 0 && !committed {
+            committed = true;
+            commit(scope, &moves, &new)?;
+            // (…a Window's listener moved the focus itself: its focusing steps own the result)
+            if crate::dom::dom(scope).arena.focus_updates != update {
+                return Some(());
+            }
         }
-        // (…a listener moved the focus itself: its focusing steps own the result)
-        if crate::dom::dom(scope).arena.focus_updates != update {
-            return Some(());
+        let Entry::Element(el) = entry else { continue };
+        let arena = &mut crate::dom::dom(scope).arena;
+        let hears = k == 0 || moves.hears(arena, el, false);
+        if let Some(realm) = arena.document_realm_of(el).filter(|_| !moves.new_docs.is_empty()) {
+            if arena.realm_state(realm).and_then(|st| st.focus) == Some(el) {
+                arena.designate(realm, None);
+            }
+        }
+        // (…nor is it `:active`, pressed or its Space held as it loses the focus: Chrome, Firefox)
+        deactivate(arena, el);
+        if hears {
+            let related = if k + 1 == old.len() { related_blur } else { None };
+            fire_focus_event(scope, "focusLost", el, related)?;
+            if crate::dom::dom(scope).arena.focus_updates != update {
+                return Some(());
+            }
         }
     }
     if !committed {
-        commit(scope, &new_docs, &old_docs, &system_before, system)?;
-        // (…a Window the system focus left, blurred there, whose listener moved the focus)
+        commit(scope, &moves, &new)?;
         if crate::dom::dom(scope).arena.focus_updates != update {
             return Some(());
         }
     }
     for (k, &entry) in new.iter().enumerate().rev() {
+        if k == 0 && system {
+            if let Some(&realm) = moves.new_docs.first() {
+                tell_window(scope, realm, true)?;
+            }
+            if crate::dom::dom(scope).arena.focus_updates != update {
+                return Some(());
+            }
+        }
         match entry {
             Entry::Element(el) => {
                 let arena = &mut crate::dom::dom(scope).arena;
@@ -337,6 +351,9 @@ fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: 
                     arena.enter(realm).change_armed(el);
                     arena.latch_focus_ring(el);
                 }
+                if k > 0 && !moves.hears(arena, el, true) {
+                    continue;
+                }
                 let related = if k + 1 == new.len() { related_focus } else { None };
                 fire_focus_event(scope, "focusGained", el, related)?;
                 if crate::dom::dom(scope).arena.focus_updates != update {
@@ -345,7 +362,6 @@ fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: 
                 fire_focus_event(scope, "focusIn", el, related)?;
             },
             Entry::Viewport(realm) => crate::dom::dom(scope).arena.designate(realm, None),
-            Entry::Document(realm) if system => window_focus_event(scope, realm, "focus")?,
             Entry::Document(_) => {},
         }
         if crate::dom::dom(scope).arena.focus_updates != update {
@@ -355,23 +371,73 @@ fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: 
     Some(())
 }
 
+// The focus update steps' own: the documents of the two chains, innermost first, the system's focus chain before them, the
+// container that is what was focused, and whether the system focus moves.
+struct Moves {
+    old_docs: Vec<i32>,
+    new_docs: Vec<i32>,
+    system_before: Vec<i32>,
+    asked: Option<NodeId>,
+    system: bool,
+}
+
+impl Moves {
+    // Whether container `el` hears the focus come (`joining`) or go: where it is what was focused.
+    fn hears(&self, arena: &RealmArena, el: NodeId, joining: bool) -> bool {
+        if joining {
+            return self.asked == Some(el);
+        }
+        arena.document_realm_of(el).and_then(|r| arena.realm_state(r)).is_some_and(|st| st.container_focused == Some(el))
+    }
+}
+
 // The focus chain moved to the new one's documents (navigables.rs `set_focused_realm`; the system focus with it where
-// `system`), or out of the top-level traversable (`lose_system_focus`) — the Windows of another window's documents that
-// lost the system focus to it blurred — and the host told where that moved the chain.
-fn commit(scope: &mut v8::PinScope<'_, '_>, new_docs: &[i32], old_docs: &[i32], system_before: &[i32], system: bool) -> Option<()> {
+// `system`), each container on the way (`new`) its document's focused area, or out of the top-level traversable
+// (`lose_system_focus`) — the host told where that moved the chain, and the Window that had the focus blurred, another
+// window's that lost the system focus too.
+fn commit(scope: &mut v8::PinScope<'_, '_>, moves: &Moves, new: &[Entry]) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
-    let changed = match new_docs.first() {
-        Some(&realm) => arena.set_focused_realm(realm, system),
+    let changed = match moves.new_docs.first() {
+        Some(&realm) => arena.set_focused_realm(realm, moves.system),
         None => arena.lose_system_focus(),
     };
-    if !changed {
+    for entry in new.iter().skip(1) {
+        let Entry::Element(el) = *entry else { continue };
+        let Some(realm) = arena.document_realm_of(el) else { continue };
+        arena.designate(realm, Some(el));
+        arena.enter(realm).container_focused = moves.asked.filter(|&asked| asked == el);
+    }
+    let (from, to) = (moves.old_docs.first().copied(), moves.new_docs.first().copied());
+    // (…the Windows the focus comes to and by yet to hear of it: where a listener moves it on before, or the frame it is in
+    // goes, they never had it)
+    if moves.system && to != from {
+        for &realm in moves.new_docs.iter().filter(|&&r| Some(r) != from) {
+            arena.enter(realm).window_blurred = true;
+        }
+    }
+    if changed {
+        let other = moves.system_before.last().copied().filter(|r| !moves.old_docs.contains(r) && !moves.new_docs.contains(r));
+        if let Some(realm) = other {
+            tell_window(scope, realm, false)?;
+        }
+        crate::dom::call_host_step(scope, "focusChanged", &[])?;
+    }
+    let Some(realm) = from.filter(|_| moves.system && to != from) else { return Some(()) };
+    let outer = crate::dom::dom(scope).arena.window_blurring.replace(realm);
+    let told = tell_window(scope, realm, false);
+    crate::dom::dom(scope).arena.window_blurring = outer;
+    told
+}
+
+// Realm `realm`'s Window told that it has the focus, or has it no more, where that is news to it: one whose frame was
+// removed with the focus in it hears that it has it back as the focus next moves (Chrome; Firefox as it is removed).
+fn tell_window(scope: &mut v8::PinScope<'_, '_>, realm: i32, focused: bool) -> Option<()> {
+    let state = crate::dom::dom(scope).arena.enter(realm);
+    if state.window_blurred != focused {
         return Some(());
     }
-    let left: Vec<i32> = system_before.iter().rev().copied().filter(|r| !old_docs.contains(r) && !new_docs.contains(r)).collect();
-    for realm in left {
-        window_focus_event(scope, realm, "blur")?;
-    }
-    crate::dom::call_host_step(scope, "focusChanged", &[]).map(drop)
+    state.window_blurred = !focused;
+    window_focus_event(scope, realm, if focused { "focus" } else { "blur" })
 }
 
 fn fire_focus_event(scope: &mut v8::PinScope<'_, '_>, step: &str, el: NodeId, related: Option<NodeId>) -> Option<()> {
@@ -403,7 +469,7 @@ fn lose_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32, keeps: bool) 
             }
         }
     }
-    focus_update(scope, old, Vec::new(), None, true)
+    focus_update(scope, old, Vec::new(), None, None, true)
 }
 
 // HTML "update the rendering"'s focus fixup for realm `realm`'s document: "if the focused area of doc is not a focusable
@@ -445,12 +511,24 @@ pub(crate) fn reset_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<
             arena.body_element(doc).or_else(|| crate::scroll_boxes::document_element(arena, doc))
         }
     };
+    focus_or_viewport(scope, cid, target)
+}
+
+// "Run the focusing steps for" `target` "with the Document's viewport as the fallback target", as a navigation within realm
+// `cid`'s document ends, and the starting point moved to it. (…the viewport of a document the focus is not in taking it from
+// none, neither from the page round a frame nor from a frame of the document: Chrome and Firefox both, where the steps as
+// HTML writes them would.)
+fn focus_or_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, target: Option<NodeId>) -> Option<()> {
     let focusable = match target {
         Some(el) => crate::focus::focus_target_of(scope, el)?.is_some(),
         None => false,
     };
-    let to = target.filter(|_| focusable).map_or(Target::Viewport(cid), Target::Element);
-    focusing_steps(scope, to, By::Script)?;
+    let arena = &crate::dom::dom(scope).arena;
+    if let Some(el) = target.filter(|_| focusable) {
+        focusing_steps(scope, Target::Element(el), By::Script)?;
+    } else if arena.window_focus_chain(arena.top_level_realm(cid)).last() == Some(&cid) {
+        focusing_steps(scope, Target::Viewport(cid), By::Script)?;
+    }
     crate::dom::dom(scope).arena.enter(cid).focus_start = target.map(crate::focus::StartingPoint::Node);
     Some(())
 }
@@ -494,22 +572,11 @@ fn flush_autofocus_candidates(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> O
 
 // HTML "scroll to the fragment"'s focus for realm `cid`'s document, its target element just set: "Run the focusing steps
 // for target, with the Document's viewport as the fallback target. Move the sequential focus navigation starting point to
-// target." — a link to a fragment taking the focus from the link (Chrome, Firefox). (…the viewport of a document the focus
-// is not in, a frame's, taking it from none: Chrome and Firefox both, where the steps as HTML writes them would bring the
-// focus into the frame, out of the field its parent has focused.)
+// target." — a link to a fragment taking the focus from the link (Chrome, Firefox).
 pub(crate) fn fragment_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
-    let doc = arena.realm_document(cid)?;
-    let target = arena.target_element_of(cid, doc)?;
-    let focusable = crate::focus::focus_target_of(scope, target)?.is_some();
-    let arena = &crate::dom::dom(scope).arena;
-    if focusable {
-        focusing_steps(scope, Target::Element(target), By::Script)?;
-    } else if arena.window_focus_chain(arena.top_level_realm(cid)).contains(&cid) {
-        focusing_steps(scope, Target::Viewport(cid), By::Script)?;
-    }
-    crate::dom::dom(scope).arena.enter(cid).focus_start = Some(crate::focus::StartingPoint::Node(target));
-    Some(())
+    let target = arena.target_element_of(cid, arena.realm_document(cid)?)?;
+    focus_or_viewport(scope, cid, Some(target))
 }
 
 // The element a press on `n` focuses (focus.rs `press_target`), or, where none can take the focus, its document's
@@ -555,7 +622,9 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
                 deactivate(arena, active);
             }
             arena.enter(to_realm).keyboard_modality();
-            let area = focusing_steps(scope, Target::Element(next), By::User)?;
+            // (…a frame with nothing focusable in it a stop as its document, not itself what is focused: Chrome, Firefox)
+            let stop = crate::focus::child_document_realm(arena, next).map_or(Target::Element(next), Target::Viewport);
+            let area = focusing_steps(scope, stop, By::User)?;
             // (…a date or time control entered from its end, at its picker's button: Chrome, Firefox)
             let arena = &mut crate::dom::dom(scope).arena;
             if reverse && crate::focus::document_focus(arena, next) == Some(next) {
@@ -577,27 +646,33 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
     }
 }
 
-// `window.focus()` of realm `realm`'s window: HTML "run the focusing steps with current" (its navigable) — its document,
-// which keeps its focused area: the focus goes back to that (a browser's window regaining the focus refocuses what had
-// it), its viewport where it has none. (HTML would designate the viewport, blurring a focused input of a page that calls
-// `window.focus()` on itself, which no browser does.)
+// `window.focus()` of realm `realm`'s window: HTML "run the focusing steps with current" (its navigable) — its document's
+// viewport, taken out of a frame of it that has the focus (Chrome 159, Firefox 162); but where the focus is not within it,
+// what its document kept focused, its viewport where it kept nothing (a browser's window regaining the focus refocuses
+// what had it). (HTML would designate the viewport there too, and blur a focused input of a page that calls
+// `window.focus()` on itself, which no browser does.) Nothing in the `blur` its Window is told as the focus goes into a
+// frame of it, which keeps the focus (Chrome, Firefox); nor, for the top-level window the focus stays within, in the
+// `blur` of any Window (both — a document between the two takes the focus as the text has it and Firefox does, Chrome's
+// going on to where it was bound).
 fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     if arena.realm_document(realm).is_none() || !crate::focus::allow_focus_steps(arena, realm) {
         return Some(());
     }
-    // (…a document with the focus already — the focus in it, or in a frame of it — keeps it where it is)
-    if arena.focus_chain().contains(&realm) {
+    let chain = arena.focus_chain();
+    let within = chain.contains(&realm);
+    let top = arena.top_level_realm(realm);
+    let going = arena.window_blurring.is_some_and(|told| told == realm || (within && realm == top));
+    if chain.last() == Some(&realm) || going {
         return Some(());
     }
-    let area = arena.kept_area(realm);
-    let top = arena.top_level_realm(realm);
+    let area = if within { Entry::Viewport(realm) } else { arena.kept_area(realm) };
     if arena.currently_focused_area(top) == Some(area) {
         return Some(());
     }
     let old = arena.current_focus_chain(top);
     let new = arena.focus_chain_of(area);
-    focus_update(scope, old, new, Some(area), true)
+    focus_update(scope, old, new, Some(area), None, true)
 }
 
 // The system focus to the window of realm `top`, as the window manager gives it: a pop-up `window.open` made with
@@ -611,7 +686,7 @@ pub(crate) fn window_takes_system_focus(scope: &mut v8::PinScope<'_, '_>, top: i
     let arena = &crate::dom::dom(scope).arena;
     let area = arena.kept_area(top);
     let new = arena.focus_chain_of(area);
-    focus_update(scope, Vec::new(), new, Some(area), true)
+    focus_update(scope, Vec::new(), new, Some(area), None, true)
 }
 
 // ── the ops ──────────────────────────────────────────────────────────────────────────────────────────────────────────

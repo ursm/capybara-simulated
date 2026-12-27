@@ -1216,6 +1216,8 @@ pub(crate) struct RealmArena {
     pub(crate) previously_focused: rustc_hash::FxHashMap<NodeId, NodeId>,
     // How many focus update steps have begun: one that a listener's own moved the focus during stops (focus_update.rs).
     pub(crate) focus_updates: u32,
+    // …and the realm whose Window is being told its `blur` as the focus goes on from its document.
+    pub(crate) window_blurring: Option<i32>,
     // Each focused text control's value as it was focused, and whether the user edited it since (change_on_blur.rs).
     pub(crate) change_baselines: crate::change_on_blur::ChangeBaselines,
     // The elements set through an element reference's IDL attribute, by element and attribute (element_references.rs).
@@ -1471,6 +1473,10 @@ pub(crate) struct RealmState {
     // …whether that one does NOT have the focus, `:focus` matching it not: its document off the focus chain, or it a
     // container of one on it (navigables.rs `refresh_focus_hidden`).
     pub(crate) focus_hidden: bool,
+    // …the container it was, where that itself was focused, not what it contains (focus_update.rs `Moves::hears`)…
+    pub(crate) container_focused: Option<NodeId>,
+    // …and whether the last its Window heard of the focus is that it lost it.
+    pub(crate) window_blurred: bool,
     pub(crate) hover: Option<NodeId>,
     // …and the one being activated — carrying STATE_ACTIVE — from which `:active` walks up. Each with the labeled controls
     // of the labels among them, which match too (HTML §4.16.3: "any element that is the labeled control of a label element

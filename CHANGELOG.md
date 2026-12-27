@@ -645,6 +645,13 @@ A page that works in every browser is to work here, so what both engines do goes
   (`Content-Disposition: attachment`) is saved. So is one to the page's own origin that is redirected to another; one to
   the page's own origin is requested as a navigation.
 - A form posted to a new window, or to the top, from a frame under another site's page sends its `SameSite` cookies.
+- **As the focus goes into a frame, the page's `window` hears `blur`, and `focus` as it comes back**; the `<iframe>` hears
+  nothing, unless `iframe.focus()` brought the focus there. Pages that count the clicks into a frame ask
+  `document.activeElement` in that `blur`: it is the `<iframe>`.
+- `window.focus()` takes the focus out of a frame of the page. A frame of another origin takes the focus with no click in it
+  (`focus()`, a dialog, a popover), unless its `allow` denies it `focus-without-user-activation`, but never by `autofocus`; and a
+  navigation a frame or the page round it intercepts leaves the focus where it is, unless its document has something with
+  `autofocus`.
 - `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
   the image is in the viewport.
 - `scrollIntoView` reads `block` and `inline` in the writing mode of the element, not of its scroller.

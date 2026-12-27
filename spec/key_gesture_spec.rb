@@ -284,15 +284,9 @@ RSpec.describe 'Key gestures' do
   # only for the top-level traversable's focused area, else runs the focus update steps up the chain), and the page's
   # keys go to the frame's field focused (Chrome and Selenium). Each window's styles current for the walk: a sheet the
   # frame was just given hides its field from it.
-  # The events are HTML's focus update steps', the SPEC over Chrome 155 (CDP keys giving its window the focus first) on
-  # three points. The old chain is blurred and the new one focused entry by entry, the `<iframe>` among them — "If entry
-  # is an element, let blur event target be entry" — where Chrome fires nothing at it unless it was focused as itself.
-  # A Document entry's Window gets its `blur` / `focus` as its document leaves the chain or joins it, the page's never
-  # while the focus is in its frame (common to both chains) — where Chrome blurs the page's Window as a frame's field
-  # takes the focus, and flips both Windows once more on `fr.focus()`. And a document keeps its focused area as the focus
-  # leaves it (only the new chain's entries are designated) — where Chrome empties the frame's `activeElement`; it
-  # matches `:focus` no more all the same (HTML §4.16.3: an element "listed in the current focus chain"). The page's
-  # Window does get its `blur` as Tab takes the focus out to the user agent's controls, and its `focus` back (Chrome too).
+  # The events are Chrome 159's and Firefox 162's (`spec/frame_focus_spec.rb`): the Window the focus leaves blurred, the one
+  # it comes to focused, the `<iframe>` told nothing — but what `fr.focus()` tells it, HTML's and Chrome's. The page's Window
+  # gets its `blur` as Tab takes the focus out to the user agent's controls, and its `focus` back (Chrome too).
   it 're-enters a frame, fires the frame chain\'s focus events, and types the page\'s keys there' do
     s = session_of(%(<input id=a><iframe id=fr srcdoc="<input id=p><input id=q><input id=r>"></iframe><input id=z>))
     s.execute_script(<<~JS)
@@ -308,7 +302,7 @@ RSpec.describe 'Key gestures' do
     log(s)
     s.execute_script("const p = fr.contentDocument.getElementById('p'); p.focus(); a.focus(); p.focus()")
     expect(path.()).to eq(['fr', 'p', true])
-    expect(log(s)).to eq(['blur a', 'focus fr', 'fr:winfocus', 'fr:focus p', 'fr:blur p', 'fr:winblur', 'blur fr', 'focus a', 'blur a', 'focus fr', 'fr:winfocus', 'fr:focus p'])
+    expect(log(s)).to eq(['blur a', 'winblur', 'fr:winfocus', 'fr:focus p', 'fr:blur p', 'fr:winblur', 'winfocus', 'focus a', 'blur a', 'winblur', 'fr:winfocus', 'fr:focus p'])
     s.send_keys('x', :tab)
     expect(path.()).to eq(['fr', 'q', true])
     s.execute_script("const st = fr.contentDocument.createElement('style'); st.textContent = '#r { visibility: hidden }'; fr.contentDocument.head.append(st)")
@@ -316,7 +310,7 @@ RSpec.describe 'Key gestures' do
     s.send_keys(:tab)
     expect(path.()).to eq(['z', 'BODY', false])
     expect(s.evaluate_script("fr.contentDocument.querySelectorAll(':focus').length")).to eq(0)
-    expect(log(s).grep(/^(fr:)?(win)?(focus|blur)/)).to eq(['fr:blur q', 'fr:winblur', 'blur fr', 'focus z'])
+    expect(log(s).grep(/^(fr:)?(win)?(focus|blur)/)).to eq(['fr:blur q', 'fr:winblur', 'winfocus', 'focus z'])
     # (…Tab past the last: the focus to the user agent's controls, a new chain empty — the page's Window blurred, as
     # Chrome does — and back at the start, its Window focused first)
     s.send_keys(:tab)
@@ -344,7 +338,7 @@ RSpec.describe 'Key gestures' do
     r = [path.()]
     s.execute_script('a.focus()')
     expect(r << path.()).to eq([['fr', 'BODY', true], ['a', 'BODY', false]])
-    expect(log(s)).to eq(['fr:blur p', 'fr:winblur', 'blur fr', 'focus a'])
+    expect(log(s)).to eq(['fr:blur p', 'fr:winblur', 'winfocus', 'focus a'])
   end
 
   # A field blurred in a frame leaves the focus in the frame, on its viewport — Chrome 159 and Firefox 162 both, over HTML's
@@ -374,6 +368,6 @@ RSpec.describe 'Key gestures' do
     log(s)
     s.execute_script('fr.blur()')
     expect(s.evaluate_script(state)).to eq(['BODY', '', true, false, 0])
-    expect(log(s)).to eq(['fr:blur q', 'fr:winblur', 'blur fr'])
+    expect(log(s)).to eq(['fr:blur q', 'fr:winblur', 'winfocus'])
   end
 end
