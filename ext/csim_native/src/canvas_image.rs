@@ -20,6 +20,9 @@ const VIDEO: u32 = 4;
 // …and what only the painter draws of an element: a video's poster frame (media.rs `poster_frame`).
 const POSTER: u32 = 5;
 
+// The most pixels, each way, a part of an SVG image too large to be drawn whole is drawn in.
+const MOST_SIDE: u32 = 4096;
+
 // The verdict: usable — its pixels to draw, or transparent black (`blank`: a canvas never drawn on, a bitmap of none) —
 // bad (nothing drawn: an image not yet decodable or of no size, a video with no frame, a canvas too large for any
 // bitmap, which Chrome draws nothing of), or an InvalidStateError for one detached, of no area, or broken.
@@ -324,9 +327,18 @@ fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &Ima
         let [iw, ih] = judged.size.map(f64::from);
         let axes = crate::canvas::axes_scale(&m);
         let scale = [dw / sw * axes[0], dh / sh * axes[1]].map(|by| by.max(1.0));
-        let found = match vector.filter(|_| scale != [1.0; 2] || unsized_in.is_some() || !crate::image_decode::fits(judged.size[0], judged.size[1])) {
-            Some(v) => Ok(v.drawn([iw, ih], scale).map(|b| (crate::dom::u8_clamped_array(scope, b.rgba.clone()), SRGB, [b.width, b.height].map(f64::from)))),
-            None => pixels_of(scope, h, src, &judged).map(|(pixels, space)| Some((pixels, space, [iw, ih]))),
+        let fits = crate::image_decode::fits(judged.size[0], judged.size[1]);
+        let found = match vector.filter(|_| scale != [1.0; 2] || unsized_in.is_some() || !fits) {
+            Some(v) if fits => Ok(v.drawn([iw, ih], scale).map(|b| {
+                let [bw, bh] = [b.width, b.height].map(f64::from);
+                let [across, down] = [bw / iw, bh / ih];
+                (crate::dom::u8_clamped_array(scope, b.rgba.clone()), SRGB, [bw, bh], [sx * across, sy * down, sw * across, sh * down])
+            })),
+            Some(v) => Ok(v.part([iw, ih], [dw / sw * axes[0], dh / sh * axes[1]].map(|by| by.min(f64::from(MOST_SIDE) / sw.max(sh))), [sx, sy, sw, sh]).map(|b| {
+                let [bw, bh] = [b.width, b.height].map(f64::from);
+                (crate::dom::u8_clamped_array(scope, b.rgba), SRGB, [bw, bh], [0.0, 0.0, bw, bh])
+            })),
+            None => pixels_of(scope, h, src, &judged).map(|(pixels, space)| Some((pixels, space, [iw, ih], [sx, sy, sw, sh]))),
         };
         let found = match found {
             Ok(found) => found,
@@ -335,9 +347,8 @@ fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &Ima
                 return GOOD;
             }
         };
-        if let Some((pixels, space, [bw, bh])) = found {
-            let [across, down] = [bw / iw, bh / ih];
-            let paint = [6.0, bw, bh, f64::from(space), sx * across, sy * down, sw * across, sh * down, dx, dy, dw, dh, f64::from(u8::from(smoothing))];
+        if let Some((pixels, space, [bw, bh], [sx, sy, sw, sh])) = found {
+            let paint = [6.0, bw, bh, f64::from(space), sx, sy, sw, sh, dx, dy, dw, dh, f64::from(u8::from(smoothing))];
             let shape = if !smoothing && m[1] == 0.0 && m[2] == 0.0 {
                 Shape::Box(hard_box(m, [dx, dy, dw, dh]))
             } else {
@@ -394,9 +405,17 @@ fn canvas_create_pattern(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         return rv.set_uint32(judged.verdict);
     }
     let Ok(repetition) = u32::try_from(args.get(6).int32_value(scope).unwrap_or(-1)) else { return rv.set_uint32(BAD_REPETITION) };
+    // (…an SVG image too large for its pixels in as many as it is shown in)
+    let vast = src.vector(scope).filter(|_| !crate::image_decode::fits(judged.size[0], judged.size[1]));
+    let size = judged.size.map(f64::from);
+    if let Some(drawn) = vast.and_then(|vector| vector.drawn(size, [1.0; 2])) {
+        let (pixels, tile) = (crate::dom::u8_clamped_array(scope, drawn.rgba.clone()), [drawn.width, drawn.height].map(f64::from));
+        crate::canvas_paint::init_pattern(scope, args.get(0), args.get(1), pixels, tile, [size[0] / tile[0], size[1] / tile[1]], repetition, SRGB, judged.tainted);
+        return rv.set_uint32(GOOD);
+    }
     let Ok((pixels, space)) = pixels_of(scope, h, &src, &judged) else { return throw_oom(scope) };
     let Some(tile) = copy_of(scope, pixels) else { return throw_oom(scope) };
-    crate::canvas_paint::init_pattern(scope, args.get(0), args.get(1), tile, judged.size.map(f64::from), repetition, space, judged.tainted);
+    crate::canvas_paint::init_pattern(scope, args.get(0), args.get(1), tile, size, [1.0; 2], repetition, space, judged.tainted);
     rv.set_uint32(GOOD);
 }
 
@@ -440,16 +459,26 @@ impl Steps {
     }
     // An SVG image as they take it: "if image's media data has no natural dimensions …, it should be rendered to a bitmap of the
     // size specified by the resizeWidth and the resizeHeight options", None for one of neither or either missing (as Chrome
-    // has it, of an image short of either dimension); any other as large as it is resized to.
-    fn drawn(&self, vector: &Vector) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
+    // has it, of an image short of either dimension); any other as large as it is resized to, and of one too large to be drawn
+    // whole what it is cropped to. And the steps left to do to that.
+    fn drawn(self, vector: &Vector) -> Option<(std::sync::Arc<crate::image_decode::Bitmap>, Steps)> {
         if !vector.is_sized() {
-            return self.resize.iter().all(|v| !v.is_nan()).then(|| vector.exact(self.resize, [1.0; 2])).flatten();
+            let drawn = self.resize.iter().all(|v| !v.is_nan()).then(|| vector.exact(self.resize, [1.0; 2])).flatten()?;
+            return Some((drawn, self));
         }
-        let whole = vector.whole([1.0; 2])?;
-        let [w, h] = [whole.width, whole.height].map(f64::from);
+        let (w, h) = vector.natural.concrete();
+        let [w, h] = [w, h].map(|n| n.round().max(1.0));
+        let fits = crate::image_decode::fits(w as u32, h as u32);
+        if let Some(crop) = self.crop.filter(|_| !fits) {
+            let [x, y, cw, ch] = crate::canvas::normalized(crop);
+            let shown = crate::intersection::intersect([x, y, cw, ch], [0.0, 0.0, w, h]).filter(|r| r[2] > 0.0 && r[3] > 0.0).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let part = crate::image_decode::fits(shown[2] as u32, shown[3] as u32).then(|| vector.part([w, h], [1.0; 2], shown)).flatten()?;
+            return Some((part.into(), Steps { crop: Some([x - shown[0], y - shown[1], cw, ch]), ..self }));
+        }
         let by = [self.resize[0] / w, self.resize[1] / h];
-        let scale = [if by[0].is_nan() { by[1] } else { by[0] }, if by[1].is_nan() { by[0] } else { by[1] }];
-        if self.crop.is_some() || !scale.iter().any(|&by| by > 1.0) { Some(whole) } else { vector.whole(scale) }
+        let scale = [[by[0], by[1]], [by[1], by[0]]].map(|by| by.into_iter().find(|by| !by.is_nan()).unwrap_or(1.0));
+        let enlarged = self.crop.is_none() && scale.iter().any(|&by| by > 1.0);
+        Some((vector.whole(if enlarged || !fits { scale } else { [1.0; 2] })?, self))
     }
     // The pixels cropped, resized and flipped (`bitmap_pixels`), their size, and whether they are other pixels than the
     // source's — none for a size too large to hold, which browsers too report an InvalidStateError (their max-texture limit).
@@ -527,7 +556,7 @@ fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         return rv.set_uint32(judged.verdict);
     }
     if let Some(vector) = src.vector(scope) {
-        let Some(b) = steps.drawn(&vector) else { return rv.set_uint32(BAD) };
+        let Some((b, steps)) = steps.drawn(&vector) else { return rv.set_uint32(BAD) };
         let p = Pixels { source: Source::Owned(b.rgba.clone()), size: [b.width, b.height], wide: v8::null(scope).into(), display_p3: false, tainted: judged.tainted };
         return hand_back(scope, &steps, p, &mut rv);
     }
@@ -568,9 +597,7 @@ fn image_bitmap_of_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let Some(bytes) = bytes_read(args.get(1), None) else { return rv.set_uint32(UNDECODABLE) };
     let decoded = std::panic::catch_unwind(|| crate::image_decode::decode(&bytes, steps.fit()));
     let Ok(crate::image_decode::Decoded::Bitmap(b)) = decoded else { return rv.set_uint32(UNDECODABLE) };
-    // (…an SVG image's drawn at its own size)
-    let whole = b.vector.as_ref().and_then(|v| v.whole([1.0; 2]));
-    let b = match &whole { Some(w) => crate::image_decode::Bitmap { rgba: w.rgba.clone(), ..b }, None => b };
+    // (…an SVG image's is none it takes: Chrome and Firefox)
     if b.rgba.is_empty() {
         return rv.set_uint32(UNDECODABLE);
     }

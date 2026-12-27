@@ -82,7 +82,7 @@ pub(crate) struct Data {
 }
 impl Data {
     fn has_pixels(&self) -> bool {
-        self.bitmap.is_some() || (self.vector.is_some() && crate::image_decode::fits(self.size[0], self.size[1]))
+        self.bitmap.is_some() || self.vector.is_some()
     }
 }
 

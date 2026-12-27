@@ -302,4 +302,59 @@ RSpec.describe 'an SVG image as a document' do
     JS
     read.zip(cases) {|alpha, (name, content, _, expected)| expect(alpha).to be_within(1).of(expected), "#{name}: #{content}: #{alpha}" }
   end
+
+  # (Both engines: a root of no namespace, or of another, is no SVG image.)
+  it "is an image only with SVG's namespace" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    session.visit '/'
+    read = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      Promise.all([
+        '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>',
+        '<s:svg xmlns:s="http://www.w3.org/2000/svg" width="30" height="20"/>',
+        '<svg width="30" height="20"/>',
+        '<svg xmlns="http://www.w3.org/1999/xhtml" width="30" height="20"/>'
+      ].map(svg => new Promise(resolve => {
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth);
+        image.onerror = () => resolve('error');
+        image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+      }))).then(done);
+    JS
+    expect(read).to eq([30, 30, 'error', 'error'])
+  end
+
+  # (…of 200 million pixels, which neither engine holds whole: both draw it as any other.)
+  it 'is drawn on a canvas however large it is' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    session.visit '/'
+    read = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const image = new Image();
+      image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="10000">
+        <rect width="10000" height="10000" fill="red"/><rect x="10000" width="10000" height="10000" fill="lime"/></svg>`);
+      const drawn = draw => {
+        const context = Object.assign(document.createElement('canvas'), {width: 40, height: 20}).getContext('2d');
+        draw(context);
+        return [10, 30].map(x => { const [r, g] = context.getImageData(x, 10, 1, 1).data; return r ? 'red' : g ? 'lime' : 'none'; }).join(' ');
+      };
+      image.decode().then(async () => {
+        const small = await createImageBitmap(image, {resizeWidth: 40});
+        const part = await createImageBitmap(image, 9980, 0, 40, 20);
+        done([
+          drawn(context => context.drawImage(image, 0, 0, 40, 20)),
+          drawn(context => context.drawImage(image, 0, 0)),
+          drawn(context => context.drawImage(image, 9980, 0, 40, 20, 0, 0, 40, 20)),
+          drawn(context => {
+            context.scale(40 / 20000, 20 / 10000);
+            context.fillStyle = context.createPattern(image, 'repeat');
+            context.fillRect(0, 0, 20000, 10000);
+          }),
+          `${small.width}x${small.height}`, drawn(context => context.drawImage(small, 0, 0)),
+          `${part.width}x${part.height}`, drawn(context => context.drawImage(part, 0, 0))
+        ]);
+      }).catch(error => done(String(error)));
+    JS
+    expect(read).to eq(['red lime', 'red red', 'red lime', 'red lime', '40x20', 'red lime', '40x20', 'red lime'])
+  end
 end

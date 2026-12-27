@@ -77,6 +77,9 @@
 - Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —
   and one of a turned element is turned with it.
 - What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.
+- An SVG image too large to be drawn whole is drawn on a canvas, in a pattern and in an `ImageBitmap`, and an SVG document whose
+  root has no `xmlns` is a broken image, as in browsers.
+- `createImageBitmap` rounds the dimension its resize leaves out up, and refuses an SVG document's `Blob`.
 - A canvas is tainted by a `<feImage>` of another origin that failed to load, or has a `crossorigin`, too.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
   do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).

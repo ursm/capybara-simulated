@@ -89,6 +89,39 @@ RSpec.describe 'image decode' do
     expect(got).to eq([20, 20, 5, 5])
   end
 
+  # (HTML: the dimension left out is "rounded up to the nearest integer". Chrome and Firefox both.)
+  it "rounds up the dimension createImageBitmap's resize leaves out" do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const source = Object.assign(document.createElement('canvas'), {width: 30, height: 20});
+      const resized = (...options) => createImageBitmap(source, ...options).then(bitmap => `${bitmap.width}x${bitmap.height}`);
+      Promise.all([
+        resized({resizeWidth: 20}), resized({resizeWidth: 10}), resized({resizeWidth: 45}), resized({resizeHeight: 7}), resized({resizeHeight: 13}),
+        resized(0, 0, 3, 7, {resizeWidth: 10})
+      ]).then(done);
+    JS
+    expect(got).to eq(%w[20x14 10x7 45x30 11x7 20x13 10x24])
+  end
+
+  # (HTML has the user agent decide what image data a Blob is of; neither Chrome nor Firefox takes an SVG document's.)
+  it "refuses createImageBitmap an SVG image's Blob, and takes the image" do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>';
+      const image = new Image();
+      image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+      Promise.all([
+        createImageBitmap(new Blob([svg], {type: 'image/svg+xml'})).then(() => 'taken', error => error.name),
+        image.decode().then(() => createImageBitmap(image)).then(bitmap => bitmap.width)
+      ]).then(done);
+    JS
+    expect(got).to eq(['InvalidStateError', 30])
+  end
+
   # A Display P3 image is told by its profile's primaries, not its name — the profile toDataURL writes names itself in
   # UTF-16 (ICC v4) — so a P3 canvas's PNG draws back into a P3 canvas unchanged.
   it 'reads a Display P3 profile by its primaries' do

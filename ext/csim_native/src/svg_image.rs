@@ -41,6 +41,14 @@ impl Vector {
         let over = (pixels[0] * pixels[1] / own.max(MOST_RENDERED)).sqrt().max(1.0);
         self.picture(size, pixels.map(|n| ((n / over) as u32).max(1)))
     }
+    // What `[x, y, w, h]` of it holds as it is drawn at `size` px, `scale` pixels each: of an image too large to be drawn whole.
+    pub(crate) fn part(&self, size: [f64; 2], scale: [f64; 2], [x, y, w, h]: [f64; 4]) -> Option<Bitmap> {
+        let [width, height] = [w * scale[0], h * scale[1]].map(|n| (n.round() as u32).max(1));
+        // (…each axis scaled to whole pixels)
+        let by = [f64::from(width) / w, f64::from(height) / h];
+        let rgba = fits(width, height).then(|| contained(|| self.raster(size, [size[0] * by[0], size[1] * by[1]], [x * by[0], y * by[1]], [width, height])))??;
+        Some(Bitmap { rgba, ..Bitmap::undrawable(width, height) })
+    }
     // …in as many as it is asked for, whose bytes a script reads: none for more than an image is decoded to.
     pub(crate) fn exact(&self, size: [f64; 2], scale: [f64; 2]) -> Option<Arc<Bitmap>> {
         let pixels = std::array::from_fn(|k| ((size[k] * scale[k]).round() as u32).max(1));
@@ -52,7 +60,7 @@ impl Vector {
         }
         let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
         if !drawn.as_ref().is_some_and(|(at, of, _)| *at == size && *of == pixels) {
-            let rgba = contained(|| self.raster(size, pixels))?;
+            let rgba = contained(|| self.raster(size, pixels.map(f64::from), [0.0; 2], pixels))?;
             let [width, height] = pixels;
             let made = Bitmap { width, height, natural: self.natural, rgba, rgba_p3: None, display_p3: false, orientation: 1, vector: None };
             *drawn = Some((size, pixels, Arc::new(made)));
@@ -73,8 +81,9 @@ impl Vector {
     pub(crate) fn shown(&self, size: [f64; 2], fit: &str) -> Option<usvg::Tree> {
         contained(|| self.tree(size, size, Some(fit)))
     }
-    fn raster(&self, size: [f64; 2], [w, h]: [u32; 2]) -> Option<Vec<u8>> {
-        let drawn = self.tree(size, [w, h].map(f64::from), None).map_or_else(|| tiny_skia::Pixmap::new(w, h), |tree| rendered(&tree, [0.0; 2], [w, h]));
+    // The `w` × `h` pixels from `(x, y)` on of what it draws at `size` px in a picture of `whole` pixels.
+    fn raster(&self, size: [f64; 2], whole: [f64; 2], at: [f64; 2], [w, h]: [u32; 2]) -> Option<Vec<u8>> {
+        let drawn = self.tree(size, whole, None).map_or_else(|| tiny_skia::Pixmap::new(w, h), |tree| rendered(&tree, at, [w, h]));
         drawn.as_ref().map(unpremultiplied)
     }
     // What it draws at `size` px, as a tree of `pixels`: `size` is the root's viewport, whatever `width` and `height` the document
@@ -194,10 +203,10 @@ fn held(arena: &RealmArena, image: &Shown) -> Option<Picture> {
     }
 }
 
-// `text` as the SVG document it is.
+// `text` as the SVG document it is: one whose root is of SVG's namespace.
 pub(crate) fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().tag_name().name() == "svg")
+    roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().has_tag_name((&*ns!(svg), "svg")))
 }
 // `element` and all it holds, made in `arena` as a child of `parent`, the attributes `given` in place of its own of those names;
 // and the style sheets among them.

@@ -21,12 +21,13 @@ const RADIAL: u32 = 3;
 const CONIC: u32 = 4;
 const PATTERN: u32 = 5;
 
-// A pattern's tile: its size, the axes it repeats on, whether its pixels are Display P3, and the transform it is
+// A pattern's tile: its size in pixels, how many units each is long, the axes it repeats on, whether its pixels are Display P3, and the transform it is
 // sampled through.
 #[derive(Clone, Copy)]
 struct Tile {
     w: f64,
     h: f64,
+    unit: [f64; 2],
     repeat_x: bool,
     repeat_y: bool,
     space: u8,
@@ -85,7 +86,8 @@ pub(crate) fn paint_data<'s>(scope: &mut v8::PinScope<'s, '_>, paint: v8::Local<
         }
         Paint::Pattern(t) => {
             let mut data = vec![f64::from(PATTERN), t.w, t.h, f64::from(u8::from(t.repeat_x)), f64::from(u8::from(t.repeat_y)), f64::from(t.space)];
-            data.extend_from_slice(&t.m);
+            let ([a, b, c, d, e, f], [x, y]) = (t.m, t.unit);
+            data.extend_from_slice(&[a * x, b * x, c * y, d * y, e, f]);
             data
         }
     };
@@ -188,8 +190,8 @@ fn canvas_gradient_init(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // `repeat-y`, `no-repeat`.
 const REPEATS: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
 
-// A pattern (`canvasCreatePattern`), its interface object `wrapper`: its `size` tile `pixels` (its own copy, in colour space
-// `space`: canvas.rs `Space::of_code`), repeating as `repetition` says (`REPEATS`), under the identity until its transform is set — and not
+// A pattern (`canvasCreatePattern`), its interface object `wrapper`: its tile `pixels` (its own copy, in colour space
+// `space`: canvas.rs `Space::of_code`), `size` of them, each `unit` long, repeating as `repetition` says (`REPEATS`), under the identity until its transform is set — and not
 // origin-clean where it was made of a source that is not (`origin_clean_lost`): it taints a canvas it is set on.
 pub(crate) fn init_pattern(
     scope: &mut v8::PinScope<'_, '_>,
@@ -197,6 +199,7 @@ pub(crate) fn init_pattern(
     wrapper: v8::Local<'_, v8::Value>,
     pixels: v8::Local<'_, v8::Value>,
     [w, hgt]: [f64; 2],
+    unit: [f64; 2],
     repetition: u32,
     space: u8,
     origin_clean_lost: bool,
@@ -207,7 +210,7 @@ pub(crate) fn init_pattern(
     // SAFETY: the main thread writes the reference.
     unsafe { (*h.pixels.get()).reset(scope, pixels) };
     let (repeat_x, repeat_y) = REPEATS[repetition.min(3) as usize];
-    *h.paint.borrow_mut() = Some(Paint::Pattern(Tile { w, h: hgt, repeat_x, repeat_y, space, m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], tainted: origin_clean_lost }));
+    *h.paint.borrow_mut() = Some(Paint::Pattern(Tile { w, h: hgt, unit, repeat_x, repeat_y, space, m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], tainted: origin_clean_lost }));
 }
 // Whether a paint object is a pattern that is not origin-clean.
 pub(crate) fn tainted(scope: &mut v8::PinScope<'_, '_>, paint: v8::Local<'_, v8::Value>) -> bool {
