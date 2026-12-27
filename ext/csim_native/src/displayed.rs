@@ -121,7 +121,13 @@ impl Displayedness<'_> {
     // (…a `display: none` ancestor the style engine has answered for: it styles nothing in one.)
     fn composed(&self, id: NodeId) -> bool {
         let mut at = id;
-        while let Some(p) = crate::geometry::flat_parent(self.arena, at) {
+        // (…the box of a `<details>`'s content no element to the atom)
+        let up = |id: NodeId| {
+            let boxed = |&p: &NodeId| self.arena.get(p).is_some_and(|p| p.is_element_backed());
+            let p = crate::geometry::flat_parent(self.arena, id)?;
+            if boxed(&p) { crate::geometry::flat_parent(self.arena, p) } else { Some(p) }
+        };
+        while let Some(p) = up(at) {
             let (Some(n), Some(pn)) = (self.arena.get(at), self.arena.get(p)) else { return false };
             if pn.kind == NodeKind::Document {
                 return true;

@@ -84,7 +84,7 @@ use web_atoms::{local_name, ns, LocalNameStaticSet, Namespace, NamespaceStaticSe
 use crate::animations as waapi;
 use crate::css_animations::CssAnimationStyle;
 use crate::css_transitions::TransitionChange;
-use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, PICKER, PICKER_ICON};
+use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON};
 use crate::walk::PSEUDOS;
 
 
@@ -325,6 +325,10 @@ pub(crate) struct StyleEngine {
     has_relative: bool,
     relative_host: bool,
     relative_structure: bool,
+    // …and whether they have one, and a rule for an element-backed pseudo-element: an anchor such a rule's `:has()` is asked
+    // of from the box may have been asked first as a candidate for sharing its style, with no search path written
+    // (stylo's `StyleSharingCandidate`), so every element is taken for one on a path.
+    relative_backed: bool,
     // The arena's `state_epoch` when the element states were last compared — and its pointer marks' run (`PointerMarks`)
     // as it was then: where it began, and how many of its elements were looked at.
     scanned_epoch: u64,
@@ -820,6 +824,7 @@ impl StyleEngine {
             has_relative: false,
             relative_host: false,
             relative_structure: false,
+            relative_backed: false,
             scanned_epoch: u64::MAX,
             states_held: false,
             scanned_marks: (0, 0),
@@ -1342,6 +1347,7 @@ impl StyleEngine {
                 let pseudo = std::slice::from_ref(pseudo);
                 data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
             };
+            self.relative_backed = self.has_relative && BACKED.iter().any(|(pseudo, _)| ruled(pseudo));
             self.lazy_ruled = STYLE_ANIMATED.into_iter().filter(ruled).collect();
             // (…while an element has a style of a rule now gone, for the traversal to take it back)
             self.first_line_ruled = ruled(&PseudoElement::FirstLine) || !self.first_lines.is_empty();
@@ -2143,6 +2149,10 @@ impl StyleEngine {
                 }
                 mark_ancestors_dirty(el);
                 unsafe { el.set_dirty_descendants() };
+                // (…a `<details>`'s in the box of its content)
+                for content in p.element_backed_boxes().filter(|&b| arena.existing_style_slot(b).is_some()) {
+                    unsafe { el.at(content).set_dirty_descendants() };
+                }
                 // …and when its emptiness can have changed under a sibling combinator (`.e:empty + .t`), the siblings
                 // after it, whose matching read it (Firefox's `RestyleForEmptyChange`).
                 if restyle_self {
@@ -2185,7 +2195,7 @@ impl StyleEngine {
             }
             stack.extend(node.children.iter().copied());
             stack.extend(node.shadow_root);
-            stack.extend(node.pseudo_box(PICKER));
+            stack.extend(node.element_backed_boxes());
         }
     }
 
@@ -3036,7 +3046,10 @@ impl StyleEngine {
         let _layout = LayoutThreadState::enter();
         let moved_before = self.root_font_moved.take();
         in_arena(arena, self, || {
-            for &node in restyle.iter().filter(|&&node| arena.existing_style_slot(node).is_some()) {
+            // (…an element-backed pseudo-element's in the box it is, an element of its own)
+            let backed = |node: NodeId| arena.get(node).into_iter().flat_map(|n| n.element_backed_boxes());
+            let targets = restyle.iter().flat_map(|&node| std::iter::once(node).chain(backed(node)));
+            for node in targets.filter(|&node| arena.existing_style_slot(node).is_some()) {
                 let animated = RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
                 hint_animated_values(StyleNode::new(arena, node), animated);
             }
@@ -3229,6 +3242,8 @@ impl StyleEngine {
     // `animation-name` — which places an animation the engine no longer has (a completed transition nothing holds).
     pub(crate) fn take_animation_events(&mut self, arena: &RealmArena) -> Vec<AnimationEvent> {
         let mut css = self.web_animations.take_css_events();
+        // (…none of an element-backed pseudo-element, whose animations and transitions no page hears of: Chrome, Firefox)
+        css.retain(|e| !e.owner.pseudo.as_ref().is_some_and(is_backed));
         // (…the CSS animations and transitions a cancel event was generated for, each with the owning element it was of:
         // sorted as owned by it still, before those of it not cancelled — css-animations-2 §2.2, "for the purpose of
         // sorting events", which a released one would otherwise sort after as an animation of no class)
@@ -3411,8 +3426,7 @@ impl StyleEngine {
     }
     // The style of the box the pseudo-elements of `id` are laid out in, whose `display` may blockify theirs, where that is
     // not the box of `id`, a `display: contents` element: the nearest one around it — one no traversal styles as well,
-    // below a `display: none`. (A `<details>`'s contents are in its `::details-content`, which this passes over: no
-    // pseudo-element styled here is an item.)
+    // below a `display: none`.
     fn box_style_around(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<Arc<ComputedValues>> {
         if !boxless(style) {
             return None;
@@ -3862,23 +3876,6 @@ impl StyleEngine {
     // …and a file `<input>`'s `::file-selector-button`.
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.walked_pseudo_style(arena, id, PseudoElement::FileSelectorButton)
-    }
-    // …and a `<details>`'s `::details-content`.
-    pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.walked_pseudo_style(arena, id, PseudoElement::DetailsContent)
-    }
-    // …and its `display` as the document's rules have it now, the `<details>` of the style `originating`: a block, but for a
-    // rule's.
-    fn details_content_display(&self, details: StyleNode, originating: &ComputedValues) -> Display {
-        if !self.lazy_ruled.contains(&PseudoElement::DetailsContent) {
-            return Display::Block;
-        }
-        // (…asked while a style is resolved: `lazy_pseudo_style` may resolve another, for the box around, which says nothing
-        // of what is asked here)
-        let guard = self.lock.read();
-        let guards = StylesheetGuards::same(&guard);
-        let style = self.stylist.lazily_compute_pseudo_element_style(&guards, details, &PseudoElement::DetailsContent, RuleInclusion::All, originating, false, None);
-        style.map_or(Display::Block, |style| style.get_box().clone_display())
     }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -4386,10 +4383,9 @@ const LAZY_ORIGINS: &[(waapi::AnimationOrigin, CascadeOrigin)] =
 // The lazy pseudo-elements — which the traversal gives no style — animations may run on: every tree-abiding one a style may
 // animate, and `::placeholder`, whose style may not (CSS Pseudo-Elements 4 §4.3: it takes `::first-line`'s properties) but
 // a script can. An effect of any other (`::first-letter`, `::selection`, `::highlight()`) shows nothing, as in Chrome.
-const STYLE_ANIMATED: [PseudoElement; 4] =
-    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent];
-const LAZY_ANIMATED: [PseudoElement; 5] =
-    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent, PseudoElement::Placeholder];
+const STYLE_ANIMATED: [PseudoElement; 3] = [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton];
+const LAZY_ANIMATED: [PseudoElement; 4] =
+    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::Placeholder];
 
 // Whether `id`, of style `originating`, has a box of its lazy pseudo-element `pseudo`: what there is to animate.
 fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> bool {
@@ -4400,7 +4396,6 @@ fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, orig
             PseudoElement::Marker => display.is_list_item(),
             PseudoElement::Backdrop => arena.is_modal(id) || arena.is_popover_open(id),
             PseudoElement::FileSelectorButton => html("input") && arena.get(id).is_some_and(|n| n.input_type() == "file"),
-            PseudoElement::DetailsContent => html("details"),
             PseudoElement::Placeholder => html("input") || html("textarea"),
             _ => false,
         }
@@ -4433,10 +4428,26 @@ fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -
     match &target.pseudo {
         None => primary_style(arena, target.node),
         Some(pseudo) if pseudo.is_eager() => eager_pseudo(arena, target.node, pseudo),
-        // (…a picker there is, by an element of its own)
-        Some(PseudoElement::Picker) => primary_style(arena, arena.picker_of(target.node)?),
+        Some(pseudo) if is_backed(pseudo) => primary_style(arena, backing_box(arena, target.node, pseudo)?),
         Some(pseudo) => lazy_style(lazy, target.node, pseudo).cloned(),
     }
+}
+
+// The pseudo-elements that are elements of their own here, each with the box it is: a customizable select's picker, a
+// `<details>`'s content.
+const BACKED: [(PseudoElement, usize); 2] = [(PseudoElement::Picker, PICKER), (PseudoElement::DetailsContent, DETAILS_CONTENT)];
+pub(crate) fn is_backed(pseudo: &PseudoElement) -> bool {
+    BACKED.iter().any(|(backed, _)| backed == pseudo)
+}
+// …the box `pseudo` of `id` is, where it has one.
+fn backing_box(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement) -> Option<NodeId> {
+    let (_, which) = BACKED.iter().find(|(backed, _)| backed == pseudo)?;
+    arena.get(id)?.pseudo_box(*which)
+}
+// …and the pseudo-element that the box `node` is.
+fn backed_pseudo(node: &crate::dom::NodeData) -> Option<PseudoElement> {
+    let (_, which) = node.generated_of?;
+    BACKED.iter().find(|&&(_, backed)| backed == usize::from(which)).map(|(pseudo, _)| pseudo.clone())
 }
 
 // The style an element's data holds for its pseudo-element `pseudo` — one the traversal styles with it, an EAGER one
@@ -4463,6 +4474,9 @@ fn is_rendered(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) ->
     let data = data.borrow();
     data.styles.get_primary().is_some_and(|style| !style.get_box().clone_display().is_none())
         && target.pseudo.as_ref().is_none_or(|pseudo| {
+            if is_backed(pseudo) {
+                return target_style(arena, lazy, target).is_some_and(|style| !style.get_box().clone_display().is_none());
+            }
             let style = if pseudo.is_eager() { data.styles.pseudos.get(pseudo) } else { lazy_style(lazy, target.node, pseudo) };
             style.is_some_and(|style| pseudo.should_exist(style))
         })
@@ -4716,7 +4730,7 @@ pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Compu
     match arena.get(id)?.generated_of {
         Some((_, which)) if usize::from(which) == crate::dom::FIRST_LETTER => letter_style(arena, id),
         Some((_, which)) if usize::from(which) == crate::dom::IMAGE => image_style(arena, id),
-        Some((origin, which)) if usize::from(which) != crate::dom::PICKER => cascaded_generated_style(arena, origin, usize::from(which)),
+        Some((origin, which)) if !crate::dom::is_element_backed(usize::from(which)) => cascaded_generated_style(arena, origin, usize::from(which)),
         _ => element_styles(arena, id)?.styles.get_primary().cloned(),
     }
 }
@@ -4791,6 +4805,25 @@ fn is_flex_or_grid_item(style: &ComputedValues, parent: Option<Arc<ComputedValue
         && !own.clone_display().is_none()
         && !own.clone_display().is_contents()
         && !matches!(own.clone_position(), Position::Absolute | Position::Fixed)
+}
+
+// An element-backed pseudo-element's box in a flex or grid container blockified, as an item of it is (CSS Display 3 §2.7;
+// Chrome): the engine leaves the `display` of a pseudo-element as it is, but of the ones it knows for items.
+fn blockify_backed(engine: &StyleEngine, el: StyleNode, styles: &mut style::data::ElementStyles) {
+    let Some(style) = styles.primary.as_ref().filter(|_| el.node().is_element_backed()) else { return };
+    let display = style.get_box().clone_display();
+    let block = display.equivalent_block_display(false);
+    if display == block {
+        return;
+    }
+    let boxed = |around: &StyleNode| primary_style(el.arena(), around.id).is_some_and(|s| !s.get_box().clone_display().is_contents());
+    let container = std::iter::successors(el.inheritance_parent(), |around| around.inheritance_parent()).find(boxed);
+    if container.and_then(|c| primary_style(el.arena(), c.id)).is_some_and(|s| s.get_box().clone_display().is_item_container()) {
+        let mut item = style::properties::StyleBuilder::for_derived_style(engine.device(), None, style, None);
+        item.rules = style.rules.clone();
+        item.mutate_box().set_adjusted_display(block, true);
+        styles.primary = Some(item.build());
+    }
 }
 
 // Stylo's thread state is LAYOUT while it styles, and back when it stops — a panic included.
@@ -4941,13 +4974,6 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     .map(|v| v.cloned())
             };
             let before = styles_of(&data);
-            // (…whether a `<details>`'s contents are items is its `::details-content`'s to say, whose style the element's own
-            // says nothing of)
-            if el.engine().lazy_ruled.contains(&PseudoElement::DetailsContent) && data.has_styles() && !data.hint.is_empty() && el.node().is_html_named("details") {
-                for child in el.traversal_children() {
-                    hint_element(child, RestyleHint::recascade_subtree());
-                }
-            }
             // (…the container style queries animated values may have moved, which a traversal of those alone matches no rule
             // for: the next one's to ask, down to the descendants of a named container)
             let queries = RestyleHint::RESTYLE_IF_AFFECTED_BY_STYLE_QUERIES | RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER;
@@ -4970,6 +4996,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             }
             let engine = el.engine();
             crate::anchors::resolve_unplaced(engine, &mut data.styles);
+            blockify_backed(engine, el, &mut data.styles);
             let after = styles_of(&data);
             if !queried.is_empty() {
                 data.hint.insert(queried);
@@ -5167,6 +5194,14 @@ impl<'a> StyleNode<'a> {
     fn is_html(&self) -> bool {
         self.node().is_html()
     }
+    // What an effect names as its target to animate this element, or its `pseudo`: an element-backed pseudo-element, by the
+    // element it is of.
+    fn animated_as(&self, pseudo: Option<PseudoElement>) -> waapi::Target {
+        match (&pseudo, self.node().generated_of, backed_pseudo(self.node())) {
+            (None, Some((node, _)), Some(backed)) => waapi::Target { node, pseudo: Some(backed) },
+            _ => waapi::Target { node: self.id, pseudo },
+        }
+    }
     // What the model's animations of this element (or its `pseudo`) show now, as a rule; None where none animates it.
     fn composed_animations(
         &self,
@@ -5174,12 +5209,12 @@ impl<'a> StyleNode<'a> {
         origin: waapi::AnimationOrigin,
     ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         let model = &self.engine().web_animations;
-        if !model.animates(self.id) {
+        let target = self.animated_as(pseudo);
+        if !model.animates(target.node) {
             return None;
         }
         let mut values = Default::default();
         let arena = self.arena();
-        let target = waapi::Target { node: self.id, pseudo };
         model.compose(&target, origin, &mut values, &|a, b| tree_order(arena, a, b));
         if values.is_empty() {
             return None;
@@ -5365,7 +5400,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         None
     }
     fn is_pseudo_element(&self) -> bool {
-        self.node().is_picker()
+        self.node().is_element_backed()
     }
     fn pseudo_element_originating_element(&self) -> Option<Self> {
         self.node().generated_of.map(|(origin, _)| self.at(origin))
@@ -5464,7 +5499,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         }
     }
     fn match_pseudo_element(&self, pe: &PseudoElement, _context: &mut MatchingContext<SelectorImpl>) -> bool {
-        *pe == PseudoElement::Picker && self.node().is_picker()
+        backed_pseudo(self.node()).as_ref() == Some(pe)
     }
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
         let own = flags.for_self();
@@ -5596,12 +5631,12 @@ impl<'a> TElement for StyleNode<'a> {
         // SAFETY: `StyleNode` is `repr(transparent)` over its `NodeId` (the rest is a zero-sized marker).
         unsafe { std::slice::from_raw_parts(assigned.as_ptr().cast::<StyleNode<'a>>(), assigned.len()) }
     }
-    // A customizable select's picker, which has the style of its `::picker(select)`.
+    // A customizable select's picker, which has the style of its `::picker(select)`, and a `<details>`'s content.
     fn implemented_pseudo_element(&self) -> Option<PseudoElement> {
-        self.node().is_picker().then_some(PseudoElement::Picker)
+        backed_pseudo(self.node())
     }
     fn each_anonymous_content_child<F: FnMut(Self)>(&self, f: F) {
-        self.node().pseudo_box(PICKER).map(|picker| self.at(picker)).into_iter().for_each(f);
+        self.node().element_backed_boxes().map(|b| self.at(b)).for_each(f);
     }
     fn is_html_element(&self) -> bool {
         self.is_html()
@@ -5742,27 +5777,6 @@ impl<'a> TElement for StyleNode<'a> {
     fn skip_item_display_fixup(&self) -> bool {
         false
     }
-    // The contents of a `<details>` are in its `::details-content`, whatever box it has itself (unless a rule leaves that one
-    // out) — and so is what is spliced through a `display: contents` element of them.
-    fn is_in_item_container(&self, parent_style: Option<&ComputedValues>) -> Option<bool> {
-        let mut child = *self;
-        let mut given = parent_style;
-        while let Some(parent) = TElement::traversal_parent(&child) {
-            let data = if given.is_none() { parent.borrow_data() } else { None };
-            let style = given.take().or_else(|| data.as_ref()?.styles.get_primary().map(|style| &**style))?;
-            if parent.node().is_html_named("details") && !self.arena().is_details_summary(child.id) {
-                let display = self.engine().details_content_display(parent, style);
-                if !display.is_contents() {
-                    return Some(display.is_item_container());
-                }
-            }
-            if !boxless(style) {
-                return None;
-            }
-            child = parent;
-        }
-        None
-    }
     fn display_contents_is_none(&self) -> bool {
         crate::walk::contents_is_none(self.arena(), self.id)
     }
@@ -5771,7 +5785,7 @@ impl<'a> TElement for StyleNode<'a> {
     }
     // (…the model's: an element one animates shares no style with its siblings.)
     fn has_animations(&self, _context: &SharedStyleContext) -> bool {
-        self.engine().web_animations.animates(self.id)
+        self.engine().web_animations.animates(self.animated_as(None).node)
     }
     // The CSS animations and transitions run in the model (`update_animations`), as Gecko's do.
     fn runs_css_animations(&self) -> bool {
@@ -5787,14 +5801,15 @@ impl<'a> TElement for StyleNode<'a> {
     ) {
         let redisplayed = pseudo.is_some() && self.engine().redisplayed.borrow().contains(&self.id);
         let before_change_style = before_change_style.filter(|_| !redisplayed);
-        let task = AnimationTask { node: self.id, pseudo, before_change_style, after_change_style, tasks };
+        let waapi::Target { node, pseudo } = self.animated_as(pseudo);
+        let task = AnimationTask { node, pseudo, before_change_style, after_change_style, tasks };
         self.engine().owe_animation_task(task);
     }
     fn has_css_animations(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
-        self.engine().web_animations.has_css_animations(&waapi::Target { node: self.id, pseudo })
+        self.engine().web_animations.has_css_animations(&self.animated_as(pseudo))
     }
     fn has_css_transitions(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
-        self.engine().web_animations.has_css_transitions(&waapi::Target { node: self.id, pseudo })
+        self.engine().web_animations.has_css_transitions(&self.animated_as(pseudo))
     }
     // Its animations' values, composited in composite order (web-animations §5.4.2): its CSS transitions in the
     // transitions origin, every other in the animations origin.
@@ -5901,7 +5916,7 @@ impl<'a> TElement for StyleNode<'a> {
     // asked only whether it anchors a `:has()`, which its flags answer.
     fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
         let flags = self.slot().selector_flags.get();
-        if flags.intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR) {
+        if self.engine().relative_backed || flags.intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR) {
             ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
         } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
             ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING

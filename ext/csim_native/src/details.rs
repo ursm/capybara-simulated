@@ -2,8 +2,14 @@
 // other details elements of its tree that have the same one, of which at most one is open — the attribute change and
 // insertion steps that keep it so ("ensure details exclusivity") are decided here (`detailsToClose`). The bindings remove
 // the `open` attributes, whose change has steps of its own (the `toggle` task).
+//
+// …And its rendering (§15.5.5): a shadow tree of the browser's, a slot for its summary and one for the rest of its
+// children, its `::details-content`. No tree of the page's shows either, so there is no shadow root here, as a customizable
+// select has none (pickers.rs): the second slot is a generated box each details element is made with
+// (`dom::DETAILS_CONTENT`), and the summary and that box are what the element has assigned to it, the rest what the box has.
 
-use crate::dom::{nodes_value, realm, realm_id, NodeData, NodeId, NodeKind, RealmArena};
+use crate::dom::{nodes_value, realm, realm_id, NodeData, NodeId, NodeKind, RealmArena, DETAILS_CONTENT};
+use crate::style::StyleEngine;
 
 // An open details element with a name: one that may close another, or be closed by one.
 fn open_named_details(n: &NodeData) -> bool {
@@ -42,6 +48,77 @@ impl RealmArena {
     // tree order: those whose insertion steps may close them.
     pub(crate) fn open_named_details_in(&self, root: NodeId) -> Vec<NodeId> {
         self.shadow_including_elements(root, open_named_details)
+    }
+
+    // The box of what `details`, a details element, holds but its summary: its `::details-content`.
+    pub(crate) fn details_content(&self, details: NodeId) -> Option<NodeId> {
+        self.get(details)?.pseudo_box(DETAILS_CONTENT)
+    }
+    pub(crate) fn make_details_content(&mut self, details: NodeId) {
+        self.link_generated(details, DETAILS_CONTENT);
+        self.assign_details(details);
+    }
+    // The children of `parent`, where it is a details element, assigned to its two slots as they are now.
+    pub(crate) fn assign_details(&mut self, parent: NodeId) {
+        let Some((node, content)) = self.get(parent).and_then(|n| Some((n, n.pseudo_box(DETAILS_CONTENT)?))) else { return };
+        let summary = node.children.iter().copied().find(|&c| self.get(c).is_some_and(|c| c.is_html_named("summary")));
+        let rest: Vec<NodeId> = node.children.iter().copied().filter(|&c| Some(c) != summary && self.is_slottable(c)).collect();
+        let own: Vec<NodeId> = summary.into_iter().chain([content]).collect();
+        let (_, moved) = self.reassign(vec![(parent, own), (content, rest)]);
+        // (…one that went from the one to the other, its styles with it: what came or left has none to lose)
+        let styled: Vec<NodeId> = moved.into_iter().filter(|&n| self.existing_style_slot(n).is_some()).collect();
+        self.details_moved.extend(styled);
+    }
+    // …as `child` came to be one of them: but for a summary that may be the first now, one more of the rest, before the next
+    // of those.
+    pub(crate) fn details_child_inserted(&mut self, parent: NodeId, child: NodeId) {
+        let Some(content) = self.details_content(parent) else { return };
+        let Some(node) = self.get(parent) else { return };
+        let after = &node.children[self.child_index(child) + 1..];
+        let has_summary = node.assigned.len() > 1;
+        if self.get(child).is_some_and(|c| c.is_html_named("summary")) && !(has_summary && after.is_empty()) {
+            self.assign_details(parent);
+        } else if self.is_slottable(child) {
+            let next = after.iter().copied().find(|&n| self.get(n).is_some_and(|n| n.assigned_slot == Some(content)));
+            if let Some(content) = self.get_mut(content) {
+                let at = next.and_then(|next| content.assigned.iter().position(|&n| n == next)).unwrap_or(content.assigned.len());
+                content.assigned.insert(at, child);
+            }
+            if let Some(child) = self.get_mut(child) {
+                child.assigned_slot = Some(content);
+            }
+        }
+    }
+    // …and as `run`, some of them, left.
+    pub(crate) fn details_children_left(&mut self, parent: NodeId, run: &[NodeId]) {
+        let Some(content) = self.details_content(parent) else { return };
+        match *run {
+            [child] if self.get(child).is_some_and(|c| c.assigned_slot == Some(content)) => {
+                if let Some(content) = self.get_mut(content) {
+                    // (…from both ends: a list is emptied from one or the other)
+                    let last = content.assigned.len().wrapping_sub(1);
+                    if let Some(at) = (0..content.assigned.len()).flat_map(|k| [k, last - k]).find(|&at| content.assigned[at] == child) {
+                        content.assigned.remove(at);
+                    }
+                }
+                if let Some(child) = self.get_mut(child) {
+                    child.assigned_slot = None;
+                }
+            }
+            _ => self.assign_details(parent),
+        }
+    }
+    pub(crate) fn is_slottable(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| matches!(n.kind, NodeKind::Element | NodeKind::Text))
+    }
+    // The style engine told of the children that went from one slot to the other since it last was.
+    pub(crate) fn tell_details_moved(&mut self, engine: &mut StyleEngine) {
+        for node in std::mem::take(&mut self.details_moved) {
+            engine.node_left(self, node);
+            if let Some(slot) = self.get(node).and_then(|n| n.assigned_slot) {
+                engine.slot_assignment_changed(self, slot);
+            }
+        }
     }
 }
 

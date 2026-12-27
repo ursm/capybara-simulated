@@ -60,7 +60,7 @@ use effects::isolated_by;
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
-use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
+use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 use crate::svg_paint::Source;
@@ -471,9 +471,10 @@ impl Painter<'_> {
     fn value(&mut self, id: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
         self.engine.value(self.arena, id, name, pseudo, self.now)
     }
-    // The style an element, or its pseudo-element, paints with — or a generated box, its pseudo-element's.
+    // The style an element, or its pseudo-element (an element-backed box's too), paints with — or a generated box, its
+    // pseudo-element's.
     fn style(&mut self, el: NodeId, pseudo: Option<&str>) -> Option<style::servo_arc::Arc<ComputedValues>> {
-        if let Some((origin, which)) = self.arena.get(el).and_then(|n| n.generated_of) {
+        if let Some((origin, which)) = self.arena.get(el).filter(|_| pseudo.is_none()).and_then(|n| n.generated_of) {
             if matches!(usize::from(which), FIRST_LETTER | IMAGE) {
                 return crate::geometry::box_style(self.arena, el);
             }
@@ -1636,9 +1637,9 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             let node = arena.get(n);
             let shadow = node.and_then(|n| n.shadow_root).map(|sr| arena.element_children(sr)).unwrap_or_default();
             let children = arena.element_children(n);
-            // (…and its `::before` and `::after`, boxes as any other, and the parts of a customizable select)
+            // (…and its `::before` and `::after`, boxes as any other, and the parts of a customizable select, and a `<details>`'s content)
             let generated = |which: usize| node.and_then(|n| n.pseudo_box(which));
-            stack.extend([PICKER, PICKER_ICON, AFTER].into_iter().filter_map(generated));
+            stack.extend([PICKER, PICKER_ICON, AFTER, DETAILS_CONTENT].into_iter().filter_map(generated));
             stack.extend(children.into_iter().rev());
             stack.extend(shadow.into_iter().rev());
             stack.extend([FIRST_LETTER, BEFORE, CHECKMARK].into_iter().filter_map(generated));

@@ -375,8 +375,8 @@ fn flat_path(arena: &RealmArena, mut id: NodeId) -> Vec<usize> {
         let children = arena.get(parent).map_or(&[][..], |p| geometry::flat_children(arena, p));
         path.push(match node.generated_of {
             Some((_, which)) if usize::from(which) == crate::dom::AFTER => usize::MAX,
-            Some(_) => 0,
-            None => children.iter().position(|&c| c == id).map_or(0, |at| at + 1),
+            Some((_, which)) if !crate::dom::is_element_backed(usize::from(which)) => 0,
+            _ => children.iter().position(|&c| c == id).map_or(0, |at| at + 1),
         });
         id = parent;
     }
@@ -495,7 +495,7 @@ impl<'a> Finder<'a> {
     // The nearest element whose skipped contents `id` is in.
     fn skipped_around(&self, mut id: NodeId) -> Option<NodeId> {
         while let Some(around) = geometry::flat_parent(self.arena, id) {
-            if crate::rendered::skips(self.arena, around, Some(id)) {
+            if crate::rendered::skips(self.arena, around) {
                 return Some(around);
             }
             id = around;
@@ -1084,8 +1084,10 @@ fn pass_on(engine: &StyleEngine, arena: &RealmArena) -> bool {
     let mut left: Vec<(NodeId, Arc<ComputedValues>, Arc<ComputedValues>)> =
         anchors.boxes.borrow().iter().filter_map(|(&id, b)| b.as_ref().map(|b| (id, b.resolved.used.clone(), b.resolved.used.clone()))).collect();
     while let Some((of, parent, around)) = left.pop() {
-        let Some(node) = arena.get(of).filter(|n| n.generated_of.is_none()) else { continue };
-        for id in node.generated_boxes().chain(geometry::flat_children(arena, node).iter().copied()) {
+        let Some(node) = arena.get(of).filter(|n| n.generated_of.is_none() || n.is_element_backed()) else { continue };
+        // (…an element-backed one among its flat-tree children)
+        let generated = node.generated_boxes().filter(|&b| arena.get(b).is_some_and(|n| !n.is_element_backed()));
+        for id in generated.chain(geometry::flat_children(arena, node).iter().copied()) {
             let inherits = |style: &Arc<ComputedValues>| style.flags.contains(ComputedValueFlags::INHERITS_RESET_STYLE);
             let Some(base) = crate::style::cascaded_style(arena, id).filter(inherits) else { continue };
             let old = was.get(&id);

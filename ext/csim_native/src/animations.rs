@@ -10,12 +10,13 @@ use std::cmp::Ordering;
 use rustc_hash::FxHashMap;
 
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
-use style::properties::{ComputedValues, OwnedPropertyDeclarationId, PropertyDeclarationBlock};
+use style::properties::{ComputedValues, LonghandId, OwnedPropertyDeclarationId, PropertyDeclarationBlock};
 use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc;
 use style::shared_lock::Locked;
 use style::values::animated::{Animate, Procedure};
 use style::values::computed::easing::ComputedTimingFunction;
+use style::values::computed::ContentVisibility;
 use style::values::generics::easing::{BeforeFlag, TimingKeyword};
 use style::Atom;
 
@@ -619,6 +620,16 @@ impl Animations {
     // …or is one of its CSS animations and transitions, or of theirs, whatever its effect targets by now?
     pub(crate) fn concerns(&self, node: NodeId) -> bool {
         self.animates(node) || self.css_by_owner.contains_key(&node)
+    }
+
+    // Whether the clock alone may change which elements are rendered: a running animation of what decides it.
+    pub(crate) fn moves_rendering(&self) -> bool {
+        use OwnedPropertyDeclarationId::Longhand;
+        let decides = |p: &OwnedPropertyDeclarationId| matches!(p, Longhand(LonghandId::Display | LonghandId::ContentVisibility | LonghandId::Visibility));
+        self.effects.values().any(|e| {
+            e.computed.as_ref().is_some_and(|computed| computed.properties.iter().any(|(p, ..)| decides(p)))
+                && e.animation.is_some_and(|id| self.play_state(id) == PlayState::Running)
+        })
     }
 
     // Whether any effect's keyframes refer to more than their target's own style (`KeyframeInputs`).
@@ -1459,11 +1470,14 @@ impl Animations {
         targets: impl Fn(&Target) -> bool,
         tree_order: &impl Fn(NodeId, NodeId) -> Ordering,
     ) -> Vec<AnimationId> {
+        // (…but a CSS animation or transition of an element-backed pseudo-element, which no page sees: Chrome, Firefox)
+        let unseen = |a: &Animation, target: &Target| a.css.is_some() && target.pseudo.as_ref().is_some_and(crate::style::is_backed);
         let mut out: Vec<AnimationId> = self
             .animations
             .iter()
             .filter(|(_, a)| {
-                a.effect.and_then(|e| self.effects.get(&e)).and_then(|e| e.target.as_ref()).is_some_and(&targets)
+                let target = a.effect.and_then(|e| self.effects.get(&e)).and_then(|e| e.target.as_ref());
+                target.is_some_and(|target| targets(target) && !unseen(a, target))
             })
             .map(|(&id, _)| id)
             .filter(|&id| self.relevant(id) && self.animations[&id].replace_state != ReplaceState::Removed)
@@ -1683,6 +1697,14 @@ fn compose_property(
         Some(easing) => easing.calculate_output(distance, before_flag, 1e-7),
         None => distance,
     };
+    // (…a pair of `content-visibility` hidden at the hidden end alone: CSS Contain 3 "Animating and interpolating content-visibility")
+    if let (AnimationValue::ContentVisibility(a), AnimationValue::ContentVisibility(b)) = (&from, &to) {
+        match (a, b) {
+            (ContentVisibility::Hidden, _) => return Some(if eased > 0.0 { to } else { from }),
+            (_, ContentVisibility::Hidden) => return Some(if eased < 1.0 { from } else { to }),
+            _ => {},
+        }
+    }
     // (A pair that does not interpolate flips half way: discrete.)
     Some(from.animate(&to, Procedure::Interpolate { progress: eased }).unwrap_or(if eased < 0.5 { from } else { to }))
 }

@@ -12,7 +12,7 @@
 use style::properties::ComputedValues;
 use style::values::computed::Appearance;
 
-use crate::dom::{dom, NodeId, NodeKind, RealmArena, PICKER, STATE_POPOVER_OPEN};
+use crate::dom::{dom, NodeId, RealmArena, PICKER, STATE_POPOVER_OPEN};
 use crate::style::{primary_style, StyleEngine};
 
 // Is `style` a select's or a picker's of base appearance?
@@ -77,8 +77,7 @@ impl RealmArena {
         let Some((node, picker)) = self.get(select).and_then(|n| Some((n, n.pseudo_box(PICKER)?))) else { return };
         let first = node.children.iter().copied().find(|&c| self.is_element(c));
         let button = first.filter(|&c| self.get(c).is_some_and(|n| n.is_html_named("button")));
-        let slottable = |c: NodeId| self.get(c).is_some_and(|n| matches!(n.kind, NodeKind::Element | NodeKind::Text));
-        let rest: Vec<NodeId> = node.children.iter().copied().filter(|&c| Some(c) != button && slottable(c)).collect();
+        let rest: Vec<NodeId> = node.children.iter().copied().filter(|&c| Some(c) != button && self.is_slottable(c)).collect();
         let own: Vec<NodeId> = button.into_iter().chain([picker]).collect();
         self.assign_as_slot(engine, vec![(select, own), (picker, rest)]);
     }

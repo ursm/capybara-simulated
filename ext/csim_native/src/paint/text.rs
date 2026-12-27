@@ -95,13 +95,7 @@ impl Painter<'_> {
         if !self.visible(owner.element, owner.pseudo) {
             return;
         }
-        // (…a generated box's text skipped where the box is; an element's own text where it skips its contents too)
-        let skipped = if owner.node != owner.element {
-            self.skipped.node(self.arena, owner.node)
-        } else {
-            self.skipped.contents_of(self.arena, owner.element)
-        };
-        if skipped {
+        if self.skipped.contents_of(self.arena, owner.node) {
             return;
         }
         let bands: Option<Vec<([f64; 4], [f64; 6])>> = rows.iter().map(|&row| self.run_frame(painted, row, owner, box_owner)).collect();

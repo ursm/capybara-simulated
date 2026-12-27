@@ -224,6 +224,26 @@ RSpec.describe 'line clamping' do
     end
   end
 
+  # A line of nothing but its strut counts where it is a line box. The one an empty editing host keeps for its caret is none
+  # (Chrome, Firefox), the one of the summary a `<details>` lacks is (Chrome, Firefox). An empty list item's, for the marker
+  # outside it, the engines part on — Chrome counts it, Firefox doesn't: CSS Lists 3 §3.1 has such a marker "in some cases …
+  # cause the creation of a new line box", and what that makes is a line box like any other.
+  {
+    '<div contenteditable></div><div>aa</div><div>bb</div>'          => [2, 3],
+    'aa<div contenteditable></div>bb<br>cc'                          => [1, 3],
+    '<details open><div>aa</div><div>bb</div></details>'             => [1, 2],
+    '<ul style="margin:0"><li></li><li>a</li><li>b</li></ul>'        => [1, 2],
+    '<ul style="margin:0"><li contenteditable></li><li>a</li></ul>'  => [1, 2],
+    '<textarea rows=1 style="display:block;height:22px;padding:0;border:0;margin:0"></textarea>aa<br>bb' => [2, 3]
+  }.each do |content, lines|
+    it "clamps #{content.gsub(/ style="[^"]*"/, '')} after #{lines.join(' and ')} lines" do
+      heights = [1, 2].map {|n|
+        figures(%(<div id="m" style="#{LINE_CLAMP_STYLE};-webkit-line-clamp:#{n};overflow:hidden;line-height:22px">#{content}</div>)).first.first
+      }
+      expect(heights).to eq(lines.map {|n| n * 22 })
+    end
+  end
+
   # The legacy box properties are properties of their own, under the `-webkit-` names the Compat Standard gives them (§3.4.4)
   # and Chrome serializes — not mappings onto the flexbox properties ("known to not be web compatible", and CSS Overflow 4
   # reads `-webkit-box-orient`'s own value). Their grammar is Firefox's where the engines part: `inline-axis` /

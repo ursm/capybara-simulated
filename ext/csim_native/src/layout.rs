@@ -80,6 +80,10 @@ const MEASURE_AUTO_HEIGHT: f64 = f64::NEG_INFINITY;
 // is a DISPLAY_BLOCK whose inline runs the walk wraps in anonymous DISPLAY_TEXT_BLOCK groups (`anon_group`).
 pub(crate) const DISPLAY_BLOCK: u8 = 1;
 pub(crate) const DISPLAY_TEXT_BLOCK: u8 = 2;
+// `Input::keeps_line`: no line of nothing; one that only makes room for a caret, which is no line box; and a line box.
+pub(crate) const KEEPS_NO_LINE: u8 = 0;
+pub(crate) const KEEPS_CARET_LINE: u8 = 1;
+pub(crate) const KEEPS_LINE_BOX: u8 = 2;
 pub(crate) const DISPLAY_FLEX: u8 = 3;
 // CSS Tables 3: the table box and its internal structure. Cells are ordinary block / text blocks
 // (DISPLAY_BLOCK / DISPLAY_TEXT_BLOCK) laid out at the column width and row height the table computed for them.
@@ -312,13 +316,12 @@ pub(crate) struct Input {
     // `isolate-override`, where its inline content is overridden to its direction.
     pub(crate) unicode_bidi: u8,
     // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`) —
-    // and a `<textarea>` one after those of its text, for the caret (`control_text`).
-    pub(crate) keeps_line: bool,
+    // and a `<textarea>` one after those of its text, for the caret (`control_text`): `KEEPS_*`.
+    pub(crate) keeps_line: u8,
     // How far over and under its baseline the marker beside a list item's first line reaches, which that line is at least as
     // tall as (walk.rs `marker_line`): `NO_MARKER` for one beside none.
     pub(crate) marker_line: [f64; 2],
-    // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
-    // `contents_block`).
+    // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3; walk.rs `takes_layout_containment`).
     pub(crate) contained: bool,
     // A LINE-CLAMP CONTAINER's line count (CSS Overflow 4 §5.3.1: `-webkit-line-clamp` on a `-webkit-box` whose
     // `-webkit-box-orient` is `vertical`, walk.rs `line_clamp`), 0 on every other box: the content after its Nth line is
@@ -2446,7 +2449,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
         failed.set(true);
         return;
     };
-    if n.keeps_line {
+    if n.keeps_line != KEEPS_NO_LINE {
         ll.add_line(n);
     }
     let top = match (n.control_baseline, chrome, ll.first) {
@@ -2934,7 +2937,7 @@ fn line_layout(
     // …and each line box, from the content top — a line only where something made one (`on_line`) — kept only where a
     // line-clamp container counts them or columns break between them.
     let counts_lines = line_clamping() || on_strip();
-    let mut counted_lines: Vec<CountedLine> = Vec::new();
+    let mut lines: Vec<CountedLine> = Vec::new();
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
@@ -3747,7 +3750,7 @@ fn line_layout(
             }
             tail_gaps.clear();
             if on_line && counts_lines {
-                counted_lines.push(CountedLine { top: total, baseline: total + line_base, bottom: total + line_h });
+                lines.push(CountedLine { top: total, baseline: total + line_base, bottom: total + line_h });
             }
             total += line_h;
             line_no += 1;
@@ -5303,7 +5306,7 @@ fn line_layout(
         }
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
-    Some(LineLayout { height: total, counted_lines, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, on_first_line: on_first, frags: inline_frags, texts })
+    Some(LineLayout { height: total, lines, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, on_first_line: on_first, frags: inline_frags, texts })
 }
 // How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
@@ -5674,8 +5677,8 @@ struct CountedLine {
 // within the content box — the baselines a box hands its container.
 struct LineLayout {
     height: f64,
-    // Each line box, from the content top, where it is asked for (`CountedLine`).
-    counted_lines: Vec<CountedLine>,
+    // Each line, from the content top, where it is asked for (`CountedLine`).
+    lines: Vec<CountedLine>,
     first: Option<(f64, f64)>,
     last: Option<(f64, f64)>,
     // How far the lines' content reaches across, `[left, right]` from the content box's origin — none for no line.
@@ -5702,9 +5705,11 @@ impl LineLayout {
     fn add_line(&mut self, n: &Input) {
         let marker = if self.first.is_none() { n.marker_line } else { NO_MARKER };
         let (asc, desc) = (n.strut_asc.max(marker[0]), (n.strut_lh - n.strut_asc).max(marker[1]));
-        self.last = Some((self.height, if n.over_is_end() { desc } else { asc }));
+        let (top, base) = (self.height, if n.over_is_end() { desc } else { asc });
+        self.last = Some((top, base));
         self.first = self.first.or(self.last);
         self.height += asc + desc;
+        self.lines.push(CountedLine { top, baseline: top + base, bottom: self.height });
     }
 }
 
@@ -7803,7 +7808,7 @@ fn measure_contents(
         // …and the text the control SHOWS, as lines inside it.
         if n.run_count > 0 {
             control_lines(i, &n, w, chrome, runs, run_texts, boxes, failed);
-        } else if n.keeps_line {
+        } else if n.keeps_line != KEEPS_NO_LINE {
             let [left, top] = [n.bl + n.pl, n.bt + n.pt];
             boxes[i].line_rect = Some([left, top, left, top + n.strut_lh]);
         }
@@ -7940,8 +7945,10 @@ fn measure_contents(
             let floats_before = fc.items.len();
             match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line}) {
                 Some(mut ll) => {
-                    if n.keeps_line && (ll.last.is_none() || n.form_control) {
+                    let mut line_boxes = ll.lines.len();
+                    if n.keeps_line != KEEPS_NO_LINE && (ll.last.is_none() || n.form_control) {
                         ll.add_line(&n);
+                        line_boxes += usize::from(n.keeps_line == KEEPS_LINE_BOX);
                     }
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
                     store_frags(i, ll.frags.iter().map(|&[idx, x, y, w, h, hang, first]| [idx, n.bl + n.pl + x, content_top_rel + y, w, h, hang, first]).collect());
@@ -7956,8 +7963,8 @@ fn measure_contents(
                     // taken into account", and an atomic of a later line is suppressed (§5.3.1) — every one of a block
                     // entered past the point, whose own record has no node for the hit test to find (an anonymous one).
                     let entered = line_clamped();
-                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).map(|l| (l.baseline, l.bottom)));
-                    store_lines(i, content_top_rel, &ll.counted_lines);
+                    let clamp = line_clamp_lines(i, line_boxes).and_then(|k| ll.lines.get(k.checked_sub(1)?).map(|l| (l.baseline, l.bottom)));
+                    store_lines(i, content_top_rel, &ll.lines);
                     if let Some((baseline, _)) = clamp {
                         boxes[i].last_baseline = Some(content_top_rel + baseline);
                         boxes[i].inline_block_baseline = boxes[i].last_baseline;
@@ -13667,7 +13674,7 @@ mod tests {
             rtl: 0,
             text_align: 0,
             unicode_bidi: crate::bidi::BIDI_NORMAL,
-            keeps_line: false,
+            keeps_line: KEEPS_NO_LINE,
             marker_line: NO_MARKER,
             contained: false,
             line_clamp: 0,

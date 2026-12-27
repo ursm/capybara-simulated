@@ -112,14 +112,14 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
         && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER};
+use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER};
 use crate::content_images::{Contents, ImageBox, Item};
 use crate::anchors::Toward;
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
-use crate::rendered::Skips;
 use crate::layout::{BLOCK_CENTER, BLOCK_END, BLOCK_UNSAFE};
 use crate::layout::{MATH_LINE, MATH_MAX, MATH_MIN, MATH_NEG, MATH_SCALE, MATH_SUM};
+use crate::layout::{KEEPS_CARET_LINE, KEEPS_LINE_BOX, KEEPS_NO_LINE};
 use crate::layout::{InlineBox, Input, Run, RunText, NO_MARKER, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
 
 // A face the walk measures a run in, as the JS side resolves it for the family and the weight, slant and stretch: the
@@ -515,8 +515,7 @@ pub(crate) struct Extent {
 // What the geometry asks of every box's style, read once as its record goes in — a box's own then (`layout::Box`), where a
 // look-up of its style for each cost a page that measures its overflow a twentieth of its layout: its computed `position`
 // and the `TRAIT_*` it has. (…no change of one goes without a walk of its record: each is a change of its style's
-// that `layout_relevant_change` has it stamped for, or of an attribute of its element, a `<details>`'s `open`, whose write
-// stamps it)
+// that `layout_relevant_change` has it stamped for)
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Traits {
     pub(crate) position: u8,
@@ -534,7 +533,7 @@ impl Traits {
         if !crate::geometry::margin_box_applies(arena, id, style) {
             flags |= TRAIT_NO_MARGINS;
         }
-        if !matches!(crate::rendered::contents_skipped_in(arena, id, Some(style)), crate::rendered::Skips::None) {
+        if crate::rendered::skips_in(arena, id, Some(style)) {
             flags |= TRAIT_SKIPS;
         }
         if matches!(b.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::WebkitBox) {
@@ -1919,11 +1918,10 @@ fn js_trim_empty(text: &[u16]) -> bool {
     text.iter().all(|&u| matches!(u, 0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF))
 }
 
-// A flex or grid item: an element, an anonymous one around a run of bare text, or one of the boxes of a `<details>`'s
-// UA shadow tree — its contents', and the line of the summary it lacks.
+// A flex or grid item: an element, an anonymous one around a run of bare text, or the line of the summary a `<details>`
+// lacks.
 enum FlexItem {
     Element(NodeId),
-    Contents(Vec<NodeId>),
     SummaryLine,
     Text(Vec<NodeId>),
 }
@@ -1992,6 +1990,8 @@ enum Kid {
     InTable,
     // (…an inline box holding a block-level box, which is broken around it: CSS 2.1 §9.2.1.1, `mixed_block`)
     Split,
+    // (…the line of the summary a broken inline `<details>` lacks: `summary_line`)
+    SummaryLine,
 }
 
 // What a block's child is to its flow (`flow_part`): nothing, white space that collapses away, inline content, or a box
@@ -2723,21 +2723,12 @@ impl<'a> Walk<'a> {
         let alt = self.generated.alt_text(id, self.node(id));
         // (…and a customizable select's, before its picker, where it has no button)
         let kids = if alt.is_some() && self.arena.picker_of(id).is_none() { &[] } else { kids };
-        // (…a `<details>`'s summary before the rest, wherever it is: HTML's UA shadow tree slots it first)
-        let summary = kids.iter().copied().find(|&c| self.arena.is_details_summary(c)).filter(|&c| kids[0] != c);
-        let kids = summary.into_iter().chain(kids.iter().copied().filter(|&c| Some(c) != summary));
-        for c in first.into_iter().flatten().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last.into_iter().flatten()) {
+        for c in first.into_iter().flatten().chain(alt).chain(kids.iter().copied().filter(|&c| self.arena.get(c).is_some())).chain(last.into_iter().flatten()) {
             if self.not_rendered(c) {
                 continue;
             }
             if self.boxless(c) {
-                // (…what a closed `<details>` skips in a box of no size, where it has one of its own: none here)
-                let from = out.len();
                 on_deep_stack(|| self.push_children(c, out));
-                if self.node(c).is_html_named("details") && self.node(c).plain_attr("open").is_none() {
-                    let kept: Vec<NodeId> = out.drain(from..).filter(|&k| !Skips::Details(c).skips(self.arena, k)).collect();
-                    out.extend(kept);
-                }
             } else {
                 out.push(c);
             }
@@ -2916,6 +2907,14 @@ impl<'a> Walk<'a> {
         if self.is_item_image(id) {
             return Display::Block;
         }
+        if matches!(d.outside(), DisplayOutside::Block) && self.is_inlinified(id, node, b) {
+            return match d.inside() {
+                DisplayInside::Flex => Display::InlineFlex,
+                DisplayInside::Grid => Display::InlineGrid,
+                DisplayInside::Table => Display::InlineTable,
+                _ => Display::InlineBlock,
+            };
+        }
         // (…a table display included: no anonymous table takes a rendered legend in)
         if matches!(d.outside(), DisplayOutside::Inline | DisplayOutside::InternalTable | DisplayOutside::TableCaption)
             && node.is_html_named("legend")
@@ -2932,6 +2931,21 @@ impl<'a> Walk<'a> {
             }
         }
         d
+    }
+
+    // Whether `id` is the summary or the `::details-content` of a `<details>` that is a ruby, in flow: inline-level, as CSS Ruby 1
+    // §2.1 has what a ruby holds inlinified, the two on one line (Chrome and Firefox).
+    fn is_inlinified(&self, id: NodeId, node: &crate::dom::NodeData, b: &style::properties::style_structs::Box) -> bool {
+        let details = match node.generated_of {
+            Some((details, which)) => Some(details).filter(|_| usize::from(which) == DETAILS_CONTENT),
+            None if node.is_html_named("summary") => self.parent_of(id).filter(|&p| self.node(p).is_html_named("details")),
+            None => None,
+        };
+        let in_flow = || b.clone_float() == Float::None && !matches!(b.clone_position(), Position::Absolute | Position::Fixed);
+        details.is_some_and(|details| self.is_ruby(details) && in_flow())
+    }
+    fn is_ruby(&self, id: NodeId) -> bool {
+        self.raw_style(id).is_ok_and(|s| matches!(s.get_box().clone_display().inside(), DisplayInside::Ruby))
     }
 
     fn is_item_image(&self, id: NodeId) -> bool {
@@ -3305,10 +3319,9 @@ impl<'a> Walk<'a> {
         if flows && tag == "textarea" {
             return self.flowed_text(id, idx, &style);
         }
-        // (…a `<details>` that is a flex or grid container lays those out as its items: `box_items`)
-        let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
-        if !items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)? {
-            return self.contents_apart(id, idx, &style, skips);
+        // (…one that is a flex or grid container has that line as an item: `box_items`)
+        if !items && self.lacks_summary(id) {
+            return self.without_summary(id, idx, &style);
         }
         if items && matches!(display.inside(), DisplayInside::Flex) && !widget_block {
             return self.flex(id, idx, &style);
@@ -3353,15 +3366,20 @@ impl<'a> Walk<'a> {
     }
 
     // Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
-    // whose marker is (Chrome and Firefox).
+    // whose marker is (Chrome and Firefox). The marker's is a line box, which CSS Lists 3 §3.1 has it make ("in some cases may
+    // cause the creation of a new line box") and a `line-clamp` counts, as Chrome does and Firefox doesn't; the caret's is
+    // only room for it, which neither counts.
     // (…a marker box the walk has resolved by now, with the block's children: an inside one that writes nothing is no
     // content of a line)
-    fn keeps_line(&self, id: NodeId) -> bool {
-        if self.node(id).contenteditable_state() == Some(true) {
-            return true;
+    fn keeps_line(&self, id: NodeId) -> u8 {
+        let marker = self.generated.boxes_of(id)[MARKER].filter(|marker| {
+            self.generated.state.borrow().outside.contains(marker) || self.generated.box_info(*marker).is_some_and(|(.., text)| text.is_some())
+        });
+        match marker {
+            Some(_) => KEEPS_LINE_BOX,
+            None if self.node(id).contenteditable_state() == Some(true) => KEEPS_CARET_LINE,
+            None => KEEPS_NO_LINE,
         }
-        let Some(marker) = self.generated.boxes_of(id)[MARKER] else { return false };
-        self.generated.state.borrow().outside.contains(&marker) || self.generated.box_info(marker).is_some_and(|(.., text)| text.is_some())
     }
 
     // A block container's children: block-level boxes, floats, out-of-flow boxes, or inline content.
@@ -3378,6 +3396,10 @@ impl<'a> Walk<'a> {
         let mut tables: Vec<Vec<NodeId>> = Vec::new();
         let mut open_table = false;
         for &c in kids {
+            // (…a line of its own before it: a mixed block's, whatever it is)
+            if self.summary_missing_before(c).is_some() {
+                (inline, in_flow) = (true, true);
+            }
             match self.flow_part(c, ws_mode)? {
                 FlowPart::Nothing | FlowPart::Space => {}
                 FlowPart::Inline => {
@@ -3411,7 +3433,7 @@ impl<'a> Walk<'a> {
         if inline && in_flow {
             return self.mixed_block(kids, idx, style, ws_mode);
         }
-        if inline || (self.inputs[idx as usize].keeps_line && !in_flow) {
+        if inline || (self.inputs[idx as usize].keeps_line != KEEPS_NO_LINE && !in_flow) {
             return self.text_block(kids, idx, style, ws_mode);
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
@@ -3447,7 +3469,7 @@ impl<'a> Walk<'a> {
                 Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
                 // (…a broken inline box is inline content as well: `mixed_block` takes the block)
-                Kid::InTable | Kid::Split => {}
+                Kid::InTable | Kid::Split | Kid::SummaryLine => {}
             }
         }
         Ok(())
@@ -3725,6 +3747,7 @@ impl<'a> Walk<'a> {
             let rel = part.as_ref().and_then(|(_, _, rel)| rel.as_ref());
             match kid {
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
+                Kid::SummaryLine => self.summary_line(c, idx, &*self.style(c)?)?,
                 // (…one moved with a relative inline box walked afresh: a splice brings its record back as its last chain
                 // left it, and this one adds the chain again)
                 _ if rel.is_some() => self.record(c, idx)?,
@@ -3743,6 +3766,11 @@ impl<'a> Walk<'a> {
     // anonymous table where it starts.
     fn split_flow(&self, kids: &[NodeId], ws_mode: u8, s: &mut Splitting) -> Step {
         for &c in kids {
+            if let Some(details) = self.summary_missing_before(c) {
+                s.open_table = false;
+                s.break_run();
+                s.segs.push(Seg::Box(details, Kid::SummaryLine, s.path.clone()));
+            }
             match self.flow_part(c, ws_mode)? {
                 FlowPart::Nothing => {}
                 // (…white space between the boxes of a run of table boxes is no break in it)
@@ -3765,6 +3793,10 @@ impl<'a> Walk<'a> {
                     s.pieces.push((c, Piece { kids: Vec::new(), first: true, last: false }));
                     s.solid = true;
                     s.path.push(c);
+                    if self.lacks_summary(c) {
+                        s.break_run();
+                        s.segs.push(Seg::Box(c, Kid::SummaryLine, s.path.clone()));
+                    }
                     let kids: Vec<NodeId> = self.children(c).collect();
                     let ws_mode = ws_mode_of(&*self.style(c)?)?;
                     on_deep_stack(|| self.split_flow(&kids, ws_mode, s))?;
@@ -4601,7 +4633,7 @@ impl<'a> Walk<'a> {
             if textarea {
                 let lh = self.control_font(id, style, style)?.lh;
                 let r = &mut self.inputs[idx as usize];
-                (r.strut_lh, r.keeps_line) = (lh, true);
+                (r.strut_lh, r.keeps_line) = (lh, KEEPS_CARET_LINE);
             }
             return Ok(());
         };
@@ -4653,7 +4685,7 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
-        r.keeps_line = caret_line;
+        r.keeps_line = if caret_line { KEEPS_CARET_LINE } else { KEEPS_NO_LINE };
         self.commit(idx, &strut, g);
         if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
             mark.placeholder = true;
@@ -4675,7 +4707,7 @@ impl<'a> Walk<'a> {
         r.strut_asc = caret.asc;
         r.intrinsic_w = least;
         r.intrinsic_h = caret.lh;
-        r.keeps_line = true;
+        r.keeps_line = KEEPS_CARET_LINE;
         self.control_text(id, idx, style)
     }
 
@@ -4707,28 +4739,17 @@ impl<'a> Walk<'a> {
             _ => false,
         }
     }
-    // The style of the flex or grid container whose item `id` is, where it is one's: a child of that box itself, not of the
-    // one a `<details>`'s contents are in of their own (`details_content`).
+    // The style of the flex or grid container whose item `id` is, where it is one's: a child of that box itself.
     fn item_container(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
         let parent = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)?;
         let style = self.style(parent).ok()?;
         let inline = || legacy_box(&style) && self.style(id).is_ok_and(|own| legacy_inline_child(&own));
         // (…nor is a fieldset's rendered legend an item)
-        let apart = || self.details_content(parent, id) || self.rendered_legend(id);
-        (self.laid_display(parent, style.get_box()).is_item_container() && !apart() && !inline()).then_some(style)
+        (self.laid_display(parent, style.get_box()).is_item_container() && !self.rendered_legend(id) && !inline()).then_some(style)
     }
     // …and that of an `inside` one.
     fn items_container(&self, id: NodeId, inside: DisplayInside) -> Option<Arc<ComputedValues>> {
         self.item_container(id).filter(|style| style.get_box().clone_display().inside() == inside)
-    }
-    // Whether `child` is in the contents of the `<details>` `id` — any but its summary and its generated boxes — which are in
-    // a block of their own (HTML's `::details-content`, which a page may give no box).
-    fn details_content(&self, id: NodeId, child: NodeId) -> bool {
-        self.node(id).is_html_named("details") && Skips::Details(id).skips(self.arena, child) && self.details_content_box(id)
-    }
-    fn details_content_box(&self, id: NodeId) -> bool {
-        let style = self.engine.and_then(|engine| engine.details_content_style(self.arena, id));
-        !style.is_some_and(|s| s.get_box().clone_display().is_contents())
     }
 
     // A flex or grid container's items (`boxItems`), in document order with each one's `order`: every in-flow element
@@ -4756,13 +4777,9 @@ impl<'a> Walk<'a> {
             items.push((0, FlexItem::SummaryLine));
         }
         for c in self.children(id) {
-            if self.details_content(id, c) {
+            if self.summary_missing_before(c).is_some() {
                 flush(self, &mut run, &mut items);
-                match items.last_mut() {
-                    Some((_, FlexItem::Contents(contents))) => contents.push(c),
-                    _ => items.push((0, FlexItem::Contents(vec![c]))),
-                }
-                continue;
+                items.push((0, FlexItem::SummaryLine));
             }
             let n = self.node(c);
             match n.kind {
@@ -4948,64 +4965,39 @@ impl<'a> Walk<'a> {
     fn anonymous_flow(&self, container: NodeId, parent: i32, style: &ComputedValues) -> Input {
         Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) }
     }
-    // A `<details>` whose contents are in a block of their own (`details_apart`): its summary — a line for the one its UA
-    // shadow tree holds, where it has none — and its generated boxes around HTML's `::details-content`.
-    fn contents_apart(&mut self, id: NodeId, idx: i32, style: &ComputedValues, skips: Skips) -> Step {
+    // A `<details>` that has no summary: a line for the one its UA shadow tree holds, before what it has.
+    fn without_summary(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
+        if multicol(style) {
+            self.columns(idx, style)?;
+        }
+        self.summary_line(id, idx, style)?;
+        let kids: Vec<NodeId> = self.children(id).collect();
+        if self.holds_flow(&kids)? {
+            return self.block_contents(&kids, idx, style);
+        }
+        self.anonymous_block(self.anonymous_flow(id, idx, style), &kids, style)?;
         let ws_mode = ws_mode_of(style)?;
-        if self.lacks_summary(id) {
-            self.summary_line(id, idx, style)?;
-        }
-        let parts: Vec<(bool, NodeId)> = self.children(id).map(|c| (self.in_contents(id, &skips, c), c)).collect();
-        for part in parts.chunk_by(|a, b| a.0 == b.0) {
-            let (in_contents, part) = (part[0].0, &part.iter().map(|&(_, c)| c).collect::<Vec<_>>());
-            if in_contents {
-                self.contents_block(id, idx, style, part)?;
-            } else if self.holds_flow(part)? {
-                self.block_contents(part, idx, style)?;
-            } else {
-                self.anonymous_block(self.anonymous_record(id, idx, style), part, style)?;
-            }
-        }
-        self.inputs[idx as usize].display = DISPLAY_BLOCK;
-        self.inputs[idx as usize].ws_mode = ws_mode;
-        self.inputs[idx as usize].lines_kept = lines_kept(style);
+        let rec = &mut self.inputs[idx as usize];
+        (rec.display, rec.ws_mode, rec.lines_kept) = (DISPLAY_BLOCK, ws_mode, lines_kept(style));
         Ok(())
     }
-    fn in_contents(&self, id: NodeId, skips: &Skips, child: NodeId) -> bool {
-        skips.skips(self.arena, child) || self.details_content(id, child)
-    }
-    // Whether a `<details>` that is a block container lays its contents out apart from its summary: where it skips them, or
-    // the summary makes no block for them to follow — it has none, or an inline-level one.
-    fn details_apart(&self, id: NodeId, skips: &Skips) -> Result<bool, &'static str> {
-        if matches!(skips, Skips::Details(_)) || self.lacks_summary(id) {
-            return Ok(true);
-        }
-        let Some(summary) = self.children(id).find(|&c| self.arena.is_details_summary(c)) else { return Ok(false) };
-        let style = self.style(summary)?;
-        Ok(matches!(self.laid_display(summary, style.get_box()).outside(), DisplayOutside::Inline) && self.details_content_box(id))
-    }
-    // The block `kids`, the contents of `id` or a part of them, are in — which takes no room for the ones it skips: size
-    // containment's, its contents' sizes none of its own and no baseline theirs (CSS Contain 2 §3.1).
-    fn contents_block(&mut self, id: NodeId, parent: i32, style: &ComputedValues, kids: &[NodeId]) -> Step {
-        let rec = self.anonymous_record(id, parent, style);
-        let rec = if matches!(crate::rendered::contents_skipped_in(self.arena, id, Some(style)), Skips::None) {
-            Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..rec }
-        } else {
-            Input { height: 0.0, decl_w: 0.0, decl_h: 0.0, contained: true, contain_size: [f64::NAN, 0.0], ..rec }
-        };
-        self.anonymous_block(rec, kids, style)
-    }
     fn summary_line(&mut self, id: NodeId, parent: i32, style: &ComputedValues) -> Step {
-        self.anonymous_block(Input { keeps_line: true, ..self.anonymous_record(id, parent, style) }, &[], style)
+        self.anonymous_block(Input { keeps_line: KEEPS_LINE_BOX, ..self.anonymous_flow(id, parent, style) }, &[], style)
     }
     fn anonymous_block(&mut self, rec: Input, kids: &[NodeId], style: &ComputedValues) -> Step {
         let at = self.inputs.len() as i32;
         self.push_record(rec);
         self.block_contents(kids, at, style)
     }
-    // Is `id` a `<details>` with no `<summary>` child?
+    // Is `id` a `<details>` with no `<summary>` child, whose UA one is a line above what it has? (…a ruby's is on the line of that)
     fn lacks_summary(&self, id: NodeId) -> bool {
-        self.node(id).is_html_named("details") && !self.node(id).children.iter().any(|&c| self.arena.get(c).is_some_and(|c| c.is_html_named("summary")))
+        self.node(id).is_html_named("details") && !self.node(id).children.iter().any(|&c| self.arena.get(c).is_some_and(|c| c.is_html_named("summary"))) && !self.is_ruby(id)
+    }
+    // …and the one with no box of its own (`display: contents`) whose `::details-content` box `c` is: its summary's line is in
+    // the flow `c` is in.
+    fn summary_missing_before(&self, c: NodeId) -> Option<NodeId> {
+        let (details, which) = self.node(c).generated_of?;
+        (usize::from(which) == DETAILS_CONTENT && self.lacks_summary(details) && self.boxless(details)).then_some(details)
     }
     // Is one of `kids` a block-level box in flow?
     fn holds_flow(&self, kids: &[NodeId]) -> Result<bool, &'static str> {
@@ -5463,7 +5455,7 @@ impl<'a> Walk<'a> {
     // (…in a collapsing table it is a collapse cell with no borders of its own, holding the halves the grid gave it)
     fn anonymous_cell(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], halves: Option<[f64; 4]>) -> Step {
         let at = self.inputs.len() as i32;
-        let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
+        let mut rec = Input { starts_bfc: true, ..self.anonymous_flow(container, parent, style) };
         if let Some(halves) = halves {
             [rec.bt, rec.br, rec.bb, rec.bl] = halves;
             (rec.decl_edges_x, rec.decl_edges_y) = (rec.bl + rec.br, rec.bt + rec.bb);
@@ -5699,7 +5691,6 @@ impl<'a> Walk<'a> {
         let at = self.inputs.len();
         match item {
             FlexItem::Text(run) => self.text_item(container, parent, style, run)?,
-            FlexItem::Contents(kids) => self.contents_block(container, parent, style, kids)?,
             FlexItem::SummaryLine => self.summary_line(container, parent, style)?,
             FlexItem::Element(_) => unreachable!("an element's record is its own"),
         }
@@ -6006,7 +5997,7 @@ impl<'a> Walk<'a> {
         rec.lines_kept = lines_kept(style);
         // Only white space: an empty block — unless an inline box occupies a line, where a first-line
         // indent is taken, or the block keeps a line for nothing (`keeps_line`).
-        if !rec.keeps_line && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
+        if rec.keeps_line == KEEPS_NO_LINE && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
             rec.display = DISPLAY_BLOCK;
             return Ok(());
         }
@@ -6870,7 +6861,7 @@ impl<'a> Walk<'a> {
         if let Some(&holds) = self.holds_block.borrow().get(&id) {
             return Ok(holds);
         }
-        let holds = on_deep_stack(|| self.holds_flow(&self.children(id).collect::<Vec<_>>()))?;
+        let holds = self.lacks_summary(id) || on_deep_stack(|| self.holds_flow(&self.children(id).collect::<Vec<_>>()))?;
         self.holds_block.borrow_mut().insert(id, holds);
         Ok(holds)
     }
@@ -7116,7 +7107,7 @@ pub(crate) fn fresh_record() -> Input {
         rtl: 0,
         text_align: 0,
         unicode_bidi: crate::bidi::BIDI_NORMAL,
-        keeps_line: false,
+        keeps_line: KEEPS_NO_LINE,
         marker_line: NO_MARKER,
         contained: false,
         line_clamp: 0,

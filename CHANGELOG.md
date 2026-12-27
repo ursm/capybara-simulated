@@ -364,6 +364,9 @@
   breaks the line.
 - The contents of a `<details>` that is a flex or grid container itself are laid out in its contents' box, not as its
   items.
+- **A `<details>`'s `::details-content` is a box**: its background, padding, size, `opacity`, `transform`, `position` and
+  `::before` are laid out and painted, its content inherits from it, and one that opens and closes by a transition does.
+- A transition or an animation of `content-visibility` shows the content until it is hidden for good.
 - An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no

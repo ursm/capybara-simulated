@@ -89,8 +89,8 @@ impl Triggers {
     // What a restyle of box `n` is recorded by: its element, and which pseudo-element of it `n` is, if any.
     fn key(arena: &RealmArena, n: NodeId) -> (NodeId, Option<usize>) {
         match arena.get(n).and_then(|d| d.generated_of) {
-            Some((origin, which)) => (origin, Some(which as usize)),
-            None => (n, None),
+            Some((origin, which)) if !crate::dom::is_element_backed(usize::from(which)) => (origin, Some(usize::from(which))),
+            _ => (n, None),
         }
     }
 }

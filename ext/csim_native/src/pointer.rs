@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use crate::dom::{NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
+use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::Drag;
 use crate::input_value::ValueKey;
 use crate::paint::{part_at, ControlPart};
@@ -739,7 +739,7 @@ impl MousePointer {
         self.press_point = self.point;
         self.press_path.clear();
         if self.button == 0 {
-            self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker())));
+            self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(NodeData::is_page_element)));
         }
         self.buttons |= button_bit(self.button);
         self.steps.push_back(Step::Active(Some(target)));
@@ -1089,7 +1089,7 @@ impl MousePointer {
 // picker is — and none where they share none.
 fn flat_common_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> Option<NodeId> {
     std::iter::successors(Some(a), |&n| crate::geometry::flat_parent(arena, n))
-        .find(|&n| arena.get(n).is_some_and(|d| d.kind == NodeKind::Element && !d.is_picker()) && crate::geometry::flat_inclusive_ancestor(arena, n, b))
+        .find(|&n| arena.get(n).is_some_and(NodeData::is_page_element) && crate::geometry::flat_inclusive_ancestor(arena, n, b))
 }
 
 // Whether `el` is a control the user edits text in, where a press places the caret in its value.

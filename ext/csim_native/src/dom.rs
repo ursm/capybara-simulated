@@ -194,7 +194,15 @@ pub(crate) const PICKER: usize = 5;
 pub(crate) const FIRST_LETTER: usize = 6;
 // …and an image in the `content` of a generated box, linked to that box (content_images.rs).
 pub(crate) const IMAGE: usize = 7;
-pub(crate) const GENERATED_NAMES: [&str; 8] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image"];
+// …and a `<details>`'s `::details-content`, the box of all it holds but its summary (details.rs).
+pub(crate) const DETAILS_CONTENT: usize = 8;
+pub(crate) const GENERATED_NAMES: [&str; 9] =
+    ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image", "details-content"];
+// Whether the box `which` is ELEMENT-BACKED (CSS Pseudo-Elements 4 §2.2): an element to the style engine and to the layout, its
+// element's child in the flat tree, with nodes assigned to it as to a slot.
+pub(crate) const fn is_element_backed(which: usize) -> bool {
+    matches!(which, PICKER | DETAILS_CONTENT)
+}
 // A `::first-letter`'s box as the walk made it: the block whose pseudo-element it is, the text node its characters are in and
 // which of its data they are, and its style — what it inherits, from the element that holds the text, included.
 pub(crate) struct LetterBox {
@@ -493,6 +501,18 @@ impl NodeData {
     // Whether it is the picker of a customizable select, which its options are in (pickers.rs).
     pub(crate) fn is_picker(&self) -> bool {
         self.generated_of.is_some_and(|(_, which)| usize::from(which) == PICKER)
+    }
+    // …a generated box that is as an element is: that, or a `<details>`'s content's.
+    pub(crate) fn is_element_backed(&self) -> bool {
+        self.generated_of.is_some_and(|(_, which)| is_element_backed(usize::from(which)))
+    }
+    // …or an element of the page's tree.
+    pub(crate) fn is_page_element(&self) -> bool {
+        self.kind == NodeKind::Element && self.generated_of.is_none()
+    }
+    // …and each such box it has.
+    pub(crate) fn element_backed_boxes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        [PICKER, DETAILS_CONTENT].into_iter().filter_map(|which| self.pseudo_box(which))
     }
     // A shadow root's init bit `bit` (`SHADOW_*`).
     pub(crate) fn shadow_is(&self, bit: u8) -> bool {
@@ -1273,6 +1293,9 @@ pub(crate) struct RealmArena {
     // …and HTML `<details>` elements: none, and no insertion has a details element's exclusivity to ensure
     // (details.rs `detailsToClose`).
     pub(crate) details_elements: u32,
+    // The children of `<details>` elements that went from the summary's place to the content's or back, to be told to the
+    // style engine (details.rs `tell_details_moved`).
+    pub(crate) details_moved: Vec<NodeId>,
     // …and what moves where a document's base element can have changed — a `<base>` linked, unlinked or freed, its
     // `href` written — and with nothing else: the base URL a page reads after every write is kept against it.
     pub(crate) base_epoch: u64,
@@ -2035,18 +2058,19 @@ impl RealmArena {
     }
     // A write to the node: it moves `mutations`, which the memos of the arena key on, and stamps its flat subtree's
     // change for the layout walk (`stamp_change`).
-    fn get_mut(&mut self, id: NodeId) -> Option<&mut NodeData> {
+    pub(crate) fn get_mut(&mut self, id: NodeId) -> Option<&mut NodeData> {
         self.mutations += 1;
         self.stamp_change(id);
         self.get_mut_quietly(id)
     }
     // …and one of what a layout walk reads through the element's STYLE alone — a class, a declaration, a hover
     // (`attribute_reads_state`, `POINTER_STATES`) — whose change the style engine stamps where the restyle comes to one
-    // (`note_restyled`), so a class no rule names lays nothing out again. But an element with a generated box is stamped as
-    // any: that one's text may read the attribute (`attr()`), and its `::marker` style is kept by the stamp
-    // (`counters::marker_style`).
+    // (`note_restyled`), so a class no rule names lays nothing out again. But an element with a generated box
+    // (no element-backed one) is stamped as any: that one's text may read the attribute (`attr()`), and its `::marker`
+    // style is kept by the stamp (`counters::marker_style`).
     fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
-        if self.get(id)?.pseudo_boxes.is_some() {
+        let boxes = self.get(id)?.pseudo_boxes.as_ref();
+        if boxes.is_some_and(|boxes| boxes.iter().enumerate().any(|(which, b)| b.is_some() && !is_element_backed(which))) {
             return self.get_mut(id);
         }
         self.mutations += 1;
@@ -2445,6 +2469,7 @@ impl RealmArena {
             c.position = first + pos as i64;
         }
         self.relink(parent, pos.saturating_sub(1), usize::MAX);
+        self.details_child_inserted(parent, child);
     }
 
     // The handles' tree edges for `parent`'s children from `from` on (`node_handle::relink`).
@@ -2503,7 +2528,11 @@ impl RealmArena {
         if parent.is_some() {
             self.state_epoch += 1;
         }
+        let details = data.is_html_named("details");
         let id = self.alloc(NodeData { parent, realm: self.cur, ..data });
+        if details {
+            self.make_details_content(id);
+        }
         if let Some(p) = parent {
             // (…a node made in place — the one move whose detach has not walked it: `insert_child`'s did)
             self.ids_moved(id);
@@ -2550,8 +2579,9 @@ impl RealmArena {
             local_name: LocalName::from(name.as_str()),
             ns: ns!(html),
             realm,
-            // (…a picker's parent, which has it for no child: the events and the states of what is in it go on there)
-            parent: (which == PICKER).then_some(el),
+            // (…an element-backed one's parent, which has it for no child: the events and the states of what is in it go on
+            // there)
+            parent: is_element_backed(which).then_some(el),
             generated_of: Some((el, which as u8)),
             ..NodeData::of_kind(NodeKind::Element, Vec::new())
         })
@@ -3023,6 +3053,7 @@ impl RealmArena {
         }
         if listed > 0 {
             self.shift_children(old, at, 0, |children| children.remove(at, listed));
+            self.details_children_left(old, run);
         }
         for &child in run {
             if let Some(c) = self.get_mut(child) {
@@ -3134,7 +3165,10 @@ impl RealmArena {
             c.parent = Some(parent);
         }
         match at {
-            Some(at) => self.shift_children(parent, at, 1, |children| children.insert(at, &[child])),
+            Some(at) => {
+                self.shift_children(parent, at, 1, |children| children.insert(at, &[child]));
+                self.details_child_inserted(parent, child);
+            }
             None => self.link_child(parent, child),
         }
     }
@@ -3161,6 +3195,7 @@ impl RealmArena {
         }
         if !nodes.is_empty() {
             self.shift_children(parent, at, nodes.len(), |children| children.insert(at, &nodes));
+            self.assign_details(parent);
         }
         nodes
     }
@@ -5318,8 +5353,11 @@ pub(crate) fn assign_slots_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: 
 // signaled (DOM insert step 7.5, remove step 9: the parent alone, whose `slotchange` an enclosing slot sees bubble).
 // Nothing in a realm with no shadow host.
 fn slot_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, nodes: &[NodeId], removed: bool) {
-    let (arena, engine) = arena_and_engine(scope, cid);
-    arena.assign_picker(engine, parent);
+    let (arena, mut engine) = arena_and_engine(scope, cid);
+    arena.assign_picker(engine.as_deref_mut(), parent);
+    if let Some(engine) = engine {
+        arena.tell_details_moved(engine);
+    }
     if !arena.shadow_hosts {
         return;
     }
