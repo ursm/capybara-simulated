@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require 'json'
+require 'zlib'
 require_relative 'support/session_teardown'
 
 # An image's bytes decoded natively (csim_native's image_decode.rs) — formats sniffed, colours managed — and the
@@ -57,6 +58,53 @@ RSpec.describe 'image decode' do
     expect(got['/cmyk'][0..2]).to satisfy {|(r, g, b)| r < 64 && g > 128 && b > 192 }
     expect(got['/bg']).to eq([0, 0, 0, 128])
     expect(got['/bad']).to eq([0, 0, 0, 0])
+  end
+
+  # A damaged PNG is drawn as far as it can be read: whole where a checksum of its data is wrong or its end is missing, the
+  # rows that are there where it is cut short; one whose header's checksum is wrong is no image (Chrome and Firefox both).
+  # An ImageBitmap is made of it wherever its size is known (HTML: "corrupted in some fatal way such that the image
+  # dimensions cannot be obtained"; Firefox, where Chrome refuses it).
+  it 'draws what there is of a damaged PNG' do
+    noise  = Random.new(1)
+    rows   = Array.new(40) { ([0].pack('C') + Array.new(40) { [0, 255, noise.rand(256)].pack('C3') }.join) }.join
+    chunk  = ->(type, data, off = 0) { [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data) ^ off].pack('N') }
+    header = ->(off = 0) { "\x89PNG\r\n\x1a\n".b + chunk.('IHDR', [40, 40, 8, 2, 0, 0, 0].pack('NNC5'), off) }
+    data   = Zlib.deflate(rows)
+    whole  = header.() + chunk.('IDAT', data) + chunk.('IEND', '')
+    files  = {
+      whole:    whole,
+      checksum: header.() + chunk.('IDAT', data, 1) + chunk.('IEND', ''),
+      no_end:   header.() + chunk.('IDAT', data),
+      cut:      whole[0, whole.bytesize / 2],
+      header:   header.(1) + chunk.('IDAT', data) + chunk.('IEND', '')
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS, files.transform_values {|bytes| [bytes].pack('m0') })
+      const [files, done] = arguments;
+      const shown = async (base64) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        if (!await image.decode().then(() => true, () => false)) return 'broken';
+        const g = Object.assign(document.createElement('canvas'), {width: 40, height: 40}).getContext('2d');
+        g.drawImage(image, 0, 0);
+        const blob = await (await fetch(image.src)).blob();
+        const rows = [2, 38].map((y) => g.getImageData(5, y, 1, 1).data[1]);
+        return [...rows, await createImageBitmap(blob).then((bitmap) => bitmap.width, (error) => error.name)];
+      };
+      (async () => {
+        const got = {};
+        for (const [name, base64] of Object.entries(files)) got[name] = await shown(base64);
+        done(got);
+      })();
+    JS
+    expect(got).to eq(
+      'whole'    => [255, 255, 40],
+      'checksum' => [255, 255, 40],
+      'no_end'   => [255, 255, 40],
+      'cut'      => [255, 0, 40],
+      'header'   => 'broken'
+    )
   end
 
   # An SVG with no `width` / `height` reports the default object size, one with `width="0"` loads with no area.

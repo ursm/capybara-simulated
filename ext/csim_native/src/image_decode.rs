@@ -86,11 +86,43 @@ fn raster(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     if !fits(width, height) {
         return Ok(Bitmap::undrawable(width, height));
     }
-    // (…its header read and its data not: Chrome loads it, drawing nothing)
-    let Ok(mut img) = DynamicImage::from_decoder(decoder) else { return Ok(Bitmap::undrawable(width, height)) };
+    // (…its header read and its data not: what there is of a PNG's, and of any other nothing drawn, as Chrome loads it)
+    let Some(mut img) = DynamicImage::from_decoder(decoder).ok().or_else(|| png_rows(bytes)) else {
+        return Ok(Bitmap::undrawable(width, height));
+    };
     img.apply_orientation(orientation);
     let b = managed(img.width(), img.height(), img.into_rgba8().into_raw(), icc.as_deref(), false);
     Ok(Bitmap { orientation: orientation.to_exif(), ..b })
+}
+
+// The rows a damaged PNG has — one cut short, or whose data fails its checksum, which Chrome and Firefox draw all the
+// same — over transparent black: none where no row can be read, or where it is no PNG. (…the checksums of what is before
+// its data, its header's and its palette's, held already: `raster`)
+fn png_rows(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.ignore_checksums(true);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let (width, height) = reader.info().size();
+    let samples = reader.output_color_type().0.samples();
+    let stride = width as usize * 4;
+    let mut rgba = vec![0; stride * height as usize];
+    let mut line = 0;
+    while let Ok(Some(row)) = reader.next_interlaced_row() {
+        let pixels = row.data().chunks_exact(samples).flat_map(|p| match *p {
+            [v] => [v, v, v, 255],
+            [v, a] => [v, v, v, a],
+            [r, g, b] => [r, g, b, 255],
+            _ => [p[0], p[1], p[2], p[3]],
+        });
+        let pixels: Vec<u8> = pixels.collect();
+        match row.interlace() {
+            png::InterlaceInfo::Null(_) => rgba[line * stride..][..stride].copy_from_slice(&pixels),
+            png::InterlaceInfo::Adam7(pass) => png::splat_interlaced_row(&mut rgba, stride, &pixels, pass, 32),
+        }
+        line += 1;
+    }
+    (line > 0).then(|| image::RgbaImage::from_raw(width, height, rgba).map(DynamicImage::ImageRgba8))?
 }
 
 // A JPEG (zune-jpeg, straight to RGBA): turned, and colour-managed. One coded as CMYK or YCCK is read as its inks —

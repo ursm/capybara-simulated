@@ -82,6 +82,7 @@
 - What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.
 - An SVG image too large to be drawn whole is drawn on a canvas, in a pattern and in an `ImageBitmap`, and an SVG document whose
   root has no `xmlns` is a broken image, as in browsers.
+- A PNG whose data fails its checksum, or that is cut short, is drawn as far as it can be read, as in Chrome and Firefox.
 - `createImageBitmap` rounds the dimension its resize leaves out up, and refuses an SVG document's `Blob`.
 - A canvas is tainted by a `<feImage>` of another origin that failed to load, or has a `crossorigin`, too.
 - **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
