@@ -2,14 +2,18 @@
 // against the v8 crate's headers).
 
 #include <bit>
+#include <vector>
 
+#include "v8-container.h"
 #include "v8-context.h"
 #include "v8-embedder-heap.h"
+#include "v8-exception.h"
 #include "v8-function.h"
 #include "v8-isolate.h"
 #include "v8-local-handle.h"
 #include "v8-microtask-queue.h"
 #include "v8-object.h"
+#include "v8-primitive.h"
 #include "v8-proxy.h"
 #include "v8-script.h"
 #include "v8-template.h"
@@ -280,4 +284,76 @@ extern "C" void csim_collect_garbage_precisely(v8::Isolate* isolate) {
 // through (node_handle.rs `collect_discarded`).
 extern "C" const void* csim_heap_profiler(v8::Isolate* isolate) {
   return isolate->GetHeapProfiler();
+}
+
+// The `stack` of an error as the page sees it: the bindings' own frames — the snapshot's script's, which a browser has in
+// C++ — left out of the call sites V8 captured, and the rest made of them as V8 does (messages.cc
+// `ErrorUtils::FormatStackTrace`): what the realm's own `Error.prepareStackTrace` answers, where a page set one, else
+// the error's text and a line for each. (Those left out have had their places in `Error.stackTraceLimit`: V8 keeps no more of
+// the page's.) Called as a `stack` is first read; an exception goes on to whoever read it.
+namespace {
+bool driver_site(v8::Isolate* isolate, v8::Local<v8::Context> context, v8::Local<v8::Object> site) {
+  auto asked = [&](const char* method) -> v8::Local<v8::Value> {
+    v8::TryCatch caught(isolate);
+    v8::Local<v8::Value> f, answer;
+    if (!site->Get(context, v8::String::NewFromUtf8(isolate, method).ToLocalChecked()).ToLocal(&f) || !f->IsFunction()) return v8::Undefined(isolate);
+    if (!f.As<v8::Function>()->Call(context, site, 0, nullptr).ToLocal(&answer)) return v8::Undefined(isolate);
+    return answer;
+  };
+  // (…code the page evaluated its own, whatever `//# sourceURL` it has)
+  return asked("getScriptNameOrSourceURL")->StrictEquals(v8::String::NewFromUtf8Literal(isolate, "<snapshot>")) && !asked("isEval")->IsTrue();
+}
+
+v8::MaybeLocal<v8::Value> page_stack(v8::Local<v8::Context> context, v8::Local<v8::Value> error, v8::Local<v8::Array> sites) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::EscapableHandleScope handles(isolate);
+  v8::Context::Scope entered(context);
+  v8::LocalVector<v8::Value> shown(isolate);
+  for (uint32_t i = 0; i < sites->Length(); i++) {
+    v8::Local<v8::Value> site;
+    if (!sites->Get(context, i).ToLocal(&site)) return {};
+    if (!site->IsObject() || !driver_site(isolate, context, site.As<v8::Object>())) shown.push_back(site);
+  }
+  // (…the realm's Error by its prototype, whatever a page made of its global of the name)
+  v8::Local<v8::Value> constructor, prepare;
+  auto made = v8::Exception::Error(v8::String::Empty(isolate)).As<v8::Object>();
+  if (!made->Get(context, v8::String::NewFromUtf8Literal(isolate, "constructor")).ToLocal(&constructor)) return {};
+  if (constructor->IsObject()) {
+    if (!constructor.As<v8::Object>()->Get(context, v8::String::NewFromUtf8Literal(isolate, "prepareStackTrace")).ToLocal(&prepare)) return {};
+    if (prepare->IsFunction()) {
+      v8::Local<v8::Value> args[] = {error, v8::Array::New(isolate, shown.data(), shown.size())}, stack;
+      if (!prepare.As<v8::Function>()->Call(context, constructor, 2, args).ToLocal(&stack)) return {};
+      return handles.Escape(stack);
+    }
+  }
+  // (…V8's own text, which a read within this one is answered with: its frames, the last of it, made again but for the
+  // driver's)
+  v8::Local<v8::Value> whole;
+  if (!error->IsObject() || !error.As<v8::Object>()->Get(context, v8::String::NewFromUtf8Literal(isolate, "stack")).ToLocal(&whole)) return {};
+  if (!whole->IsString() || shown.size() == sites->Length()) return handles.Escape(whole);
+  int frames = 0;
+  auto kept = v8::String::Empty(isolate);
+  for (uint32_t i = 0, next = 0; i < sites->Length(); i++) {
+    v8::Local<v8::Value> site;
+    v8::Local<v8::String> line;
+    if (!sites->Get(context, i).ToLocal(&site) || !site->ToString(context).ToLocal(&line)) return {};
+    line = v8::String::Concat(isolate, v8::String::NewFromUtf8Literal(isolate, "\n    at "), line);
+    frames += line->Length();
+    if (next < shown.size() && shown[next] == site) {
+      kept = v8::String::Concat(isolate, kept, line);
+      next++;
+    }
+  }
+  auto text = whole.As<v8::String>();
+  if (text->Length() < frames) return handles.Escape(whole);
+  std::vector<uint16_t> head(text->Length() - frames);
+  text->WriteV2(isolate, 0, head.size(), head.data());
+  v8::Local<v8::String> header;
+  if (!v8::String::NewFromTwoByte(isolate, head.data(), v8::NewStringType::kNormal, static_cast<int>(head.size())).ToLocal(&header)) return handles.Escape(whole);
+  return handles.Escape(v8::String::Concat(isolate, header, kept));
+}
+}  // namespace
+
+extern "C" void csim_hide_driver_frames(v8::Isolate* isolate) {
+  isolate->SetPrepareStackTraceCallback(page_stack);
 }

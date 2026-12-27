@@ -1056,6 +1056,10 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
                 away = true;
                 return false;
             };
+            if let Some(pieces) = crate::clip_path::clip_pieces(arena, at) {
+                away = !pieces.holds([px, py]);
+                return !away;
+            }
             let Some(border) = laid_out_box(arena, at) else { return false };
             let [left, top, w, h] = crate::geometry::clip_edge(arena, at, border);
             away = (clip & CLIP_X != 0 && (px < left || px >= left + w))

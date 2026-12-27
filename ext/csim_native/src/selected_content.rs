@@ -303,7 +303,7 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         if multiple {
             want.extend(units("<div>"));
         }
-        want.extend(crate::serialize::html(arena, o, false, &[]));
+        want.extend(crate::serialize::html(arena, o, false, false, &[]));
         if multiple {
             want.extend(units("</div>"));
         }
@@ -313,7 +313,7 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     'targets: for target in targets {
         // (…one an outer one's replacement took out, which the content model forbids anyway, skipped)
         let arena = realm(scope, cid);
-        if arena.get(target).is_none_or(|n| n.parent.is_none()) || (!force && crate::serialize::html(arena, target, false, &[]) == want) {
+        if arena.get(target).is_none_or(|n| n.parent.is_none()) || (!force && crate::serialize::html(arena, target, false, false, &[]) == want) {
             continue;
         }
         let doc = crate::editing::document_of(scope, target);

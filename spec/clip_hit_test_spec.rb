@@ -270,6 +270,50 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(map_of(%(<div style="font:20px/20px 'Liberation Mono'"><span id="m" style="clip-path:inset(0)">FOO<br>FOOBAR</span></div>))).to eq(first)
   end
 
+  # (…of a box broken over columns, whatever its writing mode, from the top left corner of its first piece, so it leaves
+  # nothing of a later one. It is as tall as the box unbroken, `box-decoration-break: slice`: Chrome; Firefox takes the first
+  # piece's height, and has the fourth row of the second map off)
+  it 'clips a box broken over columns by the whole of it, from its first piece' do
+    columns = ->(box, style = '') { map_of(%(<div style="width:110px;height:40px;columns:2;column-gap:10px;column-fill:auto;#{style}"><div id="m" style="#{box}"></div></div>)) }
+    nothing = Array.new(3, '...........')
+    expect(columns['height:60px']).to eq([*Array.new(2, '#####.#####'), *Array.new(2, '#####......'), *nothing].join(' '))
+    expect(columns['height:60px;clip-path:inset(0 20px 0 0)']).to eq([*Array.new(4, '###........'), *nothing].join(' '))
+    expect(columns['height:60px;clip-path:inset(10px 0)']).to eq(['...........', *Array.new(3, '#####......'), *nothing].join(' '))
+    expect(columns['width:100px;height:20px;clip-path:inset(0 0 0 20px)', 'writing-mode:vertical-rl;width:50px;height:70px']).to eq([*Array.new(2, '..###......'), *Array.new(5, '...........')].join(' '))
+  end
+
+  # (…and what overflows such a box is clipped at the edge of each of its pieces, which has no border where the box was
+  # broken: Firefox, and Chrome but past the end of the last, where it clips nothing down the column)
+  it 'clips what overflows a box broken over columns by its pieces' do
+    body = <<~HTML
+      <div style="width:110px;height:40px;columns:2;column-gap:10px;column-fill:auto"><div style="overflow:clip;position:relative;height:60px;box-sizing:border-box;border:10px solid">
+        <div id="m" style="position:absolute;left:-15px;top:-15px;width:75px;height:100px"></div>
+      </div></div>
+    HTML
+    expect(map_of(body)).to eq('.......###. .###....... .###....... .###....... ........... ........... ...........')
+  end
+
+  # (…a `clip` is sliced over the pieces, and one that clips in one axis alone does by its pieces too: Chrome and Firefox)
+  it 'clips each piece of a box broken over columns by its part of a `clip`, and across alone' do
+    columns = ->(box) { map_of(%(<div style="width:110px;height:40px;columns:2;column-gap:10px;column-fill:auto">#{box}</div>)) }
+    clipped = columns['<div style="position:relative;height:60px"><div id="m" style="position:absolute;height:60px;width:50px;clip:rect(0,20px,60px,0)"></div></div>']
+    expect(clipped).to eq([*Array.new(2, '##....##...'), *Array.new(2, '##.........'), *Array.new(3, '...........')].join(' '))
+    across = columns['<div style="overflow-x:clip;width:30px;height:80px"><div id="m" style="width:80px;height:80px"></div></div>']
+    expect(across).to eq([*Array.new(4, '###...###..'), *Array.new(3, '...........')].join(' '))
+    # (…and no piece keeps what overflows the one before it from going on past its own end)
+    down = columns['<div style="overflow-y:clip;height:50px"><div style="height:20px"></div><div id="m" style="width:100px;height:10px"></div></div>']
+    expect(down).to eq([*Array.new(2, '...........'), '##########.', *Array.new(4, '...........')].join(' '))
+    # (…in the columns past its end too, where its content goes on)
+    past = columns['<div style="overflow-x:clip;width:20px;height:30px"><div id="m" style="width:40px;height:80px"></div></div>']
+    expect(past).to eq([*Array.new(4, '##....##...'), *Array.new(3, '...........')].join(' '))
+    # (…its corners those of the box unbroken: Firefox; Chrome rounds none at the bottom of the last piece)
+    round = columns['<div style="overflow:clip;border-radius:20px;height:60px"><div id="m" style="height:60px"></div></div>']
+    expect(round).to eq(['.###..#####', '#####..###.', *Array.new(2, '#####......'), *Array.new(3, '...........')].join(' '))
+    # (…a percentage one of each piece's: Chrome and Firefox)
+    round = columns['<div style="overflow:clip;border-radius:50%;height:60px"><div id="m" style="height:60px"></div></div>']
+    expect(round).to eq(['.###..#####', '#####.#####', *Array.new(2, '#####......'), *Array.new(3, '...........')].join(' '))
+  end
+
   # (…a box that clips what overflows it clips it to the curve of its padding edge; a native checkbox is its own shape)
   it 'clips what overflows at the corners, and no native checkbox' do
     inside = ->(css) { map_of(%(<div style="width:60px;height:60px;border-radius:50%;#{css}"><div id="m" style="width:60px;height:60px">a</div></div>)) }

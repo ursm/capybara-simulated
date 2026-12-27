@@ -71,7 +71,9 @@ driver bug) only when one of these holds:
    reason quotes the spec's text and gives both engines' answers and the
    versions they were measured in. A test both fail in different ways, or
    for want of the feature, is in scope as any other, unless the user has ruled
-   that feature out: `mask-border-*`, which neither ships (2026-12-26).
+   that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
+   `VideoTrack(List)` and text tracks out of a media file (2026-12-27), none of
+   which either ships.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
@@ -609,6 +611,12 @@ Firefox 162, but for those that give a date:
 - A frame's `pageshow` fires after its container's `load`, HTML's before it; and a navigation to a `file:` URL by a document that
   is not a file's goes nowhere, with no event, where HTML makes a network error's document (`navigation_api_spec.rb`;
   2026-12-27).
+- In HTML's text tracks (`text_tracks_spec.rb`; 2026-12-27): a WebVTT file loads whatever its MIME type or its response's status;
+  `loadedmetadata` and `loadeddata` don't wait for the text tracks, `canplay` does; `load()` drops no event a text track has
+  queued; a `<track default>` a script adds before the task of the automatic selection is selected too, and a default
+  `chapters` track is shown; a cue whose time is set goes after its equals; one its new times take from the position has no
+  `exit`; and one that ends before it starts enters and exits as playback comes to its start.
+- A media element removed from its document is paused from a task, HTML's a microtask (`media_playback_spec.rb`; 2026-12-27).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

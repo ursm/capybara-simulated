@@ -842,11 +842,11 @@ fn clipboard_markup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         }
         at = arena.parent_of(n);
     }
-    let base = crate::dom::nid_arg(scope, &args, 3).and_then(|doc| {
-        let url = realm(scope, cid).document_base_url(doc);
-        ada_url::Url::parse(url.as_str(), None).ok()
-    });
-    let out = crate::serialize::html_in(realm(scope, cid), fragment, &holders, base);
+    let doc = crate::dom::nid_arg(scope, &args, 3);
+    let arena = realm(scope, cid);
+    let base = doc.and_then(|doc| ada_url::Url::parse(arena.document_base_url(doc).as_str(), None).ok());
+    let scripting = doc.is_some_and(|doc| arena.scripting_enabled(doc));
+    let out = crate::serialize::html_in(arena, fragment, &holders, scripting, base);
     rv.set(crate::dom::utf16_value(scope, &out));
 }
 // What a command's edit of a text control comes to: what it changed (text_selection.rs `TYPED_*`), whether `input` fires

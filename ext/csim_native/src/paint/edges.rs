@@ -8,8 +8,9 @@ use style::properties::ComputedValues;
 use style::values::specified::box_::DisplayOutside;
 
 use super::IDENTITY;
+use crate::canvas::Region;
 use crate::canvas_path::Ring;
-use crate::clip_path::border_radii;
+use crate::clip_path::{border_radii, declared_radii, fitted};
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::BorderArea;
 use crate::svg_geometry::Shape;
@@ -94,24 +95,72 @@ impl Piece {
 // The pieces of `el`'s box `rect`, which it is laid out at in the viewport, of style `s`: moved onto the whole pixels of
 // the canvas where the `map` it is drawn under only moves it, as Chrome and Firefox snap a box's edges.
 pub(super) fn pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), Some(map))
+    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), Some(map), false)
 }
 // Whether the point `p`, in the space the box `rect` is laid out in, is on a piece of a box broken in several, outside the
 // curve a `border-radius` rounds a corner of it by. (A run of blocks an inline box is broken around has none.)
 pub(crate) fn rounded_off(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], [x, y]: [f64; 2]) -> bool {
-    let pieces = pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), None);
+    let pieces = pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), None, false);
     let under = pieces.iter().map(|piece| piece.edge).find(|edge| {
         let [left, top, w, h] = edge.rect;
         x >= left && x < left + w && y >= top && y < top + h
     });
     under.is_some_and(|edge| !edge.is_square() && !Shape::rounded(edge.rect, edge.corners).holds([x, y], true))
 }
+// The pieces of a box broken in several: the part of the plane a clip of the whole box leaves to each (CSS Masking 1 §5.1, "sliced
+// together with the box's decorations") — cut where the box was broken, open on every other side — and the box whole as it is
+// placed there (`Piece::whole`).
+pub(crate) fn sliced(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4]) -> Vec<([f64; 4], [f64; 4])> {
+    let part = |piece: &Piece| {
+        let [x, y, w, h] = piece.edge.rect;
+        let (edges, open) = ([y, x + w, y + h, x], [-OPEN, OPEN, OPEN, -OPEN]);
+        let [top, right, bottom, left] = std::array::from_fn(|side| if piece.cut[side] { edges[side] } else { open[side] });
+        [left, top, right - left, bottom - top]
+    };
+    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), None, false).iter().map(|piece| (part(piece), piece.whole)).collect()
+}
+// As far as any box is.
+const OPEN: f64 = 1e7;
+// What the pieces of a box broken over columns leave of what overflows it, each at its own edge.
+pub(crate) struct ClipPieces(Vec<Rounded>);
+impl ClipPieces {
+    // …of `el`, whose box `rect` clips `insets` inside its border edge, of its edges: no further in on a side it was broken
+    // at, where it has none; and of all of the plane in an axis it does not clip in (`clips`, across and down).
+    pub(crate) fn of(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], clips: [bool; 2], insets: impl FnOnce([f64; 12]) -> [f64; 4]) -> ClipPieces {
+        let area = crate::geometry::border_area(arena, el, rect);
+        let insets = insets(area.edges);
+        let clipped = |piece: Piece| piece.edge.inset(std::array::from_fn(|side| if piece.cut[side] { 0.0 } else { insets[side] }));
+        let both = clips == [true; 2];
+        // (…past the end of the box too, where what overflows it down the columns goes on, clipped across: Chrome and Firefox)
+        let pieces = pieces_of(arena, el, s, area, None, !both);
+        if both {
+            return ClipPieces(pieces.into_iter().map(clipped).collect());
+        }
+        let open = |piece: Piece| {
+            let edge = clipped(piece).rect;
+            let all = [-OPEN, -OPEN, 2.0 * OPEN, 2.0 * OPEN];
+            Rounded { rect: std::array::from_fn(|k| if clips[k % 2] { edge[k] } else { all[k] }), corners: [[0.0; 2]; 4] }
+        };
+        ClipPieces(pieces.into_iter().map(open).collect())
+    }
+    pub(crate) fn holds(&self, [x, y]: [f64; 2]) -> bool {
+        self.0.iter().any(|edge| {
+            let [left, top, w, h] = edge.rect;
+            let inside = x >= left && x < left + w && y >= top && y < top + h;
+            inside && (edge.is_square() || Shape::rounded(edge.rect, edge.corners).holds([x, y], true))
+        })
+    }
+    pub(crate) fn region(&self) -> Region {
+        Region::Fill(self.0.iter().flat_map(Rounded::rings).collect(), false)
+    }
+}
 // …the pieces its outline goes round: a fieldset's border box, its legend with it (Chrome and Firefox).
 pub(super) fn outlined_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, Some(map))
+    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, Some(map), false)
 }
-// (…on no pixels with no `map`: where they are laid out)
-fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderArea, map: Option<&[f64; 6]>) -> Vec<Piece> {
+// (…on no pixels with no `map`: where they are laid out; and with `past_end` those of no length too, in the columns past the end
+// of a box, where what overflows it goes on and there is none of it to draw)
+fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderArea, map: Option<&[f64; 6]>, past_end: bool) -> Vec<Piece> {
     let edges = area.edges;
     let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
     let (padding, border) = (of(0), of(4));
@@ -140,8 +189,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     let sliced = s.get_border().box_decoration_break == BoxDecorationBreak::Slice;
     let total: f64 = lines.iter().map(|f| f[length]).sum();
     let mut before = 0.0;
-    // (…and past the end of a box in columns, where what overflows it goes on, there is none of it to draw)
-    let shown = |(i, f): &(usize, [f64; 4])| !columns || *i == 0 || f[length] > 0.0;
+    let shown = |(i, f): &(usize, [f64; 4])| past_end || !columns || *i == 0 || f[length] > 0.0;
     let lines: Vec<[f64; 4]> = lines.into_iter().enumerate().filter(shown).map(|(_, f)| f).collect();
     let count = lines.len();
     lines
@@ -153,6 +201,13 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
             if !sliced {
                 return piece;
             }
+            let own = [w, h][length - 2];
+            let ahead = if reversed { total - before - own } else { before };
+            piece.whole[length - 2] -= ahead;
+            piece.whole[length] = total;
+            before += own;
+            // (…each corner of the box as the piece it is on has it: a percentage of the piece's sides, and fitted to them alone)
+            piece.edge.corners = declared_radii(s, [rect[2], rect[3]], [0.0; 4]);
             let mut cut = |side: usize| {
                 piece.cut[side] = true;
                 piece.border[side] = 0.0;
@@ -167,11 +222,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
             if i + 1 < count {
                 cut(end);
             }
-            let own = [w, h][length - 2];
-            let ahead = if reversed { total - before - own } else { before };
-            piece.whole[length - 2] -= ahead;
-            piece.whole[length] = total;
-            before += own;
+            piece.edge.corners = fitted(rect, piece.edge.corners);
             piece
         })
         .collect()

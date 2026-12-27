@@ -413,7 +413,7 @@ pub(crate) struct SheetFace {
 
 // A CSIM_* switch read as a boolean, as the driver reads every one (env.rb `env_flag?`): on for `1`, `true`, `on` or
 // `yes`, case and surrounding space ignored, off for anything else or unset.
-fn env_flag(name: &str) -> bool {
+pub(crate) fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 

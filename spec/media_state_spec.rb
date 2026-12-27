@@ -166,7 +166,7 @@ RSpec.describe 'Media element state' do
   # fires that seek's `seeking`, `timeupdate`, `seeked`, the position read at the end until it runs; no `pause`, no
   # `ended`. A paused one stays at the end. Firefox: 'seeking,timeupdate,seeked,seeking,timeupdate,seeked' with 1 read
   # after the write, and 'play,playing,seeking,timeupdate,seeked' for play() at the end of a paused one (Chrome folds
-  # the two seeks into one to 0).
+  # the two seeks into one to 0) — and it plays on from there.
   it 'seeks a playing looping element back to the start at the end of the resource' do
     video = File.binread(File.expand_path('fixtures/media/full.mp4', __dir__))
     app = lambda {|env|
@@ -190,9 +190,9 @@ RSpec.describe 'Media element state' do
     JS
     expect(s.evaluate_script('[read, v.currentTime, v.paused, events.join()]')).to eq([1, 1, true, 'seeking,timeupdate,seeked'])
     s.execute_script('events.length = 0; v.play()')
-    expect(s.evaluate_script('[v.currentTime, v.paused, v.ended, events.join()]')).to eq([0, false, false, 'play,playing,seeking,timeupdate,seeked'])
+    expect(s.evaluate_script('[v.currentTime < 1, v.paused, v.ended, events.join()]')).to eq([true, false, false, 'play,playing,seeking,timeupdate,seeked'])
     s.execute_script('events.length = 0; v.currentTime = 1e9; window.read = v.currentTime')
-    expect(s.evaluate_script('[read, v.currentTime, v.paused, events.join()]')).to eq([1, 0, false, 'seeking,timeupdate,seeked,seeking,timeupdate,seeked'])
+    expect(s.evaluate_script('[read, v.currentTime < 1, v.paused, events.slice(0, 6).join()]')).to eq([1, true, false, 'seeking,timeupdate,seeked,seeking,timeupdate,seeked'])
     # …and its `loop` removed before the end is reached — the same task as the seek there — it ends there instead, as one
     # with none does (Firefox, the spec's end reached after the seek; Chrome decides at the seek and loops).
     s.execute_script('events.length = 0; v.currentTime = 1e9; v.loop = false')

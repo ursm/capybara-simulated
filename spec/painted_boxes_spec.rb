@@ -515,6 +515,25 @@ RSpec.describe 'painted boxes' do
     expect(covered.map {|part| (part * 4).round(1).to_f }).to eq([4, 4, 3, 3, 2, 2, 1, 1, 0])
   end
 
+  # A box broken over columns: its `clip-path` is sliced with it, over the pieces (CSS Masking 1 §5.1; Chrome lays the whole
+  # of it at each piece's corner, which is red at [75, 65] and not at [75, 55], and Firefox paints the first piece
+  # alone), and what overflows it is clipped at each piece's own edge, the gap between the columns empty.
+  it 'clips a box broken over columns piece by piece' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <div class=m><div style="clip-path:inset(0 20px 0 0);background:red"></div></div>
+      <div class=m style="top:50px"><div style="clip-path:inset(10px 0);background:red"></div></div>
+      <div class=m style="top:100px"><div style="overflow:clip;position:relative;border:solid lime;border-width:10px 0"><p></p></div></div>
+    HTML
+      .m { position: absolute; left: 0; top: 0; width: 110px; height: 40px; columns: 2; column-gap: 10px; column-fill: auto }
+      .m > div { height: 60px; box-sizing: border-box }
+      p { position: absolute; left: -10px; top: -10px; margin: 0; width: 80px; height: 45px; background: blue }
+    CSS
+    expect_pixels(shot(session), {
+      [15, 5] => red, [15, 35] => red, [40, 20] => page, [75, 5] => red, [95, 5] => page, [15, 55] => page, [15, 85] => red, [75, 55] => red, [75, 65] => page,
+      [15, 105] => lime, [15, 120] => blue, [45, 120] => blue, [55, 105] => page, [55, 120] => page, [75, 103] => blue, [75, 115] => lime
+    })
+  end
+
   # The box of a `::first-line` is round all that is on the line, as tall as its font's glyphs, under the inline boxes on it.
   # (Chrome 159 and Firefox 162; but Firefox stretches a gradient over the width of all the block's lines.)
   it "paints a first line's background and its lines" do

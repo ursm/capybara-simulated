@@ -4070,8 +4070,8 @@ module Capybara
         dom_call('flushModuleRt')
       end
 
-      # A resource fetched for its Resource Timing entry — a `<video>`'s poster, a `<track>`, an SVG `<use>`'s
-      # document, an `<embed>` / `<object>` resource, none of which the driver plays. Returns the fetch
+      # A resource fetched for its Resource Timing entry — a `<video>`'s poster, a `<track>`'s file, an SVG `<use>`'s
+      # document, an `<embed>` / `<object>` resource. Returns the fetch
       # facts (`resource_timing_meta`), or nil when the URL can't resolve; a 4xx/5xx still returns
       # facts so the entry records, as a browser files one for a failed media load.
       # (…an element's of the document of realm `realm`, its request the engine's `plan` of it — subresource_plan.rs — its
@@ -4082,15 +4082,19 @@ module Capybara
         return nil unless key.is_a?(String)
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
         client = client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer)
-        # (…and an image's — a poster's, a background's — its body, whatever type it is served as, which no browser goes by;
-        # its bytes as they came, which a text body would mangle)
-        image = dest.to_s == 'image'
-        result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
-                            credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
-                            initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: image)
-        meta = result && Native.resource_timing_meta(result)
-        meta['body'] = document_payload(result['body_raw']) if meta && image
-        meta
+        # (…and an image's — a poster's, a background's — or a track's its body, whatever type it is served as, which no
+        # browser goes by; its bytes as they came, which a text body would mangle)
+        body  = %w[image track].include?(dest.to_s)
+        fetch = -> {
+          result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
+                              credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
+                              initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
+          meta = result && Native.resource_timing_meta(result)
+          meta['body'] = document_payload(result['body_raw']) if meta && body
+          meta
+        }
+        # (…a track's landing as long after its fetch began as its server took)
+        dest.to_s == 'track' ? counted_fetch(&fetch) : fetch.call
       end
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the

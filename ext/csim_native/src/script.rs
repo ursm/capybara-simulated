@@ -108,6 +108,11 @@ impl RealmArena {
     pub(crate) fn scripts_sandboxed(&self, realm: i32) -> bool {
         self.sandboxed(realm, crate::sandbox::SCRIPTS)
     }
+    // Whether scripting is enabled for the nodes of the document `doc`: it has a browsing context, and is not sandboxed
+    // against scripts.
+    pub(crate) fn scripting_enabled(&self, doc: NodeId) -> bool {
+        self.document_states.has_browsing_context(doc) && !self.get(doc).is_some_and(|n| self.scripts_sandboxed(n.realm))
+    }
     // HTML "prepare the script element" — for one no parser is preparing (its children changed, it was connected, its
     // `src` set), and for the parser's import maps — as far as the element decides it: an "already started" one, one with
     // neither a `src` nor child text, one not connected, and one whose type runs as nothing here (a data block,
@@ -298,7 +303,7 @@ pub(crate) fn page_script(url: &str) -> Option<bool> {
 // `(document, url, line, column)`, `document` where the frame is code the page's document compiled, whose URL is the
 // document's: `new Function` and `eval` too (V8's `eval at f (url:L:C), <anonymous>:L:C`), its `url` that of the script
 // that evaluated it, where a script of the page's from a URL did ("" otherwise). None for a stack of no such frame.
-pub(crate) fn stack_location(stack: &str) -> Option<(bool, String, u32, u32)> {
+pub(crate) fn stack_location(stack: &str) -> Option<Place> {
     fn number(s: &str) -> Option<u32> {
         s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse().ok()).flatten()
     }
@@ -331,20 +336,84 @@ pub(crate) fn stack_location(stack: &str) -> Option<(bool, String, u32, u32)> {
     None
 }
 
+// A place in a page's script, as `stack_location` says it: whether the script is its document's own code, the script's
+// URL, the line and the column.
+type Place = (bool, String, u32, u32);
+
 // Where V8 says the exception `e` was thrown — the location of the message it makes of it (an Error's, of where it was
 // made, from the frames it keeps of its own, which neither `Error.prepareStackTrace` nor a written `stack` reaches; a
 // SyntaxError's, of the place in its text that did not compile) — as `stack_location` says it, None where that is the
 // driver's code or none.
-fn thrown_at(scope: &mut v8::PinScope<'_, '_>, e: v8::Local<'_, v8::Value>) -> Option<(bool, String, u32, u32)> {
+fn thrown_at(scope: &mut v8::PinScope<'_, '_>, e: v8::Local<'_, v8::Value>) -> Option<Place> {
     let message = v8::Exception::create_message(scope, e);
+    message_place(scope, message)
+}
+fn message_place(scope: &mut v8::PinScope<'_, '_>, message: v8::Local<'_, v8::Message>) -> Option<Place> {
     let url = message.get_script_resource_name(scope).filter(|n| n.is_string())?.to_rust_string_lossy(scope);
     let document = page_script(&url)?;
     let line = message.get_line_number(scope)? as u32;
     Some((document, url, line, message.get_start_column() as u32 + 1))
 }
 
+// The exception the page's code last threw at the driver (`watched`), where V8 has its place from the throw alone: a value
+// that is no Error, which keeps no frames of its own.
+pub(crate) struct Thrown {
+    value: v8::Global<v8::Value>,
+    place: Place,
+}
+// `run`, page code the driver calls and reports the exceptions of — the place of one that is no Error kept for its report
+// (`exceptionSite`), as V8 tells it only while it is on its way up; the exception goes on to the caller.
+fn watched<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, run: impl FnOnce(&mut v8::PinScope<'s, 'i>) -> Option<v8::Local<'s, v8::Value>>) -> Option<v8::Local<'s, v8::Value>> {
+    v8::tc_scope!(let tc, scope);
+    let value = run(tc);
+    if let Some(e) = tc.exception().filter(|e| !e.is_native_error()) {
+        // (…of a script with no name, an evaluation's, the document's, as Chrome has it)
+        let place = tc.message().and_then(|message| match message.get_script_resource_name(tc) {
+            Some(name) if name.is_string() => message_place(tc, message),
+            _ => Some((true, String::new(), message.get_line_number(tc)? as u32, message.get_start_column() as u32 + 1)),
+        });
+        let value = v8::Global::new(tc, e);
+        crate::dom::dom(tc).thrown = place.map(|place| Thrown { value, place });
+    }
+    if tc.has_caught() && !tc.has_terminated() {
+        tc.rethrow();
+    }
+    value
+}
+// __dom.callWatched(f, this, ...args) -> what the page's function `f` answers, called with them (`watched`).
+fn call_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    let (this, count) = (args.get(1), (args.length() - 2).max(0));
+    let answer = if count == 1 {
+        watched(scope, |scope| f.call(scope, this, &[args.get(2)]))
+    } else {
+        let list: Vec<v8::Local<v8::Value>> = (0..count).map(|i| args.get(i + 2)).collect();
+        watched(scope, |scope| f.call(scope, this, &list))
+    };
+    if let Some(value) = answer {
+        rv.set(value);
+    }
+}
+// __dom.applyWatched(f, this, args) -> …with `args`, a plain list of the driver's.
+fn apply_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    let list = v8::Local::<v8::Array>::try_from(args.get(2)).ok();
+    let list: Vec<v8::Local<v8::Value>> = list.map_or_else(Vec::new, |list| (0..list.length()).filter_map(|i| list.get_index(scope, i)).collect());
+    let this = args.get(1);
+    if let Some(value) = watched(scope, |scope| f.call(scope, this, &list)) {
+        rv.set(value);
+    }
+}
+// __dom.constructWatched(f) -> what the page's constructor `f` makes of no argument (`watched`).
+fn construct_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    if let Some(value) = watched(scope, |scope| f.new_instance(scope, &[]).map(Into::into)) {
+        rv.set(value);
+    }
+}
+
 // Where the page script running now is, its innermost frame of the page's, as `stack_location` says it.
-pub(crate) fn running_place(scope: &mut v8::PinScope<'_, '_>) -> Option<(bool, String, u32, u32)> {
+pub(crate) fn running_place(scope: &mut v8::PinScope<'_, '_>) -> Option<Place> {
     let trace = v8::StackTrace::current_stack_trace(scope, 32)?;
     (0..trace.get_frame_count()).find_map(|i| {
         let frame = trace.get_frame(scope, i)?;
@@ -454,6 +523,7 @@ fn mapping_url(tail: &[u16]) -> Option<Vec<u16>> {
 unsafe extern "C" {
     fn csim_bound_target(f: *const v8::Function) -> *const v8::Function;
     fn csim_script_id(script: *const v8::Script) -> i32;
+    fn csim_hide_driver_frames(isolate: v8::UnsafeRawIsolatePtr);
 }
 // The name of the script the function `f` was compiled in — a bound one's or a callable proxy's target's — where it is a
 // page script's of a URL (`page_script`).
@@ -474,7 +544,7 @@ fn function_script(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Value>
 // was asked, as an Error's `stack` once made leaves it no frames of its own to make a message of — and only of an
 // `error` (an Error or a DOMException of any realm, the bindings' brand checks), a getter's throw no stack: the report
 // is made all the same, as a browser's consults no page getter — else, of one `given` to `reportError()`, where the
-// script that calls it is. Muted where a
+// script that calls it is, and of any other where it was thrown (`watched`). Muted where a
 // script it came out of is a classic one whose errors are (`muted_scripts`), and, where V8 says nowhere (a thrown string,
 // an evaluation's code, whose stack a page may have rewritten), where the script it was run as (`where`, its URL) or the
 // callback that threw it is.
@@ -492,8 +562,16 @@ fn exception_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             stack = stack_location(&text.to_rust_string_lossy(tc));
         }
     }
-    if args.get(4).is_true() && thrown.is_none() && stack.is_none() {
+    let given = args.get(4).is_true();
+    if given && thrown.is_none() && stack.is_none() {
         stack = running_place(scope);
+    }
+    // (…of a value that is no Error, where it was thrown: `watched`)
+    let watched = crate::dom::dom(scope).thrown.take().filter(|_| !given);
+    if let Some(watched) = watched.filter(|_| thrown.is_none() && stack.is_none()) {
+        if v8::Local::new(scope, &watched.value).same_value(e) {
+            stack = Some(watched.place);
+        }
     }
     let cid = crate::dom::realm_id(scope);
     let mut muted = false;
@@ -509,7 +587,7 @@ fn exception_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let site = site_value(scope, muted, thrown.or(stack));
     rv.set(site);
 }
-fn site_value<'s>(scope: &mut v8::PinScope<'s, '_>, muted: bool, place: Option<(bool, String, u32, u32)>) -> v8::Local<'s, v8::Value> {
+fn site_value<'s>(scope: &mut v8::PinScope<'s, '_>, muted: bool, place: Option<Place>) -> v8::Local<'s, v8::Value> {
     let muted = v8::Boolean::new(scope, muted).into();
     let Some((document, url, line, column)) = place else { return v8::Array::new_with_elements(scope, &[muted]).into() };
     // (…an inline script's its document's, where it is one that ran, other code of a document's none known)
@@ -657,6 +735,9 @@ pub(crate) fn note_muted(arena: &mut crate::dom::RealmArena, url: &str, muted: b
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "exceptionSite", exception_site_op);
+    crate::dom::register(scope, ns, "callWatched", call_watched_op);
+    crate::dom::register(scope, ns, "applyWatched", apply_watched_op);
+    crate::dom::register(scope, ns, "constructWatched", construct_watched_op);
     crate::dom::register(scope, ns, "isNativeError", is_native_error_op);
     crate::dom::register(scope, ns, "thrownText", thrown_text_op);
     crate::dom::register(scope, ns, "scriptEnter", script_enter_op);
@@ -719,6 +800,15 @@ pub(crate) fn count_compilation_cache_clears(isolate: &mut v8::Isolate) {
     isolate.add_gc_prologue_callback(count_compilation_cache_clear, std::ptr::null_mut(), v8::GCType::kGCTypeMarkSweepCompact);
 }
 
+// The driver's own frames left out of the errors' `stack` in `isolate` (v8_shim.cc `page_stack`), once an isolate, as its
+// engine state is made — but under `CSIM_DRIVER_FRAMES`, for work on the driver.
+pub(crate) fn hide_driver_frames(isolate: &mut v8::Isolate) {
+    if !crate::style::env_flag("CSIM_DRIVER_FRAMES") {
+        // SAFETY: an isolate's own pointer, which the callback outlives.
+        unsafe { csim_hide_driver_frames(isolate.as_raw_isolate_ptr()) };
+    }
+}
+
 // __dom.runClassicScript(label, source, referring, cache, stale) — HTML "run a classic script": `source` compiled as a
 // Script of the calling realm, named `label` (its URL, an inline one's `inline://…`: what its errors' stacks name), its
 // record carrying the referring script `referring` (`scriptEnter`; 0: none) for the `import()`s it makes, and run —
@@ -771,7 +861,7 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
             let id = unsafe { csim_script_id(&*script) };
             crate::module_map::note_referring_script(scope, cid, id, referring);
         }
-        script.run(scope);
+        watched(scope, |scope| script.run(scope));
     }
 }
 // Capybara::Simulated::Native.javascript_content(content_type) -> whether a response's `Content-Type` (Fetch "extract a

@@ -69,9 +69,11 @@ fn clone_tree_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbac
 }
 // The copies whose cloning steps are the bindings' too, each with its source and the names of the attributes whose
 // steps are theirs (`bindings_steps`) — as the page has them: `[source, copy, names, …]`; none where a node factory
-// threw (`factory_threw`, which the caller asks).
+// threw (`factory_threw`, which the caller asks). And the steps of the media elements among the copies (text_tracks.rs
+// `settle`), which are the engine's.
 pub(crate) type BindingsSteps = Vec<(NodeId, NodeId, Vec<String>)>;
 pub(crate) fn bindings_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, steps: &BindingsSteps) -> Vec<v8::Local<'s, v8::Value>> {
+    crate::text_tracks::settle(scope);
     let ids: Vec<NodeId> = steps.iter().flat_map(|(s, c, _)| [*s, *c]).collect();
     let Ok(nodes) = v8::Local::<v8::Array>::try_from(crate::dom::nodes_value(scope, cid, &ids)) else { return Vec::new() };
     if crate::dom::factory_threw(scope) {
@@ -224,6 +226,7 @@ fn copy_node(
     }
     let arena = crate::dom::realm(scope, cid);
     arena.media_created(copy);
+    arena.media_made(copy, crate::text_tracks::Made::Whole);
     arena.clone_nonce(src, copy);
     let style_blocked = arena.get(src).map_or(0, |n| n.element_flags & crate::element_flags::STYLE_ATTRIBUTE_BLOCKED);
     // (…the copy's state and live value written as it is made, in no tree yet: nothing shows it, so no generation moves

@@ -5,8 +5,8 @@
 // synchronous sections at the stable state they await), the resource fetch algorithm as far as nothing streams — a
 // resource is fetched whole, a video's decoded to its size, duration and first frame (video.rs), an audio's not decoded
 // at all, its duration read off its container (audio.rs) — +Infinity where it says none, as HTML has it for one "not
-// known" — and the media data processing steps,
-// each event the element owes fired from a media element task (`queue_task`) at its own turn, the document's load waiting
+// known" — and the media data processing steps; and its playback, its position moving on with the event loop's clock while
+// it plays (`Media::moving`). Each event the element owes fired from a media element task (`queue_task`) at its own turn, the document's load waiting
 // on the element's delaying-the-load-event flag until it has its first frame (`loadeddata`). The bindings only call in
 // (media.js) and
 // keep the MediaError and TimeRanges objects. Kept per element in the arena (`RealmArena::media`), from its first use.
@@ -32,10 +32,23 @@ pub(crate) struct Media {
     network: u8,
     ready: u8,
     current_src: String,
-    // The official playback position, and the default playback start position: a seek made with no media data, which
+    // The current playback position — as of the last time it was brought up to the clock, while it moves (`advance`) — and
+    // the default playback start position: a seek made with no media data, which
     // the position takes once there is some (HTML §4.8.11.8) — what `currentTime` reads meanwhile, where it is not 0.
     current_time: f64,
     default_start: f64,
+    // Its playback while it is potentially playing (§4.8.11.8): when on the event loop's clock, and from which position, it
+    // has moved since, at its playback rate — none while it stands still. The clock stands still in a task, and the
+    // position with it.
+    moving: Option<(f64, f64)>,
+    // The task queued to go on with it (`Task::Play`), and the position that task is due at where it is due at one — a
+    // cue's start or end, the end of the resource — which the position is taken to be then, whatever a sum of fractions
+    // makes of it; and when, on the clock, its playback last owed a `timeupdate`.
+    wake: Option<i64>,
+    due_at: Option<f64>,
+    told: f64,
+    // The ranges of the timeline it has played, but the one it is playing (`played`).
+    played: Vec<[f64; 2]>,
     // The seeks under way (HTML §4.8.11.9 "seek"): each begun — `seeking` true from then — and not yet past its stable
     // state (`SEEK_STABLE`), the last of which sets `seeking` false; an earlier one a later one aborted (step 3) ends
     // there, its `timeupdate` and `seeked` not fired.
@@ -90,6 +103,11 @@ static INITIAL: Media = Media {
     current_src: String::new(),
     current_time: 0.0,
     default_start: 0.0,
+    moving: None,
+    wake: None,
+    due_at: None,
+    told: f64::NEG_INFINITY,
+    played: Vec::new(),
     seeks: 0,
     show_poster: true,
     duration: f64::NAN,
@@ -127,7 +145,7 @@ impl Media {
         self.show_poster = false;
     }
     // What `currentTime` reads: the default playback start position while there is no media data and it is not 0.
-    fn current_time(&self) -> f64 {
+    pub(crate) fn current_time(&self) -> f64 {
         if self.ready == HAVE_NOTHING && self.default_start != 0.0 { self.default_start } else { self.current_time }
     }
     // Whether its position is the end of the resource, its direction of playback forwards: its metadata there, its
@@ -140,7 +158,43 @@ impl Media {
     fn ended(&self, looping: bool) -> bool {
         self.at_end() && !looping
     }
+    // Its position brought up to `clock`, while it moves: no later than the end of the resource.
+    fn advance(&mut self, clock: f64) {
+        let Some((since, from)) = self.moving else { return };
+        let at = from + (clock - since).max(0.0) / 1000.0 * self.rate;
+        let at = self.due_at.filter(|due| (at - due).abs() < SAME_POSITION).unwrap_or(at);
+        self.current_time = if self.duration.is_nan() { at } else { at.min(self.duration) };
+    }
+    // …and stopped there, what it played kept.
+    fn stop_moving(&mut self, clock: f64) {
+        self.advance(clock);
+        self.played = self.played();
+        self.moving = None;
+        self.due_at = None;
+    }
+    // Whether its position is to move: it is potentially playing — not paused, its data there, not at the end of the
+    // resource (a looping element's seek back to the start on its way) — at a playback rate other than 0.
+    fn moves(&self) -> bool {
+        self.playing && self.ready > HAVE_CURRENT_DATA && self.rate != 0.0 && !self.at_end()
+    }
+    // The ranges of the timeline it has played (§4.8.11.8 `played`), in order, those that overlap or touch one.
+    fn played(&self) -> Vec<[f64; 2]> {
+        let mut ranges = self.played.clone();
+        ranges.extend(self.moving.map(|(_, from)| [from, self.current_time]).filter(|[from, to]| from < to));
+        ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        ranges.into_iter().fold(Vec::new(), |mut merged: Vec<[f64; 2]>, [from, to]| {
+            match merged.last_mut().filter(|last| from <= last[1]) {
+                Some(last) => last[1] = last[1].max(to),
+                None => merged.push([from, to]),
+            }
+            merged
+        })
+    }
 }
+// Two positions the same: nearer than any two of a media timeline's are.
+const SAME_POSITION: f64 = 1e-6;
+// How long an element plays between two `timeupdate`s (HTML: no more often than every 15 ms, no less than every 250).
+const TIMEUPDATE_MS: f64 = 250.0;
 // Whether the element `id` has a `loop` attribute.
 fn looping(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.plain_attr("loop").is_some())
@@ -251,6 +305,14 @@ impl RealmArena {
     fn media_mut(&mut self, id: NodeId) -> &mut Media {
         self.media.entry(id).or_default()
     }
+    // …its position brought up to the clock where it plays.
+    pub(crate) fn media_up_to_date(&mut self, id: NodeId) -> &Media {
+        if self.media(id).moving.is_some() {
+            let clock = self.event_loop.now();
+            self.media_mut(id).advance(clock);
+        }
+        self.media(id)
+    }
     // `run`, a media element's children from index `at` on, taken out of it (§4.8.11.5): the candidate among them no longer
     // one — its failure no `error` at it — and a pointer that followed one now follows the child before them, the pointer
     // sitting between nodes.
@@ -328,6 +390,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "mediaInvoke", media_invoke);
     crate::dom::register(scope, ns, "mediaPlay", media_play);
     crate::dom::register(scope, ns, "mediaPause", media_pause);
+    crate::dom::register(scope, ns, "mediaPlayed", media_played);
     crate::dom::register(scope, ns, "mediaSourceInserted", media_source_inserted);
     crate::dom::register(scope, ns, "canPlayType", can_play_type_op);
 }
@@ -408,7 +471,7 @@ fn media_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         let src = crate::dom::dom(scope).arena.media(id).current_src.clone();
         return rv.set(v8::String::new(scope, &src).map_or_else(|| v8::undefined(scope).into(), Into::into));
     }
-    let m = crate::dom::dom(scope).arena.media(id);
+    let m = crate::dom::dom(scope).arena.media_up_to_date(id);
     match code {
         NETWORK_STATE => rv.set_uint32(u32::from(m.network)),
         READY_STATE => rv.set_uint32(u32::from(m.ready)),
@@ -432,11 +495,24 @@ fn media_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
 }
 
-// What `mediaSet` answers: done, or — a volume outside [0, 1] — an IndexSizeError for the bindings to throw.
+// __dom.mediaPlayed(media) -> the ranges it has played (`Media::played`), a list of `[start, end]`.
+fn media_played(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = element(scope, args.get(0)) else { return };
+    let ranges = crate::dom::dom(scope).arena.media_up_to_date(id).played();
+    let ranges: Vec<v8::Local<v8::Value>> = ranges.iter().map(|range| {
+        let ends = range.map(|end| v8::Number::new(scope, end).into());
+        v8::Array::new_with_elements(scope, &ends).into()
+    }).collect();
+    rv.set(v8::Array::new_with_elements(scope, &ranges).into());
+}
+
+// What `mediaSet` answers: done, or — a volume outside [0, 1] — an IndexSizeError for the bindings to throw, or — a
+// playback rate below 0, which no engine plays backwards at — a NotSupportedError.
 const DONE: u32 = 0;
+const NO_SUCH_RATE: u32 = 1;
 const OUT_OF_RANGE: u32 = 2;
 
-// __dom.mediaSet(media, member, value) -> `DONE` or `OUT_OF_RANGE`: the member set — a rate, the volume (0 to 1),
+// __dom.mediaSet(media, member, value) -> `DONE`, `NO_SUCH_RATE` or `OUT_OF_RANGE`: the member set — a rate, the volume (0 to 1),
 // mutedness or pitch preservation, its event (`ratechange`, `volumechange`: §4.8.11.8, §4.8.11.13) queued only where
 // what it reads changed; the current time — a seek, `seeking` true from now, its `seeking`, `timeupdate` and `seeked`
 // queued, where there is media data, else the default playback start position, which reads back. A value that reads the
@@ -444,7 +520,7 @@ const OUT_OF_RANGE: u32 = 2;
 fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(DONE);
     let Some(id) = element(scope, args.get(0)) else { return };
-    resizing(scope, id, |scope| media_set_steps(scope, id, args, rv));
+    replaying(scope, id, |scope| media_set_steps(scope, id, args, rv));
 }
 fn media_set_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let which = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
@@ -460,7 +536,10 @@ fn media_set_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Funct
         event
     }
     let owed: &[&str] = match which {
+        // (…one no resource plays at, which Chrome ignores; Firefox throws an error of its own)
+        DEFAULT_PLAYBACK_RATE if number < 0.0 => &[],
         DEFAULT_PLAYBACK_RATE => write(&mut m.default_rate, number, &["ratechange"]),
+        PLAYBACK_RATE if number < 0.0 => return rv.set_uint32(NO_SUCH_RATE),
         PLAYBACK_RATE => write(&mut m.rate, number, &["ratechange"]),
         PRESERVES_PITCH => {
             m.preserves_pitch = flag;
@@ -497,7 +576,7 @@ fn media_set_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Funct
     }
 }
 // HTML §4.8.11.8: the current playback position reaching the end of the resource, the direction of playback forwards —
-// as a seek takes it there, or play() starts it playing from there, nothing else moving it here. An element with a
+// as it plays to there, a seek takes it there, or play() starts it playing from there. An element with a
 // `loop` attribute seeks back to the start: a task queued that does (`Task::Loop`) — where it plays; a paused one stays
 // at the end, as Chrome and Firefox leave it (csim-bench gen46 `loop2`), its playback not moving on from there. Else a
 // task queued that fires `timeupdate`, pauses an element playing (its `pause`, its pending play promises rejected with
@@ -531,7 +610,7 @@ fn reached_end(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
 // (`invoke_selection`).
 fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
-    resizing(scope, id, |scope| media_load_steps(scope, id, args));
+    replaying(scope, id, |scope| media_load_steps(scope, id, args));
 }
 fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
@@ -556,7 +635,10 @@ fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
         m.playing = false;
         m.current_time = 0.0;
         m.duration = f64::NAN;
+        m.played.clear();
+        arena.text_tracks_restarted(id);
     }
+    let m = arena.media_mut(id);
     // (…no seek under way: what one had queued is the earlier load's)
     m.seeks = 0;
     m.error = 0;
@@ -764,12 +846,13 @@ pub(crate) fn fetched(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, lo
             arena.media_arrived.insert(id, resource);
             let clock = arena.event_loop.now();
             arena.media_mut(id).due = clock + took;
-            queue_landing(scope, id, Task::Fetched, took);
+            queue_task_in(scope, id, Task::Fetched, took);
         }
         MediaFetched::Failed => {
             let m = crate::dom::dom(scope).arena.media(id);
             if !m.children {
-                return queue_landing(scope, id, Task::Failed, took);
+                queue_task_in(scope, id, Task::Failed, took);
+                return;
             }
             if let Some(candidate) = m.candidate {
                 queue_task(scope, id, Task::SourceError, Some(candidate));
@@ -802,7 +885,7 @@ fn allowed_to_play(arena: &RealmArena, id: NodeId) -> bool {
 // fetch `preload` put off, which playing triggers, made.
 fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return rv.set_uint32(NOT_SUPPORTED) };
-    resizing(scope, id, |scope| media_play_steps(scope, id, args, rv));
+    replaying(scope, id, |scope| media_play_steps(scope, id, args, rv));
 }
 fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_uint32(NOT_SUPPORTED) };
@@ -829,9 +912,13 @@ fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
     }
     let has_data = m.ready > HAVE_CURRENT_DATA;
     let mut events: Vec<&str> = if rewound { vec![SEEK[0]] } else { vec![] };
-    if !m.playing {
-        m.playing = true;
-        m.show_poster = false;
+    let paused = !std::mem::replace(&mut m.playing, true);
+    if paused {
+        // (…its position marching on from the first, what its cues owe before its `play`)
+        if std::mem::take(&mut m.show_poster) {
+            let now = m.current_time;
+            crate::text_tracks::march(scope, id, now, true);
+        }
         events.extend(if has_data { &["play", "playing", RESOLVE][..] } else { &["play", "waiting"][..] });
     } else if has_data {
         events.push(RESOLVE);
@@ -862,9 +949,126 @@ fn media_pause(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope);
     invoke_selection(scope, cid, id, host);
-    let m = crate::dom::dom(scope).arena.media_mut(id);
-    if std::mem::take(&mut m.playing) {
+    replaying(scope, id, |scope| pause(scope, id));
+}
+pub(crate) fn pause(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    if std::mem::take(&mut crate::dom::dom(scope).arena.media_mut(id).playing) {
         queue_events(scope, id, &["timeupdate", "pause", ABORT_PLAY]);
+    }
+}
+
+// `steps` run on the media element `id`, which may play it, pause it, or move its position or its rate: what it played by
+// now kept, and its playback going on from where the steps left it (`go_on`).
+fn replaying<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl FnOnce(&mut v8::PinScope<'s, 'i>)) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let clock = arena.event_loop.now();
+    arena.media_mut(id).stop_moving(clock);
+    resizing(scope, id, steps);
+    let active = crate::node_handle::node_document_of(scope, id).is_none_or(|doc| crate::dom::dom(scope).arena.document_fully_active(doc));
+    let m = crate::dom::dom(scope).arena.media_mut(id);
+    if active && m.moves() {
+        m.stop_moving(clock);
+        m.moving = Some((clock, m.current_time));
+        if m.told + TIMEUPDATE_MS < clock {
+            m.told = clock;
+        }
+    }
+    go_on(scope, id);
+}
+// The playback of the element `id`, where it moves: the task that goes on with it queued for when it next owes something
+// — a `timeupdate`, a cue's start or end, or its own — in place of the one queued before.
+fn go_on(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    if let Some(wake) = crate::dom::dom(scope).arena.media_mut(id).wake.take() {
+        crate::timers::cancel_task(scope, wake);
+    }
+    let arena = &mut crate::dom::dom(scope).arena;
+    let clock = arena.event_loop.now();
+    let m = arena.media_mut(id);
+    if m.moving.is_none() {
+        return;
+    }
+    let to_end = (m.duration - m.current_time) / m.rate * 1000.0;
+    let to_timeupdate = m.told + TIMEUPDATE_MS - clock;
+    let (now, rate, end) = (m.current_time, m.rate, m.duration);
+    let cue = arena.next_cue_time(id, now).map(|at| ((at - now) / rate * 1000.0, at)).filter(|(to_cue, _)| *to_cue < to_end);
+    let (to_next, next) = cue.unwrap_or((to_end, end));
+    arena.media_mut(id).due_at = (to_next <= to_timeupdate).then_some(next);
+    // (…a timer's delay a whole number of milliseconds, rounded up: due no sooner than what it is due for — and
+    // one at least, or a rate high enough to play it all in less, looping, never lets the clock go on)
+    let delay = (to_next.min(to_timeupdate) - SAME_POSITION).ceil().max(1.0);
+    let wake = queue_task_in(scope, id, Task::Play, delay);
+    crate::dom::dom(scope).arena.media_mut(id).wake = wake;
+}
+// …and that task: the position brought up to the clock, the `timeupdate` queued where it is time for one, its cues
+// (text_tracks.rs `march`), one of which may pause it, and the playback at the end of the resource (`reached_end`) or
+// going on.
+fn play_on(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let clock = arena.event_loop.now();
+    let m = arena.media_mut(id);
+    m.wake = None;
+    m.advance(clock);
+    if m.told + TIMEUPDATE_MS - clock < SAME_POSITION {
+        m.told = clock;
+        queue_events(scope, id, &["timeupdate"]);
+    }
+    let now = crate::dom::dom(scope).arena.media(id).current_time;
+    crate::text_tracks::march(scope, id, now, true);
+    let m = crate::dom::dom(scope).arena.media_mut(id);
+    if m.at_end() {
+        m.stop_moving(clock);
+        return reached_end(scope, id);
+    }
+    if !m.playing {
+        m.stop_moving(clock);
+    }
+    go_on(scope, id);
+}
+// What the cues of the element `id`'s text tracks are, or which of its tracks are enabled or loading, changed: those at
+// its position brought up to it, once it has played or sought (§4.8.11.8 "time marches on"); its playback going on to the
+// next of them; and its data all there, where it waited for its tracks (`Task::Enough`).
+pub(crate) fn cues_changed(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let m = arena.media_up_to_date(id);
+    let (marches, now, moves) = (!m.show_poster, m.current_time, m.moving.is_some());
+    let enough = m.ready == HAVE_CURRENT_DATA && arena.text_tracks_ready(id);
+    if marches {
+        crate::text_tracks::march(scope, id, now, false);
+    }
+    if moves {
+        go_on(scope, id);
+    }
+    if enough {
+        queue_task(scope, id, Task::Enough, None);
+    }
+}
+// The document of realm `cid` is fully active no more (dom.rs `retire_context`): what plays of it stops where it is (§4.8.11.8),
+// not paused, as in Firefox and the text; Chrome pauses it.
+pub(crate) fn document_inactive(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let arena = &crate::dom::dom(scope).arena;
+    let moving: Vec<NodeId> = arena.media.iter().filter(|(_, m)| m.moving.is_some()).map(|(&id, _)| id).collect();
+    for id in moving {
+        let doc = crate::node_handle::node_document_of(scope, id);
+        let arena = &mut crate::dom::dom(scope).arena;
+        if doc.and_then(|doc| arena.get(doc)).is_some_and(|doc| doc.realm == cid) {
+            let clock = arena.event_loop.now();
+            arena.media_mut(id).stop_moving(clock);
+            go_on(scope, id);
+        }
+    }
+}
+// Whatever plays in the subtree of `node`, just removed from a document: paused, from a task, where it is in no document
+// still (§4.8.11.8 "When a media element is removed from a Document"; HTML's microtask, the task Chrome and Firefox pause
+// it from).
+pub(crate) fn left_document(scope: &mut v8::PinScope<'_, '_>, node: NodeId) {
+    let arena = &crate::dom::dom(scope).arena;
+    if arena.media.is_empty() {
+        return;
+    }
+    let within = |id: NodeId| std::iter::successors(Some(id), |&n| arena.shadow_including_parent(n)).any(|n| n == node);
+    let playing: Vec<NodeId> = arena.media.iter().filter(|&(&id, m)| m.playing && within(id)).map(|(&id, _)| id).collect();
+    for id in playing {
+        queue_task(scope, id, Task::Left, None);
     }
 }
 
@@ -876,9 +1080,10 @@ pub(crate) fn is_current(arena: &RealmArena, id: NodeId, load: u32) -> bool {
 // What a media element task carries out (`run_task`), under the load it was queued for: events fired; the media data
 // processing steps of the resource fetched — fetched whole (`progress`, the network state IDLE, `suspend`), its metadata
 // (HAVE_METADATA: the duration, a video's size, the seek to the default playback start position: `durationchange`,
-// `resize`, `loadedmetadata`, …), its data (HAVE_ENOUGH_DATA: `loadeddata`, `canplay`, `playing`, `canplaythrough`) — each
-// queued as the one before ran, as Chrome and Firefox run a timer a `loadedmetadata` listener sets before `loadeddata`
-// (csim-bench img13 `m1`); the dedicated media source failure steps; a candidate's `error`.
+// `resize`, `loadedmetadata`, …), its data (HAVE_ENOUGH_DATA: `loadeddata`, `canplay`, `playing`, `canplaythrough` — those
+// from `canplay` on once its text tracks are ready, HAVE_CURRENT_DATA until then: Chrome and Firefox) — each queued as the one before ran, as Chrome and Firefox run a timer a `loadedmetadata` listener sets before `loadeddata`
+// (csim-bench img13 `m1`); the dedicated media source failure steps; a candidate's `error`; a looping element's seek back
+// to the start; its playback going on (`play_on`); a removed element's pause (`left_document`); and an event of its cues (`queue_fire`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Task {
     Events = 0,
@@ -888,6 +1093,10 @@ enum Task {
     Failed = 4,
     SourceError = 5,
     Loop = 6,
+    Play = 7,
+    Left = 8,
+    Enough = 9,
+    Fire = 10,
 }
 
 // A media element task of the element `id`'s current load queued, each at its own turn of the event loop — `source` the
@@ -897,10 +1106,11 @@ fn queue_task(scope: &mut v8::PinScope<'_, '_>, id: NodeId, task: Task, source: 
     let extra = crate::dom::node_value(scope, source);
     queue_with(scope, id, task, extra, 0.0);
 }
-// …the one its fetch's response lands in, `took` ms from now: as far after the fetch as its server took.
-fn queue_landing(scope: &mut v8::PinScope<'_, '_>, id: NodeId, task: Task, took: f64) {
+// …one due `delay` ms from now — its fetch's response lands in it as far after the fetch as its server took — its key on
+// the event loop.
+fn queue_task_in(scope: &mut v8::PinScope<'_, '_>, id: NodeId, task: Task, delay: f64) -> Option<i64> {
     let extra = v8::null(scope).into();
-    queue_with(scope, id, task, extra, took);
+    queue_with(scope, id, task, extra, delay)
 }
 // …the events `events`, fired in turn while the load is the element's: one a listener supersedes — setting its `src`,
 // calling load() — drops the rest, as the load algorithm removes the element's queued tasks.
@@ -909,13 +1119,21 @@ fn queue_events(scope: &mut v8::PinScope<'_, '_>, id: NodeId, events: &[&str]) {
     let names = v8::Array::new_with_elements(scope, &items).into();
     queue_with(scope, id, Task::Events, names, 0.0);
 }
-fn queue_with(scope: &mut v8::PinScope<'_, '_>, id: NodeId, task: Task, extra: v8::Local<'_, v8::Value>, delay: f64) {
+// …and the event `ty` at each of `targets` in turn: a cue's, or a text track's and its element's.
+pub(crate) fn queue_fire(scope: &mut v8::PinScope<'_, '_>, id: NodeId, targets: &[v8::Local<'_, v8::Value>], ty: &str) {
+    let Some(ty) = v8::String::new(scope, ty) else { return };
+    let mut items: Vec<v8::Local<v8::Value>> = vec![ty.into()];
+    items.extend(targets.iter().map(|&target| v8::Local::new(scope, target)));
+    let fired = v8::Array::new_with_elements(scope, &items).into();
+    queue_with(scope, id, Task::Fire, fired, 0.0);
+}
+fn queue_with(scope: &mut v8::PinScope<'_, '_>, id: NodeId, task: Task, extra: v8::Local<'_, v8::Value>, delay: f64) -> Option<i64> {
     let load = crate::dom::dom(scope).arena.media(id).load;
     let el = crate::dom::node_value(scope, Some(id));
     let items = [el, v8::Integer::new_from_unsigned(scope, load).into(), v8::Integer::new_from_unsigned(scope, task as u32).into(), extra];
     let data = v8::Array::new_with_elements(scope, &items);
-    let Some(step) = v8::Function::builder(run_task).data(data.into()).build(scope) else { return };
-    crate::timers::queue_task_in(scope, step, delay);
+    let step = v8::Function::builder(run_task).data(data.into()).build(scope)?;
+    crate::timers::queue_task_in(scope, step, delay)
 }
 // …and the document's load asked about again, a media element delaying it no more (bridge.entry.js
 // `realmHooks.loadBlockerSettled`).
@@ -943,7 +1161,7 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // …its element `id`, and the task's `[element, load, task, extra]` as queued.
 fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task, extra]: [v8::Local<'_, v8::Value>; 4]) {
     let (load, task) = (load.uint32_value(scope).unwrap_or(0), task.uint32_value(scope).unwrap_or(u32::MAX));
-    let tasks = [Task::Events, Task::Fetched, Task::Metadata, Task::Data, Task::Failed, Task::SourceError, Task::Loop];
+    let tasks = [Task::Events, Task::Fetched, Task::Metadata, Task::Data, Task::Failed, Task::SourceError, Task::Loop, Task::Play, Task::Left, Task::Enough, Task::Fire];
     let Some(task) = tasks.into_iter().find(|&t| t as u32 == task) else { return };
     let current = |scope: &mut v8::PinScope<'_, '_>| is_current(&crate::dom::dom(scope).arena, id, load);
     if !current(scope) {
@@ -956,7 +1174,7 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
         }
         Task::SourceError => return fire(scope, extra, "error"),
         Task::Failed => {
-            failure_steps(&mut crate::dom::dom(scope).arena, id);
+            replaying(scope, id, |scope| failure_steps(&mut crate::dom::dom(scope).arena, id));
             fire(scope, el, "error");
             settle_play(scope, el, NOT_SUPPORTED);
             return load_settled(scope);
@@ -973,11 +1191,32 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
             }
             return;
         }
+        Task::Play => return play_on(scope, id),
+        Task::Fire => {
+            let Ok(fired) = v8::Local::<v8::Array>::try_from(extra) else { return };
+            let Some(ty) = fired.get_index(scope, 0).map(|ty| ty.to_rust_string_lossy(scope)) else { return };
+            for i in 1..fired.length() {
+                if let Some(target) = fired.get_index(scope, i) {
+                    fire(scope, target, &ty);
+                }
+            }
+            return;
+        }
+        Task::Left => {
+            // (…put into another document at once, it plays on where that one is fully active: Firefox and the text)
+            let paused = !crate::dom::dom(scope).arena.is_connected(id);
+            replaying(scope, id, |scope| if paused { pause(scope, id) });
+            return;
+        }
         Task::Loop => loop_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
         Task::Metadata => metadata_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
         Task::Data => data_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
+        Task::Enough => enough_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
     };
-    for ty in &events {
+    if matches!(task, Task::Loop | Task::Data | Task::Enough) {
+        replaying(scope, id, |_| ());
+    }
+    for (i, ty) in events.iter().enumerate() {
         if !current(scope) {
             return;
         }
@@ -987,7 +1226,12 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
             SEEK_STABLE => {
                 let m = crate::dom::dom(scope).arena.media_mut(id);
                 m.seeks = m.seeks.saturating_sub(1);
-                if m.seeks > 0 {
+                if m.seeks > 0 || marched(scope, id, false, &events[i + 1..]) {
+                    break;
+                }
+            }
+            STARTED => {
+                if marched(scope, id, true, &events[i + 1..]) {
                     break;
                 }
             }
@@ -1001,12 +1245,25 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
         load_settled(scope);
     }
 }
+// The cues of the element `id` brought up to where it is, by playing or not (text_tracks.rs `march`): where that owes any
+// event, `rest`, the events behind it, are queued after them.
+fn marched(scope: &mut v8::PinScope<'_, '_>, id: NodeId, played: bool, rest: &[String]) -> bool {
+    let now = crate::dom::dom(scope).arena.media_up_to_date(id).current_time;
+    let owed = crate::text_tracks::march(scope, id, now, played);
+    if owed {
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        queue_events(scope, id, &rest);
+    }
+    owed
+}
 // What an event list may hold beside events: its pending play promises resolved ("notify about playing"), or rejected
 // with an AbortError (paused first); and a seek's stable state (HTML "seek" steps 14-15), `seeking` false after the last
-// seek under way — an earlier one, aborted by a later one, ending there.
+// seek under way — an earlier one, aborted by a later one, ending there — and its cues brought up to the new position; and
+// the same of an element `autoplay` starts.
 const RESOLVE: &str = "!resolve";
 const ABORT_PLAY: &str = "!abort";
 const SEEK_STABLE: &str = "!stable";
+const STARTED: &str = "!started";
 // …and a seek's: its `seeking`, then — past its stable state — `timeupdate` and `seeked` (steps 11, 14-18), each in the
 // task that queues the seek's events, the media data there as it is asked (nothing streams).
 const SEEK: [&str; 4] = ["seeking", SEEK_STABLE, "timeupdate", "seeked"];
@@ -1018,7 +1275,7 @@ fn settle_play(scope: &mut v8::PinScope<'_, '_>, el: v8::Local<'_, v8::Value>, h
     crate::dom::call_host_step(scope, "settlePlayPromises", &[el, how]);
 }
 // (…an Event of no interface more, that does not bubble)
-fn fire(scope: &mut v8::PinScope<'_, '_>, target: v8::Local<'_, v8::Value>, ty: &str) {
+pub(crate) fn fire(scope: &mut v8::PinScope<'_, '_>, target: v8::Local<'_, v8::Value>, ty: &str) {
     let Some(ty) = v8::String::new(scope, ty) else { return };
     let no = v8::Boolean::new(scope, false).into();
     crate::dom::call_host_step(scope, "fireSimpleEvent", &[target, ty.into(), no]);
@@ -1105,27 +1362,43 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     }
     events
 }
-// …and its data: HAVE_ENOUGH_DATA (nothing streams: all of it is there), a video's first frame what a canvas draws; the
-// events it owes — `loadeddata`, `canplay`, then — not paused — `playing`, or where `autoplay` has it play, `play` and
-// `playing` — and `canplaythrough` — the element delaying its document's load no more (after `loadeddata`, as HTML has it).
+// …and its data: a video's first frame what a canvas draws, `loadeddata`, the element delaying its document's load no
+// more (after `loadeddata`, as HTML has it) — and all of it there (`enough_steps`: nothing streams), but for one whose text
+// tracks load still, which has its current data alone until they have (`cues_changed`).
 fn data_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
-    let autoplay = arena.get(id).is_some_and(|n| n.plain_attr("autoplay").is_some()) && allowed_to_play(arena, id);
     let Some(resource) = arena.media_arrived.remove(&id) else { return Vec::new() };
     let m = arena.media_mut(id);
-    m.ready = HAVE_ENOUGH_DATA;
+    m.ready = HAVE_CURRENT_DATA;
     m.delaying = false;
-    let mut events = vec!["loadeddata", "canplay"];
+    if let MediaResource::Video { frame: Some(frame), .. } = resource {
+        arena.video_frames.insert(id, frame);
+    }
+    let mut events = vec!["loadeddata"];
+    if arena.text_tracks_ready(id) {
+        events.extend(enough_steps(arena, id));
+    }
+    events
+}
+// …HAVE_ENOUGH_DATA: the events it owes, `canplay`, then — not paused — `playing`, or where `autoplay` has it play, `play`
+// and `playing` — and `canplaythrough`.
+fn enough_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
+    if arena.media(id).ready != HAVE_CURRENT_DATA {
+        return Vec::new();
+    }
+    let autoplay = arena.get(id).is_some_and(|n| n.plain_attr("autoplay").is_some()) && allowed_to_play(arena, id);
+    let m = arena.media_mut(id);
+    m.ready = HAVE_ENOUGH_DATA;
+    let mut events = vec!["canplay"];
     if m.playing {
         events.extend(["playing", RESOLVE]);
     } else if autoplay {
         m.playing = true;
-        m.show_poster = false;
+        if std::mem::take(&mut m.show_poster) {
+            events.push(STARTED);
+        }
         events.extend(["play", "playing", RESOLVE]);
     }
     events.push("canplaythrough");
-    if let MediaResource::Video { frame: Some(frame), .. } = resource {
-        arena.video_frames.insert(id, frame);
-    }
     events
 }
 

@@ -37,6 +37,8 @@
 - **Graphical effects are painted**: `filter` (its functions, and an SVG `<filter>` of the page), `backdrop-filter`,
   `mix-blend-mode`, `background-blend-mode`, `isolation`, and a mask that is a `<mask>` element or goes by luminance. The
   edge of a `clip-path` or a rounded clip is anti-aliased, and so is a canvas's `clip()`.
+- The `clip-path` of a box broken over columns goes by the whole of the box, and its `clip` and `overflow: clip` clip
+  each of its pieces, in screenshots and for clicks.
 - **3D scenes are painted as they are seen**: a `backface-visibility: hidden` box shows its front alone — a flip card one of
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
@@ -393,6 +395,16 @@
 
 ### Page APIs
 
+- **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
+  `timeupdate` fires, `played` has what was played, and it ends — `ended` — or loops at the end. One removed from the page
+  is paused, and a `playbackRate` below 0 is a `NotSupportedError`.
+- **Text tracks**: a `<track>`'s WebVTT file is loaded as its track is enabled, by `default` or by its `mode`, with `load`
+  and `error`; `video.textTracks`, `addTextTrack()`, `track.cues` and `activeCues`, `VTTCue` with `getCueAsHTML()`,
+  `VTTRegion`; and `enter`, `exit` and `cuechange` as the element plays or is sought. Cues are not drawn over the video.
+- An `error` event says where a value that is no `Error` was thrown (`throw 'x'`), its file, line and column, whatever called
+  the code: a listener, a timer, a microtask, an observer.
+- An error's `stack` has the page's own frames alone, none of the driver's (`<snapshot>`), on a page and in a worker.
+- `innerHTML`, `outerHTML` and `page.html` have the text of a `<noscript>` as it is written (`<noscript><img …></noscript>`), not escaped.
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the
   virtual clock. `performance.now()` is past 0 from a page's first script on, as in a browser.

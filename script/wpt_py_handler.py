@@ -619,6 +619,14 @@ def _dechunk(body):
     return bytes(out)
 
 
+class HTTPException(Exception):
+    """wptserve's: what a handler raises to answer with an error status."""
+    def __init__(self, code, message=''):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 def register_wptserve_stub():
     """Vendored handlers commonly do `from wptserve.utils import isomorphic_decode
     / isomorphic_encode` or `from wptserve.handlers import json_handler`. We aren't
@@ -658,6 +666,7 @@ def register_wptserve_stub():
             return json.dumps(rv)
         return handler
     handlers.json_handler = json_handler
+    handlers.HTTPException = HTTPException
     # wptserve's `pipes.sub(request, response)`: the response's content with its `{{GET[name]}}` / `{{headers[name]}}`
     # tokens replaced by the request's (eventsource cors.py's cache-control run) — the tokens the runner's static
     # `pipe=sub` also resolves; any other left as it is, so it shows up in the assertion that reads it.
@@ -718,6 +727,9 @@ def handle(handler_path, method, url, headers, doc_root, body):
             result = module.main(request, response)
         except _PastTheHorizon:
             # (…what it wrote by then its response, the connection closed after it)
+            result = None
+        except HTTPException as e:
+            response.set_error(e.code, e.message)
             result = None
     elif hasattr(module, 'handle_data') or hasattr(module, 'handle_headers'):
         # HTTP/2 frame handler (e.g. echo-content.h2.py): emulate a single-frame buffered

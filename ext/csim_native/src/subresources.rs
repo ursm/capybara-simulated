@@ -52,12 +52,9 @@ pub(crate) fn use_reference(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> 
 }
 
 // The resources connecting element `id` (of document `doc`) fetches for no consumer, those the page has not fetched
-// yet, each `(initiator, url, code)` — its Resource Timing initiator type and its request's code (`TRACK` among its
-// bits for a track's: its request's destination, what Fetch Metadata's `Sec-Fetch-Dest` reports, else an image's) —
-// none in a document with no browsing context, which loads nothing:
-//   a `<video>`'s `poster` ('video', an image);
-//   each `<track default src>` child of a `<video>` / `<audio>` ('track': Chrome loads a track only when its mode shows,
-//     the `default` tracks standing in) — its media data the element's own fetch, its load algorithm's (media.js);
+// yet, each `(initiator, url, code)` — its Resource Timing initiator type and its request's code — none in a document with no browsing context, which loads nothing:
+//   a `<video>`'s `poster` ('video', an image) —
+//     its media data the element's own fetch, its load algorithm's (media.rs), and its tracks' theirs (text_tracks.rs);
 //   an SVG `<use>`'s external document (`use_reference`), 'other' (resource-timing/initiator-type/svg), an image
 //     (whatwg/fetch#1012).
 pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> Vec<(&'static str, String, u32)> {
@@ -66,41 +63,10 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
     }
     let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return Vec::new() };
     let video = n.is_html_named("video");
-    // (…each by the element whose `crossorigin` its request takes, none for one of no CORS settings: a poster's)
-    let mut wanted: Vec<(&'static str, u32, Option<NodeId>, String)> = Vec::new();
-    if n.ns == ns!(html) {
-        let attr = |name: &str| n.plain_attr(name).filter(|v| !v.is_empty()).map(str::to_owned);
-        match &*n.local_name {
-            tag @ ("video" | "audio") => {
-                // (…a poster's a plain request, its credentials included: HTML's poster frame steps)
-                if let Some(poster) = attr("poster").filter(|_| tag == "video") {
-                    wanted.push(("video", 0, None, poster));
-                }
-                // (…a track's request by its media element's `crossorigin`: HTML's track processing model, "the state of
-                // the parent media element's crossorigin content attribute")
-                for &c in &n.children {
-                    let Some(track) = arena.get(c).filter(|c| c.is_html_named("track") && c.plain_attr("default").is_some()) else { continue };
-                    if let Some(src) = track.plain_attr("src").filter(|v| !v.is_empty()) {
-                        wanted.push(("track", TRACK, Some(id), src.to_owned()));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    let mut poster = None;
-    for (initiator, track, el, raw) in wanted {
-        let Some(url) = arena.parse_document_url(doc, &raw) else { continue };
-        if initiator == "video" {
-            poster = Some((raw, url.href().to_owned()));
-        }
-        let cors = match el.map_or(NO_CORS, |el| cors_of(arena, el)) {
-            NO_CORS if track != 0 => same_origin(arena, url.origin()),
-            cors => cors,
-        };
-        out.push((initiator, url.href().to_owned(), cors | track));
-    }
+    let poster = n.plain_attr("poster").filter(|poster| video && !poster.is_empty()).map(str::to_owned);
+    let poster = poster.and_then(|raw| arena.parse_document_url(doc, &raw).map(|url| (raw, url.href().to_owned())));
+    // (…a poster's a plain request, its credentials included: HTML's poster frame steps)
+    let mut out: Vec<_> = poster.iter().map(|(_, url)| ("video", url.clone(), NO_CORS)).collect();
     if let Some(url) = use_reference(arena, id, doc) {
         let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
         out.push(("other", url, cors));
@@ -112,6 +78,16 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
     let seen = &mut arena.timed_resources;
     out.retain(|(initiator, url, _)| seen.insert((initiator, url.clone())));
     out
+}
+
+// The code of the request for the `<track>` file `url` of the media element `media` (HTML's track processing model): by
+// the media element's `crossorigin`, and where it has none a same-origin one, which a `data:` URL is to any document.
+pub(crate) fn track_request(arena: &RealmArena, media: NodeId, url: &str) -> u32 {
+    TRACK | match cors_of(arena, media) {
+        NO_CORS if url.starts_with("data:") => SAME_ORIGIN,
+        NO_CORS => ada_url::Url::parse(url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin())),
+        cors => cors,
+    }
 }
 
 // What element `id`'s `crossorigin` asks of its resource's request (fetch_rules.rs `cors_request`).

@@ -314,7 +314,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
                 body
             }
             // (…a `blob:` URL's its entry's in the blob URL store)
-            None => match network_body(scope, host, &r)? {
+            None => match network_body(scope, host, &r)?.0 {
                 None if crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_BLOB => scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
                 body => body,
             },
@@ -327,7 +327,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
 }
 
 // __dom.fetchTimedResources(el, doc, host): the resources connecting `el` (of document `doc`) fetches for no consumer —
-// a video's poster and a media element's shown tracks, an SVG `<use>`'s external document — each once for the page
+// a video's poster, an SVG `<use>`'s external document — each once for the page
 // (subresources.rs `timed_resources`), fetched for its Resource Timing entry, each its own destination's request (Fetch
 // Metadata) planned by its `cors` code (subresource_plan.rs, J_TIMED). (A media element's own data is its load
 // algorithm's fetch: media.rs.) A controlling service worker answers each, as any request but a plugin's (Handle
@@ -338,56 +338,77 @@ fn fetch_timed_resources_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
     let cid = realm_id(scope);
     let found = crate::subresources::timed_resources(realm(scope, cid), el, doc);
     for (initiator, url, code) in found {
-        if fetch_timed(scope, cid, el, doc, host, initiator, url, code).is_err() {
+        if fetch_timed(scope, (cid, el, doc), host, initiator, url, code, 0).is_err() {
             return;
         }
     }
 }
 
 // …one of them: `code` its request's (`timed_resources`), a preload of it taken first, and a same-origin one of
-// another origin's URL a network error before any service worker or network (Fetch "main fetch" step 12), filed as one.
-#[allow(clippy::too_many_arguments)]
-fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: NodeId, host: v8::Local<'_, v8::Function>, initiator: &'static str, url: String, code: u32) -> Result<(), Terminated> {
+// another origin's URL a network error before any service worker or network (Fetch "main fetch" step 12), filed as one —
+// `load` the number of the load it is for, a track's.
+fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, NodeId), host: v8::Local<'_, v8::Function>, initiator: &'static str, url: String, code: u32, load: u32) -> Result<(), Terminated> {
     let started = now(scope, host)?;
     let kind = J_TIMED | code << 8;
     let arena = realm(scope, cid);
     let plan = plan_in(arena, kind, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
-    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
+    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator, started };
     if blocked(scope, host, &r)? {
+        timed_obtained(scope, &r, None, 0.0);
         return Ok(());
     }
     if let Some(preload) = preloaded(scope, host, &r)? {
-        timed_obtained(scope, &r, preload.as_ref().map(crate::preload_map::Response::body));
+        timed_obtained(scope, &r, preload.as_ref().map(crate::preload_map::Response::body), 0.0);
         return Ok(());
     }
     if code & 15 == crate::subresources::SAME_ORIGIN_REFUSED {
+        timed_obtained(scope, &r, None, 0.0);
         return file(scope, host, &r, Answered::Network(None));
+    }
+    // (…a `data:` or `blob:` URL's its scheme's, no request made)
+    if matches!(crate::fetch_rules::fetch_route(&r.url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) && initiator == "track" {
+        let body = scheme_response(scope, host, &r.url)?.map(|(body, _)| body);
+        timed_obtained(scope, &r, body.as_deref(), 0.0);
+        return Ok(());
     }
     let Some(r) = dispatch(scope, host, r)? else { return Ok(()) };
     timed_from_network(scope, host, &r)
+}
+// The file of the `<track>` element `track` of the media element `media` fetched for its load `load`
+// (`subresources::track_request`): a preload's, a service worker's or the network's — what it obtains `timed_obtained`'s
+// to hand it, as a fetch of its own each time.
+pub(crate) fn fetch_track(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, (track, media, doc): (NodeId, NodeId, NodeId), url: String, load: u32) {
+    let cid = realm_id(scope);
+    let code = crate::subresources::track_request(realm(scope, cid), media, &url);
+    let _ = fetch_timed(scope, (cid, track, doc), host, "track", url, code, load);
 }
 // The body a service worker answered with, asked for as bytes.
 fn worker_body(scope: &mut v8::PinScope<'_, '_>, answer: &v8::Global<v8::Value>) -> Option<Vec<u8>> {
     let answer = v8::Local::<v8::Object>::try_from(v8::Local::new(scope, answer)).ok()?;
     member(scope, answer, "bytes").and_then(|b| view_bytes(scope, b))
 }
-// The network's answer to a request, filed: the body the host hands with the facts of an image request's response, none for
-// any other (Browser#resource_timing_fetch).
-fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<Option<Vec<u8>>, Terminated> {
+// The network's answer to a request, filed: the body the host hands with the facts of an image's or a track's response,
+// none for any other, and the time its server took, which it counts for a track's (Browser#resource_timing_fetch).
+fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(Option<Vec<u8>>, f64), Terminated> {
     let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
-    Ok(resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok()).and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)))
+    let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
+    let took = slept_of(scope, resp);
+    Ok((resp.and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)), took))
 }
 // …the network's answer to one, and what it obtained (`timed_obtained`).
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
-    let body = network_body(scope, host, r)?;
-    timed_obtained(scope, r, body.as_deref());
+    let (body, took) = network_body(scope, host, r)?;
+    timed_obtained(scope, r, body.as_deref(), took);
     Ok(())
 }
 // …what one of them obtained, `body` its body (none for a network error): a poster's, the poster frame of every video
 // whose `poster` names its URL where it is an image (media.rs `Posters`) — whatever the response's status, as an
-// `<img>`'s is.
-fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, r: &Request, body: Option<&[u8]>) {
+// `<img>`'s is; a track's, its text track's cues (text_tracks.rs `obtained`), `took` ms after it began.
+fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, r: &Request, body: Option<&[u8]>, took: f64) {
+    if let Some(track) = r.el.filter(|_| r.initiator == "track") {
+        return crate::text_tracks::obtained(scope, track, r.load, body.map(<[u8]>::to_vec), took);
+    }
     if let Some(body) = body.filter(|b| r.initiator == "video" && !b.is_empty()) {
         realm(scope, r.cid).poster_obtained(r.url.clone(), body.to_vec());
     }
@@ -482,7 +503,7 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     };
     let answer = v8::Global::new(scope, v8::Local::<v8::Value>::from(answer));
     if file(scope, host, &r, Answered::Worker(answer)).is_ok() {
-        timed_obtained(scope, &r, body.as_deref());
+        timed_obtained(scope, &r, body.as_deref(), 0.0);
     }
 }
 
