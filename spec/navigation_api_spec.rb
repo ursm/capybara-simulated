@@ -291,6 +291,19 @@ RSpec.describe 'the Navigation API' do
     expect([session.current_path, log]).to eq(['/', []])
   end
 
+  # …nor a frame of it, nor a window made for it: no document but the one that is there, no `load`, no request (Chrome 159
+  # and Firefox 162, 2026-12-27, but that `open()` throws in Firefox, where HTML has it return null).
+  it 'shows none of one in a frame or in a new window' do
+    pages['/'] = '<iframe src="file:///etc/hosts" onload="log(\'load\')"></iframe><iframe name="there" src="/f"></iframe>' \
+                 '<a href="file:///etc/hosts" target="_blank">new</a>'
+    session.visit '/'
+    expect(session.evaluate_script("open('file:///etc/hosts')")).to be_nil
+    run "for (const f of document.querySelectorAll('iframe')) f.src = 'file:///etc/hosts?2'"
+    session.click_link 'new'
+    expect(session.evaluate_script('[frames[0].location.href, frames[1].location.pathname]')).to eq(['about:blank', '/f'])
+    expect([log, session.windows.size, requests]).to eq([[], 1, ['GET /', 'GET /f']])
+  end
+
   it "goes to one from a file's own frame, whose document has no URL of its own" do
     pages['/d/x.html'] = '<iframe id="frame" srcdoc="<a href=y.html>next</a>"></iframe>'
     session.visit 'file:///d/x.html'

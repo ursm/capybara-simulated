@@ -506,7 +506,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // Two, over HTML's text on purpose ("If the document's node navigable has an inclusive ancestor navigable whose active
 // document's URL equals url with exclude fragments set to true, then return null", which one is enough for): Chrome and
 // Firefox let a document frame itself once, and stop there (measured 2026-12-24; frame_recursion_spec.rb).
-fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
+// …nor a local file's from a page that is none (`RealmArena::local_file_refused`), either.
+fn src_leads_nowhere(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
     let Some(node) = arena.get(container).filter(|n| !carries_document(arena, container) && srcdoc(n).is_none()) else { return false };
     let (realm, src) = (node.realm, node.plain_attr("src").unwrap_or_default().to_owned());
     let doc = arena.shadow_including_root(container);
@@ -514,13 +515,13 @@ fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
         return false;
     }
     let Some(url) = arena.parse_document_url(doc, &src) else { return false };
-    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_documents_at(realm, url.href()) > 1
+    !crate::url_ops::matches_about_blank(&url) && (arena.ancestor_documents_at(realm, url.href()) > 1 || arena.local_file_refused(realm, url.href()))
 }
 // …as the frame's attributes are processed, which is what its `src` stays refused by until they are again, or a
 // navigation of it begins (`SRC_REFUSED`): a build of it made later, on a read, loads none of it — though the ancestors'
 // URLs have moved since, or the `src` was set on it while it was in no document.
 pub(crate) fn process_src(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
-    let refused = src_nested(arena, container);
+    let refused = src_leads_nowhere(arena, container);
     begin(arena, container);
     let nav = arena.frame_navigation(container);
     if refused {
