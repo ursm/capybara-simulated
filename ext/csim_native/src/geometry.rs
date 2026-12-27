@@ -1480,6 +1480,18 @@ pub(crate) fn frame_viewport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]>
     let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
     Some([x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)])
 }
+// …and the viewport point (`x`, `y`) in it: carried back through the element's transforms and its zoom — None where the
+// document is not what the pointer is over there: outside it, or of an element no pointer reaches (`pointer-events: none`).
+pub(crate) fn point_in_frame(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+    let style = box_style(arena, id)?;
+    if style.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
+        return None;
+    }
+    let [left, top, w, h] = frame_viewport(arena, id)?;
+    let [px, py] = crate::hit_test::untransformed(arena, id, x, y)?;
+    let (dx, dy, zoom) = (px - left, py - top, zoom_of(arena, id));
+    (dx >= 0.0 && dy >= 0.0 && dx < w && dy < h).then_some([dx / zoom, dy / zoom])
+}
 
 // `id`'s CLIENT RECTS as `getClientRects` answers them: one per line an inline box broke over, else its border box —
 // where the page's scrolling carried each, under every transform on the way — or a graphics element's one bounding box
@@ -2392,6 +2404,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clientBox", client_box_op);
     register(scope, ns, "cssZoom", css_zoom_op);
     register(scope, ns, "frameViewport", frame_viewport_op);
+    register(scope, ns, "pointInFrame", point_in_frame_op);
     register(scope, ns, "clientRects", client_rects_op);
     register(scope, ns, "pointerRect", pointer_rect_op);
     register(scope, ns, "offsets", offsets_op);
@@ -2564,6 +2577,17 @@ fn client_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 }
 fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, frame_viewport);
+}
+// __dom.pointInFrame(nid, x, y) -> `[x, y]`, the viewport point in the document the frame element shows (`point_in_frame`),
+// undefined for none.
+fn point_in_frame_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let [x, y] = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(f64::NAN));
+    let point = crate::dom::nid_arg(scope, &args, 0).and_then(|id| point_in_frame(crate::dom::realm(scope, cid), id, x, y));
+    if let Some(point) = point {
+        let items = point.map(|v| v8::Number::new(scope, v).into());
+        rv.set(v8::Array::new_with_elements(scope, &items).into());
+    }
 }
 
 // __dom.cssZoom(nid) -> its effective zoom — 1 for an element not rendered, or one of no box (`display: contents`: Chrome

@@ -1,0 +1,181 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# When a document is asked whether it may be unloaded (HTML "check if unloading is canceled"). A script that navigates it —
+# a Location's members, `navigation.navigate()` and `reload()`, an `open()` of a navigable there is, a frame's `src` —
+# asks before the setter or the method returns, after the `navigate` event, as does `close()` of a pop-up: Chrome 159 and
+# Firefox 162 alike, where HTML asks in parallel. A form's submission, a declarative refresh and a traversal ask in tasks of
+# their own, in both. A hyperlink's Chrome asks at once and Firefox later: the text's way. (Measured 2026-12-27.)
+RSpec.describe 'the time of beforeunload' do
+  let(:requests) { [] }
+  let(:session) {
+    simulated_session(lambda {|env|
+      requests << env['PATH_INFO']
+      body = case env['PATH_INFO']
+             when '/start' then "#{logger('bu')}<a id=a href=/x>a</a><form id=f action=/x></form><iframe name=fr src=/f></iframe>"
+             when '/f'     then logger('fbu')
+             when '/p'     then logger('pbu')
+             when '/ref'   then "<p id=ref>#{env['HTTP_REFERER']}</p>"
+             else env['PATH_INFO']
+             end
+      [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=\"utf-8\"><body>#{body}"]]
+    })
+  }
+
+  # …a page logging what happens to it, `window.handler` run by its `beforeunload` handler.
+  def logger(name)
+    <<~HTML
+      <script>
+        const L = (s) => { localStorage.log = (localStorage.log || '') + s + ' '; };
+        addEventListener('beforeunload', (e) => { L('#{name}'); window.handler?.(e); });
+        navigation.addEventListener('navigate', (e) => L('navigate:' + e.navigationType));
+        navigation.addEventListener('navigateerror', (e) => L('error:' + e.error.name));
+        function go(run) {
+          queueMicrotask(() => L('micro'));
+          setTimeout(() => L('timer'), 0);
+          L('a');
+          run();
+          L('b');
+        }
+      </script>
+    HTML
+  end
+
+  def log = session.evaluate_script("localStorage.log || ''").split
+
+  before { session.visit('/start') }
+
+  {
+    'location.href ='       => ["location.href = '/x'", %w[a navigate:push bu fbu b micro]],
+    'location.replace()'    => ["location.replace('/x')", %w[a navigate:replace bu fbu b micro]],
+    'location.reload()'     => ['location.reload()', %w[a navigate:reload bu fbu b micro]],
+    'navigation.navigate()' => ["navigation.navigate('/x')", %w[a navigate:push bu fbu b micro]],
+    'navigation.reload()'   => ['navigation.reload()', %w[a navigate:reload bu fbu b micro]],
+    "open(url, '_self')"    => ["open('/x', '_self')", %w[a navigate:push bu fbu b micro]],
+    "a frame's location"    => ["frames[0].location.href = '/x'", %w[a navigate:push fbu b micro]],
+    "a frame's reload()"    => ['frames[0].location.reload()', %w[a navigate:reload fbu b micro]],
+    'open(url, frame)'      => ["open('/x', 'fr')", %w[a navigate:push fbu b micro]],
+    "a frame's src"         => ["document.querySelector('iframe').src = '/x'", %w[a navigate:push fbu b micro]]
+  }.each do |name, (js, expected)|
+    it "asks before #{name} returns" do
+      session.execute_script("go(() => { #{js} })")
+      session.has_no_css?('absent')
+      expect(log.first(expected.size)).to eq(expected)
+      expect(log.count {|entry| entry.end_with?('bu') }).to eq(expected.count {|entry| entry.end_with?('bu') })
+    end
+  end
+
+  {
+    "a form's submission"   => 'f.submit()',
+    'a declarative refresh' => "document.head.insertAdjacentHTML('beforeend', '<meta http-equiv=refresh content=\"0;url=/x\">')",
+    'a hyperlink'           => 'a.click()'
+  }.each do |name, js|
+    it "asks by a later task for #{name}" do
+      session.execute_script("go(() => { #{js} })")
+      expect(session).to have_current_path(%r{\A/x})
+      expect(log.index('bu')).to be > log.index('micro')
+    end
+  end
+
+  it 'asks a pop-up before close() returns, and closes it by a task' do
+    session.execute_script("w = open('/p', 'pp')")
+    session.has_no_css?('absent')
+    session.execute_script("localStorage.log = ''; go(() => { w.close(); L(String(w.closed)) })")
+    expect(log.first(5)).to eq(%w[a pbu true b micro])
+  end
+
+  # The user declining the later of two leaves the first to go on: planned or its response awaited (both browsers).
+  it 'goes on with the navigation under way where the user declines another' do
+    session.find('body').click
+    session.execute_script('let asked = 0; handler = (e) => { if (asked++) e.preventDefault(); }')
+    session.dismiss_confirm { session.execute_script("location.href = '/x'; location.href = '/y'") }
+    expect(session).to have_current_path('/x')
+    expect(requests).to include('/x')
+    expect(requests).not_to include('/y')
+  end
+
+  # What a handler asks of the document being asked is ignored, unheard by its `navigation`: the navigation goes on.
+  {
+    'reload()'       => 'location.reload()',
+    'a navigation'   => "location.href = '/y'",
+    'stop()'         => 'stop()',
+    'history.back()' => 'history.back()',
+    'history.go(0)'  => 'history.go(0)'
+  }.each do |name, js|
+    it "ignores #{name} of a page's handler, and of a frame's" do
+      session.execute_script("handler = () => { #{js} }; go(() => { location.href = '/x' })")
+      expect(session).to have_current_path('/x')
+      expect(log.first(6)).to eq(%w[a navigate:push bu fbu b micro])
+
+      session.visit('/start')
+      requests.clear
+      session.execute_script("localStorage.log = ''; frames[0].handler = () => { frames[0].eval(#{js.to_json}) }; go(() => { frames[0].location.href = '/x' })")
+      session.has_no_css?('absent')
+      expect(session.evaluate_script('frames[0].location.pathname')).to eq('/x')
+      expect(log.first(5)).to eq(%w[a navigate:push fbu b micro])
+      expect(requests).to eq(%w[/x])
+    end
+  end
+
+  it "goes no further where a frame's handler removes it" do
+    session.execute_script("frames[0].handler = () => document.querySelector('iframe').remove(); go(() => { frames[0].location.href = '/x' })")
+    session.has_no_css?('absent')
+    expect(log.first(6)).to eq(%w[a navigate:push fbu error:AbortError b micro])
+    expect(requests).not_to include('/x')
+  end
+
+  # What the navigation takes of the document that begins it is as it was before its handlers: a `blob:` URL's blob, the Referer.
+  {
+    "a page's location"  => ['location.href = url', 'handler'],
+    "a frame's location" => ['frames[0].location.href = url', 'frames[0].handler'],
+    "a frame's src"      => ["document.querySelector('iframe').src = url", 'frames[0].handler']
+  }.each do |name, (js, handler)|
+    it "loads the blob a handler revokes, of #{name}" do
+      session.execute_script(<<~JS)
+        url = URL.createObjectURL(new Blob(['<p>blob</p>'], {type: 'text/html'}));
+        #{handler} = () => URL.revokeObjectURL(url);
+        #{js};
+      JS
+      name.start_with?('a page') ? expect(session).to(have_css('p', text: 'blob')) : session.within_frame('fr') { expect(session).to have_css('p', text: 'blob') }
+    end
+  end
+
+  # (…nor those of `navigate`, nor what the script goes on to do)
+  it 'refers by the URL and the policy the document had as the navigation began' do
+    push   = "history.pushState(null, '', '/handled')"
+    policy = "document.head.insertAdjacentHTML('beforeend', '<meta name=referrer content=no-referrer>')"
+    [
+      "handler = () => { #{push} }; location.href = '/ref'",
+      "handler = () => { #{policy} }; location.href = '/ref'",
+      "navigation.onnavigate = () => { #{policy} }; location.href = '/ref'",
+      "location.href = '/ref'; #{push}",
+      "location.href = '/ref'; #{policy}"
+    ].each do |js|
+      session.visit '/start'
+      session.execute_script(js)
+      expect(session).to have_css('#ref', text: %r{/start\z})
+    end
+  end
+
+  it 'leaves a frame the blob on its way to it, where the user declines another' do
+    session.find('body').click
+    session.find('iframe').click
+    session.execute_script(<<~JS)
+      [first, second] = ['first', 'second'].map((s) => URL.createObjectURL(new Blob([`<p>${s}</p>`], {type: 'text/html'})));
+      let asked = 0;
+      frames[0].handler = (e) => { if (asked++) e.preventDefault(); };
+    JS
+    session.dismiss_confirm { session.execute_script('frames[0].location.href = first; URL.revokeObjectURL(first); frames[0].location.href = second') }
+    session.within_frame('fr') { expect(session).to have_css('p', text: 'first') }
+  end
+
+  # …and a script's navigation to the URL its document is at is a `replace`, a refresh's to it a `reload`.
+  it 'tells a navigation to the URL it is at as a replace' do
+    session.execute_script('go(() => { location.href = location.href })')
+    session.has_no_css?('absent')
+    expect(log).to include('navigate:replace')
+    expect(log).not_to include('navigate:reload')
+  end
+end

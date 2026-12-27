@@ -13,7 +13,8 @@
 //    `Location::ongoing`) — a reload's a fresh one, standing in for HTML's "traversal": what reads it only asks whether
 //    the number it holds is still the ongoing one, which a fresh number answers no for every one begun before;
 // 3. the page's tasks due run first (`flush`: browser.rb `flush_outgoing_page_init`), its document asked whether it may
-//    be unloaded ("check if unloading is canceled", `prompt` — none of a traversal's, asked as its step applied), a frame's
+//    be unloaded ("check if unloading is canceled", `prompt` — none of a traversal's, asked as its step applied, nor of
+//    a script's, asked as it began: location_navigation.rs `may_unload`), a frame's
 //    going no further where a navigation begun meanwhile ended it ("navigable's ongoing navigation is no longer
 //    navigationId");
 // 4. a request into the scope of a service worker still activating waiting for it (Service Workers Handle Fetch: "If
@@ -143,6 +144,8 @@ struct Machine {
     jar: u64,
     blob: Option<(String, Vec<u8>)>,
     flushes: bool,
+    // (…whether its document was asked if it may be unloaded as its script began it: location_navigation.rs `may_unload`)
+    prompted: bool,
     // (…a frame's navigation a form's submission superseded after its fetch began: its request made, nothing made of
     // its response — frame_navigation.rs `superseded`)
     discards: bool,
@@ -218,7 +221,8 @@ impl Machine {
     // `Commit::new`), `ancestors` / `dest` / `embedder` (a frame's: the documents above it, its container's destination and
     // the number of its container's document's CSP check), `jar` (the cookie jar), `loopback` (whether its
     // session's default host stands for the loopback one: url_ops.rs `secure_top_level`), `blob` ([type, bytes] of a `blob:`
-    // URL's blob as its navigation began) and `flushes` (whether the page's tasks run first) and `superseded` (a
+    // URL's blob as its navigation began) and `flushes` (whether the page's tasks run first), `prompted` (whether its
+    // document was asked if it may be unloaded as it began) and `superseded` (a
     // frame's a form superseded after its fetch began: its request made, its response discarded).
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
         let get = |key: &str| params.aref::<_, Value>(ruby.to_symbol(key));
@@ -304,6 +308,7 @@ impl Machine {
             jar: Option::<u64>::try_convert(get("jar")?)?.unwrap_or(0),
             blob,
             flushes: get("flushes")?.to_bool(),
+            prompted: get("prompted")?.to_bool(),
             discards: get("superseded")?.to_bool(),
             phase: Phase::Start,
             fetch: None,
@@ -496,7 +501,7 @@ impl Machine {
                     }
                     self.phase = Phase::Prompted;
                     let opens = self.kind == Kind::Window && self.history.as_ref().is_some_and(|h| h.opens(self.number));
-                    if self.kind != Kind::Container && !self.traverses() && !opens {
+                    if self.kind != Kind::Container && !self.prompted && !self.traverses() && !opens {
                         return Ok(Some(cmd(ruby, "prompt", &[])));
                     }
                     answer = Answer::Bool(true);

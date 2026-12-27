@@ -1,3 +1,4 @@
+import { promiseThen, resolvedPromise } from '../../lib/capybara/simulated/js/src/promise-reactions.js';
 import { internalList } from './internal-list.js';
 
 // What web-streams-polyfill's objects are made of, as a platform object of the bindings' is (build_vendor.mjs puts these
@@ -37,20 +38,22 @@ export const apply = (f, self, args) => reflectApply(f, self, args == null ? NO_
 export const call = (f, self, ...args) => reflectApply(f, self, args);
 export const isView = ArrayBuffer.isView;
 export const mathMin = Math.min;
+// (…and `Promise.resolve` and `then`, taken as it loads, which look up no species a page put in place)
+export { resolvedPromise };
+export function then(onFulfilled, onRejected) { return promiseThen(this, onFulfilled, onRejected); }
 // (…`Promise.all` over the promises of the polyfill's own — a pipe's shutdown actions — reading no `Promise.resolve` and
 // calling no `then` a page put in place: each awaited by the realm's own `then`, its value written into a list of the
 // bundle's)
-const promiseThen = Promise.prototype.then;
 export function promiseAll(promises) {
   return new Promise((resolve, reject) => {
     const values = internalList();
     let left = promises.length;
     if (left === 0) resolve(values);
     for (let i = 0; i < promises.length; i++) {
-      reflectApply(promiseThen, promises[i], [(value) => {
+      promiseThen(promises[i], (value) => {
         values[i] = value;
         if (--left === 0) resolve(values);
-      }, reject]);
+      }, reject);
     }
   });
 }

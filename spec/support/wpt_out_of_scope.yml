@@ -73238,11 +73238,6 @@ fetch/api/cors/cors-preflight-redirect.any.js:
     Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
     does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
     CLAUDE.md rule 1/2.'
-fetch/api/redirect/redirect-location-escape.tentative.any.js:
-- name: Redirect to invalid UTF-8
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 fetch/api/request/destination/fetch-destination.https.html:
 - name: HTMLLinkElement with rel=preload and as=audio fetches with a "audio" Request.destination
   reason: 'Its preload subtests take every `as` that reflects to be fetched — `as=json`

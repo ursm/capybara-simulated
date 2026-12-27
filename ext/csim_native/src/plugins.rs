@@ -35,7 +35,7 @@ enum Resource {
 // element, whose children are no content of its. Refused, where the URL parses to none or is a `javascript:` one, which is
 // no resource to fetch (Chrome and Firefox alike); where its `type` is one nothing here shows, which HTML lets a user
 // agent not fetch for, as Chrome and Firefox do not; and where two documents among its own and those above it are at the
-// URL already: HTML, which has an `<iframe>` nest none (frame_navigation.rs `src_nested`), says nothing of these, and
+// URL already: HTML, which has an `<iframe>` nest none (frame_navigation.rs `src_leads_nowhere`), says nothing of these, and
 // Chrome and Firefox let a document hold itself once.
 fn resource(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> Resource {
     if !arena.document_states.has_browsing_context(doc) || !arena.is_connected(id) {

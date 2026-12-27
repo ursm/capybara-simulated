@@ -38,10 +38,11 @@ RSpec.describe 'same-isolate window realms' do
     end
 
     # …closing at once, its close a task of its event loop (HTML "close a top-level traversable"): its document asked
-    # whether it may be unloaded and unloaded after the closing script's task, its browsing context then discarded — no
+    # whether it may be unloaded before `close()` returns, as Chrome and Firefox ask it (beforeunload_timing_spec.rb), and
+    # unloaded after the closing script's task, its browsing context then discarded — no
     # `opener` — and no name finding it meanwhile. (Chrome: beforeunload with `closed` true, pagehide, unload — its initial
     # about:blank's too: window_load_lifecycle_spec.rb)
-    it 'closes as a task of its own: prompted and unloaded after the closing task, then discarded' do
+    it 'closes as a task of its own: prompted at once, unloaded after the closing task, then discarded' do
       s.execute_script(<<~JS)
         window.log = [];
         window.w = window.open('', 'nm');
@@ -52,7 +53,7 @@ RSpec.describe 'same-isolate window realms' do
         log.push('closed:' + w.closed);
         window.v = window.open('', 'nm');
       JS
-      expect(s.evaluate_script('[log, w.opener, v === w, v.closed]')).to eq([['closed:true', 'beforeunload:true', 'pagehide:true:true', 'unload'], nil, false, false])
+      expect(s.evaluate_script('[log, w.opener, v === w, v.closed]')).to eq([['beforeunload:true', 'closed:true', 'pagehide:true:true', 'unload'], nil, false, false])
     end
 
     # The window is the same one across a navigation of its own, which replaces its realm: a reference held from before it

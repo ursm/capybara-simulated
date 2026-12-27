@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::dom::{nid_arg, realm_id, record, utf16_arg, NodeId, RealmArena};
 
 // How deep frames nest: an implementation limit, this driver's own. HTML's iframe chapter has none, its guard against a
-// page framing itself being by ancestor URL (`src_nested`), and browsers differ (Firefox 159 makes a frame no window nor
+// page framing itself being by ancestor URL (`src_leads_nowhere`), and browsers differ (Firefox 159 makes a frame no window nor
 // document past depth 9, its `load` never fired, Chrome 157 went on to all 40 asked of it: measured 2026-11-07). A pathologically
 // nested page of ever new URLs would build realms without bound and stall the settle loop, so past it a frame is Firefox's.
 pub(crate) const MAX_FRAME_DEPTH: u32 = 16;
@@ -465,7 +465,7 @@ impl RealmArena {
     }
     // HTML "shared attribute processing steps for iframe and frame elements" step 3: how many navigables among
     // the inclusive ancestors of realm `realm`'s — its own, its container's document's, up — have a document whose URL is
-    // `url` but for their fragments (frame_navigation.rs `src_nested`, plugins.rs `resource`).
+    // `url` but for their fragments (frame_navigation.rs `src_leads_nowhere`, plugins.rs `resource`).
     pub(crate) fn ancestor_documents_at(&self, realm: i32, url: &str) -> usize {
         let url = crate::url_ops::without_fragment(url);
         let at = |r: &i32| self.realm_state(*r).is_some_and(|s| crate::url_ops::without_fragment(s.location.href()) == url);
@@ -2213,7 +2213,7 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // element `nid` — followed in the calling realm: "none", "refused", "forbidden" (its parent or its top, which it may
 // not navigate there: `origin_navigation_refused`), "frame" (`at` its realm), "unbuilt" (`at` the realm
 // its container `container` is in), "auxiliary" (`at` the name, and whether the link's window had transient activation,
-// which choosing a new window consumed), "blocked" (a new window the pop-up blocker refuses), "navigate" (`at` the
+// which choosing a new window consumed; none for a local file: `local_file_refused`), "blocked" (a new window the pop-up blocker refuses), "navigate" (`at` the
 // realm), "plan" (`at` the target).
 fn link_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let target = utf16_arg(scope, args.get(0));
@@ -2230,6 +2230,7 @@ fn link_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         LinkRoute::Frame(realm) => ("frame", Some(v8::Integer::new(scope, realm).into()), None),
         LinkRoute::Unbuilt(parent, c) => ("unbuilt", Some(v8::Integer::new(scope, parent).into()), Some(c)),
         // (…a new window the pop-up blocker refuses none: `popup_allowed`, the link's document's window's activation)
+        LinkRoute::Auxiliary(_) if arena.local_file_refused(link_realm, &url) => ("none", None, None),
         LinkRoute::Auxiliary(name) => {
             activated = arena.transiently_activated(link_realm);
             if arena.popup_allowed(link_realm, activated) { ("auxiliary", Some(crate::dom::utf16_value(scope, &name)), None) } else { ("blocked", None, None) }
@@ -2314,6 +2315,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         }
         OpenRoute::None => ("none", None, "", None),
         OpenRoute::Refused => ("refused", None, "", None),
+        // (…none for a local file: Chrome null, Firefox throwing)
+        OpenRoute::New(_) if arena.local_file_refused(cid, &url) => ("none", None, "", None),
         OpenRoute::New(name) => {
             let activated = arena.transiently_activated(cid);
             if arena.popup_allowed(cid, activated) {

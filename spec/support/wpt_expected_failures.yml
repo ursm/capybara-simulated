@@ -1318,8 +1318,6 @@ cookies/attributes/domain.sub.html:
   (after redirect to same-origin page).
 - Empty domain treated as host cookie 1
 - Empty domain treated as host cookie 2
-cookies/domain/domain-attribute-idn-host.sub.https.html:
-- IDN with invalid UTF-8 bytes in domain attribute
 cookies/name/name-ctl.html:
 - Cookie with %xa in name is rejected or modified (HTTP).
 - Cookie with %xd in name is rejected or modified (HTTP).
@@ -4714,8 +4712,6 @@ css/motion/parsing/offset-path-shape-parsing.html:
   set the property value
 - e.style['offset-path'] = "shape(nonzero from 0px 0px, line to 10px 10px)" should
   set the property value
-css/selectors/focus-visible-006.html:
-- Focus should always match :focus-visible on content editable divs
 css/selectors/focus-visible-024.html:
 - ":focus-visible matches after accesskey on BUTTON"
 - ":focus-visible matches after accesskey on DIV"
@@ -8098,14 +8094,6 @@ html/browsers/browsing-the-web/navigating-across-documents/javascript-url-securi
 - Using location.href
 html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-same-origin-domain.sub.html:
 - 'javascript: URL security check for same-origin-domain but not same-origin'
-html/browsers/browsing-the-web/navigating-across-documents/refresh/navigate.window.js:
-- When navigating the Refresh header needs to be followed
-- "[harness] TIMEOUT"
-html/browsers/browsing-the-web/navigating-across-documents/refresh/subresource.any.js:
-- Refresh does not affect Fetch API.
-- Refresh does not affect XMLHttpRequest.
-- "[dedicatedworker] Refresh does not affect Fetch API."
-- "[dedicatedworker] Refresh does not affect XMLHttpRequest."
 html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-src-about-blank.html:
 - Set the src attribute to about:blank and check referrer
 html/browsers/browsing-the-web/navigating-across-documents/top-level-data-url.window.js:
@@ -9441,27 +9429,6 @@ intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
 - Navigation API intercept() focus reset should work if navigation was user-initiated
-- "[harness] TIMEOUT"
-navigation-api/navigate-event/navigate-form-userInitiated.html:
-- "<form> submission fires navigate event"
-navigation-api/navigation-methods/return-value/back-beforeunload.html:
-- back() inside onbeforeunload
-navigation-api/navigation-methods/return-value/forward-beforeunload.html:
-- forward() inside onbeforeunload
-navigation-api/navigation-methods/return-value/navigate-beforeunload.html:
-- navigate() inside onbeforeunload
-navigation-api/navigation-methods/return-value/navigate-rejection-order-beforeunload-unserializablestate.html:
-- navigate() with an unserializable state inside onbeforeunload "DataCloneError",
-  not "InvalidStateError"
-navigation-api/navigation-methods/return-value/navigate-rejection-order-invalidurl-beforeunload.html:
-- navigate() with an invalid URL inside onbeforeunload throws "SyntaxError", not "InvalidStateError"
-navigation-api/navigation-methods/return-value/reload-beforeunload.html:
-- reload() inside onbeforeunload
-navigation-api/navigation-methods/return-value/reload-rejection-order-beforeunload-unserializablestate.html:
-- reload() with an unserializable state inside onbeforeunload throws "DataCloneError",
-  not "InvalidStateError"
-navigation-api/navigation-methods/return-value/traverseTo-beforeunload.html:
-- traverseTo() inside onbeforeunload
 navigation-timing/prefetch-transfer-size-iframe.html:
 - Navigation timing transfer size for a prefetched navigation should be 0.
 navigation-timing/response-start-after-coop-bcg-switch.https.html:

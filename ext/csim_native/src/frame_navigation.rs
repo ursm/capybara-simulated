@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 
 use std::sync::Arc;
 
+use crate::document_lifecycle::Lifecycle;
 use crate::dom::{nid_arg, realm_id, utf16_arg, utf16_value, NodeId, RealmArena};
 use crate::session_history::{Data as EntryData, FramePlace};
 
@@ -159,9 +160,10 @@ struct LoadRun {
     // Its document left unloaded on its task, none built (`LOAD_COMMIT`), rather than built (`LOAD_BUILD`).
     commit: bool,
     // The frame's realm as it began, while its document is still to be asked whether it may be unloaded on its first task
-    // (`PROMPT_OWED`: HTML "navigate" asks in parallel with the task that began it) — and the one being asked.
+    // (`PROMPT_OWED`: HTML "navigate" asks in parallel with the task that began it) — and the one asked, or, asked as it
+    // began (`ASKED`), still to be aborted on that task.
     ask: Option<i32>,
-    asking: i32,
+    asked: Option<i32>,
     // The load gate its build runs under (bridge.entry.js `subresourceGate`), the page's load waiting for it — and whether
     // its task has taken it.
     gate: Option<u32>,
@@ -170,13 +172,19 @@ struct LoadRun {
     // waiting for that.
     building: bool,
     load_queued: bool,
+    // Its document made: what the frame has is that navigation's.
+    built: bool,
+    // Another navigation began as its document's `load` was being fired, or since: the container's `load` for that document
+    // comes all the same, HTML "completely finish loading" being the end of the load that fires it (`supersede_frame_nav`).
+    loaded: bool,
 }
 impl LoadRun {
     // Whether a superseded navigation's run has a step left that needs it: its document still to ask — HTML "navigate"
     // asks, and only then looks whether it is still the ongoing one — or its build's load gate still to take, which the
-    // page's load waits for. Its other steps come to nothing — its build, its `load` — and come to the same without it.
+    // page's load waits for, or the `load` of a document that had loaded by then. Its other steps come to nothing — its
+    // build, its `load` — and come to the same without it.
     fn pending(&self) -> bool {
-        self.ask.is_some() || (self.gate.is_some() && !self.gate_taken)
+        self.loaded || self.ask.is_some() || (self.gate.is_some() && !self.gate_taken)
     }
 }
 
@@ -209,6 +217,9 @@ pub(crate) const LOAD_IN_PROGRESS: u32 = 1 << 9;
 pub(crate) const BUILD_QUEUED: u32 = 1 << 10;
 // Its document still to be asked whether it may be unloaded (frame-nav.js `FN_PROMPT_OWED`).
 const PROMPT_OWED: u32 = 1 << 12;
+// Its document asked as its attributes were processed, a script's write of one still to return (dom-nodes.js
+// `mayUnloadFrame`): the steps after that on its first task all the same.
+const ASKED: u32 = 1 << 19;
 // The navigation is an `<object>`'s or an `<embed>`'s processing of its resource (plugins.rs), whose response says whether
 // the element has a content navigable at all.
 pub(crate) const RESOURCE_NAV: u32 = 1 << 17;
@@ -229,13 +240,26 @@ const NAVIGATED_BLANK: u32 = 1 << 18;
 // navigation turn has run (`Plans::through`), HTML's parallel steps as what is due before them has run.
 pub(crate) enum HostNavigation {
     // (…`container` the policy container of the document that began it as it did, HTML's source snapshot params' — what
-    // the document of a local URL it makes clones: referrer.rs `policy_container`)
-    Navigate { url: String, replace: bool, initiator: i32, referrer: (String, String), target: TargetSnapshot, activated: bool, container: (String, Option<String>) },
+    // the document of a local URL it makes clones: referrer.rs `policy_container`; `prompted` whether its document was
+    // asked if it may be unloaded as it began: location_navigation.rs `may_unload`)
+    Navigate {
+        url: String,
+        replace: bool,
+        initiator: i32,
+        referrer: (String, String),
+        target: TargetSnapshot,
+        activated: bool,
+        container: (String, Option<String>),
+        prompted: bool,
+    },
     // (…of the URL its document was at as `reload()` was called: HTML appends its traversal steps then, and they apply to the
     // entry as it stood — a `document.open()` after it moves the document's URL, not that)
     Reload { url: String },
-    // (…`held`: going on past its document, which made way for another in place)
-    Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool },
+    // (…`held`: going on past its document, which made way for another in place; `delays` whether its container's document's
+    // load waits for it: HTML "plan to navigate" queues it with no navigation begun, so that one the frame's own document
+    // submits as its `DOMContentLoaded` or its `load` is fired comes after the page's `load` (Chrome 159, Firefox 162) —
+    // submitted as it is parsed, ahead of its own load, and the page's waits: Chrome, and the text; not Firefox)
+    Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool, delays: bool },
 }
 
 type Hosted = FxHashMap<NodeId, (u64, HostNavigation)>;
@@ -325,7 +349,7 @@ impl FrameNavigations {
     // …and it taken, with the container it navigates.
     pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, (String, String), bool)> {
         let (&c, nav) = self.0.iter_mut().find(|(_, n)| n.host.as_ref().is_some_and(|&(planned, _)| planned == at))?;
-        let Some((_, HostNavigation::Submit { request, source, referrer, held })) = nav.host.take() else { return None };
+        let Some((_, HostNavigation::Submit { request, source, referrer, held, .. })) = nav.host.take() else { return None };
         Some((c, request, source, referrer, held))
     }
     // Whether a form's submission plans to navigate container `c`'s navigable.
@@ -506,7 +530,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // Two, over HTML's text on purpose ("If the document's node navigable has an inclusive ancestor navigable whose active
 // document's URL equals url with exclude fragments set to true, then return null", which one is enough for): Chrome and
 // Firefox let a document frame itself once, and stop there (measured 2026-12-24; frame_recursion_spec.rb).
-fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
+// …nor a local file's from a page that is none (`RealmArena::local_file_refused`), either.
+fn src_leads_nowhere(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
     let Some(node) = arena.get(container).filter(|n| !carries_document(arena, container) && srcdoc(n).is_none()) else { return false };
     let (realm, src) = (node.realm, node.plain_attr("src").unwrap_or_default().to_owned());
     let doc = arena.shadow_including_root(container);
@@ -514,13 +539,13 @@ fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
         return false;
     }
     let Some(url) = arena.parse_document_url(doc, &src) else { return false };
-    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_documents_at(realm, url.href()) > 1
+    !crate::url_ops::matches_about_blank(&url) && (arena.ancestor_documents_at(realm, url.href()) > 1 || arena.local_file_refused(realm, url.href()))
 }
 // …as the frame's attributes are processed, which is what its `src` stays refused by until they are again, or a
 // navigation of it begins (`SRC_REFUSED`): a build of it made later, on a read, loads none of it — though the ancestors'
 // URLs have moved since, or the `src` was set on it while it was in no document.
 pub(crate) fn process_src(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
-    let refused = src_nested(arena, container);
+    let refused = src_leads_nowhere(arena, container);
     begin(arena, container);
     let nav = arena.frame_navigation(container);
     if refused {
@@ -727,6 +752,18 @@ pub(crate) fn carry_pending_blob(scope: &mut v8::PinScope<'_, '_>, container: No
     arena.frame_navigation(container).contents[CONTENT_PENDING_BLOB] = content;
 }
 
+impl RealmArena {
+    // …the one it carries, and put back.
+    pub(crate) fn pending_blob(&self, container: NodeId) -> Option<Content> {
+        self.frame_navigations.0.get(&container).and_then(|nav| nav.contents[CONTENT_PENDING_BLOB].clone())
+    }
+    pub(crate) fn set_pending_blob(&mut self, container: NodeId, blob: Option<Content>) {
+        if let Some(nav) = self.frame_navigations.0.get_mut(&container) {
+            nav.contents[CONTENT_PENDING_BLOB] = blob;
+        }
+    }
+}
+
 // Whether the navigation of `container`'s navigable carries the document it is to load (`CONTENT_NAV`), not loaded yet.
 pub(crate) fn carries_document(arena: &RealmArena, container: NodeId) -> bool {
     arena.frame_navigations.0.get(&container).is_some_and(|nav| nav.contents[CONTENT_NAV].is_some())
@@ -783,6 +820,7 @@ pub(crate) fn plan_frame_submission(
 ) {
     let arena = &mut crate::dom::dom(scope).arena;
     arena.stop_attribute_navigation(container);
+    let delays = arena.frame_realm(container) != Some(source) || !arena.document_past(container, Lifecycle::is_content_loaded);
     let navs = &mut arena.frame_navigations;
     if interactive {
         if let Some(&(at, other)) = navs.1.last.get(&form).filter(|&&(_, other)| other != container) {
@@ -796,7 +834,7 @@ pub(crate) fn plan_frame_submission(
     if matches!(nav.host, Some((_, HostNavigation::Navigate { .. }))) {
         nav.superseded = nav.host.take();
     }
-    nav.host = Some((at, HostNavigation::Submit { request, source, referrer, held: false }));
+    nav.host = Some((at, HostNavigation::Submit { request, source, referrer, held: false, delays }));
     nav.aborted_document = false;
     navs.1.last.insert(form, (at, container));
     match arena.frame_realm(container) {
@@ -841,7 +879,7 @@ fn host_commit_begins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let arena = crate::dom::realm(scope, cid);
     let pending = arena.frame_nav_has(container, COMMIT_PENDING);
     let nav = arena.frame_navigation(container);
-    nav.flags &= !(COMMIT_PENDING | PROMPT_OWED);
+    nav.flags &= !(COMMIT_PENDING | PROMPT_OWED | ASKED);
     nav.src = None;
     nav.history = None;
     nav.document_srcdoc = None;
@@ -884,8 +922,8 @@ pub(crate) fn abort_document(arena: &mut crate::dom::RealmArena, realm: i32) -> 
 }
 // A navigation of realm `cid`'s navigable, container `container`'s, to `url` — no fragment of its document, which is navigated
 // to at once (location_navigation.rs) — planned for the host (`HostNavigation`), replacing the one it planned (a form's of its
-// parent's document among them), its Referer that of the document of realm `initiator` under `policy` (a link's, '' that
-// document's: referrer.rs `navigation_referrer`), what it takes of the container (`TargetSnapshot`) and `activated` taken now — whether it was:
+// parent's document among them), begun by the document of realm `initiator`: the Referer it sends and its policy container as it was
+// then (referrer.rs `navigation_referrer`, `policy_container`); what it takes of the container (`TargetSnapshot`) and `activated` taken now — whether it was:
 // none of a navigable traversing, which HTML "navigate" ignores it for. It ends a `javascript:` URL's begun before it
 // (session_history.rs `begin_javascript`).
 #[allow(clippy::too_many_arguments)]
@@ -896,21 +934,21 @@ pub(crate) fn plan_location(
     url: String,
     replace: bool,
     initiator: i32,
-    policy: &str,
+    referrer: (String, String),
+    source: (String, Option<String>),
     activated: bool,
+    prompted: bool,
 ) -> bool {
     let arena = &mut crate::dom::dom(scope).arena;
     if crate::session_history::traversing_of(arena, cid) {
         return false;
     }
-    let referrer = crate::referrer::navigation_referrer(arena, initiator, policy);
-    let source = crate::referrer::policy_container(arena, initiator);
     let target = arena.target_snapshot(container);
     let aborted = abort_document(arena, cid);
     arena.stop_attribute_navigation(container);
     let nav = arena.frame_navigation(container);
     nav.aborted_document = aborted;
-    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source };
+    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source, prompted };
     nav.host = Some((crate::navigation_plan::next_planned(), host));
     crate::session_history::begin_navigation_of(arena, cid, None);
     true
@@ -953,7 +991,7 @@ fn navigation_turn_ran(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCall
 }
 // __dom.takeFrameNavigations(kind) -> the navigations of the kind `kind` ("navigate", "reload") the host planned of
 // frames and the navigation turn has made due, in the order they were planned, which none plans any more: `[realm, url,
-// replace, initiatorRealm, referrerSource, referrerPolicy, [sandbox], activated]` each, a reload's `[realm, url]` — realm
+// replace, initiatorRealm, referrerSource, referrerPolicy, [sandbox], activated, superseded, prompted]` each, a reload's `[realm, url]` — realm
 // the frame's now, sandbox null where the container had no attribute.
 fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let reloads = args.get(0).to_rust_string_lossy(scope) == "reload";
@@ -994,7 +1032,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     for (_, realm, host, superseded) in taken {
         let realm = v8::Integer::new(scope, realm).into();
         let item = match host {
-            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, .. } => {
+            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, .. } => {
                 let sandbox = target.sandbox.map_or_else(|| v8::null(scope).into(), |s| v8::String::new(scope, &s).unwrap().into());
                 let item = [
                     realm,
@@ -1006,6 +1044,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
                     v8::Array::new_with_elements(scope, &[sandbox]).into(),
                     v8::Boolean::new(scope, activated).into(),
                     v8::Boolean::new(scope, superseded).into(),
+                    v8::Boolean::new(scope, prompted).into(),
                 ];
                 v8::Array::new_with_elements(scope, &item).into()
             }
@@ -1209,6 +1248,7 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let later = coming && arena.frame_realm(container).is_some() && arena.is_connected(container);
     arena.set_frame_nav(container, COMMIT_PENDING, later);
     arena.set_frame_nav(container, PROMPT_OWED, later && !prompted);
+    arena.set_frame_nav(container, ASKED, later && prompted && by_attributes && !is_reload && nav_from < 0);
     rv.set_bool(later);
 }
 
@@ -1297,9 +1337,10 @@ impl RealmArena {
     }
 }
 impl FrameNavigation {
-    // Whether its navigable is delaying load events: a navigation planned of it not taken yet (`frame_loads_owed`).
+    // Whether its navigable is delaying load events: a navigation planned of it not taken yet (`frame_loads_owed`), but a form's
+    // that delays none (`HostNavigation::Submit`).
     fn delaying_load_events(&self) -> bool {
-        self.host.is_some()
+        self.host.as_ref().is_some_and(|(_, planned)| !matches!(planned, HostNavigation::Submit { delays: false, .. }))
     }
 }
 
@@ -1530,7 +1571,7 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let lost = arena.discard_navigable(container);
-    arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED | NAVIGATED_BLANK, false);
+    arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED | ASKED | NAVIGATED_BLANK, false);
     arena.supersede_frame_nav(container);
     crate::session_history::begin_navigation_of(arena, cid, Some(container));
     arena.cancel_frame_navigation(container);
@@ -1539,6 +1580,8 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         nav.contents[CONTENT_NAV] = None;
         nav.contents[CONTENT_LOADED] = None;
         nav.src = None;
+        // (…nor the `load` owed for a document it had loaded: Chrome, Firefox)
+        nav.runs.iter_mut().for_each(|r| r.loaded = false);
     }
     crate::window_indices::reflect(scope, container);
     let items = [v8::Boolean::new(scope, lost).into(), v8::Integer::new(scope, finalized).into()];
@@ -1628,7 +1671,7 @@ impl RealmArena {
         if self.frame_nav(container) & (COMMIT_PENDING | BUILD_QUEUED) == 0 {
             return false;
         }
-        self.frame_navigation(container).flags &= !(COMMIT_PENDING | BUILD_QUEUED | PROMPT_OWED);
+        self.frame_navigation(container).flags &= !(COMMIT_PENDING | BUILD_QUEUED | PROMPT_OWED | ASKED);
         self.supersede_frame_nav(container);
         true
     }
@@ -1664,9 +1707,22 @@ impl RealmArena {
         }
         self.get(container).map(|node| node.realm)
     }
+    // Whether the load of the document `container`'s navigable has is as far as `reached` asks: not where it is its initial
+    // about:blank.
+    fn document_past(&self, container: NodeId, reached: fn(&Lifecycle) -> bool) -> bool {
+        let realm = self.frame_realm(container).filter(|&realm| !crate::session_history::navigation_api::initial(self, realm));
+        realm.and_then(|realm| self.realm_document(realm)).is_some_and(|doc| reached(&self.document_states.lifecycle(doc)))
+    }
     // (…a response held for it let go of, and the build that waited on it, which its document's load waits for no more)
     pub(crate) fn supersede_frame_nav(&mut self, container: NodeId) {
+        // (…its `load` owed still, none of the initial about:blank a read of the frame made meanwhile, and no document asked or
+        // left yet for a later one)
+        let loaded = self.document_past(container, Lifecycle::is_load_fired);
         let nav = self.frame_navigation(container);
+        if loaded && nav.flags & (LOAD_OWED | BUILD_QUEUED | COMMIT_PENDING) == LOAD_OWED {
+            let generation = nav.generation;
+            nav.runs.iter_mut().filter(|r| r.generation == generation && r.built).for_each(|r| r.loaded = true);
+        }
         nav.generation = nav.generation.wrapping_add(1);
         nav.error_document = None;
         nav.javascript.clear();
@@ -1969,14 +2025,18 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let run = arena.begin_load_run(container, generation, false);
     answer(scope, rv, LOAD_BUILD, delay, run);
 }
-// The container's `load` for navigation `generation` as it comes to fire (`DUE_*`), at `now` on the virtual clock (kept as
+// The container's `load` for the navigation of run `run` as it comes to fire (`DUE_*`), at `now` on the virtual clock (kept as
 // when its last `load` fired, which paces the next).
-fn load_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, generation: u32, now: f64) -> u32 {
+fn load_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, run: &LoadRun, now: f64) -> u32 {
     let arena = crate::dom::realm(scope, cid);
     if !arena.is_connected(container) {
         return DUE_PAID;
     }
-    if arena.frame_navigation(container).generation != generation {
+    if run.loaded {
+        arena.frame_navigation(container).loaded_at = Some(now);
+        return DUE_FIRE;
+    }
+    if !arena.load_latest(container, run.generation) {
         return DUE_NONE;
     }
     // (…none past the nesting limit, which makes it no document: navigables.rs `MAX_FRAME_DEPTH`)
@@ -2056,13 +2116,21 @@ impl RealmArena {
         let id = self.frame_navigations.1.load_runs;
         // (…a plugin's as its response makes a document: bridge.entry.js `frameWindow`)
         let ask = (self.frame_nav_has(container, PROMPT_OWED) && !self.frame_nav_has(container, RESOURCE_NAV)).then(|| self.frame_realm(container).unwrap_or(-1));
+        let asked = self.frame_realm(container).filter(|_| self.frame_nav_has(container, ASKED));
         let nav = self.frame_navigation(container);
         nav.runs.retain(|r| r.generation == generation || r.pending());
-        nav.runs.push(LoadRun { id, generation, commit, ask, asking: -1, gate: None, gate_taken: false, building: false, load_queued: false });
+        nav.runs.push(LoadRun { id, generation, commit, ask, asked, gate: None, gate_taken: false, building: false, load_queued: false, built: false, loaded: false });
         id
     }
     fn load_run(&mut self, container: NodeId, id: u32) -> Option<&mut LoadRun> {
         self.frame_navigations.0.get_mut(&container)?.runs.iter_mut().find(|r| r.id == id)
+    }
+    // A run of the container's before run `id` whose document had loaded, its `load` still to fire (`LoadRun::loaded`):
+    // taken, that `load` the caller's to fire. Whether there was one.
+    fn take_loaded_run(&mut self, container: NodeId, id: u32) -> bool {
+        let runs = &mut self.frame_navigation(container).runs;
+        let owed = runs.iter().position(|r| r.loaded && r.id != id);
+        owed.map(|at| runs.remove(at)).is_some()
     }
     // A step of run `id` come to run while the frame's build is under way: held till it ends.
     fn hold_load_step(&mut self, container: NodeId, id: u32, phase: u32) {
@@ -2081,7 +2149,7 @@ impl RealmArena {
 // The next thing run `id`'s steps do as the bindings run phase `phase` of them, `answer` theirs to the last step — `(what,
 // the phase to come back with, its argument)` (`LOAD_*`): the order of HTML "navigate"'s steps for an iframe, its build
 // (`frameWindow`) and the iframe load event steps.
-fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: u32, mut phase: u32, answer: f64, now: f64) -> (u32, u32, i64) {
+fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: u32, mut phase: u32, mut answer: f64, now: f64) -> (u32, u32, i64) {
     let done = (LOAD_DONE, LOAD_PHASE_RUN, 0);
     loop {
         let arena = crate::dom::realm(scope, cid);
@@ -2111,10 +2179,15 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: 
                     update(arena, &|r| r.ask = None);
                     let realm = arena.frame_nav_asks(container, Some(run.generation), asked);
                     if realm >= 0 {
-                        update(arena, &|r| r.asking = realm);
+                        update(arena, &|r| r.asked = Some(realm));
                         return (LOAD_ASK, LOAD_PHASE_ASKED, realm.into());
                     }
                     return (LOAD_QUEUE, LOAD_PHASE_RUN, 0);
+                }
+                if latest && run.asked.is_some() && arena.frame_nav_has(container, ASKED) {
+                    arena.set_frame_nav(container, ASKED, false);
+                    (phase, answer) = (LOAD_PHASE_ASKED, 1.0);
+                    continue;
                 }
                 if run.commit {
                     if !latest {
@@ -2144,7 +2217,7 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: 
                 if answer == 0.0 {
                     return (LOAD_FINALIZE, LOAD_PHASE_RUN, 0);
                 }
-                let realm = run.asking;
+                let realm = run.asked.unwrap_or(-1);
                 let loading = arena.realm_document(realm).is_some_and(|d| !arena.document_states.lifecycle(d).is_load_fired());
                 if latest && loading {
                     return (LOAD_ABORT, LOAD_PHASE_ASK_DONE, realm.into());
@@ -2157,12 +2230,18 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: 
             // The build (`frameWindow`), where the navigation is still the frame's latest, the frame connected and not built
             // already — a read of its `contentWindow` as its parent parsed made it, and reaching into a frame that has a
             // document in flight is how a planned navigation got lost (reparent-form-during-planned-navigation-task).
+            // (…after the `load` owed for the document its frame had loaded, `LoadRun::loaded`, where the page's `load` flushes
+            // this build ahead of that one's microtask)
             LOAD_PHASE_BUILD | LOAD_PHASE_BUILD_ONLY => {
+                if !arena.frame_nav_has(container, BUILDING) && arena.take_loaded_run(container, id) {
+                    return (LOAD_FIRE, phase, 1);
+                }
                 let then = if phase == LOAD_PHASE_BUILD { LOAD_PHASE_QUEUE_LOAD } else { u32::MAX };
                 if arena.frame_nav_has(container, BUILDING) {
                     arena.hold_load_step(container, id, LOAD_PHASE_BUILD_ONLY);
                 } else if latest {
                     arena.set_frame_nav(container, BUILD_QUEUED, false);
+                    update(arena, &|r| r.built = true);
                     let built = arena.frame_realm(container).is_some() && !arena.frame_nav_has(container, COMMIT_PENDING);
                     if arena.is_connected(container) && !built {
                         return (LOAD_BUILD_NOW, if then == u32::MAX { LOAD_PHASE_BUILT_ONLY } else { LOAD_PHASE_BUILT }, 0);
@@ -2210,7 +2289,7 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: 
                     arena.hold_load_step(container, id, LOAD_PHASE_FIRE);
                     return done;
                 }
-                let due = load_due(scope, cid, container, run.generation, now);
+                let due = load_due(scope, cid, container, &run, now);
                 if let Some(nav) = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container) {
                     nav.runs.retain(|r| r.id != id);
                 }

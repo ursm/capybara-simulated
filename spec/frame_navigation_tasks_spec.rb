@@ -3,13 +3,12 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# HTML "navigate" runs a few steps at once and the rest in parallel with the event loop: its document asked whether it
-# may be unloaded (HTML "checking if unloading is canceled" queues a global task to fire `beforeunload`), its response fetched, that document unloaded
-# and the next one made ("attempt to populate the history entry's document", "finalize a cross-document navigation"). So
-# what is due before all that runs first, and the frame's document and window are the old ones until then: here, a task
-# of the agent's event loop behind every other due at its instant (timers.rs `BEHIND`). Each page below as Chrome 157 and
-# Firefox 159 ran it (fn_*.html, 2026-11-06, two runs each). They ask `beforeunload` inside `navigate`, before the setter
-# returns, where HTML queues it: `set old:bu ret`, here `set ret … P0 old:bu`.
+# HTML "navigate" runs a few steps at once and the rest in parallel with the event loop: its response fetched, its document
+# unloaded and the next one made ("attempt to populate the history entry's document", "finalize a cross-document
+# navigation"). So what is due before all that runs first, and the frame's document and window are the old ones until then:
+# here, a task of the agent's event loop behind every other due at its instant (timers.rs `BEHIND`). Each page below as
+# Chrome 157 and Firefox 159 ran it (fn_*.html, 2026-11-06, two runs each). They ask `beforeunload` inside `navigate`,
+# before the setter returns, where HTML queues it: beforeunload_timing_spec.rb.
 RSpec.describe 'a frame navigation as tasks' do
   def session(pages)
     simulated_session(->(env) {
@@ -75,8 +74,8 @@ RSpec.describe 'a frame navigation as tasks' do
       timers();
     JS
     expect(log).to eq(%w[
-      set ret:child?old M P0
-      old:beforeunload old:pagehide old:unload
+      set old:beforeunload ret:child?old M P0
+      old:pagehide old:unload
       new:script new:load P-load:about:srcdoc new:t0 P5 P40
     ])
   end
@@ -92,8 +91,8 @@ RSpec.describe 'a frame navigation as tasks' do
       setTimeout(() => L.push('P0:' + U(f)), 0);
     JS
     expect(log).to eq(%w[
-      ret:child?old:true:true P0:child?old
-      old:beforeunload old:pagehide old:unload
+      old:beforeunload ret:child?old:true:true P0:child?old
+      old:pagehide old:unload
       new:script new:load load:child?new:true new:t0
     ])
   end
@@ -107,13 +106,13 @@ RSpec.describe 'a frame navigation as tasks' do
       const tick = () => { L.push('c' + n++); if (n < 8) setTimeout(tick, 0); };
       setTimeout(tick, 0);
     JS
-    expect(log.take(6)).to eq(%w[c0 c1 c2 c3 c4 old:beforeunload])
+    expect(log.take(7)).to eq(%w[old:beforeunload c0 c1 c2 c3 c4 old:pagehide])
     expect(log.index('c5')).to be > log.index('new:load')
   end
 
   # …nor a loop polling for the next document with zero timers awaited, which nests in no timer: the clock stays, and the
   # navigation goes on all the same (WPT replace-before-load/iframe-src), each of its tasks past `BEHIND_WAITS` tasks run at
-  # its instant — 128 for a `src`, its document asked and then its commit.
+  # its instant — 128 for a `src`, its document aborted and then its commit.
   it 'waits for a loop of awaited zero timers no further than a bounded number of tasks' do
     log = log_of(<<~JS)
       f.src = '/child?new';
@@ -126,8 +125,8 @@ RSpec.describe 'a frame navigation as tasks' do
     expect(log).to include('reached')
   end
 
-  # A document's `beforeunload` handlers' message to the page comes with that document still the frame's: asking it is a
-  # task of its own (WPT compile-event-handler-settings-objects). `event.source` the frame's window.
+  # A document's `beforeunload` handlers' message to the page comes with that document still the frame's: the rest of the
+  # navigation is a task of its own (WPT compile-event-handler-settings-objects). `event.source` the frame's window.
   it "delivers a beforeunload handler's message with the document still the frame's" do
     log = log_of(<<~JS, attrs: 'src="/uh"', pages: {'/uh' => %(<script>window.name = "n"; addEventListener("beforeunload", () => parent.postMessage("bye", "*"))</script>)})
       addEventListener('message', (e) => L.push(e.data + ':' + e.source.name + ':' + (e.source === f.contentWindow) + ':' + U(f)));
@@ -171,8 +170,8 @@ RSpec.describe 'a frame navigation as tasks' do
       timers();
     JS
     expect(log).to eq(%w[
-      set ret:child?old M P0
-      old:beforeunload old:beforeunload old:pagehide old:unload
+      set old:beforeunload old:beforeunload ret:child?old M P0
+      old:pagehide old:unload
       b:script b:load P-load:child?b b:t0 P5 P40
     ])
   end
@@ -186,7 +185,7 @@ RSpec.describe 'a frame navigation as tasks' do
       setTimeout(() => L.push('P0'), 0);
     JS
     expect(log).not_to include('a:script')
-    expect(log.first(3)).to eq(%w[set2 ret2:child?old P0])
+    expect(log.first(5)).to eq(%w[old:beforeunload set2 old:beforeunload ret2:child?old P0])
     expect(log).to include('b:script', 'P-load:child?b')
   end
 
@@ -212,7 +211,7 @@ RSpec.describe 'a frame navigation as tasks' do
       L.push('removed');
       timers();
     JS
-    expect(log).to eq(%w[ret removed M P0 P5 P40])
+    expect(log).to eq(%w[old:beforeunload ret removed M P0 P5 P40])
   end
 
   # …and inserted again: a new navigable's navigation, on a task as any other. Chrome and Firefox:
@@ -227,7 +226,7 @@ RSpec.describe 'a frame navigation as tasks' do
       L.push('back:' + U(f));
       timers();
     JS
-    expect(log).to eq(%w[back:about:blank M P0 a:script a:load P-load:child?a a:t0 P5 P40])
+    expect(log).to eq(%w[old:beforeunload back:about:blank M P0 a:script a:load P-load:child?a a:t0 P5 P40])
   end
 
   # …and a handler of the old document's `beforeunload` removing it stops there.
@@ -238,7 +237,7 @@ RSpec.describe 'a frame navigation as tasks' do
       L.push('ret');
       timers();
     JS
-    expect(log).to eq(%w[ret M P0 bu P5 P40])
+    expect(log).to eq(%w[bu ret M P0 P5 P40])
   end
 
   # A document's own handlers navigating it as it unloads: ignored, its unload counter above 0 (HTML "navigate"). Chrome
@@ -278,8 +277,8 @@ RSpec.describe 'a frame navigation as tasks' do
       setTimeout(() => L.push('final:' + U(f)), 200);
     JS
     expect(log).to eq(%w[
-      set ret:child?old M P0
-      old:beforeunload old:pagehide old:unload
+      set old:beforeunload ret:child?old M P0
+      old:pagehide old:unload
       P-load:about:blank P5 P40 final:about:blank
     ])
   end
@@ -295,7 +294,7 @@ RSpec.describe 'a frame navigation as tasks' do
       timers();
       setTimeout(() => L.push('final:' + U(f)), 200);
     JS
-    expect(log).to eq(%w[set ret:child?old M P0 old:beforeunload P5 P40 final:child?old])
+    expect(log).to eq(%w[set old:beforeunload ret:child?old M P0 P5 P40 final:child?old])
   end
 
   # A `javascript:` URL's task is queued at once, ahead of a timer set after it, and its string result's document is made
@@ -353,14 +352,15 @@ RSpec.describe 'a frame navigation as tasks' do
 
   # A frame's own `location`, its reload, a link or a form targeting it: what the host takes, at the event loop's
   # navigation turn. Chrome and Firefox: `set [old:bu] ret:…old M P0 [P1] old:ph old:un new:script … P-load:…new new:t0 P5 P40`
-  # — the commit well before P40, which ran ahead of it when the host took it only as a whole step ended.
+  # — the commit well before P40, which ran ahead of it when the host took it only as a whole step ended. (…a link's document
+  # asked later, and a form's: beforeunload_timing_spec.rb)
   {
-    'its location set'  => ["f.contentWindow.location.href = '/child?new';", 'new'],
+    'its location set'  => ["f.contentWindow.location.href = '/child?new';", 'new', true],
     'a link to it'      => ["document.getElementById('ln').click();", 'viaL'],
     'a link in it'      => ["f.contentDocument.getElementById('a').click();", 'viaA'],
-    'its reload'        => ['f.contentWindow.location.reload();', 'old'],
-    'a form to it'      => ["document.getElementById('fm').submit();", 'viaF=1'],
-  }.each do |what, (run, tag)|
+    'its reload'        => ['f.contentWindow.location.reload();', 'old', true],
+    'a form to it'      => ["document.getElementById('fm').submit();", 'viaF=1']
+  }.each do |what, (run, tag, asked_at_once)|
     it "commits #{what} behind the zero timers and before the later ones" do
       log = log_of(<<~JS)
         f.onload = () => L.push('P-load:' + U(f));
@@ -369,9 +369,10 @@ RSpec.describe 'a frame navigation as tasks' do
         L.push('ret:' + U(f));
         timers();
       JS
+      asked = ['old:beforeunload']
       expect(log).to eq([
-        'set', 'ret:child?old', 'M', 'P0',
-        'old:beforeunload', 'old:pagehide', 'old:unload',
+        'set', *(asked if asked_at_once), 'ret:child?old', 'M', 'P0',
+        *(asked unless asked_at_once), 'old:pagehide', 'old:unload',
         "#{tag}:script", "#{tag}:load", "P-load:child?#{tag}", "#{tag}:t0", 'P5', 'P40'
       ])
     end
@@ -403,7 +404,7 @@ RSpec.describe 'a frame navigation as tasks' do
         setTimeout(() => L.push('P0'), 0);
       JS
       expect(log).not_to include('a:script')
-      expect(log.first).to eq('P0')
+      expect(log.first(3)).to eq(%w[old:beforeunload old:beforeunload P0])
       expect(log).to include('b:script')
     end
   end
@@ -419,7 +420,7 @@ RSpec.describe 'a frame navigation as tasks' do
       L.push('removed');
       timers();
     JS
-    expect(log).to eq(%w[ret removed M P0 P5 P40])
+    expect(log).to eq(%w[old:beforeunload ret removed M P0 P5 P40])
   end
 
   # A document opened cancels the navigation of its frame: HTML document open steps, "stop loading". Chrome and Firefox:
@@ -549,7 +550,7 @@ RSpec.describe 'a frame navigation as tasks' do
       };
       document.body.appendChild(o);
     JS
-    expect(log.first(7)).to eq(%w[set Z0 Z1 Z2 Z3 Z4 old:beforeunload])
+    expect(log.first(8)).to eq(%w[set old:beforeunload Z0 Z1 Z2 Z3 Z4 old:pagehide])
   end
 
   # A document's opening stops the navigation under way, and one that has none to stop only: a form's planned navigation is
@@ -618,16 +619,16 @@ RSpec.describe 'a frame navigation as tasks' do
   # …a form's, planned or begun, and a reload, as Chrome and Firefox do, where the text leaves it to inference: `old:bu` at
   # most, `final:…?old`. (A document's opening stops only a navigation ID, and there they part: above.)
   {
-    "a form's, begun"   => "document.getElementById('fm').submit(); setTimeout(() => f.contentWindow.stop(), 0);",
-    "a form's, planned" => "document.getElementById('fm').submit(); f.contentWindow.stop();",
-    'a reload'          => 'f.contentWindow.location.reload(); f.contentWindow.stop();'
-  }.each do |what, run|
+    "a form's, begun"   => ["document.getElementById('fm').submit(); setTimeout(() => f.contentWindow.stop(), 0);", %w[final:child?old]],
+    "a form's, planned" => ["document.getElementById('fm').submit(); f.contentWindow.stop();", %w[final:child?old]],
+    'a reload'          => ['f.contentWindow.location.reload(); f.contentWindow.stop();', %w[old:beforeunload final:child?old]]
+  }.each do |what, (run, expected)|
     it "stops #{what} with the frame's window's stop()" do
       log = log_of(<<~JS)
         #{run}
         setTimeout(() => L.push('final:' + U(f)), 200);
       JS
-      expect(log).to eq(%w[final:child?old])
+      expect(log).to eq(expected)
     end
   end
 
@@ -702,7 +703,7 @@ RSpec.describe 'a frame navigation as tasks' do
       w.document.close();
       setTimeout(() => L.push('final:' + w.location.search), 200);
     JS
-    expect(log).to eq(%w[old:script old:load old:t0 final:?old])
+    expect(log).to eq(%w[old:beforeunload old:script old:load old:t0 final:?old])
   end
 
   # …at the top level, Chrome and Firefox alike stop it.
