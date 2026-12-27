@@ -367,6 +367,7 @@
   items.
 - **A `<details>`'s `::details-content` is a box**: its background, padding, size, `opacity`, `transform`, `position` and
   `::before` are laid out and painted, its content inherits from it, and one that opens and closes by a transition does.
+- A `<select>` of `appearance: base-select` stays painted while its picker is open.
 - A transition or an animation of `content-visibility` shows the content until it is hidden for good.
 - An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
