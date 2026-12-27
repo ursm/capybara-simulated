@@ -73,7 +73,7 @@ RSpec.describe 'a function handed to another window of its group', :app_answers_
       w.addEventListener('message', () => { throw new Error('in listener'); });
       w.postMessage('go', '*');
     JS
-    expect(read('window.errors')).to eq(['Error: in listener'])
+    expect(read('window.errors')).to eq(['Uncaught Error: in listener'])
   end
 
   # (…Chrome and Firefox measured: `keep('late')` of the page's first document, read again after it navigated, runs in

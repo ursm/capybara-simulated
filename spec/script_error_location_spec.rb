@@ -163,7 +163,7 @@ null.d</script>
   end
 
   # …and what a script threw reported as thrown, asked for no more than its text — a revoked proxy, an Error whose
-  # `name` throws, the page's own `SyntaxError` replaced, a `toString` called once (Chrome: null, x, 2, side)
+  # `name` throws, the page's own `SyntaxError` replaced, a `toString` called once (Chrome, but for the proxy: `Uncaught null`)
   it 'asks nothing of what a script threw but its text' do
     page = <<~HTML
       <!DOCTYPE html>
@@ -177,7 +177,7 @@ null.d</script>
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     s.visit '/'
     got = s.evaluate_script('[seen[0][1] === revoked, seen.map(([m]) => m), calls]')
-    expect(got).to eq([true, %w[null x 2 side], 1])
+    expect(got).to eq([true, ['Uncaught exception', 'Uncaught x', 'Uncaught 2', 'Uncaught side'], 1])
   end
 
   # …and an Error whose `stack` getter throws is reported all the same, at where it was thrown: a browser's report
@@ -189,7 +189,7 @@ null.d</script>
     HTML
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     s.visit '/'
-    expect(s.evaluate_script('seen')).to eq([['Error: x', 2, 11, true]])
+    expect(s.evaluate_script('seen')).to eq([['Uncaught Error: x', 2, 11, true]])
   end
 
   it 'raises a script timeout where an asynchronous script never calls back' do

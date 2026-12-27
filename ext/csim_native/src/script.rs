@@ -343,6 +343,17 @@ fn thrown_at(scope: &mut v8::PinScope<'_, '_>, e: v8::Local<'_, v8::Value>) -> O
     Some((document, url, line, message.get_start_column() as u32 + 1))
 }
 
+// Where the page script running now is, its innermost frame of the page's, as `stack_location` says it.
+pub(crate) fn running_place(scope: &mut v8::PinScope<'_, '_>) -> Option<(bool, String, u32, u32)> {
+    let trace = v8::StackTrace::current_stack_trace(scope, 32)?;
+    (0..trace.get_frame_count()).find_map(|i| {
+        let frame = trace.get_frame(scope, i)?;
+        let url = frame.get_script_name_or_source_url(scope)?.to_rust_string_lossy(scope);
+        let document = page_script(&url)?;
+        Some((document, url, frame.get_line_number() as u32, frame.get_column() as u32))
+    })
+}
+
 // The line of its document a `line` of the code named `url` is: an inline script's counted from the line its text begins
 // on (`inline://…@N`: bridge.entry.js `executeClassicScript`, where the parser made it), any other's its own.
 pub(crate) fn document_line(url: &str, line: u32) -> u32 {
@@ -441,14 +452,15 @@ fn function_script(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Value>
     (page_script(&url) == Some(false)).then_some(url)
 }
 
-// __dom.exceptionSite(e, error, where, callback) -> `[muted, document, url, line, column]` — HTML "report an exception"'s
+// __dom.exceptionSite(e, error, where, callback, given) -> `[muted, document, url, line, column]` — HTML "report an exception"'s
 // location of the exception `e` and whether its errors are muted — or `[muted]` where it says nowhere. Its location where
 // V8 says it was thrown (`thrown_at`, which no page's `Error.prepareStackTrace` or written `stack` rewrites), else its
 // `stack`'s top frame of the page's (`stack_location`: an Error the driver's own code made, a binding's DOMException) —
 // read too where V8's place is the document's code, as an evaluation's names the script that made it; and only after V8
 // was asked, as an Error's `stack` once made leaves it no frames of its own to make a message of — and only of an
 // `error` (an Error or a DOMException of any realm, the bindings' brand checks), a getter's throw no stack: the report
-// is made all the same, as a browser's consults no page getter. Muted where a
+// is made all the same, as a browser's consults no page getter — else, of one `given` to `reportError()`, where the
+// script that calls it is. Muted where a
 // script it came out of is a classic one whose errors are (`muted_scripts`), and, where V8 says nowhere (a thrown string,
 // an evaluation's code, whose stack a page may have rewritten), where the script it was run as (`where`, its URL) or the
 // callback that threw it is.
@@ -465,6 +477,9 @@ fn exception_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         if let Some(text) = e.to_object(tc).and_then(|o| o.get(tc, key.into())).filter(|t| t.is_string()) {
             stack = stack_location(&text.to_rust_string_lossy(tc));
         }
+    }
+    if args.get(4).is_true() && thrown.is_none() && stack.is_none() {
+        stack = running_place(scope);
     }
     let cid = crate::dom::realm_id(scope);
     let mut muted = false;

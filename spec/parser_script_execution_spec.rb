@@ -316,10 +316,10 @@ RSpec.describe 'scripts the parser runs' do
   end
 
   # …a COMPILE error as the SyntaxError it is (the engine hands back a plain Error whose message carries its own
-  # location), and the event's message as "Name: message" — what Chrome ("Uncaught SyntaxError: …") and Firefox share.
+  # location).
   it 'reports a compile error as a SyntaxError' do
     s = session_for('<!DOCTYPE html><head><script>window.L = []; window.onerror = (m, src, l, c, e) => { ' \
                     'L.push([m, e instanceof SyntaxError, e.message]) };</script></head><body><script>let = = 1;</script></body>')
-    expect(s.evaluate_script('L')).to eq([["SyntaxError: Unexpected token '='", true, "Unexpected token '='"]])
+    expect(s.evaluate_script('L')).to eq([["Uncaught SyntaxError: Unexpected token '='", true, "Unexpected token '='"]])
   end
 end

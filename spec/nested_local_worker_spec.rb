@@ -55,8 +55,8 @@ RSpec.describe 'a nested blob: / data: worker' do
         'blob: hi blob: true',
         'data: hi null',
         'revoked: Event',
-        'throw: ErrorEvent Error: boom',
-        'data-throw: ErrorEvent Error: dboom',
+        'throw: ErrorEvent Uncaught Error: boom',
+        'data-throw: ErrorEvent Uncaught Error: dboom',
         'next'
       ]
     )

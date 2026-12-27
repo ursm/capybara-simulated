@@ -89,6 +89,8 @@
   its scripts, its `contentDocument` and its place in `window.frames`; an image is shown as one, and an `<object>` that
   can show neither shows its fallback content. There is no viewer in them for a PDF or another plugin's type.
 - **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
+- A frame's `srcdoc`, `about:blank` or `blob:` document has the content security and referrer policy its page had as the
+  frame's navigation began: not one of a `<meta>` that came after.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
 ### Editing
@@ -395,6 +397,9 @@
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
+- **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
+  the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
+  A `Worker`'s `error` event has `null` for its `error`.
 - Streams can be transferred with `postMessage`, and used across frames.
 - A callback, timer or listener of a frame that has been removed no longer runs; an exception in a
   `requestAnimationFrame` callback is reported.
