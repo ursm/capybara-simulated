@@ -3650,7 +3650,8 @@ fn navigable_traversing_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // __dom.historyTraverse(delta, byUser) -> [token, delay, top]: a traversal by `delta` the calling realm's `history` asked
 // for — the user's through it, `byUser` — appended to its traversable's session history traversal queue
 // (`traversable_of`, `Traversable::queue`) — [0, 0, -1] for
-// a realm of none, which traverses nothing. Its task, which the bindings queue with that delay on the event loop of the
+// a realm of none, which traverses nothing, and for a document being unloaded or asked whether it may be (Chrome 159 and
+// Firefox 162). Its task, which the bindings queue with that delay on the event loop of the
 // traversable's top-level document, realm `top` — the traversable's, not the asking frame's, which may be gone by then
 // (HTML "append the following session history traversal steps to traversable") — applies it (`applyTraversal`).
 fn history_traverse_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -3661,7 +3662,7 @@ fn history_traverse_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let queued = traversable_of(arena, cid).filter(|_| delta != 0).and_then(|(t, window)| {
         let mut t = lock(&t);
         let ahead = t.queued_delta();
-        (by_user || !traversal_disallowed(arena, cid, &t, ahead + delta)).then(|| (t.queue(delta, by_user), window.unwrap_or(0)))
+        (by_user || !arena.unloading(cid) && !traversal_disallowed(arena, cid, &t, ahead + delta)).then(|| (t.queue(delta, by_user), window.unwrap_or(0)))
     });
     let ((token, delay), top) = queued.unwrap_or(((0, 0), -1));
     let items = [v8::Number::new(scope, token as f64).into(), v8::Integer::new_from_unsigned(scope, delay).into(), v8::Integer::new(scope, top).into()];

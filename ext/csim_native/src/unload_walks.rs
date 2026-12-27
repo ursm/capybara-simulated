@@ -170,6 +170,8 @@ const STEP_BITS: u32 = 3;
 impl RealmArena {
     fn begin_walk(&mut self, root: i32, kind: Kind) -> u32 {
         let pending = match kind {
+            // (…none asked by a handler navigating a frame of a document being unloaded, asked with it: `ancestor_unloading`)
+            Kind::Prompt { .. } if self.ancestor_unloading(root) => Vec::new(),
             Kind::Prompt { .. } => self.inclusive_descendant_realms_as_made(root).into_iter().rev().map(|r| (r, false, 0)).collect(),
             Kind::Unload { .. } => vec![(root, false, 0)],
             Kind::Abort { .. } => self.child_realms_in_tree_order(root).into_iter().rev().map(|r| (r, false, 1)).collect(),
@@ -186,7 +188,7 @@ impl RealmArena {
                 if let Some(done) = asking.take() {
                     self.done_asking(done, walk.root, &mut walk.removed);
                 }
-                let next = std::iter::from_fn(|| walk.pending.pop()).map(|(r, ..)| r).find(|&r| self.realm_under(r, walk.root));
+                let next = std::iter::from_fn(|| walk.pending.pop()).map(|(r, ..)| r).find(|&r| self.realm_under(r, walk.root) && !self.navigables.prompting.contains_key(&r));
                 if let Some(realm) = next.filter(|&r| !self.unloading(r)) {
                     self.navigables.prompting.insert(realm, traversal);
                     *asking = Some(realm);
@@ -685,7 +687,8 @@ mod tests {
         let unload = arena.begin_walk(2, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
         assert_eq!([2, 3].map(|_| arena.walk_next(unload)), [Some(2), Some(3)]);
         let prompt = arena.begin_walk(1, Kind::prompt(false));
-        assert_eq!(arena.walk_next(prompt), Some(1));
+        // (…asking none, its parent being unloaded)
+        assert_eq!(arena.walk_next(prompt), None);
         assert_eq!(arena.end_left_open_since(mark), 2);
         // (…and a frame's build mark the same way: one an earlier entry's build set stands)
         let (mut builds, [a, b, _]) = page();
@@ -797,10 +800,10 @@ mod tests {
         assert_eq!(walk(&mut arena, inner), vec![2, 3]);
         arena.end_walk(inner);
         assert!(arena.unloading(2) && arena.unloading(3));
-        let prompt = arena.begin_walk(2, Kind::prompt(false));
-        assert_eq!(walk(&mut arena, prompt), vec![2, 3]);
+        let prompt = arena.begin_walk(0, Kind::prompt(false));
+        assert_eq!(walk(&mut arena, prompt), vec![0, 1, 2, 3]);
         arena.end_walk(prompt);
-        assert!(arena.unloading(2) && arena.unloading(3));
+        assert!((0..4).all(|r| arena.unloading(r)));
         arena.end_walk(outer);
         assert!((0..4).all(|r| !arena.unloading(r)));
     }

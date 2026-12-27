@@ -35,9 +35,9 @@ pub(crate) struct Navigation {
 pub(crate) struct Submission(v8::Global<v8::Value>, u64);
 
 // A navigation of the top-level document its `location` began: its URL; whether it replaces the current entry (a
-// `location.replace`); the realm whose script began it where that is another's than the document's own (a frame's
-// `open(url, '_top')`, a `_top` link), with the Referer that document sends — its URL and policy, taken as the navigation
-// began, when it is there to ask (HTML: the source document snapshotted); whether the source document had transient
+// `location.replace`); the realm whose script began it — none for the document's own declarative refresh, whose Referer is
+// taken as its request is made — with the Referer that document sends: its URL and policy, taken as the navigation began
+// (HTML: the source document snapshotted); whether the source document had transient
 // activation; and a `blob:` URL's blob, taken as it began (a revoke after it does not take it back).
 pub(crate) struct Location {
     url: String,
@@ -55,6 +55,9 @@ pub(crate) struct Location {
     // policy container"), the one a document of a local URL it makes clones — its initiator's, else the document's own
     // (referrer.rs `policy_container`).
     container: (String, Option<String>),
+    // …and whether its document was asked if it may be unloaded as it began, which the host then does not ask again
+    // (location_navigation.rs `may_unload`).
+    prompted: bool,
 }
 
 // A form's submission another document made that navigates a top-level document — the page from a frame of its (its target
@@ -564,46 +567,31 @@ fn plan_after_hiding(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     if planned || origin == "null" || arena.location.origin() != origin || arena.location.href() == url {
         return;
     }
-    plan_referred_location(scope, cid, url, replace, Some((cid, source, policy)), activated, blob);
+    let container = crate::referrer::policy_container(arena, cid);
+    plan_location(scope, cid, url, replace, Some((cid, source, policy)), container, activated, blob, false);
 }
 
 // The navigation of realm `cid`'s top-level document to `url` planned (`Location`), superseding what it planned before —
-// `initiator` the realm whose script began it, none for the document's own, whose Referer under `policy` (a link's, '' its
-// document's) is taken now (referrer.rs `navigation_referrer`) — and a `blob:` URL's blob as it begins, which a revoke
-// after it does not take back (blob_urls.rs `navigation_blob`). None while a traversal is planned (`traversal_planned`).
+// `initiator` the realm whose script began it, with the Referer its document sends (referrer.rs `navigation_referrer`), none
+// for the document's own refresh; `container` the policy container of the document that began it; `blob` a `blob:` URL's blob, which a
+// revoke after it began does not take back (blob_urls.rs `navigation_blob`): each as it was when it began — `prompted` whether
+// its document was asked already (`Location::prompted`). None while a traversal is planned (`traversal_planned`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_location(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
     url: String,
     replace: bool,
-    initiator: Option<i32>,
-    policy: &str,
-    activated: bool,
-) {
-    let arena = realm(scope, cid);
-    let initiator = initiator.map(|r| {
-        let (source, policy) = crate::referrer::navigation_referrer(arena, r, policy);
-        (r, source, policy)
-    });
-    let blob = crate::blob_urls::navigation_blob(scope, &url);
-    plan_referred_location(scope, cid, url, replace, initiator, activated, blob);
-}
-// …its initiator's Referer and its blob taken already.
-#[allow(clippy::too_many_arguments)]
-fn plan_referred_location(
-    scope: &mut v8::PinScope<'_, '_>,
-    cid: i32,
-    url: String,
-    replace: bool,
     initiator: Option<(i32, String, String)>,
+    container: (String, Option<String>),
     activated: bool,
     blob: Option<v8::Global<v8::Value>>,
+    prompted: bool,
 ) {
     let arena = realm(scope, cid);
     if arena.navigation_plan.traversal_planned() {
         return;
     }
-    let container = crate::referrer::policy_container(arena, initiator.as_ref().map_or(cid, |i| i.0));
     let arena = arena.enter(cid);
     arena.navigation_plan.supersede();
     let ongoing = begin_navigation_of(arena, cid, None);
@@ -611,7 +599,7 @@ fn plan_referred_location(
     // `abort_document`)
     crate::frame_navigation::abort_document(arena, cid);
     let plan = &mut arena.navigation_plan;
-    plan.own.location = Some(Location { url, replace, initiator, activated, blob, ongoing, document: None, container });
+    plan.own.location = Some(Location { url, replace, initiator, activated, blob, ongoing, document: None, container, prompted });
     plan.own.planned = next_planned();
 }
 // The string the script of realm `cid`'s top-level document's `javascript:` URL, its navigation numbered `navigation`, returned,
@@ -634,7 +622,7 @@ pub(crate) fn plan_javascript_document(arena: &mut crate::dom::RealmArena, cid: 
     let url = arena.location.href().to_owned();
     let plan = &mut arena.navigation_plan;
     plan.navigation = None;
-    plan.own.location = Some(Location { url, replace: true, initiator: None, activated: false, blob: None, ongoing, document: Some(markup), container: Default::default() });
+    plan.own.location = Some(Location { url, replace: true, initiator: None, activated: false, blob: None, ongoing, document: Some(markup), container: Default::default(), prompted: false });
     plan.own.planned = next_planned();
 }
 // Realm `cid`'s top-level document's reload planned, superseding what it planned before — `activated` whether its window
@@ -656,8 +644,8 @@ pub(crate) fn plan_reload(scope: &mut v8::PinScope<'_, '_>, cid: i32, activated:
     arena.frame_navigations.drop_submissions_of(cid);
 }
 // __dom.takeLocation() -> [url, replace, initiatorRealm, referrerSource, referrerPolicy, activated, blob, ongoing, document,
-// [source referrer policy, source CSP list]]
-// of the location navigation planned (initiatorRealm and the Referer null for the document's own, blob undefined for none,
+// [source referrer policy, source CSP list], prompted]
+// of the location navigation planned (initiatorRealm and the Referer null for the document's own refresh, blob undefined for none,
 // document null for all but a `javascript:` URL's), which it plans no more — or null.
 fn take_location(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
@@ -689,6 +677,7 @@ fn location_items<'s>(scope: &mut v8::PinScope<'s, '_>, l: Location) -> Vec<v8::
         v8::Number::new(scope, l.ongoing as f64).into(),
         text_or_null(scope, l.document),
         container,
+        v8::Boolean::new(scope, l.prompted).into(),
     ]
 }
 // __dom.windowsPlanned() -> whether a window `window.open` made in this isolate has a navigation of its own planned —

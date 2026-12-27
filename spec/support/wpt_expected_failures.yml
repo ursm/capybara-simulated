@@ -9439,24 +9439,6 @@ intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
 - Navigation API intercept() focus reset should work if navigation was user-initiated
-navigation-api/navigation-methods/return-value/back-beforeunload.html:
-- back() inside onbeforeunload
-navigation-api/navigation-methods/return-value/forward-beforeunload.html:
-- forward() inside onbeforeunload
-navigation-api/navigation-methods/return-value/navigate-beforeunload.html:
-- navigate() inside onbeforeunload
-navigation-api/navigation-methods/return-value/navigate-rejection-order-beforeunload-unserializablestate.html:
-- navigate() with an unserializable state inside onbeforeunload "DataCloneError",
-  not "InvalidStateError"
-navigation-api/navigation-methods/return-value/navigate-rejection-order-invalidurl-beforeunload.html:
-- navigate() with an invalid URL inside onbeforeunload throws "SyntaxError", not "InvalidStateError"
-navigation-api/navigation-methods/return-value/reload-beforeunload.html:
-- reload() inside onbeforeunload
-navigation-api/navigation-methods/return-value/reload-rejection-order-beforeunload-unserializablestate.html:
-- reload() with an unserializable state inside onbeforeunload throws "DataCloneError",
-  not "InvalidStateError"
-navigation-api/navigation-methods/return-value/traverseTo-beforeunload.html:
-- traverseTo() inside onbeforeunload
 navigation-timing/prefetch-transfer-size-iframe.html:
 - Navigation timing transfer size for a prefetched navigation should be 0.
 navigation-timing/response-start-after-coop-bcg-switch.https.html:
