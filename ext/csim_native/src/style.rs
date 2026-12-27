@@ -2690,7 +2690,7 @@ impl StyleEngine {
     }
 
     // …and whether what they refer to moved with no restyle of the target: its parent's values (one of a property that does
-    // not inherit restyles no child), or a custom property of its own that another animation sets.
+    // not inherit restyles no child), or a custom property or the font of its own that an animation sets.
     fn keyframe_inputs_moved(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
         let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
         let parent_moved = || !same_style(&inputs.parent, &self.target_parent_style(arena, target));
@@ -2699,7 +2699,8 @@ impl StyleEngine {
             let value = |style: &ComputedValues, name| style.custom_properties().get(self.registration_of(name), name).cloned();
             !Arc::ptr_eq(&inputs.style, &now) && inputs.variables.iter().any(|name| value(&inputs.style, name) != value(&now, name))
         };
-        inputs.contextual && parent_moved() || !inputs.variables.is_empty() && variables_moved()
+        let font_moved = || self.effect_target_style(arena, target).is_some_and(|now| now.get_font() != inputs.style.get_font());
+        inputs.contextual && parent_moved() || !inputs.variables.is_empty() && variables_moved() || inputs.font_relative && font_moved()
     }
 
     // A keyframe's declaration of a registered custom property with its `var()`s replaced, for its value to be one of the
@@ -2807,8 +2808,9 @@ impl StyleEngine {
 
     // An effect's keyframes as values of its target (web-animations §5.3.3 "computing property values"): computed
     // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
-    // element — and the custom properties its animations give it for its `var()`s, and what they were computed from; None
-    // while the target has no style.
+    // element — but for what its animations give it that a value goes by: its font, for its `em`s (§5.3.2's example;
+    // Chrome, where Firefox has the font it has without them), and its custom properties, for its `var()`s. And what they
+    // were computed from; None while the target has no style.
     fn compute_keyframes(
         &self,
         arena: &RealmArena,
@@ -2824,7 +2826,10 @@ impl StyleEngine {
             let device = self.stylist.device();
             let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
             builder.substitution_functions.custom_properties = style.custom_properties().clone();
-            // (…a `rem` of the root's own is of the font it has unanimated, as a `font-size` in one is of the initial one)
+            if style.get_font() != base.get_font() {
+                *builder.mutate_font() = style.get_font().clone();
+            }
+            // (…a `rem` of the root's own is of its own font, as a `font-size` in one is of the initial one)
             builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
             let mut conditions = RuleCacheConditions::default();
             let mut counting = TreeCountingCaches::default();
@@ -2884,8 +2889,8 @@ impl StyleEngine {
             }
             (computed, refers)
         });
-        let KeyframeReferences { beyond, variables, .. } = refers;
-        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, variables }))
+        let KeyframeReferences { beyond, font, variables, .. } = refers;
+        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, font_relative: font || !variables.is_empty(), variables }))
     }
 
     // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
@@ -4148,10 +4153,12 @@ fn transition_changes(
 // What the declarations of an effect's keyframes compute from but its element's own font, colour and rules: anything beyond
 // its style — its parent (`inherit`, `unset`, `revert`), the root's font or line (`rem`, `rlh`), the viewport or a container
 // (their units), an attribute, an environment variable, an anchor or its place among its siblings — and the custom
-// properties of it their `var()`s name. `attributed`: the values with an `attr()` in them.
+// properties of it their `var()`s name, and whether they are of its font (`em`, `lh`). `attributed`: the values with an
+// `attr()` in them.
 #[derive(Default)]
 struct KeyframeReferences {
     beyond: bool,
+    font: bool,
     variables: Vec<Atom>,
     attributed: Vec<VariableValue>,
 }
@@ -4167,6 +4174,8 @@ impl KeyframeReferences {
             let written = longhand.shorthands().any(|shorthand| block.shorthand_to_css(shorthand, &mut text).is_ok() && !text.is_empty());
             debug_assert!(written, "a declaration of no text");
         }
+        // (…a font's size or weight may be of its parent's: `2em`, `larger`, `bolder`)
+        self.beyond |= matches!(declaration.id(), PropertyDeclarationId::Longhand(LonghandId::FontSize | LonghandId::FontWeight));
         let mut input = ParserInput::new(&text);
         if self.scan(&mut Parser::new(&mut input), false) {
             let mut input = ParserInput::new(&text);
@@ -4191,8 +4200,8 @@ impl KeyframeReferences {
                 },
                 Token::Dimension { unit, .. } => {
                     let unit = unit.to_ascii_lowercase();
-                    self.beyond |= unit == "rem"
-                        || unit == "rlh"
+                    self.font |= ["em", "ex", "ch", "cap", "ic", "lh"].contains(&unit.as_str());
+                    self.beyond |= ["rem", "rex", "rch", "rcap", "ric", "rlh"].contains(&unit.as_str())
                         || unit.starts_with("cq")
                         || ["vw", "vh", "vi", "vb", "vmin", "vmax"].iter().any(|v| unit.ends_with(v));
                 },
