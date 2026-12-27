@@ -824,6 +824,50 @@ RSpec.describe 'multi-column layout' do
     JS
   end
 
+  # A spanner is stacked, clipped and hit as the container's own, whatever the box it is written in does: at a point of the
+  # first piece of that box, two of the spanner — a box over it, positioned before the container, reaching down to its middle —
+  # and one of the second piece.
+  it 'hits a spanner by its container, not by what is around it there' do
+    around = {
+      ''                                      => %w[a o s s b],
+      'position:relative'                     => %w[a o s s b],
+      'position:relative;z-index:1'           => %w[a o s s b],
+      'opacity:.5'                            => %w[a o s s b],
+      'isolation:isolate'                     => %w[a o s s b],
+      'position:relative;z-index:-1'          => %w[c o s s c],
+      'position:relative;top:25px'            => %w[c a s s c],
+      'position:relative;top:25px;opacity:.5' => %w[c a s s c],
+      'overflow:clip;width:100px'             => %w[a o s s b],
+      # (…Firefox leaves the second piece out)
+      'clip-path:inset(0 100px 0 0)'          => %w[a o s s b]
+    }
+    got = around.to_h {|style, _|
+      session = laid_out(<<~HTML)
+        <div id="o" style="position:absolute;top:30px;width:400px;height:20px"></div>
+        <div id="c" style="width:400px;columns:2;gap:0"><div style="#{style}"><div id="a" style="height:60px"></div><div id="s" style="column-span:all;height:40px"></div><div id="b" style="height:60px"></div></div></div>
+      HTML
+      [style, session.evaluate_script('[[10, 10], [10, 40], [10, 60], [350, 60], [10, 90]].map(([x, y]) => document.elementFromPoint(x, y).id)')]
+    }
+
+    expect(got).to eq(around)
+  end
+
+  it 'paints a spanner so too' do
+    around = {
+      'opacity:.5'                           => [[128, 128, 255], [255, 0, 0], [255, 0, 0]],
+      'clip-path:inset(0 100px 0 0)'         => [[0, 0, 255], [255, 0, 0], [255, 0, 0]],
+      'overflow:clip;width:100px'            => [[0, 0, 255], [255, 0, 0], [255, 0, 0]],
+      'position:relative;top:10px;z-index:1' => [[255, 255, 255], [0, 0, 255], [255, 0, 0]]
+    }
+    got = around.to_h {|style, _|
+      session = laid_out(%(<div style="width:400px;columns:2;gap:0"><div style="background:rgb(0, 0, 255);#{style}"><div style="height:60px"></div><div style="column-span:all;height:40px;background:rgb(255, 0, 0)"></div><div style="height:60px"></div></div></div>))
+      image   = Raster.new(session.driver.browser.screenshot_png(full: false))
+      [style, [[10, 5], [310, 35], [310, 60]].map {|x, y| image[x, y].first(3) }]
+    }
+
+    expect(got).to eq(around)
+  end
+
   # Chrome's; Firefox answers by the box's first piece, 53 for 106.
   it 'gives a box in several columns the size of its pieces one after the other' do
     session = laid_out(<<~HTML)

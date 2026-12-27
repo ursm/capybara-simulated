@@ -53309,6 +53309,12 @@ css/css-masking/parsing/mask-valid.sub.html:
     alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both;
     measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26);
     re-audit when an engine ships it.'
+css/css-multicol/spanner-in-opacity.html:
+- name: "== css/css-multicol/spanner-in-opacity-ref.html"
+  reason: 'The test has the opacity of a block apply to the "column-span: all" box
+    in it. css-color-4 has opacity apply to the element "including its descendants",
+    rendered as one. Chrome 159 and Firefox 162 both draw it opaque, a red square
+    where the reference has a purple one, and so does the driver (measured 2026-12-27).'
 css/css-properties-values-api/animation/custom-property-animation-transform-list-multiple-values.html:
 - name: Animating a custom property of type <transform-list> containing multiple values
     and with mismatching list lengths

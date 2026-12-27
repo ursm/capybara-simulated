@@ -54,9 +54,11 @@ pub(crate) fn is_first_letter(node: &crate::dom::NodeData) -> bool {
 }
 // …and in the RENDERING, the element whose box `id`'s is drawn inside: that parent — none for an element in the top
 // layer, rendered as the root's sibling (CSS Position 4 §3.1: "Ancestor elements with overflow, opacity, mask, etc.
-// cannot affect it"), which none of its ancestors transforms, clips, fades or stacks.
+// cannot affect it"), which none of its ancestors transforms, clips, fades or stacks, and the multi-column container for
+// a box that spans its columns, which nothing between the two clips, fades or stacks (Chrome and Firefox; one that is
+// positioned Chrome stacks in the context between).
 pub(crate) fn render_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    if arena.in_top_layer(id) { None } else { flat_parent(arena, id) }
+    if arena.in_top_layer(id) { None } else { spanned_columns(arena, id).or_else(|| flat_parent(arena, id)) }
 }
 // Whether `a` is `b` or one of its flat-tree ancestors.
 pub(crate) fn flat_inclusive_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> bool {
@@ -794,7 +796,7 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let static_id = position == Position::Static;
     // (…by way of what contains a spanner, the multi-column container, past a positioned box between, but for an absolute one in
     // it: the offsets are from there in Chrome and Firefox, whose `offsetParent` alone goes with them)
-    let around = |p: NodeId| spanned_columns(arena, p).filter(|_| !position.is_absolutely_positioned()).or_else(|| render_parent(arena, p));
+    let around = |p: NodeId| if position.is_absolutely_positioned() { flat_parent(arena, p) } else { render_parent(arena, p) };
     let mut at = spanned_columns(arena, id).or_else(|| flat_parent(arena, id));
     while let Some(p) = at {
         let pn = arena.get(p)?;

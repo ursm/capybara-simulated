@@ -186,7 +186,9 @@
 - **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
   `break-after`, `break-inside`, `orphans`, `widows`): the content is broken into columns, so what is in the second one is
   found, measured and clicked there — the items of a flex or grid row, the cells of a table's and a float each by itself.
-  A container in the columns of another is broken with them.
+  A container in the columns of another is broken with them. A `column-span: all` box is out of what is around it in the
+  container for what is drawn and clicked too: no `opacity`, `clip-path`, `overflow` or `z-index` between the two applies to
+  it.
 - **Sizes of `stretch`** (`-webkit-fill-available`), as a width, a height, a `min-height` or a `max-height`, fill the room
   the box is in.
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's

@@ -617,10 +617,10 @@ impl<'a> Painting<'a> {
         !(d == Some(PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
     }
     // (…what is INSIDE a box being what is drawn inside it: an element in the top layer is inside none of its
-    // ancestors)
+    // ancestors, a spanner in none short of its multi-column container)
     fn is_ancestor(&self, a: NodeId, b: NodeId) -> bool {
         // (…by their places in the tree where each has one, and nothing is out of its own)
-        if self.arena.top_layer.is_empty() {
+        if self.arena.top_layer.is_empty() && self.arena.column_gaps.is_empty() {
             // (…the root at 0, whatever order the painting gives it)
             if let [Some(a), Some(b)] = [a, b].map(|id| self.order.get(&id).map(|&at| at.max(0.0) as usize)) {
                 return a < b && b < self.ends[a];
@@ -1081,8 +1081,8 @@ pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
     });
     away
 }
-// The boxes `id`'s containing-block chain passes up through, nearest first — an out-of-flow box's containing block, any
-// other's box parent — each told to `visit` with the axes it CLIPS it in (`CLIP_X` / `CLIP_Y`, or 0: an inline box,
+// The boxes `id`'s containing-block chain passes up through, nearest first — an out-of-flow box's containing block, a
+// spanner's multi-column container, any other's box parent — each told to `visit` with the axes it CLIPS it in (`CLIP_X` / `CLIP_Y`, or 0: an inline box,
 // which `overflow` does not apply to, and a fieldset's rendered legend by its own fieldset, whose `overflow` is its
 // anonymous content box's, HTML §15.3.12): `visit` answers whether to go on.
 pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl FnMut(NodeId, u8) -> bool) {
@@ -1092,7 +1092,7 @@ pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl
         let b = laid(arena, node);
         let next = match b {
             Some(b) if b.out_of_flow != 0 => node.containing_block,
-            _ => box_parent(arena, at),
+            _ => crate::geometry::spanned_columns(arena, at).or_else(|| box_parent(arena, at)),
         };
         let Some(next) = next else { return };
         let clip = if b.is_some_and(|b| b.legend) { 0 } else { clip_axes(arena, next) };
