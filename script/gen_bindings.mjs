@@ -1032,7 +1032,8 @@ all['chrome-legacy'] = parseIdl(`
     Selection? getSelection();
   };`);
 // …and an interface HTML §3.1.1 has as another name of Document's alone ("for historical reasons", in prose), which Chrome
-// and Firefox make one of its own: an HTML document's; and what SVG's specs left out of their IDL as they gave an element
+// and Firefox make one of its own: an HTML document's; the range at a point, which CSSOM View made
+// `caretPositionFromPoint()` of and both have beside it; and what SVG's specs left out of their IDL as they gave an element
 // an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
 // `<feComposite>`'s `lighter`, which Firefox and the WPT have; a `<filter>`'s `href`, and the `hreflang` and `type` SVG 2 no longer
 // gives an `<a>`, which both engines do. And SVG
@@ -1043,6 +1044,7 @@ all['chrome-legacy'] = parseIdl(`
 const SVG_INTERFACES_OF_THEIR_OWN = { DOMPoint: 'SVGPoint', DOMRect: 'SVGRect', DOMMatrix: 'SVGMatrix' };
 all.engines = parseIdl(`
   [Exposed=Window] interface HTMLDocument : Document {};
+  partial interface Document { [NewObject] Range? caretRangeFromPoint(optional long x = 0, optional long y = 0); };
   partial interface SVGTextPathElement {
     const unsigned short TEXTPATH_SIDETYPE_UNKNOWN = 0;
     const unsigned short TEXTPATH_SIDETYPE_LEFT = 1;

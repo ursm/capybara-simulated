@@ -125,6 +125,8 @@
   ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it; and
   one that ends where a block starts, as a triple click's, has the line feed before that block, an empty one with more after it
   too. White space before a hidden element is kept where the line goes on after that. A copy takes the text of a `<textarea>` too.
+- `document.caretPositionFromPoint()` answers in an SVG's text, and at the start of a field that shows a placeholder or nothing;
+  **`document.caretRangeFromPoint()`** is there beside it, as in both browsers.
 - `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
   the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same

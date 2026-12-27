@@ -57206,59 +57206,6 @@ css/cssom/adoptedstylesheets-adopt-style.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint-replace-document.tentative.html:
-- name: document.caretRangeFromPoint(0, 0)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint-textarea-transform.tentative.html:
-- name: document.caretRangeFromPoint(0, 0)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint(10, 10)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint.tentative.html:
-- name: document.caretRangeFromPoint() (no supplied coordinates) returns Range with
-    0 0 values
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on a canvas should return a Range pointing
-    at canvas
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on a shadow should return a Range pointing
-    at the same node as caretPositionFromPoint
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on an input should return a Range pointing
-    at input with offset 0
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return a Range at the specified location
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return a client rect close to the given
-    coords
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return null for a document with no viewport
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return null if given coordinates outside
-    of the viewport
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/geometry/idlharness.any.js:
 - name: 'DOMMatrix interface: legacy window alias'
   reason: 'The test holds Geometry Interfaces 1''s `LegacyWindowAlias=(SVGMatrix,
