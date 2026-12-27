@@ -5134,6 +5134,12 @@ impl NaturalSize {
     pub(crate) fn sized(width: f64, height: f64) -> NaturalSize {
         NaturalSize { width: Some(width), height: Some(height), view_box: None }
     }
+    // …of a source of the pixel density `density` (a `2x` candidate's 100x50 bitmap is 50x25: HTML's density-corrected natural
+    // size, which lays the image out).
+    pub(crate) fn over(self, density: f64) -> NaturalSize {
+        let of = |v: Option<f64>| v.map(|v| v / density.min(DENSEST));
+        NaturalSize { width: of(self.width), height: of(self.height), view_box: self.view_box }
+    }
     // Its natural ratio, its width over its height: that of its dimensions, else its view box's — none for a gradient, or an SVG
     // image of neither.
     pub(crate) fn ratio(self) -> Option<f64> {
@@ -5174,13 +5180,9 @@ impl RealmArena {
     // …element `id`'s, a dimension of no finite size none, nor a view box of no positive one.
     pub(crate) fn set_natural_size(&mut self, id: NodeId, natural: Option<NaturalSize>) {
         let size = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
-        // (…an image's divided by its source's pixel density: a `2x` candidate's 100x50 bitmap is 50x25 — HTML's
-        // density-corrected natural size, which lays it out)
-        let density = self.image_density(id).min(DENSEST);
-        let natural = natural.map(|n| NaturalSize {
-            width: size(n.width).map(|w| w / density),
-            height: size(n.height).map(|h| h / density),
-            view_box: n.view_box.filter(|&(vw, vh)| vw > 0.0 && vh > 0.0),
+        let natural = natural.map(|n| {
+            let view_box = n.view_box.filter(|&(vw, vh)| vw > 0.0 && vh > 0.0);
+            NaturalSize { width: size(n.width), height: size(n.height), view_box }.over(self.image_density(id))
         });
         if let Some(node) = self.get_mut(id) {
             node.natural_size = natural;

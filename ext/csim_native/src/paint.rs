@@ -1722,6 +1722,8 @@ pub(crate) fn is_decorated(arena: &RealmArena, root: NodeId) -> bool {
         || borders::has_outline(&s)
         || background::has_images(&s)
         || !s.get_effects().box_shadow.0.is_empty()
+        || masks::has_mask(&s)
+        || crate::clip_path::rounds_corners(&s)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

@@ -7012,7 +7012,8 @@ impl<'a> Walk<'a> {
         let visible = |s: &ComputedValues| s.get_box().overflow_x == Overflow::Visible && s.get_box().overflow_y == Overflow::Visible;
         let parent = self.parent_of(id).and_then(|p| self.get(p).map(|n| (p, n)));
         match parent {
-            Some((_, pn)) if pn.kind == NodeKind::Document => return 0,
+            // (…but the root of an SVG image, clipped to its box, round its corners, whatever it says: Chrome and Firefox)
+            Some((_, pn)) if pn.kind == NodeKind::Document => return if svg && self.arena.sprites.held.is_some() { CLIP_X | CLIP_Y } else { 0 },
             Some((p, pn)) if node.rendering_tag() == "body" && pn.is_html_named("html") && self.parent_of(p).and_then(|d| self.get(d)).is_some_and(|d| d.kind == NodeKind::Document) => {
                 if self.style(p).is_ok_and(|ps| visible(&ps)) {
                     return if contained { CLIP_X | CLIP_Y } else { 0 };

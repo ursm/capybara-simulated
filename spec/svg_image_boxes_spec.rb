@@ -60,6 +60,14 @@ RSpec.describe 'the boxes of an SVG image' do
       'RRBB/RRBB/RRBB/RRBB',
       image[%(<image width="40" height="40" href="#{url[halves]}"/>)]
     ],
+    'one of a srcset in it' => [
+      'RB--/RB--/----/----',
+      html[%(<img style="display: block" srcset="#{url[halves]} 2x"/>)]
+    ],
+    'a counter in it' => [
+      'RR--/RR--/----/----',
+      html['<p style="margin: 0; font: 20px/20px A; color: red; counter-increment: c"/>', "#{face[]} p::before { content: counter(c) }"]
+    ],
     'a style sheet in it, and generated content' => [
       'BBBB/BBBB/----/----',
       html['<style>p { margin: 0; font: 20px/20px A; color: blue } p::before { content: "xx" }</style><p/>', face[]]
@@ -102,6 +110,18 @@ RSpec.describe 'the boxes of an SVG image' do
     '…its background image' => [
       'RRBB/RRBB/RRBB/RRBB',
       image['', 'style="background: linear-gradient(90deg, red 50%, blue 50%)"']
+    ],
+    '…its rounded corner' => [
+      '--GG/-GGG/GGGG/GGGG',
+      image[lime, 'style="border-radius: 40px 0 0"']
+    ],
+    '…round a box in it' => [
+      '--BB/-RBB/RRBB/RRBB',
+      halves.sub('<svg', '<svg style="border-radius: 40px 0 0; overflow: visible"')
+    ],
+    '…its mask' => [
+      '--GG/--GG/--GG/--GG',
+      image[lime, 'style="mask-image: linear-gradient(90deg, transparent 50%, black 50%)"']
     ]
   }
 

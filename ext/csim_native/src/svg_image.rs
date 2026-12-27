@@ -186,16 +186,23 @@ impl Styled {
             found.sheets.extend(linked_sheet(&arena, id));
         }
         let root = build(&mut arena, doc, parsed.root_element(), given, &mut found);
+        let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), touch: false };
         let mut shown = rustc_hash::FxHashMap::default();
         for id in found.images {
             let Some(n) = arena.get(id) else { continue };
-            let href = if n.is_html() { n.plain_attr("src") } else { n.svg_href() };
-            let Some(image) = href.and_then(|href| holding(href).or_else(|| held(href).filter(|_| &*n.local_name == "image"))) else { continue };
-            arena.set_natural_size(id, Some(image.bitmap.natural));
+            let (href, density) = if n.is_html() {
+                let media = |media: &str| crate::style::media_matches(None, &arena, screen, media);
+                let size = |sizes: &str| crate::style::source_size(None, &arena, screen, sizes);
+                crate::image_source::select(&arena, id, &media, &size).unzip()
+            } else {
+                (n.svg_href().map(str::to_owned), None)
+            };
+            let image = href.and_then(|href| holding(&href).or_else(|| held(&href).filter(|_| &*n.local_name == "image")));
+            let Some(image) = image else { continue };
+            arena.set_natural_size(id, Some(image.bitmap.natural.over(density.unwrap_or(1.0))));
             shown.insert(id, image);
         }
         arena.sprites.held = Some(shown);
-        let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), touch: false };
         let mut engine = StyleEngine::for_document(None, &arena, URL, false, false, screen);
         let lock = arena.style_lock.0.clone();
         let ids: Vec<u32> = found.sheets.iter().map(|source| arena.sheets.make(&lock, source, false).0).collect();
