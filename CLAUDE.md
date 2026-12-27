@@ -628,6 +628,10 @@ Firefox 162, but for those that give a date:
 - An `em` in a canvas context's `filter` is of the context's own `font`, HTML's the canvas element's; and a `url()` there of a
   `<filter>` with no primitives draws as with none, where Filter Effects 1 §9.3 has nothing drawn (`canvas_filter_spec.rb`;
   2026-12-27).
+- What reaches out of a column is under the box's own background in the next column, where css-multicol-1 §3.5 has the columns'
+  contents drawn in CSS 2.1's order, all of the box's background first (`column_overflow_spec.rb`; 2026-12-27).
+- `document.caretRangeFromPoint()` is there beside `caretPositionFromPoint()`, which CSSOM View made of it
+  (`caret_from_point_spec.rb`; 2026-12-27).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
