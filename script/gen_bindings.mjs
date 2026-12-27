@@ -212,7 +212,7 @@ const INTERFACES = [
   ['html', 'HTMLMediaElement', {
     install: true,
     omit: {
-      'audio-output': 'sinkId / setSinkId: audio output devices are not modelled (nothing plays)',
+      'audio-output': 'sinkId / setSinkId: audio output devices are not modelled (no sound is played)',
       'encrypted-media': 'Encrypted Media Extensions are not implemented',
       'mediacapture-fromelement': 'captureStream: media capture from an element is not implemented',
       'remote-playback': 'the Remote Playback API is not implemented'
@@ -228,7 +228,7 @@ const INTERFACES = [
   ['html', 'HTMLVideoElement', {
     install: true,
     omit: {
-      'media-playback-quality': 'getVideoPlaybackQuality: playback quality is not modelled (nothing plays)',
+      'media-playback-quality': 'getVideoPlaybackQuality: playback quality is not modelled (no frame is presented as it plays)',
       'picture-in-picture': 'Picture-in-Picture is not implemented',
       'video-rvfc': 'requestVideoFrameCallback: no frame is presented'
     }

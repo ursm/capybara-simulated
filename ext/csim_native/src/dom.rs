@@ -3551,6 +3551,7 @@ unsafe extern "C" {
 // (`RETIRED_FIELD`), which a callback of it, wherever it is held, is told by from then on (`callbackRetired`); and the
 // isolate's count of them moved on, which the bindings ask before that (navigables.rs `retired`).
 pub(crate) fn retire_context(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    crate::media::document_inactive(scope, cid);
     if let Some(context) = dom(scope).realm_contexts.remove(&cid) {
         mark_retired(scope, &context);
     }

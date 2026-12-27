@@ -385,6 +385,9 @@ fn change_children(
     };
     for &r in &removed {
         realm(scope, cid).parser_form_owners_removed(r);
+        if connected {
+            crate::media::left_document(scope, r);
+        }
         removing_steps(scope, steps, r, parent)?;
     }
     // (…the select the removal asked for a reset, where any, and the options it changed — the bindings tell them — its
