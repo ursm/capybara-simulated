@@ -164,11 +164,57 @@ RSpec.describe 'update the image data' do
       document.body.innerHTML = '<div style="height: 5000px"></div><img id=lazy loading=lazy src="/b.png">';
       lazy.onload = () => log.push('lazy load');
     JS
-    s.evaluate_script('new Promise((r) => setTimeout(r, 200))')
+    s.evaluate_async_script('setTimeout(arguments[0], 200)')
     expect([s.evaluate_script('[log.join(), lazy.complete]'), requests]).to eq([['', false], []])
     s.execute_script('lazy.scrollIntoView()')
     poll_until { s.evaluate_script('log.length') >= 1 }
     expect(requests).to eq(['/b.png'])
+  end
+
+  # HTML "will lazy load element steps": not where scripting is disabled for the image.
+  it 'loads a lazy image far from the viewport once it is in a document whose scripts do not run' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      document.body.innerHTML = '<div style="height: 5000px"></div><img id=lazy loading=lazy src="/b.png"><iframe id=inert sandbox="allow-same-origin"></iframe>';
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    expect(requests).to eq([])
+    s.execute_script('window.landed = 0; lazy.onload = () => { landed += 1; }; inert.contentDocument.body.append(lazy)')
+    poll_until { s.evaluate_script('landed') == 1 }
+    expect(requests).to eq(['/b.png'])
+  end
+
+  it 'fetches the source a lazy image has as its loading turns eager, not the one it had' do
+    ["lazy.src = '/b.png'; lazy.loading = 'eager'", "lazy.src = '/b.png'; setTimeout(() => { lazy.loading = 'eager'; }, 50)"].each do |change|
+      requests = []
+      s = image_session(png, small, requests)
+      s.execute_script(<<~'JS')
+        window.landed = 0;
+        document.body.innerHTML = '<div style="height: 5000px"></div><img id=lazy loading=lazy src="/a.png" onload="landed += 1">';
+      JS
+      s.evaluate_async_script('setTimeout(arguments[0], 100)')
+      s.execute_script(change)
+      poll_until { s.evaluate_script('landed') == 1 }
+      expect(requests).to eq(%w[/b.png]), change
+    end
+  end
+
+  # `loading` is none of HTML's relevant mutations of an <img>.
+  it 'does not load a lazy image again as its loading changes' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      window.log = [];
+      document.body.innerHTML = '<img id=lazy loading=lazy srcset="/a.png 100w" sizes="auto" style="width: 20px" onload="log.push(1)">';
+    JS
+    poll_until { s.evaluate_script('log.length') == 1 }
+    ["lazy.setAttribute('loading', 'LAZY')", "lazy.loading = 'eager'", "document.body.append(Object.assign(new Image(), {src: '/b.png', onload: () => log.push(2)}))"].each do |change|
+      s.execute_script(change)
+      s.evaluate_async_script('setTimeout(arguments[0], 100)')
+    end
+    poll_until { s.evaluate_script('log.at(-1)') == 2 }
+    expect(requests).to eq(%w[/a.png /b.png])
   end
 
   # …nor once it is fetched, near the viewport from the start or its `loading` turned eager (Chrome 159 and Firefox 162).
@@ -307,7 +353,7 @@ RSpec.describe 'update the image data' do
       document.body.innerHTML = '<img id=auto sizes="auto, 50px" srcset="/a.png 100w"><div style="height: 6000px"></div><iframe id=far></iframe>';
       far.srcdoc = '<img loading=lazy src="/b.png" onload="parent.log.push(1)">';
     JS
-    s.evaluate_script('new Promise((r) => setTimeout(r, 300))')
+    s.evaluate_async_script('setTimeout(arguments[0], 300)')
     expect([s.evaluate_script('[log.length, auto.width]'), requests.include?('/b.png')]).to eq([[0, 300], false])
     s.execute_script('far.scrollIntoView()')
     poll_until { s.evaluate_script('log.length') >= 1 }
@@ -325,7 +371,7 @@ RSpec.describe 'update the image data' do
         <svg width=0 height=0><clipPath id=text><text class=sized y=20>hey</text></clipPath><clipPath id=rect><rect class=sized /></clipPath></svg>` +
         ['inset(100%)', 'url(#text)', 'url(#rect)'].map((path, i) => `<div style="clip-path: ${path}"><img loading=lazy width=10 height=10 src="/${i}.png"></div>`).join('');
     JS
-    s.evaluate_script('new Promise((r) => setTimeout(r, 300))')
+    s.evaluate_async_script('setTimeout(arguments[0], 300)')
     expect(requests.grep(/[012]/)).to contain_exactly('/1.png', '/2.png')
   end
 

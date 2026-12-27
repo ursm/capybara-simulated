@@ -543,6 +543,7 @@
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
+  One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.

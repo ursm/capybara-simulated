@@ -2001,11 +2001,11 @@ impl RealmArena {
         self.enter(entered);
         Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true })
     }
-    // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or one the host
-    // plans.
+    // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or are to once it
+    // nears the viewport, or one the host plans.
     pub(crate) fn frame_navigates(&self, cid: i32) -> bool {
         let Some(nav) = self.live_container(cid).and_then(|c| self.frame_navigations.0.get(&c)) else { return false };
-        nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED) != 0
+        nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED | PUT_OFF) != 0
     }
     // A navigation of the container's navigable to the `javascript:` URL `url`, where the one its attributes began to another
     // has its build to come still: its script held for that build, which runs them in the order they were navigated to until

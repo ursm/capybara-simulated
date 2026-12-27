@@ -411,11 +411,13 @@ fn select_as_told(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Opt
 // document's as its fetch starts.
 const STABLE: u32 = 1;
 const PARSED: u32 = 2;
+const RESUMED: u32 = 4;
 
 // __dom.imageUpdate(el, flags, host) — HTML "update the image data" for the image element `el` of the calling realm's
 // document, a fully active one (any other loads nothing: a DOMParser's, `createHTMLDocument`'s, template contents', one
 // navigated away from — Chrome: a DOMParser document's image has no size, whatever sets its source), `flags` `STABLE`
-// where its stable state has come and `PARSED` for the parser's, `host` the steps its request is made by (subresource-host.js):
+// where its stable state has come, `PARSED` for the parser's and `RESUMED` for no update, but the fetch lazy loading put off
+// made now (HTML: its `loading` turned eager), `host` the steps its request is made by (subresource-host.js):
 //   - an `<img>` that names no source of its own and uses no `srcset` or `<picture>` drops what it has at once — its
 //     requests aborted, the current one broken with no URL: Chrome and Firefox read `complete` and a 0 `naturalWidth`
 //     right after `src` is emptied or removed (csim-bench img13 `i5`);
@@ -434,6 +436,13 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
     if flags & PARSED == 0 {
         arena.request_policies.remove(&id);
+    }
+    if flags & RESUMED != 0 {
+        // (…but one an update begun since is to replace, which has its own made at the stable state, `loading` as it is then)
+        if arena.image(id).is_some_and(|r| r.stable == r.update) {
+            resume(scope, cid, id, host);
+        }
+        return;
     }
     let Some(kind) = arena.get(id).and_then(kind_of) else { return };
     let source = own_source(arena, id, kind);
@@ -510,12 +519,13 @@ fn replace_current(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, reque
 fn abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, aborted: Option<Request>) {
     if let Some(r) = aborted {
         crate::subresource_obtain::abort_image_request(scope, cid, id, r.id);
-        drop_gate(scope, &r);
+        let_go(scope, cid, id, &r);
     }
 }
 // …the load gate of `dropped`'s response let go of: a fetch aborted, or come to nothing, delays its document's load no
-// more.
-fn drop_gate(scope: &mut v8::PinScope<'_, '_>, dropped: &Request) {
+// more — and the fetch lazy loading put off, made no more.
+fn let_go(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, dropped: &Request) {
+    crate::dom::realm(scope, cid).lazy_images.retain(|&put_off| put_off != (id, dropped.id));
     if let Some((cid, gate)) = dropped.gate {
         crate::load_gates::drop_gate(scope, cid, gate);
     }
@@ -584,9 +594,8 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     // being nothing until it is whole: a parsed image re-appended fetches it once)
     let coming = r.current.state == State::Unavailable && r.current.url == url && r.pending.is_none();
     if coming || r.pending.as_ref().is_some_and(|p| p.url == url) {
-        // (…one a lazy image put off, its `loading` no longer lazy: its fetch made now — HTML's "lazy load resumption
-        // steps" as its `loading` turns eager)
-        if !lazy(arena, id) {
+        // (…one a lazy image put off, now in a document whose scripts don't run: its fetch made now)
+        if !lazy(arena, id, doc) {
             resume(scope, cid, id, host);
         }
         return;
@@ -599,7 +608,7 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
         abort(scope, cid, id, old);
     } else {
         let old = replace_current(scope, cid, id, request);
-        drop_gate(scope, &old);
+        let_go(scope, cid, id, &old);
     }
     // HTML "will lazy load element steps": an `<img loading=lazy>`'s fetch put off until it intersects the viewport
     // (`imageLazyResume`), delaying its document's load by nothing meanwhile — Chrome and Firefox fire a page's `load`
@@ -609,7 +618,7 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     // `<meta name="referrer">` the parser or a script inserts meanwhile is its policy, as Firefox has it; Chrome keeps the
     // policy of its update, csim-bench lazy `a2` / `b3`).
     let arena = crate::dom::realm(scope, cid);
-    if lazy(arena, id) {
+    if lazy(arena, id, doc) {
         arena.lazy_images.push((id, load));
         if let Some(request) = arena.image_mut(id).request_mut(load) {
             request.lazy = true;
@@ -619,9 +628,10 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     }
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
-// Whether the element is an `<img>` whose `loading` is in the Lazy state.
-fn lazy(arena: &RealmArena, id: NodeId) -> bool {
-    arena.get(id).is_some_and(|n| n.is_html_named("img") && loads_lazily(n))
+// HTML's "will lazy load element steps" of an `<img>` in document `doc`: its `loading` in the Lazy state, but where that
+// document's scripts don't run.
+fn lazy(arena: &RealmArena, id: NodeId, doc: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.is_html_named("img") && loads_lazily(n)) && arena.scripting_enabled(doc)
 }
 // …an `<img>`'s or an `<iframe>`'s `loading`: ASCII case-insensitively `lazy`.
 pub(crate) fn loads_lazily(n: &crate::dom::NodeData) -> bool {
