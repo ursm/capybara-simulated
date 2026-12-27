@@ -313,7 +313,7 @@ const STEP_SELECTED: u32 = 1 << 9; // an option's `selected`
 const STEP_MULTIPLE: u32 = 1 << 10; // a select's `multiple` removed
 const STEP_FRAME_MARGINS: u32 = 1 << 11; // a frame's `marginwidth` / `marginheight`
 const STEP_FRAME_SRC: u32 = 1 << 12; // a frame's `src` / `srcdoc`
-const STEP_MEDIA_SRC: u32 = 1 << 13; // a `src` set
+const STEP_MEDIA_SRC: u32 = 1 << 13; // a `src` set, or a `<track>`'s set or removed
 const STEP_PICTURE: u32 = 1 << 14; // a `<picture>`'s `<source>`'s that selects or sizes its images: their boxes follow
 const STEP_HANDLER: u32 = 1 << 15; // an event handler content attribute
 const STEP_FORM_OWNER: u32 = 1 << 16; // `form`, `id`, `disabled`: form-associated custom elements' owners
@@ -717,7 +717,7 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     // (…setting `src` navigates even to the same value — where no `srcdoc` takes precedence; removing either reloads)
     let renavigates = !set || changed || (local == "src" && n.plain_attr("srcdoc").is_none());
     steps |= flag(frame && matches!(local, "src" | "srcdoc") && renavigates, STEP_FRAME_SRC);
-    steps |= flag(local == "src" && set, STEP_MEDIA_SRC);
+    steps |= flag(local == "src" && (set || (html && tag == "track")), STEP_MEDIA_SRC);
     steps |= flag(html && tag == "video" && local == "poster", STEP_POSTER);
     // (…its resource's attribute set — to the value it had, too — changed or removed, or its `type` changed — an
     // `<object>`'s only while it has no `data`: HTML's embed setup steps and object processing model run for each)

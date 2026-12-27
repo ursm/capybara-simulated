@@ -1079,6 +1079,8 @@ pub(crate) struct RealmArena {
     // processing tasks that apply it (media.rs).
     pub(crate) media: rustc_hash::FxHashMap<NodeId, crate::media::Media>,
     pub(crate) media_arrived: rustc_hash::FxHashMap<NodeId, crate::media::MediaResource>,
+    // …and the text tracks of the `<track>` elements and the media elements (text_tracks.rs).
+    pub(crate) text_tracks: crate::text_tracks::TextTracks,
     // …and whether they play with no user activation, the session's say (the driver's `autoplay:`).
     pub(crate) autoplay: bool,
     // …and whether a script may open a window with no user activation, the session's say too (unless the driver's
@@ -1881,6 +1883,7 @@ impl RealmArena {
         self.iframe_fullscreen.retain(|id| live(slots, id));
         self.media.retain(|id, _| live(slots, id));
         self.media_arrived.retain(|id, _| live(slots, id));
+        self.text_tracks.retain(|id| live(slots, id));
         self.preloads.retain(|key, _| live(slots, &key.doc()));
         self.obtains.retain(|_, request| request.doc().is_none_or(|doc| live(slots, &doc)));
         self.link_preloads.retain(|id, _| live(slots, id));
@@ -2218,6 +2221,7 @@ impl RealmArena {
             self.video_frames.remove(&id);
         }
         self.posters.forget(id);
+        self.text_tracks.forget(id);
         if !self.canvas_contexts.is_empty() {
             self.canvas_contexts.remove(&id);
         }
@@ -3405,6 +3409,7 @@ pub(crate) struct Dom {
     // …and a FontFace's (font_face_state.rs) and a FontFaceSet's (font_face_set.rs).
     pub(crate) font_face_state_template: Option<v8::Global<v8::FunctionTemplate>>,
     pub(crate) font_face_set_template: Option<v8::Global<v8::FunctionTemplate>>,
+    pub(crate) text_track_template: Option<v8::Global<v8::ObjectTemplate>>,
     // …and a URLPattern's (url_pattern.rs).
     pub(crate) url_pattern_template: Option<v8::Global<v8::FunctionTemplate>>,
     // …and the accessors of CSSStyleProperties' attribute for every supported CSS property (css_attributes.rs).
@@ -4166,6 +4171,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::canvas_text::install(scope, ns);
     crate::canvas_paint::install(scope, ns);
     crate::media::install(scope, ns);
+    crate::text_tracks::install(scope, ns);
     crate::realm_identity::install(scope, ns);
     crate::select_options::install(scope, ns);
     crate::text_setters::install(scope, ns);
@@ -5436,6 +5442,12 @@ pub(crate) enum Text {
     Utf8(String),
 }
 impl Text {
+    pub(crate) fn units(&self) -> std::borrow::Cow<'_, [u16]> {
+        match self {
+            Text::Units(u) => u.into(),
+            Text::Utf8(s) => s.encode_utf16().collect(),
+        }
+    }
     pub(crate) fn into_units(self) -> Vec<u16> {
         match self {
             Text::Units(u) => u,

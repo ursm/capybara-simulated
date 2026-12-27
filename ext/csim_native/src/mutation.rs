@@ -390,6 +390,7 @@ fn change_children(
         }
         removing_steps(scope, steps, r, parent)?;
     }
+    crate::text_tracks::children_removed(scope, parent, &removed);
     // (…the select the removal asked for a reset, where any, and the options it changed — the bindings tell them — its
     // `<selectedcontent>` following at the next microtask: it shows the removed option's content until then,
     // selectedcontent-insertion-removal)
@@ -417,6 +418,7 @@ fn change_children(
             }
         }
         crate::dom::insert_nodes(scope, cid, parent, added, if gone { None } else { child });
+        crate::text_tracks::children_inserted(scope, parent, added);
         let arena = realm(scope, cid);
         let sources: Vec<NodeId> = added.iter().copied().filter(|&n| arena.get(n).is_some_and(|d| d.is_html_named("source"))).collect();
         for n in sources {
@@ -574,6 +576,12 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
         crate::dom::take_out(scope, cid, node);
     }
     crate::dom::insert_nodes(scope, cid, parent, &[node], child);
+    if old != Some(parent) {
+        if let Some(old) = old {
+            crate::text_tracks::children_removed(scope, old, &[node]);
+        }
+        crate::text_tracks::children_inserted(scope, parent, &[node]);
+    }
     // (…a removal from the old parent and an insertion into the new one, to an observer)
     if old.is_some_and(|old| !record_child_list(scope, caller, old, &[], &[node], Some((previous, next)), None)) {
         return None;

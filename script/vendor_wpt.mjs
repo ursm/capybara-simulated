@@ -257,6 +257,11 @@ const TREES = [
   'html/semantics/embedded-content/the-object-element', // <object> and <embed>: what their resource's type makes of
   'html/semantics/embedded-content/the-embed-element',  // them (a document of their own, an image, fallback content),
                                        // and the events that says so by.
+  'html/semantics/embedded-content/media-elements/track',      // a media element's text tracks: a <track>'s loading, its
+  'html/semantics/embedded-content/media-elements/interfaces', // file's cues, which of them are current as the media
+                                       // plays and seeks, their events, and the interfaces of it all.
+  'webvtt/api',                        // …and WebVTT's own: VTTCue and VTTRegion, …
+  'webvtt/parsing',                    // …and its parser, of a file and of a cue's text.
   'css/css-flexbox',                   // CSS Flexbox — the objective bar for the flex layout the driver
                                        // resolves on both axes (§9.7 bases / grow / shrink / the automatic
                                        // minimum / gaps / auto margins / justify / align). Vendored
@@ -542,7 +547,15 @@ const SUPPORT_FILES = [
   'media/white.mp4',
   'media/white.webm',
   // …and input type=image's reftests this image.
-  'media/poster.png'
+  'media/poster.png',
+  // The text track tests' media, whose URLs they build in JS too, and the tracks of its CORS tests.
+  'media/counting.mp4',
+  'media/counting.webm',
+  'media/test.mp4',
+  'media/test.webm',
+  'media/foo-no-cors.vtt',
+  'media/foo.vtt',
+  'media/foo.vtt.headers'
   // NOTE: service-workers/service-worker (vendored above) ships the FULL upstream
   // test-helpers.sub.js — `service_worker_test` and friends run against the real SW runtime.
   // The hand-written minimal helper that used to live at that path (with_iframe only, while SW

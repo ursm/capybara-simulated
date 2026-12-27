@@ -84395,6 +84395,64 @@ html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tenta
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/embedded-content/media-elements/track/track-element/cors/022.html:
+- name: 'track CORS: Anonymous, not same-origin, with headers, redirects to same-origin,
+    with headers'
+  reason: 'Against the text, and both engines have the text''s: it asserts a `load`
+    for a request that goes to another origin and is redirected back to its own, whose
+    response there has `Access-Control-Allow-Origin` with that origin, while it asserts
+    too that the request came with `Origin: null` (`{cors:''null'', ...}`). Current
+    Fetch "CORS check": "If the result of byte-serializing a request origin with request
+    is not origin, then return failure", and "serializing a request origin" answers
+    "null" where the "redirect-taint is not "same-origin"". Chrome 159 and Firefox
+    162 both fire `error`, and `load` where the header says `null` (measured 2026-12-27).
+    CLAUDE.md rule 1, case 4.'
+html/semantics/embedded-content/media-elements/track/track-element/cors/025.html:
+- name: 'track CORS: Use Credentials, not same-origin, with headers, redirects to
+    same-origin, with headers'
+  reason: 'Against the text, and both engines have the text''s: it asserts a `load`
+    for a request that goes to another origin and is redirected back to its own, whose
+    response there has `Access-Control-Allow-Origin` with that origin, while it asserts
+    too that the request came with `Origin: null` (`{cors:''null'', ...}`). Current
+    Fetch "CORS check": "If the result of byte-serializing a request origin with request
+    is not origin, then return failure", and "serializing a request origin" answers
+    "null" where the "redirect-taint is not "same-origin"". Chrome 159 and Firefox
+    162 both fire `error`, and `load` where the header says `null` (measured 2026-12-27).
+    CLAUDE.md rule 1, case 4.'
+html/semantics/embedded-content/media-elements/track/track-element/cors/038.html:
+- name: 'track CORS: Anonymous, same-origin, with headers, redirects to not same-origin,
+    with headers, redirects to same-origin, with headers'
+  reason: 'Against the text, and both engines have the text''s: it asserts a `load`
+    for a request that goes to another origin and is redirected back to its own, whose
+    response there has `Access-Control-Allow-Origin` with that origin, while it asserts
+    too that the request came with `Origin: null` (`{cors:''null'', ...}`). Current
+    Fetch "CORS check": "If the result of byte-serializing a request origin with request
+    is not origin, then return failure", and "serializing a request origin" answers
+    "null" where the "redirect-taint is not "same-origin"". Chrome 159 and Firefox
+    162 both fire `error`, and `load` where the header says `null` (measured 2026-12-27).
+    CLAUDE.md rule 1, case 4.'
+html/semantics/embedded-content/media-elements/track/track-element/cors/041.html:
+- name: 'track CORS: Use Credentials, same-origin, with headers, redirects to not
+    same-origin, with headers, redirects to same-origin, with headers'
+  reason: 'Against the text, and both engines have the text''s: it asserts a `load`
+    for a request that goes to another origin and is redirected back to its own, whose
+    response there has `Access-Control-Allow-Origin` with that origin, while it asserts
+    too that the request came with `Origin: null` (`{cors:''null'', ...}`). Current
+    Fetch "CORS check": "If the result of byte-serializing a request origin with request
+    is not origin, then return failure", and "serializing a request origin" answers
+    "null" where the "redirect-taint is not "same-origin"". Chrome 159 and Firefox
+    162 both fire `error`, and `load` where the header says `null` (measured 2026-12-27).
+    CLAUDE.md rule 1, case 4.'
+html/semantics/embedded-content/media-elements/track/track-element/track-cue-order.html:
+- name: Text track cue order, equal start and end times with startTime mutations.
+  reason: 'Holds the text where Chrome and Firefox both do the same other thing: it
+    moves a cue''s `startTime` away and back and asserts that it is first of its equals
+    again ("123"). Current HTML, text track cue order: "any cues with identical end
+    times must be sorted in the order they were last added to their respective text
+    track list of cues, oldest first", and a cue whose time is set is added to no
+    list. Chrome 159 and Firefox 162 both have it last of them, "231", as though added
+    anew, and so has the driver (measured 2026-12-27; spec/text_tracks_spec.rb). CLAUDE.md
+    rule 1, case 4.'
 html/semantics/forms/customizable-combobox/customizable-combobox-beforefilter.tentative.html:
 - name: beforefilter event for customizable combobox.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

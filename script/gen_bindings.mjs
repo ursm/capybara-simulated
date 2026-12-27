@@ -25,7 +25,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
 // is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
-// svg-values.js, typed-om.js, sanitizer.js).
+// svg-values.js, typed-om.js, sanitizer.js, text-tracks.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
@@ -220,9 +220,7 @@ const INTERFACES = [
     omitMembers: {
       srcObject: 'a media provider object (MediaStream, MediaSource, Blob) is not modelled',
       audioTracks: 'AudioTrackList is not implemented',
-      videoTracks: 'VideoTrackList is not implemented',
-      textTracks: 'TextTrackList is not implemented',
-      addTextTrack: 'TextTrack is not implemented'
+      videoTracks: 'VideoTrackList is not implemented'
     }
   }],
   ['html', 'HTMLVideoElement', {
@@ -261,7 +259,7 @@ const INTERFACES = [
   ['html', 'HTMLProgressElement', { install: true }],
   ['html', 'HTMLTemplateElement', { install: true }],
   ['html', 'HTMLSlotElement', { install: true }],
-  ['html', 'HTMLTrackElement', { install: true, omitMembers: { track: 'TextTrack is not implemented' } }],
+  ['html', 'HTMLTrackElement', { install: true }],
   ['html', 'HTMLStyleElement', { install: true }],
   ['html', 'HTMLSelectedContentElement', { install: true }],
   ['html', 'HTMLTableElement', { install: true }],
@@ -390,6 +388,16 @@ const INTERFACES = [
   }],
   ['mathml-core', 'MathMLElement', { install: true, omit: NO_TOUCH }],
   ['html', 'Sanitizer', { shell: true, asAsked: 'sanitizer' }],
+  ['html', 'TextTrackList', { shell: true, platform: 1, asAsked: 'textTracks' }],
+  ['html', 'TextTrack', {
+    shell: true, platform: 1, asAsked: 'textTracks',
+    omit: { 'media-source': 'sourceBuffer: Media Source Extensions are not implemented' }
+  }],
+  ['html', 'TextTrackCueList', { asAsked: 'textTracks' }],
+  ['html', 'TextTrackCue', { shell: true, asAsked: 'textTracks' }],
+  ['html', 'TrackEvent', { event: {}, asAsked: 'textTracks' }],
+  ['webvtt', 'VTTCue', { shell: true, platform: 1, asAsked: 'textTracks' }],
+  ['webvtt', 'VTTRegion', { shell: true, platform: 1, asAsked: 'textTracks', slots: ['id', 'width', 'lines', 'regionAnchorX', 'regionAnchorY', 'viewportAnchorX', 'viewportAnchorY', 'scroll'] }],
   ['html', 'Window', {
     classOnly: true,
     incumbent: ['location'],
@@ -1493,11 +1501,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
 // no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
-// VideoFrame, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
+// VideoFrame, a media element's audio and video tracks, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
 // Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
 const ABSENT_INTERFACES = new Set([
   'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
-  'InputDeviceCapabilities', 'MediaSource', 'ViewTransition'
+  'InputDeviceCapabilities', 'MediaSource', 'ViewTransition', 'AudioTrack', 'VideoTrack'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: two WICG
 // proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's `targetAddressSpace`.

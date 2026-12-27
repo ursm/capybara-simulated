@@ -1628,6 +1628,7 @@ impl<'s> Build<'s> {
             if observed {
                 crate::mutation::record_child_list(scope, self.maker, parent, &[child], &[], None, None);
             }
+            crate::dom::realm(scope, self.cid).track_parsed(parent, child);
         } else {
             crate::dom::realm(scope, self.cid).insert_child(parent, child, before);
         }
@@ -1975,6 +1976,9 @@ impl<'s> Build<'s> {
                     let id = self.node(int(ops.next())?)?;
                     let connected = self.live.as_ref().is_some_and(|l| l.browsing_context) && !self.in_template_contents(scope, id);
                     let arena = crate::dom::realm(scope, self.cid);
+                    // (…a media element's text tracks selected at once in a document's parse, in a fragment's by the
+                    // task its insertion queues: Chrome, Firefox)
+                    arena.media_made(id, if self.live.is_some() { crate::text_tracks::Made::Closed } else { crate::text_tracks::Made::Whole });
                     if !connected && arena.get(id).is_some_and(|n| n.is_html_named("select")) {
                         self.steps.push((id, Vec::new(), BUILT_SELECT));
                     } else if connected && select_node(arena, id, true) {
@@ -2268,6 +2272,7 @@ impl<'s> Build<'s> {
         }
         // (…and what its elements' `style` attributes violated reported)
         crate::csp::flush(scope, self.cid);
+        crate::text_tracks::settle(scope);
         Some(out)
     }
 }
