@@ -346,6 +346,30 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text("<div style='position: absolute'>a <i #{unseen}>b<img> </i></div>")).to eq('a ')
   end
 
+  # What a slot takes is on the line of what is round the slot: a host's children, each read by itself or in the host's text.
+  # (Chrome 159 and Firefox 162; 2026-12-27.)
+  it 'shows the space of a slotted element that the line of its slot shows' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><div id=h></div>']] })
+    session.visit '/'
+    read = lambda {|shadow, light|
+      session.evaluate_script(<<~JS)
+        (() => {
+          h.innerHTML = '<div></div>';
+          const host = h.firstChild;
+          host.innerHTML = #{light.to_json};
+          host.attachShadow({mode: 'open'}).innerHTML = #{shadow.to_json};
+          return [...host.children, host].map((e) => e.innerText);
+        })()
+      JS
+    }
+    expect(read.call('x<slot></slot>y', '<b> c </b>')).to                                          eq([' c ', ' c '])
+    expect(read.call('x <slot></slot> y', '<b> c </b>')).to                                        eq(['c ', 'c '])
+    expect(read.call('<slot name=s></slot>', 'a<b slot=s> c </b>d')).to                            eq(%w[c c])
+    expect(read.call('x<div><slot></slot></div>', '<b> c </b>')).to                                eq(%w[c c])
+    expect(read.call('x<slot name=s></slot>y<slot></slot>z', 'a <b slot=s> c </b> d')).to          eq([' c ', 'a  c d'])
+    expect(read.call('<slot name=a></slot><slot name=b></slot>', '<b slot=b>b </b><b slot=a>a </b>')).to eq(['b', 'a ', 'ba '])
+  end
+
   it 'leaves out what a slot holds where something is assigned to it, but for its place on the line' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><section>light</section><section></section>']] })
     session.visit '/'

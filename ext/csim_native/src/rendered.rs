@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::casing::{cased_text, text_ends_in_word, Language};
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
@@ -309,107 +310,11 @@ pub(crate) fn hides_by_visibility(arena: &RealmArena, id: NodeId, inherited: boo
 fn text_transform(arena: &RealmArena, id: Option<NodeId>) -> TextTransform {
     id.and_then(|id| primary_style(arena, id)).map_or(TextTransform::none(), |s| s.get_inherited_text().text_transform)
 }
-// (…`at_word`: whether `text` starts a word — none goes on from the text collected before it)
-fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> Vec<u16> {
-    let case = transform & TextTransform::CASE_TRANSFORMS;
-    if case.is_empty() || text.is_empty() {
-        return text;
-    }
-    let s = String::from_utf16_lossy(&text);
-    let out = if case == TextTransform::UPPERCASE {
-        s.to_uppercase()
-    } else if case == TextTransform::LOWERCASE {
-        s.to_lowercase()
-    } else {
-        // (…the first letter of each word, as the layout takes words: `ends_in_word`)
-        let mut out = String::with_capacity(s.len());
-        let mut at_word = at_word;
-        for c in s.chars() {
-            if at_word && is_letter_unit(c) {
-                out.extend(crate::unicode::titlecase(c));
-            } else {
-                out.push(c);
-            }
-            at_word = !ends_in_word(c).unwrap_or(!at_word);
-        }
-        out
-    };
-    out.encode_utf16().collect()
+// What is beside `id` in `slot`, which it is assigned to.
+pub(crate) fn beside_in_slot(arena: &RealmArena, slot: NodeId, id: NodeId, step: isize) -> Option<NodeId> {
+    let taken = &arena.get(slot)?.assigned;
+    taken.get(taken.iter().position(|&n| n == id)?.checked_add_signed(step)?).copied()
 }
-
-// `text` as `text-transform` lays it out (CSS Text 3 §2.1): its case changed character by character — each one whose
-// mapping keeps its length in UTF-16 units, so the layout's runs and the DOM's offsets stay one to one (a character
-// whose mapping is longer, `ß` to `SS`, is laid out as it is) — `capitalize` the first letter of each word, a word
-// starting after anything but a letter, a digit or what leaves a word as it is (`ends_in_word`; Chrome: `foo-bar` is
-// `Foo-Bar`, `don't` `Don't`, `3rd` `3rd`, `x_y` `X_y`) — `at_word`: whether `text` starts one. None where nothing
-// changes.
-pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_word: bool) -> Option<Vec<u16>> {
-    let case = transform & TextTransform::CASE_TRANSFORMS;
-    if case.is_empty() || text.is_empty() {
-        return None;
-    }
-    let one = |mut mapped: Box<dyn Iterator<Item = char>>, c: char| match (mapped.next(), mapped.next()) {
-        (Some(m), None) if m.len_utf16() == c.len_utf16() => m,
-        _ => c,
-    };
-    let mut out = Vec::with_capacity(text.len());
-    let mut changed = false;
-    for unit in char::decode_utf16(text.iter().copied()) {
-        let Ok(c) = unit else {
-            out.push(unit.unwrap_err().unpaired_surrogate());
-            at_word = false;
-            continue;
-        };
-        let m = if case == TextTransform::UPPERCASE {
-            one(Box::new(c.to_uppercase()), c)
-        } else if case == TextTransform::LOWERCASE {
-            one(Box::new(c.to_lowercase()), c)
-        } else if at_word && is_letter_unit(c) {
-            one(Box::new(crate::unicode::titlecase(c)), c)
-        } else {
-            c
-        };
-        at_word = !ends_in_word(c).unwrap_or(!at_word);
-        changed |= m != c;
-        let mut pair = [0u16; 2];
-        out.extend_from_slice(m.encode_utf16(&mut pair));
-    }
-    changed.then_some(out)
-}
-
-// Whether `c` is a letter or a digit, what `capitalize` puts in title case as the first of a word (CSS Text 3's typographic
-// letter unit: the general categories L and N) — which a circled letter is not (Firefox; Chrome has `ⓐ` as `Ⓐ`).
-fn is_letter_unit(c: char) -> bool {
-    if c.is_ascii() { c.is_ascii_alphanumeric() } else { crate::unicode::is_letter(c as u32) || crate::unicode::is_number(c as u32) }
-}
-// Whether what comes after `c` goes on with a word — None where that is as it was before `c`: after a mark, a soft hyphen or
-// another format control, a circled letter, an apostrophe, a low line or a middle dot (`don't`, `'Tis`, `l·l`), as Chrome and
-// Firefox have them.
-fn ends_in_word(c: char) -> Option<bool> {
-    use icu_properties::props::WordBreak;
-    let continues = is_letter_unit(c);
-    let transparent = || {
-        let word_break = icu_properties::CodePointMapData::<WordBreak>::new().get(c);
-        matches!(c, '\'' | '\u{2019}' | '_' | '\u{B7}')
-            || matches!(word_break, WordBreak::ALetter | WordBreak::Extend | WordBreak::Format | WordBreak::ZWJ)
-    };
-    (continues || !transparent()).then_some(continues)
-}
-// …and what comes after `text`, None where all of it leaves that as it was.
-pub(crate) fn text_ends_in_word(text: &[u16]) -> Option<bool> {
-    let mut end = text.len();
-    while end > 0 {
-        let from = if end > 1 && (0xDC00..0xE000).contains(&text[end - 1]) { end - 2 } else { end - 1 };
-        // (…half a surrogate pair ends a word)
-        let ends = char::decode_utf16(text[from..end].iter().copied()).last()?.map_or(Some(false), ends_in_word);
-        if ends.is_some() {
-            return ends;
-        }
-        end = from;
-    }
-    None
-}
-
 // Where among `siblings`, `parent`'s children, `id` is — found from where the one asked of before it was: each of many asks.
 fn place_among(places: &mut FxHashMap<NodeId, usize>, parent: NodeId, siblings: &[NodeId], id: NodeId) -> Option<usize> {
     let seen = places.get(&parent).map_or(0, |&k| k.min(siblings.len()));
@@ -592,7 +497,7 @@ impl Walk<'_> {
                 out.push(NEWLINE);
             }
             (self.at_start, self.break_pending) = (true, false);
-            let mut line = self.text(&self.arena.text_content(option), transform, true, Ws::Normal);
+            let mut line = self.text(option, &self.arena.text_content(option), transform, true, Ws::Normal);
             if self.ends_collapsible && line.last() == Some(&SPACE) {
                 line.pop();
             }
@@ -653,7 +558,7 @@ impl Walk<'_> {
                 // (…but a copy's, `user-select: none` or not: Chrome — on a line of its own — and Firefox, which takes the default one)
                 if self.reading == Reading::Copy && !hidden && !arena.is_inert(id) {
                     let value: Vec<u16> = arena.raw_value(node).encode_utf16().collect();
-                    return self.text(&value, TextTransform::none(), true, Ws::PreWrap);
+                    return self.text(id, &value, TextTransform::none(), true, Ws::PreWrap);
                 }
                 return Vec::new();
             }
@@ -812,6 +717,13 @@ impl Walk<'_> {
             if unseen_block {
                 self.break_unseen();
             }
+            // (…what a slot takes beside something else than here on the line of that: `x<slot></slot>` of `<b> c</b>` is ` c`)
+            let seam = if host_root.is_some() && !unseen_block { self.seams(kids, c) } else { [false; 2] };
+            if seam[0] {
+                let follows = crate::editing::follows_content(arena, c);
+                (self.at_start, self.ends_collapsible) = (!follows, false);
+                self.break_pending &= !follows;
+            }
             // (…the lines in an atomic inline or a cell none of this one)
             let dropped = (atomic || is_cell).then(|| std::mem::take(&mut self.drops_space));
             let mut part = on_deep_stack(|| self.collect(c, transform, ws, c_hidden));
@@ -831,6 +743,12 @@ impl Walk<'_> {
                 if std::mem::take(&mut self.drops_space) && part.last() == Some(&SPACE) {
                     part.pop();
                 }
+            }
+            if seam[1] && self.shows_space_last() && part.last() == Some(&SPACE) {
+                if !crate::editing::precedes_content(arena, c) {
+                    part.pop();
+                }
+                self.ends_collapsible = false;
             }
             let (part_leading, part_owed) = (self.last_leading, self.last_owed);
             let part_collapsible = self.last_collapsible_only;
@@ -1038,6 +956,19 @@ impl Walk<'_> {
             (self.at_start, self.ends_collapsible) = (true, false);
         }
     }
+    // Whether what is before `child`, one of a host's children `kids` in a line, and what is after it are other than there where it
+    // is laid out: in the slot it is assigned to, beside others of them or what is round the slot.
+    fn seams(&self, kids: &[NodeId], child: NodeId) -> [bool; 2] {
+        let arena = self.arena;
+        let slot = arena.get(child).and_then(|n| n.assigned_slot);
+        let in_line = || arena.get(child).is_some_and(|n| n.kind == NodeKind::Text) || primary_style(arena, child).is_some_and(|s| crate::style::in_line(arena, child, &s)) && !leaves_flow(arena, child);
+        let Some(slot) = slot.filter(|_| in_line()) else { return [false; 2] };
+        let at = kids.iter().position(|&k| k == child);
+        [-1, 1].map(|step| {
+            let beside = beside_in_slot(arena, slot, child, step);
+            beside.is_none() || beside != at.and_then(|at| kids.get(at.checked_add_signed(step)?).copied())
+        })
+    }
     // Whether what was written last is a collapsible space, or a line break.
     fn shows_space_last(&self) -> bool {
         self.ends_collapsible && !self.ends_unseen
@@ -1152,10 +1083,10 @@ impl Walk<'_> {
             self.word_end = Some((id, text_ends_in_word(data).unwrap_or(starts)));
             !text_ends_in_word(&data[..range.start]).unwrap_or(starts)
         };
-        self.text(&data[range], transform, at_word, ws)
+        self.text(self.arena.parent_of(id).unwrap_or(id), &data[range], transform, at_word, ws)
     }
-    // …and of any text, `at_word` whether it starts a word: CSS white-space processing per node, streaming across nodes.
-    fn text(&mut self, data: &[u16], transform: TextTransform, at_word: bool, ws: Ws) -> Vec<u16> {
+    // …and of any text of the element `of`, `at_word` whether it starts a word: CSS white-space processing per node, streaming across nodes.
+    fn text(&mut self, of: NodeId, data: &[u16], transform: TextTransform, at_word: bool, ws: Ws) -> Vec<u16> {
         let preserving = ws.preserving();
         let collapses_spaces = !preserving || ws == Ws::PreLine;
         let raw: Vec<u16> = match ws {
@@ -1199,7 +1130,7 @@ impl Walk<'_> {
             }
         };
         // (…a copy's text as the page has it: no `text-transform`, Chrome and Firefox)
-        let mut text = if self.reading == Reading::Copy { raw } else { apply_transform(raw, transform, at_word) };
+        let mut text = if self.reading == Reading::Copy { raw } else { cased_text(raw, transform, || Language::of(self.arena, of), at_word) };
         // (…the run that CROSSES nodes: a collapsible space renders nothing after one, after a break, or before anything)
         if collapses_spaces && text.first() == Some(&SPACE) && (self.at_start || self.ends_collapsible || self.break_pending) {
             text.remove(0);
@@ -1401,12 +1332,23 @@ fn letter_in(arena: &RealmArena, id: NodeId) -> Option<(std::ops::Range<usize>, 
     let letter = letters.get(&at).filter(|letter| letter.text == id)?;
     Some((letter.range.start as usize..letter.range.end as usize, letter.style.get_inherited_text().text_transform, letter.style.get_box().clone_float().is_floating()))
 }
+// Whether the lines the content of `el` is on are a list item's with a marker outside it, and none a `::first-line` of its own
+// styles: what is on the first in the case of its own, though it is painted in that of a `::first-line` it is on (Chrome;
+// Firefox, which has it so of any block in the one with the `::first-line`).
+fn of_marked_item(engine: &StyleEngine, arena: &RealmArena, el: NodeId) -> bool {
+    let mut lines = std::iter::successors(Some(el), |&at| crate::geometry::flat_parent(arena, at));
+    let block = lines.find(|&at| !primary_style(arena, at).is_some_and(|s| crate::style::in_line(arena, at, &s)));
+    block.is_some_and(|block| engine.first_line_style(block).is_none() && crate::walk::has_marker_outside(arena, engine, block))
+}
 // …how much of it is on a first line a `::first-line` styles, and the `text-transform` it has there — but for a text whose own
 // parent is `display: contents`, which has that element's (Chrome, which paints it in the line's, and Firefox).
 fn first_line_in(engine: &StyleEngine, arena: &RealmArena, id: NodeId) -> Option<(usize, TextTransform)> {
     let end = *arena.first_line_ends.1.get(&id).filter(|_| arena.firsts_apart)?;
     let el = crate::geometry::flat_parent(arena, id)?;
     let own = primary_style(arena, el).filter(|s| !s.get_box().clone_display().is_contents())?;
+    if of_marked_item(engine, arena, el) {
+        return None;
+    }
     Some((end, engine.on_first_line(arena, el, &own)?.get_inherited_text().text_transform))
 }
 // …which the layout has to be up to date for, where either in the subtree of `id` is not as the text round it: whether one is.
@@ -1536,7 +1478,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
     };
     let mut out = walk.collect(id, text_transform(arena, parent), inherited_ws(arena, parent), hidden);
     // (…a collapsible space at the very END renders nothing either)
-    if walk.shows_space_last() && out.last() == Some(&SPACE) && !(in_line && crate::editing::line_edge(arena, id, true) == crate::editing::Edge::Content) {
+    if walk.shows_space_last() && out.last() == Some(&SPACE) && !(in_line && crate::editing::precedes_content(arena, id)) {
         out.pop();
     }
     out
@@ -1807,7 +1749,8 @@ pub(crate) const ANSWER_KEY: [usize; 6] = [
 pub(crate) struct Answered {
     key: Option<[u32; 6]>,
     rendered: FxHashMap<NodeId, [Option<bool>; 4]>,
-    texts: FxHashMap<(NodeId, bool), std::rc::Rc<[u16]>>,
+    // (…with the layout one goes by, of a first line in another case, which its width moves: no generation says)
+    texts: FxHashMap<(NodeId, bool), (Option<u64>, std::rc::Rc<[u16]>)>,
 }
 impl Answered {
     // The answers of realm `cid` — the one `arena` holds the state of — as its generations stand, where `id` is its own.
@@ -1885,11 +1828,19 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         return Some([].into());
     }
     if !textarea {
-        if let Some(text) = Answered::of(arena, cid, id).and_then(|a| a.texts.get(&(id, inner)).cloned()) {
-            return Some(text);
+        let held = |arena: &mut RealmArena| Answered::of(arena, cid, id).and_then(|a| a.texts.get(&(id, inner)).cloned());
+        match held(arena) {
+            Some((None, text)) => return Some(text),
+            Some((pass, _)) => {
+                let _ = crate::walk_ops::lay_out_realm(scope, cid);
+                let arena = crate::dom::realm(scope, cid);
+                if let Some((_, text)) = held(arena).filter(|_| pass == Some(arena.layout_pass)) {
+                    return Some(text);
+                }
+            }
+            None => {}
         }
     }
-    // (…what is on a first line no generation says: the viewport's width moves it)
     let by_lines = inner && place_firsts(scope, cid, id);
     let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
@@ -1901,9 +1852,11 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         let reading = if inner { Reading::InnerText } else { Reading::Driver };
         if not_rendered || inner && in_closed_drop_down(arena, id) { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) }.into()
     })?;
-    if !textarea && !by_lines {
-        if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
-            a.texts.insert((id, inner), text.clone());
+    if !textarea {
+        let arena = crate::dom::realm(scope, cid);
+        let pass = by_lines.then_some(arena.layout_pass);
+        if let Some(a) = Answered::of(arena, cid, id) {
+            a.texts.insert((id, inner), (pass, text.clone()));
         }
     }
     Some(text)

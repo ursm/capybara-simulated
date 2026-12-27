@@ -701,7 +701,7 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
         let mut x = left + crate::layout::align_shift(align, rtl, width - own) + if rtl { own } else { 0.0 };
         let mut places = Vec::new();
         for (mark, at, steps) in spans {
-            let place = |s: &Source, to: u32| (s.node, arena.source_offset(*s, to - s.offset));
+            let place = |s: &Source, to: u32| (s.node, arena.source_offset(s, to - s.offset));
             places.extend(source_at(&mark.sources, at).map(|s| (place(s, at), x)));
             for (to, step) in (at + 1..).zip(steps) {
                 x += if rtl { -step } else { step };
@@ -909,7 +909,7 @@ impl RealmArena {
         }
         let (_, at, past) = near?;
         let (run, before) = (r[0] as usize, Some(at) != first && (!past || at == last));
-        let s = *source_at(&g.mark(run)?.sources, at - u32::from(before))?;
+        let s = source_at(&g.mark(run)?.sources, at - u32::from(before))?;
         Some((s.node, self.source_offset(s, at - s.offset)))
     }
     // The place nearest `x` in the reach of the piece `k` — its characters and the white space the line renders beside them —:
@@ -1004,7 +1004,7 @@ impl RealmArena {
     // The place the run's offset `at` is in its source: a text node and the offset in its data, or a control and the
     // offset in its value.
     fn run_place(&self, g: &TextView, run: usize, at: u32) -> Option<(NodeId, u32)> {
-        let s = *source_at(&g.mark(run)?.sources, at)?;
+        let s = source_at(&g.mark(run)?.sources, at)?;
         Some((s.node, self.source_offset(s, at - s.offset)))
     }
 
@@ -1170,7 +1170,7 @@ impl RealmArena {
     // …and of the place in the run nearest `offset`, whether or not it holds that.
     fn run_nearest(&self, mark: &PaintMark, node: NodeId, offset: u32) -> Option<u32> {
         let k = mark.sources.iter().position(|s| s.node == node)?;
-        let s = mark.sources[k];
+        let s = &mark.sources[k];
         let past = mark.sources.get(k + 1).map_or(u32::MAX, |n| n.offset);
         Some((s.offset + self.source_local(s, offset.clamp(s.start, s.end))).min(past))
     }
@@ -1539,7 +1539,7 @@ impl RealmArena {
                 let past = mark.sources.get(k + 1).map_or(to, |next| next.offset.min(to));
                 if past > s.offset.max(from) {
                     let end = ends.entry(s.node).or_default();
-                    *end = self.source_offset(*s, past - s.offset).max(*end as u32) as usize;
+                    *end = self.source_offset(s, past - s.offset).max(*end as u32) as usize;
                 }
             }
         }
@@ -1547,10 +1547,13 @@ impl RealmArena {
     }
 
     // The offset in what the run holds of a source's node of its `offset`: past what the walk took out before it.
-    fn source_local(&self, source: Source, offset: u32) -> u32 {
+    fn source_local(&self, source: &Source, offset: u32) -> u32 {
         let start = source.start;
-        let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return offset - start };
-        n.data.iter().take(offset as usize).skip(start as usize).filter(|&&u| !taken(source.flags, u)).count() as u32
+        let taken_from = match self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) {
+            Some(n) => n.data.iter().take(offset as usize).skip(start as usize).filter(|&&u| !taken(source.flags, u)).count() as u32,
+            None => offset - start,
+        };
+        source.cased_from.as_ref().map_or(taken_from, |from| from.partition_point(|&at| at < taken_from) as u32)
     }
 
     // The middle of the line next above (below, without `up`) the caret whose middle is at `mid` among the text `root`
@@ -1923,8 +1926,9 @@ impl RealmArena {
 
     // The offset in a source's node of the `local`th unit of what the run holds of it: in a text node's data, past what
     // the walk took out of it before then; in a control's value, the same.
-    fn source_offset(&self, source: Source, local: u32) -> u32 {
+    fn source_offset(&self, source: &Source, local: u32) -> u32 {
         let start = source.start;
+        let local = source.cased_from.as_ref().map_or(local, |from| from[from.len().min(local as usize + 1) - 1]);
         let Some(n) = self.get(source.node).filter(|n| n.kind == NodeKind::Text && stripping(source.flags)) else { return start + local };
         let mut kept = 0;
         for (i, &u) in n.data.iter().enumerate().skip(start as usize) {

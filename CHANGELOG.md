@@ -86,6 +86,12 @@
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- `text-transform` follows the language of the text: Turkish and Azeri `i` is `İ`, Greek capitals lose their accents, a Dutch
+  `ijs` is `IJs`, a Lithuanian `i` keeps its dot under an accent. What is several letters in its other case (`ß`, `ﬁ`) is laid
+  out and painted so, and the label of an `<input type=button>` is as wide as its case is.
+- `innerText` of a slotted element shows the space at its ends that the line of its slot shows, and a list item with its marker
+  outside has the text of a `::first-line` round the list as it is written. Reading it is cheap on a page whose `::first-line`
+  changes the case.
 - `getSelection().toString()`, and what a copy puts on the clipboard, has one line feed for a `<br>` and the end of the block it
   ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it. A
   copy takes the text of a `<textarea>` too.

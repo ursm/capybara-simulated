@@ -445,6 +445,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "html5ever",
+ "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
  "idna",

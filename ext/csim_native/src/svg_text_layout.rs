@@ -209,8 +209,14 @@ impl Gathered<'_> {
         if chars.is_empty() {
             return;
         }
-        let at_word = !self.stretches.iter().rev().find_map(|st| crate::rendered::text_ends_in_word(&st.chars)).unwrap_or(false);
-        let chars = crate::rendered::case_transformed(&chars, s.get_inherited_text().text_transform, at_word).unwrap_or(chars);
+        let at_word = !self.stretches.iter().rev().find_map(|st| crate::casing::text_ends_in_word(&st.chars)).unwrap_or(false);
+        let language = || crate::casing::Language::of(self.arena, owner);
+        if let Some(cased) = crate::casing::cased(&chars, s.get_inherited_text().text_transform, language, at_word) {
+            chars = cased.text;
+            if let Some(from) = cased.from {
+                offsets = from[..chars.len()].iter().map(|&at| offsets[at as usize]).collect();
+            }
+        }
         let paired = |i: usize| i > 0 && (0xDC00..0xE000).contains(&chars[i]) && (0xD800..0xDC00).contains(&chars[i - 1]);
         self.starts.extend((0..chars.len()).filter(|&i| !paired(i)).map(|i| self.count + i));
         self.count += chars.len();

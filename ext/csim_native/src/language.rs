@@ -23,7 +23,7 @@ impl RealmArena {
     // tree in no document has none, where HTML gives a node with no parent element the default language too ("Otherwise
     // … the pragma-set default language"), as Firefox does — its node document's, which the arena, matching with no V8
     // scope, cannot reach (the node's object holds it); Chrome gives it none as here.
-    fn language_of(&self, id: NodeId) -> Option<&str> {
+    pub(crate) fn language_of(&self, id: NodeId) -> Option<&str> {
         let mut cur = id;
         loop {
             let n = self.get(cur)?;

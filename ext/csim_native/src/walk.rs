@@ -18,6 +18,7 @@
 
 mod grid;
 
+use crate::casing::{Cased, Language};
 use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
 use std::cell::RefCell;
@@ -477,17 +478,19 @@ fn first_mark<'a>(marks: &'a [PaintMark], piece: &crate::layout::TextRow) -> Opt
 // Where a part of a run's text, from its `offset` in the run on, came from: a text node's data — less what the walk took
 // out of it (`STRIPPED_CR_FF`, `STRIPPED_SHY`) — or a form control's shown value (`CONTROL_VALUE`), `node` the control.
 // …and which of that data it is, `start..end`: all of it, but of a text a `::first-letter` is taken out of.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Source {
     pub(crate) offset: u32,
     pub(crate) node: NodeId,
     pub(crate) start: u32,
     pub(crate) end: u32,
     pub(crate) flags: u8,
+    // (…where in what was taken of it each unit of the run is from, where its case has another number of them: `casing::Cased`)
+    pub(crate) cased_from: Option<Rc<[u32]>>,
 }
 impl Source {
     fn whole(node: NodeId, flags: u8) -> Source {
-        Source { offset: 0, node, start: 0, end: u32::MAX, flags }
+        Source { offset: 0, node, start: 0, end: u32::MAX, flags, cased_from: None }
     }
 }
 pub(crate) const STRIPPED_CR_FF: u8 = 1;
@@ -915,7 +918,7 @@ impl<'a> Generated<'a> {
             for which in 0..kinds {
                 let text = if which == MARKER { self.marker_text(id) } else { self.pseudo_text(id, which) };
                 let Some(text) = text else { continue };
-                let outside = which == MARKER && self.marker_outside(id);
+                let outside = which == MARKER && crate::style::primary_style(self.arena, id).is_some_and(|item| marker_outside(&item));
                 let mut st = self.state.borrow_mut();
                 let Some(at) = node.pseudo_box(which).filter(|&b| self.arena.get(b).is_some()) else {
                     st.unlinked.push((id, which));
@@ -960,14 +963,6 @@ impl<'a> Generated<'a> {
             Marker::Content(m) => generated_text(&m, self.arena.get(id)?),
             Marker::Type(style) => Some(crate::counters::type_text(style, &item, 0, &names)),
         }
-    }
-    // Whether a list item's marker goes OUTSIDE its box: `list-style-position: outside` on a block-level item — on an
-    // inline one it is `inside` (CSS Lists 3 §3.5).
-    fn marker_outside(&self, id: NodeId) -> bool {
-        crate::style::primary_style(self.arena, id).is_some_and(|item| {
-            item.get_list().list_style_position == style::computed_values::list_style_position::T::Outside
-                && !matches!(item.get_box().clone_display().outside(), DisplayOutside::Inline)
-        })
     }
     // …and its `::marker` style (`counters::marker_style`).
     fn marker_style(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -1028,7 +1023,7 @@ impl<'a> Generated<'a> {
         tid
     }
     fn part(&self, id: NodeId) -> Option<Source> {
-        if id.generation == GENERATED_TEXT { self.state.borrow().parts.get(&id).copied() } else { None }
+        if id.generation == GENERATED_TEXT { self.state.borrow().parts.get(&id).cloned() } else { None }
     }
     // A generated box's element, which of the two it is and its text — None for any other node. (A box is only ever
     // met through its element's children, by when its element is resolved.)
@@ -1057,6 +1052,20 @@ pub(crate) fn rendered_generated_text(arena: &RealmArena, engine: &StyleEngine, 
     }
     let root = std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n).filter(|&p| arena.is_element(p))).last()?;
     crate::counters::counted(arena, Some(engine), root, || arena.begin_layout_walk()).texts.get(&(id, which)).cloned()
+}
+// Whether a list item's marker goes OUTSIDE its box: `list-style-position: outside` on a block-level item — on an inline one it
+// is `inside` (CSS Lists 3 §3.5).
+fn marker_outside(item: &ComputedValues) -> bool {
+    item.get_list().list_style_position == style::computed_values::list_style_position::T::Outside && !matches!(item.get_box().clone_display().outside(), DisplayOutside::Inline)
+}
+// …of `id`, where it is one that has a marker.
+pub(crate) fn has_marker_outside(arena: &RealmArena, engine: &StyleEngine, id: NodeId) -> bool {
+    crate::style::primary_style(arena, id).is_some_and(|item| {
+        is_list_item(arena, id, &item)
+            && marker_outside(&item)
+            && generates_content(arena, id)
+            && !matches!(crate::counters::marker_of(arena, Some(engine), id, &item, 0), crate::counters::Marker::None)
+    })
 }
 // Whether an element is a LIST ITEM as the walk lays it out (`walk_display`): one that has a `::marker` and increments
 // the `list-item` counter (CSS Lists 3 §3, §4.6).
@@ -2878,7 +2887,7 @@ impl<'a> Walk<'a> {
         d
     }
 
-    // An item's OUTSIDE marker (`Generated::marker_outside`): a record of its own under the item's, out of its flow, which
+    // An item's OUTSIDE marker (`marker_outside`): a record of its own under the item's, out of its flow, which
     // the layout places on the item's start side, against its content edge, on its first baseline — or its content's
     // top, where it has none (`STATIC_CORNER_MARKER`). CSS Lists 3 §3.5 leaves where to the UA; Chrome and Firefox put it
     // there whatever the item's `text-indent` and `text-align`, and however deep the line its first baseline is on — a
@@ -3880,7 +3889,7 @@ impl<'a> Walk<'a> {
             let position = style.get_position();
             let [taken_w, taken_h] = if position.box_sizing == BoxSizing::BorderBox { [inside, top_in + bottom_in] } else { [0.0; 2] };
             let text = collapse_run(&text, ws_mode);
-            let text = crate::rendered::case_transformed(&text, style.get_inherited_text().text_transform, true).unwrap_or(text);
+            let text = self.cased(c, &style, text);
             // (…a percentage none, of the size being asked for: CSS Sizing 3 §5.2.1)
             let sized = |lp: Option<&LengthPercentage>, taken: f64| lp.filter(|lp| !lp.has_percentage()).map(|lp| (px(lp) - taken).max(0.0));
             let wide = |lp| sized(lp, taken_w);
@@ -3986,7 +3995,7 @@ impl<'a> Walk<'a> {
                             _ => "",
                         };
                         let label: Vec<u16> = node.plain_attr_units("value").unwrap_or_else(|| default.encode_utf16().collect());
-                        self.label_size(id, &label)?
+                        self.label_size(id, label)?
                     }
                     // (…a text field its `size` in characters, a number field what its bounds take)
                     _ if fits_field(node, &*self.style(id)?) => self.field_size(id, ty == "number")?,
@@ -4023,7 +4032,7 @@ impl<'a> Walk<'a> {
                 // (…or the one it shows)
                 if fits_field(node, &style) {
                     let shown = self.arena.shown_text(id).map_or(Vec::new(), |(text, _)| text);
-                    let shown = crate::rendered::case_transformed(&shown, style.get_inherited_text().text_transform, true).unwrap_or(shown);
+                    let shown = self.cased(id, &style, shown);
                     return Ok(Some(sized(self.line_width(&font, &shown, &style)? + arrow, line)));
                 }
                 let widest = self.widest_option(id, &font, &style, 0.0, 0.0)?;
@@ -4087,7 +4096,7 @@ impl<'a> Walk<'a> {
         };
         let own = if placeholder { Some(self.placeholder_style(id)?) } else { None };
         let owner = own.as_deref().unwrap_or(&style);
-        let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
+        let text = self.cased(id, owner, text);
         if !placeholder {
             return Ok(sized(self.line_width(&font, &text, &style)?.max(CARET) + spinner, font.line_of(&text, WS_PRE)));
         }
@@ -4095,6 +4104,10 @@ impl<'a> Walk<'a> {
         let face = self.face(owner)?;
         let line = FontInfo { lh: normal_line_height(shown.size, face.asc, face.desc, face.gap), ..shown }.line_of(&text, WS_PRE);
         Ok(sized(self.line_width(&shown, &text, owner)?.max(CARET + spinner), font.lh.max(line)))
+    }
+    // `text`, shown of the element `id`, in the case `style` puts it in.
+    fn cased(&self, id: NodeId, style: &ComputedValues, text: Vec<u16>) -> Vec<u16> {
+        crate::casing::cased_text(text, style.get_inherited_text().text_transform, || Language::of(self.arena, id), true)
     }
     // The width of `text` on the one line of a control, after its `text-indent`.
     fn line_width(&self, font: &FontInfo, text: &[u16], style: &ComputedValues) -> Result<f64, &'static str> {
@@ -4113,14 +4126,15 @@ impl<'a> Walk<'a> {
         self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")
     }
     // A button `<input>`'s content box: its label, a line per line of it, measured in its font (`buttonInputSize`).
-    fn label_size(&mut self, id: NodeId, label: &[u16]) -> Result<Intrinsic, &'static str> {
+    fn label_size(&mut self, id: NodeId, label: Vec<u16>) -> Result<Intrinsic, &'static str> {
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
         let sized = Intrinsic::sized;
         if label.is_empty() {
             return Ok(sized(0.0, font.lh));
         }
-        let lines: Vec<&[u16]> = split_label_lines(label);
+        let label = self.cased(id, &style, label);
+        let lines = split_label_lines(&label);
         let mut width = 0.0f64;
         for line in &lines {
             width = width.max(self.measure(&font, line));
@@ -4210,7 +4224,7 @@ impl<'a> Walk<'a> {
                 }
             };
             let label = collapse_run(&label, ws_mode_of(select)?);
-            let label = crate::rendered::case_transformed(&label, select.get_inherited_text().text_transform, true).unwrap_or(label);
+            let label = self.cased(c, select, label);
             widest = widest.max(indent + self.measure(font, &label));
         }
         Ok(widest)
@@ -4517,7 +4531,8 @@ impl<'a> Walk<'a> {
         let central = self.central_baseline(idx, style);
         let font = self.control_font(id, owner, style)?.centred(central);
         // (…in the case its `text-transform` lays it out in)
-        let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
+        let cased = crate::casing::cased(&text, owner.get_inherited_text().text_transform, || Language::of(self.arena, id), true);
+        let (text, cased_from) = cased.map_or((text, None), |cased| (cased.text, cased.from));
         let ws_mode = match ws_mode_of(owner)? {
             _ if !textarea => WS_PRE,
             WS_NOWRAP => WS_PRE,
@@ -4527,7 +4542,7 @@ impl<'a> Walk<'a> {
         // (…and a line for the caret after a line break the value ends in: Chrome and Firefox)
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
-        let (owners, sources) = (vec![(0, id.to_f64())], vec![Source::whole(id, CONTROL_VALUE)]);
+        let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { cased_from, ..Source::whole(id, CONTROL_VALUE) }]);
         let run = Pending::Text { font, text, first: None, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
@@ -6106,21 +6121,28 @@ impl<'a> Walk<'a> {
                     // is "FooXBar", Chrome and Firefox)
                     // (…and what goes on after a `::first-letter`, floated or not, where that leaves it)
                     let part = self.generated.part(c);
-                    let letter_ends = part.and_then(|p| crate::rendered::text_ends_in_word(&self.node(p.node).data[..p.start as usize]));
+                    let letter_ends = part.as_ref().and_then(|p| crate::casing::text_ends_in_word(&self.node(p.node).data[..p.start as usize]));
                     let starts_word = || {
                         !letter_ends.or_else(|| g.runs.iter().rev().find_map(|r| match r {
-                            Pending::Text { text, .. } => crate::rendered::text_ends_in_word(text),
+                            Pending::Text { text, .. } => crate::casing::text_ends_in_word(text),
                             Pending::Br { .. } | Pending::Atomic { .. } => Some(false),
                             _ => None,
                         })).unwrap_or(false)
                     };
                     let transform = owner.get_inherited_text().text_transform;
-                    let cased = transform.intersects(style::values::computed::text::TextTransform::CASE_TRANSFORMS);
-                    // (…and in the first line's, where that is another)
-                    let first = there.filter(|&there| there != transform).map(|there| crate::rendered::case_transformed(&td, there, starts_word()).unwrap_or_else(|| td.to_vec()));
-                    let td: Cow<[u16]> = match cased.then(|| crate::rendered::case_transformed(&td, transform, starts_word())).flatten() {
-                        Some(t) => Cow::Owned(t),
-                        None => td,
+                    let language = || self.parent_of(c).map_or(Language::Other, |p| Language::of(self.arena, p));
+                    let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
+                    // (…and in the first line's, where that is another: unit for unit beside its own)
+                    let in_place = |transform| crate::casing::cased_in_place(&td, transform, language, starts_word());
+                    let first = there.filter(|&there| there != transform).map(|there| in_place(there).unwrap_or_else(|| td.to_vec()));
+                    let cased = match crate::casing::changes_case(transform) {
+                        true if first.is_some() => in_place(transform).map(|text| Cased { text, from: None }),
+                        true => crate::casing::cased(&td, transform, language, starts_word()),
+                        false => None,
+                    };
+                    let (td, cased_from): (Cow<[u16]>, _) = match cased {
+                        Some(cased) => (Cow::Owned(cased.text), cased.from),
+                        None => (td, None),
                     };
                     if has_content(&td) || white_space_only_is_content(&td, ws_mode) {
                         g.makes_line = true;
@@ -6132,8 +6154,7 @@ impl<'a> Walk<'a> {
                     let written_in = self.parent_of(c).map_or(-1.0, |p| p.to_f64());
                     let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
-                    let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
-                    let source = Source { flags, ..part.unwrap_or(Source::whole(c, 0)) };
+                    let source = Source { flags, cased_from, ..part.unwrap_or(Source::whole(c, 0)) };
                     if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
                             && *isolated == g.isolated
@@ -6266,7 +6287,7 @@ impl<'a> Walk<'a> {
     }
     // Whether the text `id` is in Dutch.
     fn is_dutch(&self, id: NodeId) -> bool {
-        self.parent_of(id).is_some_and(|p| self.arena.matches_lang(crate::geometry::originating_element(self.arena, p), "nl"))
+        self.parent_of(id).is_some_and(|p| Language::of(self.arena, p) == Language::Dutch)
     }
     fn is_first_letter(&self, id: NodeId) -> bool {
         crate::geometry::is_first_letter(self.node(id))

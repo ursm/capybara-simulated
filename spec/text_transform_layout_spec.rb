@@ -3,9 +3,8 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# `text-transform` changes the case the layout measures and paints a run in (CSS Text 3 §2.1), character by character
-# where the mapping keeps a character's length — the runs and the DOM's offsets stay one to one, so `ß` is laid out as it
-# is where Chrome lays out `SS` — `capitalize` the first letter of each word, a word starting after anything but a
+# `text-transform` changes the case the layout measures and paints a run in (CSS Text 3 §2.1), `ß` in capitals as `SS`
+# (text_transform_language_spec.rb) — `capitalize` the first letter of each word, a word starting after anything but a
 # letter, a digit, an apostrophe or a low line, across an inline box's edge. Each transformed span is as wide as the
 # span written in the case it lays out (Chrome: 94.70 = 94.70, 67.97 = 67.97, 180.19 for `Hello World (Fine) Foo-Bar`,
 # `Don't`, `3rd`, `X_y`).
@@ -17,7 +16,7 @@ RSpec.describe 'text-transform in layout' do
       <div><span id=l style="text-transform:lowercase">LOWER Case</span> <span id=L>lower case</span></div>
       <div><span id=c style="text-transform:capitalize">hello wor<b>ld</b> (fine) foo-bar don't 3rd x_y</span>
         <span id=C>Hello Wor<b>ld</b> (Fine) Foo-Bar Don't 3rd X_y</span></div>
-      <div><span id=s style="text-transform:uppercase">straße</span> <span id=S>STRAßE</span></div>
+      <div><span id=s style="text-transform:uppercase">straße</span> <span id=S>STRASSE</span></div>
     HTML
   }
 

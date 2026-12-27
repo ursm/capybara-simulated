@@ -49,7 +49,7 @@ RSpec.describe 'painted scrolling' do
     boxes  = {
       'text'            => "<div class=s data-y=20>#{lines}</div>",
       'an inline box'   => "<div class=s data-y=20><span>#{lines}</span></div>",
-      'a ::before'      => "<style>.b::before{content:'█\\a██\\a███\\a████'}</style><div class='s b' data-y=20></div>",
+      'a ::before'      => %(<style>.b::before{content:"█\\a██\\a███\\a████"}</style><div class="s b" data-y=20></div>),
       'a list item'     => "<ol style='margin:0;padding:0;list-style:none'><li class=s data-y=20>#{lines}</li></ol>",
       'a flex item'     => "<div class=s data-y=20 style='display:flex'>#{lines}</div>",
       'a stacking one'  => "<div class=s data-y=20 style='opacity:.999;position:relative;z-index:1'>#{lines}</div>",
