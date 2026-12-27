@@ -505,10 +505,12 @@ fn teardown_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let cid = realm_id(scope);
     // (…the document the teardown is of timed as its handlers run: navigation_timing.rs)
     crate::navigation_timing::document_left(crate::dom::dom(scope), id);
+    crate::session_history::navigation_api::left(&mut crate::dom::dom(scope).arena, id);
     let arena = crate::dom::realm(scope, cid);
     let step = arena.teardown_next(cid, id);
     if let Some((realm, _)) = step.filter(|&(realm, what)| what & (STEP_DISPOSE | STEP_EVENTS) == STEP_EVENTS && arena.goes_on_from(id, realm)) {
         crate::navigation_timing::document_leaves(crate::dom::dom(scope), id, realm);
+        crate::session_history::navigation_api::leaves(&mut crate::dom::dom(scope).arena, id, realm);
     }
     rv.set_int32(step.map_or(-1, |(realm, what)| (realm << STEP_BITS) | what as i32));
 }

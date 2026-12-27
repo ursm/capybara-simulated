@@ -122,7 +122,7 @@ impl RealmArena {
     }
     // HTML "consume history-action user activation" for realm `realm`'s Window: every Window of its top-level traversable's
     // tree loses it.
-    fn consume_history_action(&mut self, realm: i32) {
+    pub(crate) fn consume_history_action(&mut self, realm: i32) {
         let top = self.top_level_realm(realm);
         let mut windows = vec![top];
         windows.extend(self.descendant_realms(top));

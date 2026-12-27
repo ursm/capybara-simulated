@@ -201,3 +201,7 @@
   as a FRESH one where no wall-clock second went by, and where one did it is stale and the request's `max-stale`,
   which the cache does not read (nor any request Cache-Control directive: 9 subtests per global fail on that
   alone), cannot let it be reused.
+# Not a hang of the driver's: a page that opens windows without end where a method is missing.
+"navigation-api/navigate-event/defer/tentative/defer-restore-callback-abort.html": >-
+  Its pop-up navigates to `?next` once `navigateEvent.deferPageSwap` (unratified, `tentative/`) has thrown, which is the test's
+  own page again: it opens another pop-up, and that one the next.

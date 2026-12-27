@@ -616,7 +616,7 @@ module Capybara
         url = resolve_visit_url(url) unless initiator
         # (…and the user's to the URL the page is at replaces its entry: `navigates_in_place?`)
         if window_has_document?
-          return if in_top_context { @runtime.call('fragmentNavigate', url, replace) } == true
+          return if in_top_context { @runtime.call('fragmentNavigate', url, replace, initiator.nil?) } == true
 
           replace ||= initiator.nil? && navigates_in_place?(nil, 0, url)
         end
@@ -2550,10 +2550,21 @@ module Capybara
         when 'same_document'
           update_document_for_history_step(*args, top: top)
           nil
+        when 'navigate_events', 'traversal_declined'
+          tell_navigations(command == 'navigate_events' ? 'fireTraverse' : 'traversalDeclined', args[0], top: top, by_user: by_user)
+          nil
         when 'make_frame'
           realm = realms[args[0]]
           traverse_frame_to_entry(realm, history, args[1], by_user: by_user) if realm && @runtime.frame_realm_alive?(realm)
           nil
+        end
+      end
+      # …the documents of the navigables it moves — `changes`, each with the entry it goes to — told of it, or that it comes
+      # to nothing, by `step` of their bindings (navigation.js): what their `navigation` hears of a traversal.
+      private def tell_navigations(step, changes, top:, by_user:)
+        changes.each do |nav, entry|
+          realm = nav.zero? ? top : navigable_realm(nav)
+          @runtime.realm_call(realm, step, entry, by_user) if realm && (realm.zero? || @runtime.frame_realm_alive?(realm))
         end
       end
       # …the frames of navigables `navs` whose documents it makes again each asked whether it may be unloaded, before its
@@ -11205,6 +11216,7 @@ module Capybara
           # the driver waits for it, as it does for any task — in the order they were planned: `take_planned`)
           apply_planned_traversals_before_navigations(at_turn: true)
           take_planned(TURN_PLANS)
+          tell_planned_submission
         ensure
           @taking_frame_navigations = false
         end
@@ -11602,6 +11614,10 @@ module Capybara
         # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load — or a
         # GET's to the URL the navigable is at: a POST's, which HTML would have replace too, Chrome 159 and Firefox 162 push)
         replace = (route[:own] && spec['replace'] == true) || (!post && navigates_in_place?(realm_id, at, url))
+        # (…told the document it navigates first, whose `navigate` listener may cancel it or make it one within itself:
+        # navigation.js `submissionNavigates`, of a page some document of which has a `navigation`)
+        return unless submission_navigates?(realm_id, spec, route, url, !post.nil?)
+
         case how
         # (…a window's of this isolate navigated as its own location navigates it: `navigate_window_realm`)
         when :window
@@ -11615,6 +11631,31 @@ module Capybara
         when :page
           submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check)
         end
+      end
+      # …whether it goes on, the document told — of a replaced entry only where the form's own isn't completely loaded: a GET's to
+      # the URL it is at says `push` in Chrome 159 and Firefox 162, whatever becomes of its entry.
+      private def submission_navigates?(realm_id, spec, route, url, posts)
+        return true unless (kept = spec['navigation'])
+
+        type = route[:own] && spec['replace'] == true ? 'replace' : 'push'
+        @runtime.realm_call(realm_id, 'submissionNavigates', kept, route[:at], type, url, posts) != false
+      end
+      # The page's own form's submission, planned for the host to take once the script running is over, told to the page's
+      # `navigation` at the navigation turn, as HTML "plan to navigate" queues a task: a script awaiting an intercepted one
+      # goes on.
+      private def tell_planned_submission
+        return unless (spec = @runtime.call('untoldSubmission'))
+
+        kept, route = spec['navigation'], form_route(0, spec)
+        begin
+          method, url = form_request(spec, spec['action'].to_s)
+        rescue IOError
+          return
+        end
+        return unless method
+
+        goes_on = submission_navigates?(0, spec, route, url, method != 'GET')
+        @runtime.call 'submissionTold', kept, goes_on
       end
       # Whether a navigation of realm `target`'s navigable to `url`, by realm `source`'s document — nil the user's — is to the
       # URL it is at, its session history entry replaced (navigables.rs `navigates_in_place`).

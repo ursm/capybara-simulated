@@ -387,6 +387,7 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             let text = crate::dom::utf16_arg(scope, body.into());
             let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
             let label = format!("inline://{:x}{}", text_hash(&text), if line > 1 { format!("@{line}") } else { String::new() });
+            note_inline(crate::dom::realm(scope, cid), cid, &label);
             let imports = may_import(&text) || crate::dom::realm(scope, cid).csp.asks_evaluated_imports();
             let referring = if imports { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
             (label, referring, None)
@@ -396,6 +397,18 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let referring = referring.to_value(scope);
     let map = map.map_or_else(|| v8::null(scope).into(), |m| v8::String::new_from_two_byte(scope, &m, v8::NewStringType::Normal).unwrap().into());
     rv.set(v8::Array::new_with_elements(scope, &[label, referring, map]).into());
+}
+// …an inline script about to run as `label`, in a document at the calling realm's URL.
+fn note_inline(arena: &mut RealmArena, cid: i32, label: &str) {
+    let Some(state) = arena.realm_state_mut(cid) else { return };
+    if state.inline_scripts.get(label).is_none_or(|url| **url != *state.location.href()) {
+        state.inline_scripts.insert(label.to_owned(), state.location.href().into());
+    }
+}
+// The URL the document the inline script `label` ran in was at: realm `cid`'s, where it ran one of that name, else another's.
+fn inline_document(arena: &RealmArena, cid: i32, label: &str) -> Option<std::rc::Rc<str>> {
+    let ran = |realm: i32| arena.realm_state(realm).and_then(|state| state.inline_scripts.get(label));
+    ran(cid).or_else(|| arena.realm_ids().into_iter().find_map(ran)).cloned()
 }
 // An inline script's text's hash, what its label names it by: djb2 over its UTF-16 code units.
 fn text_hash(text: &[u16]) -> u32 {
@@ -452,7 +465,8 @@ fn function_script(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Value>
     (page_script(&url) == Some(false)).then_some(url)
 }
 
-// __dom.exceptionSite(e, error, where, callback, given) -> `[muted, document, url, line, column]` — HTML "report an exception"'s
+// __dom.exceptionSite(e, error, where, callback, given) -> `[muted, document, url, line, column]` (`url` '' for code of
+// the document's of no URL known) — HTML "report an exception"'s
 // location of the exception `e` and whether its errors are muted — or `[muted]` where it says nowhere. Its location where
 // V8 says it was thrown (`thrown_at`, which no page's `Error.prepareStackTrace` or written `stack` rewrites), else its
 // `stack`'s top frame of the page's (`stack_location`: an Error the driver's own code made, a binding's DOMException) —
@@ -492,18 +506,23 @@ fn exception_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         let muted_scripts = &crate::dom::realm(scope, cid).muted_scripts;
         muted = scripts.iter().any(|url| !url.is_empty() && muted_scripts.contains(url));
     }
+    let site = site_value(scope, muted, thrown.or(stack));
+    rv.set(site);
+}
+fn site_value<'s>(scope: &mut v8::PinScope<'s, '_>, muted: bool, place: Option<(bool, String, u32, u32)>) -> v8::Local<'s, v8::Value> {
     let muted = v8::Boolean::new(scope, muted).into();
-    let items = match thrown.or(stack) {
-        Some((document, url, line, column)) => vec![
-            muted,
-            v8::Boolean::new(scope, document).into(),
-            v8::String::new(scope, &url).map_or_else(|| v8::undefined(scope).into(), Into::into),
-            v8::Integer::new_from_unsigned(scope, document_line(&url, line)).into(),
-            v8::Integer::new_from_unsigned(scope, column).into(),
-        ],
-        None => vec![muted],
-    };
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let Some((document, url, line, column)) = place else { return v8::Array::new_with_elements(scope, &[muted]).into() };
+    // (…an inline script's its document's, where it is one that ran, other code of a document's none known)
+    let cid = crate::dom::realm_id(scope);
+    let of_document = document.then(|| inline_document(&crate::dom::dom(scope).arena, cid, &url).unwrap_or_default());
+    let items = [
+        muted,
+        v8::Boolean::new(scope, document).into(),
+        v8::String::new(scope, of_document.as_deref().unwrap_or(&url)).map_or_else(|| v8::undefined(scope).into(), Into::into),
+        v8::Integer::new_from_unsigned(scope, document_line(&url, line)).into(),
+        v8::Integer::new_from_unsigned(scope, column).into(),
+    ];
+    v8::Array::new_with_elements(scope, &items).into()
 }
 
 // __dom.isNativeError(v) -> whether `v` is an Error of any realm: its [[ErrorData]] — asked of no getter, trap or

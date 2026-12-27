@@ -826,14 +826,15 @@ fn set_target_hash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.scrollToFragment(docNid, hash) — the realm's document navigated to a fragment of its own, `hash` as `location.hash`
 // spells it: its target fragment that, and scrolled to (document_scroll.rs `scroll_to_fragment`) — to the top of the
-// document for an empty one, and for a "top" of any case that names no element (HTML "indicated part").
+// document for an empty one, and for a "top" of any case that names no element (HTML "indicated part") — or, `intercepted`,
+// for any that names none: a navigation a `navigate` listener made one within the document (HTML "process scroll behavior").
 fn scroll_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = nid_arg(scope, &args, 0);
     let hash = args.get(1).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
     arena.retarget(doc, Some(hash));
-    let top = arena.location.target_fragments().last().is_none_or(|decoded| decoded.eq_ignore_ascii_case("top"));
+    let top = args.get(2).is_true() || arena.location.target_fragments().last().is_none_or(|decoded| decoded.eq_ignore_ascii_case("top"));
     crate::document_scroll::scroll_to_fragment(scope, cid, top);
 }
 

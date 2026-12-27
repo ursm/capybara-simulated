@@ -98,8 +98,8 @@ pub(crate) fn scroll_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: Nod
         kept_scroll_of(arena, cid, None)
     };
     let to = match kept {
-        Some(KeptScroll::Manual | KeptScroll::At([0.0, 0.0])) => return,
-        Some(KeptScroll::At(to)) => LoadScroll::Entry(to),
+        Some(KeptScroll { manual: true, .. } | KeptScroll { at: [0.0, 0.0], .. }) => return,
+        Some(KeptScroll { at, .. }) => LoadScroll::Entry(at),
         None if fragment_target(arena, cid).is_none() => return,
         None => LoadScroll::Fragment,
     };
@@ -158,21 +158,25 @@ fn keep_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let arena = realm(scope, cid);
     keep_scroll_of(arena, cid, id, arena.viewport_offset(cid));
 }
-// __dom.keptScroll(entry) -> `[x, y]`, where entry `entry` was left, for a document about to move within to it; null for
-// none kept, or one its scroll restoration mode leaves to the page.
+// __dom.keptScroll(entry) -> `[x, y, manual, atX, atY]`, where entry `entry` was left, for a document about to move within to it,
+// whether its scroll restoration mode leaves that to the page, and where the document is scrolled to now; null for none kept.
 fn kept_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     let cid = realm_id(scope);
-    let Some(KeptScroll::At(at)) = kept_scroll_of(realm(scope, cid), cid, Some(id)) else { return rv.set_null() };
-    let at = at.map(|v| v8::Number::new(scope, v).into());
-    rv.set(v8::Array::new_with_elements(scope, &at).into());
+    let Some(KeptScroll { at: [x, y], manual }) = kept_scroll_of(realm(scope, cid), cid, Some(id)) else { return rv.set_null() };
+    let now = realm(scope, cid).viewport_offset(cid);
+    let number = |v: f64| v8::Number::new(scope, v).into();
+    let [x, y, at_x, at_y] = [x, y, now[0], now[1]].map(number);
+    let kept = [x, y, v8::Boolean::new(scope, manual).into(), at_x, at_y];
+    rv.set(v8::Array::new_with_elements(scope, &kept).into());
 }
-// __dom.restoreScroll(entry, x, y): …the document moved within to it scrolled there, unless its scroll restoration mode was
-// made "manual" since (HTML "restore persisted state").
+// __dom.restoreScroll(x, y, atX, atY): …the document scrolled there — `atX` and `atY` given, where it is scrolled to those still.
 fn restore_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let [id, x, y] = [0, 1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    let at = [0, 1].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
     let cid = realm_id(scope);
-    if !matches!(kept_scroll_of(realm(scope, cid), cid, Some(id as u64)), Some(KeptScroll::Manual)) {
-        scroll_viewport_to(scope, cid, [x, y]);
+    let was = [2, 3].map(|i| args.get(i).number_value(scope).filter(|v| !v.is_nan()));
+    let now = realm(scope, cid).viewport_offset(cid);
+    if [0, 1].iter().all(|&axis| was[axis].is_none_or(|v| v == now[axis])) {
+        scroll_viewport_to(scope, cid, at);
     }
 }

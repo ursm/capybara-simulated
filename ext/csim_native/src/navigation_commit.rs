@@ -144,6 +144,8 @@ pub(crate) struct Commit {
     data: Data,
     redirected: bool,
     to_get: bool,
+    // Whether a redirect took its request to another origin (`navigation_api.rs`: its `pageswap` tells nothing of it).
+    crossed: bool,
     // The origin of the document it leaves, serialized (`null` an opaque one's, never the same as another's) — a
     // window's initial about:blank's its creator's, none where no creator made it: a `noopener` window's, whose origin
     // is not known here, its target name left as it is (Chrome and Firefox).
@@ -181,6 +183,7 @@ impl Commit {
             data: data.unwrap_or_default(),
             redirected: false,
             to_get: false,
+            crossed: false,
             leaving_origin,
             opened,
             began: None,
@@ -224,6 +227,7 @@ impl Commit {
     // no POST of its to send again: so a reload gets the page it was redirected to, not the chain run again, a
     // Post/Redirect/Get page's not the form submitted again (Chrome) — referred all the same (`Data::forget_resource`).
     pub(crate) fn redirected(&mut self, url: &str, get: bool) {
+        self.crossed |= http_origin(&self.url) != http_origin(url);
         url.clone_into(&mut self.url);
         self.redirected = true;
         self.to_get |= get;
@@ -316,11 +320,15 @@ impl Commit {
             Step::Document(None) => http_origin(&self.url),
             _ => None,
         };
-        if self.nav != TOP {
-            return self.commit_frame(origin.as_deref());
+        if self.nav == TOP {
+            self.let_go();
+            self.commit(origin.as_deref());
+        } else {
+            self.commit_frame(origin.as_deref());
         }
-        self.let_go();
-        self.commit(origin.as_deref());
+        if self.crossed {
+            self.history.note_crossed(self.nav);
+        }
     }
 
     // The document it made, of origin `origin` (none an opaque one): its entry pushed or put in place of the active one
@@ -347,6 +355,7 @@ impl Commit {
             } else {
                 self.history.set_leaving(Some(id));
             }
+            self.history.note_made_again(TOP, matches!(self.handling, Handling::Traverse(..)), active, id);
             self.made_again(id, origin);
             return self.history.start_with_state_of(Some(id));
         }
@@ -404,6 +413,9 @@ impl Commit {
             None => {
                 self.history.frame_made_again(self.nav, self.traverses);
                 if let Some(id) = self.replayed() {
+                    if !self.traverses {
+                        self.history.note_made_again(self.nav, false, Some(id), id);
+                    }
                     self.made_again(id, origin);
                 }
             }

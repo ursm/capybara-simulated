@@ -418,9 +418,6 @@ const INTERFACES = [
       'web-app-launch': 'launchQueue: app launch handling is not implemented',
       'window-management': 'getScreenDetails: multi-screen window placement is not implemented'
     },
-    omitMembers: {
-      navigation: 'the Navigation API is not implemented'
-    },
     crossOrigin: {
       window:      'get',
       self:        'get',
@@ -588,6 +585,15 @@ const INTERFACES = [
   ['html', 'HashChangeEvent', { event: {} }],
   ['html', 'PageTransitionEvent', { event: {} }],
   ['html', 'PageRevealEvent', { event: { steps: ['viewTransition'] } }],
+  ['html', 'PageSwapEvent', { event: { steps: ['viewTransition'] }, asAsked: 'navigationAPI' }],
+  ['html', 'Navigation', { shell: true, platform: 0, asAsked: 'navigationAPI' }],
+  ['html', 'NavigationHistoryEntry', { shell: true, platform: 1, asAsked: 'navigationAPI' }],
+  ['html', 'NavigationTransition', { asAsked: 'navigationAPI' }],
+  ['html', 'NavigationActivation', { asAsked: 'navigationAPI' }],
+  ['html', 'NavigationDestination', { asAsked: 'navigationAPI' }],
+  ['html', 'NavigationPrecommitController', { asAsked: 'navigationAPI' }],
+  ['html', 'NavigateEvent', { event: {}, asAsked: 'navigationAPI' }],
+  ['html', 'NavigationCurrentEntryChangeEvent', { event: {}, asAsked: 'navigationAPI' }],
   ['CSP', 'SecurityPolicyViolationEvent', { event: {} }],
   ['html', 'BeforeUnloadEvent', { event: {} }],
   ['html', 'ErrorEvent', { event: {} }],
@@ -2677,7 +2683,7 @@ function eventInterface(def, { init, slots = {}, steps = [] }, { memberList, bod
   }
   lines.push(`  defineLength(${name}, ${required});`);
   lines.push(`  defineClassString(${name}.prototype, '${name}');`);
-  lines.push(`  exposeInterface('${name}', ${name});`);
+  if (!interfaceOptions(name).asAsked) lines.push(`  exposeInterface('${name}', ${name});`);
   lines.push(`  return ${name};`);
   lines.push(`}`);
   return lines.join('\n');

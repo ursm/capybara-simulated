@@ -12,6 +12,7 @@
 
 use crate::dom::{realm, realm_id, register};
 use crate::session_history::begin_navigation_of;
+use crate::session_history::navigation_api::{fire, Firing};
 
 pub(crate) struct Navigation {
     url: String,
@@ -336,6 +337,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "supersedePlanned", supersede_planned);
     register(scope, ns, "takeNavigation", take_navigation);
     register(scope, ns, "takeSubmission", take_submission);
+    register(scope, ns, "plannedSubmission", planned_submission);
     register(scope, ns, "takeDownload", take_download);
     register(scope, ns, "takeClickIntent", take_click_intent);
     register(scope, ns, "takeLocation", take_location);
@@ -384,7 +386,18 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     if !matches!(choice, Choice::Current | Choice::TopLevel(_)) {
         return;
     }
-    let replace = arena.chosen_realm(cid, choice).is_some_and(|chosen| arena.navigates_in_place(Some(cid), chosen, &url));
+    if arena.local_file_refused(cid, &url) {
+        return;
+    }
+    let chosen = arena.chosen_realm(cid, choice);
+    let replace = chosen.is_some_and(|chosen| arena.navigates_in_place(Some(cid), chosen, &url));
+    // (…told its `navigation`, but by a navigable traversing, which HTML "navigate" ignores it of)
+    if let Some(chosen) = chosen.filter(|&chosen| !crate::session_history::traversing_of(arena, chosen)) {
+        let kind = if replace { "replace" } else { "push" };
+        if fire(scope, chosen, Firing { kind, url: &url, same_document: false, initiator: cid, download: None }) != Some(true) {
+            return;
+        }
+    }
     let blob = crate::blob_urls::navigation_blob(scope, &url);
     let arena = realm(scope, cid);
     let page = arena.is_page(cid);
@@ -456,6 +469,14 @@ fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'
 fn take_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(Submission(request, _)) = plan(scope).submission.take() else { return };
+    rv.set(v8::Local::new(scope, request));
+}
+
+// __dom.plannedSubmission() -> …that request, planned still.
+fn planned_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(Submission(request, _)) = plan(scope).submission.as_ref() else { return };
+    let request = request.clone();
     rv.set(v8::Local::new(scope, request));
 }
 
@@ -903,6 +924,9 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let arena = realm(scope, cid);
     if arena.chosen_realm(cid, arena.choose_navigable(cid, &target)).is_some_and(|r| arena.origin_navigation_refused(cid, r, &action, false)) {
         return rv.set_uint32(FORM_FORBIDDEN);
+    }
+    if arena.local_file_refused(cid, &action) {
+        return;
     }
     let activated = realm(scope, cid).transiently_activated(cid);
     // (…a new window chosen now, as it is submitted — HTML "submit" applies the rules for choosing a navigable — none

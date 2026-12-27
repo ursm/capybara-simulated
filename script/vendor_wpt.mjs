@@ -82,6 +82,8 @@ const TREES = [
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
   'navigation-timing',                 // PerformanceNavigationTiming and Level 1's `performance.timing` /
                                        // `performance.navigation`: a document's own navigation, its load's steps
+  'navigation-api',                    // HTML's Navigation API: `window.navigation`, its entries, the `navigate` event
+                                       // and what `intercept()` makes of the navigations it is of
   'svg',                               // SELECTED files only (`SELECTED_FILES`): the SVG DOM's interfaces, and its
                                        // values — SVGPointList, SVGTransformList, SVGLength, SVGAngle … — live with
                                        // the attributes they reflect

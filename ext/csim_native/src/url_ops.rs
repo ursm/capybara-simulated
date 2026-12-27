@@ -13,6 +13,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "urlParse", url_parse);
     register(scope, ns, "urlSet", url_set);
     register(scope, ns, "urlCanRewrite", url_can_rewrite);
+    register(scope, ns, "urlFragmentsDiffer", url_fragments_differ);
     register(scope, ns, "postMessageTarget", post_message_target_op);
     register(scope, ns, "postMessageReaches", post_message_reaches_op);
     register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op);
@@ -484,6 +485,17 @@ pub(crate) fn is_fragment_navigation(current: &str, url: &str) -> bool {
     current.href() == url.href()
 }
 
+// Whether the URLs `a` and `b` are equal but for their fragments, which differ: a `navigate` event's `hashChange`.
+pub(crate) fn fragments_differ(a: &str, b: &str) -> bool {
+    let (Ok(mut a), Ok(mut b)) = (Url::parse(a, None), Url::parse(b, None)) else { return false };
+    if (a.has_hash(), a.hash()) == (b.has_hash(), b.hash()) {
+        return false;
+    }
+    a.set_hash(None);
+    b.set_hash(None);
+    a.href() == b.href()
+}
+
 // HTML "can have its URL rewritten": whether a document at `current` may have its URL replaced by `target` — by
 // pushState / replaceState — the two alike in scheme, username, password, host and port; an HTTP(S) one in nothing
 // more, a file: one in its path too, any other in its path and query as well (only its fragment may change).
@@ -562,6 +574,11 @@ pub(crate) fn location_set(current: &str, part: &str, value: &str, label: Option
 fn url_can_rewrite(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (current, target) = (usv(scope, args.get(0)), usv(scope, args.get(1)));
     rv.set_bool(can_rewrite(&current, &target));
+}
+// __dom.urlFragmentsDiffer(a, b) -> `fragments_differ`.
+fn url_fragments_differ(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (a, b) = (usv(scope, args.get(0)), usv(scope, args.get(1)));
+    rv.set_bool(fragments_differ(&a, &b));
 }
 
 // HTML "window post message steps": the target origin a `targetOrigin` names — "*" and "/" themselves, else the origin

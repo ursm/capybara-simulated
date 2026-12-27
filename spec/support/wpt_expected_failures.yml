@@ -8130,43 +8130,9 @@ html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_ori
 - Restoring window.name on cross-origin history traversal
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_3.html:
 - Restoring window.name on cross-origin history traversal
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-cross-origin.sub.html:
-- "[harness] ERROR"
-- pageswap on navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-iframe.html:
-- "[harness] ERROR"
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-initial-navigation.html:
-- "[harness] ERROR"
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-from-click.html:
-- "[harness] ERROR"
-- pageswap on navigation from user click
 html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation-hidden-document.html:
 - "[harness] TIMEOUT"
 - pageswap on navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation.html:
-- "[harness] ERROR"
-- pageswap on navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-cross-origin-redirect.sub.html:
-- "[harness] TIMEOUT"
-- pageswap on navigation with same-origin redirect
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-redirect.html:
-- "[harness] ERROR"
-- pageswap on navigation with same-origin redirect
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-reload-navigation.html:
-- "[harness] ERROR"
-- pageswap on replace navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-navigation.html:
-- "[harness] ERROR"
-- pageswap on replace navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-with-cross-origin-redirect.sub.html:
-- "[harness] TIMEOUT"
-- pageswap on navigation with same-origin redirect
-? html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-cross-origin-redirect-no-bfcache.https.sub.html
-: - "[harness] TIMEOUT"
-  - pageswap on traverse navigation from script
-html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-no-bfcache.https.html:
-- "[harness] TIMEOUT"
-- pageswap on traverse navigation from script
 html/browsers/browsing-the-web/history-traversal/srcdoc/consecutive-srcdoc.html:
 - "[harness] TIMEOUT"
 - changing srcdoc does a replace navigation since the URL is still about:srcdoc
@@ -8242,9 +8208,6 @@ html/browsers/history/the-history-interface/traverse_the_history_write_after_loa
 - "[harness] TIMEOUT"
 html/browsers/history/the-location-interface/allow_prototype_cycle_through_location.sub.html:
 - cross-origin, but joined via document.domain, location cycle
-html/browsers/history/the-location-interface/create-script-set-location.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/browsers/history/the-location-interface/location-prototype-setting-goes-cross-origin-domain.sub.html:
 - 'Became cross-origin via document.domain: setting the prototype to an empty object
   via __proto__ should throw a "SecurityError" DOMException'
@@ -8883,133 +8846,6 @@ html/dom/idlharness.https.html:
   object''s @@unscopables property'
 - 'ImageBitmapRenderingContext interface: operation transferFromImageBitmap(ImageBitmap?)'
 - 'Location interface: stringifier'
-- NavigateEvent interface object length
-- NavigateEvent interface object name
-- 'NavigateEvent interface: attribute canIntercept'
-- 'NavigateEvent interface: attribute destination'
-- 'NavigateEvent interface: attribute downloadRequest'
-- 'NavigateEvent interface: attribute formData'
-- 'NavigateEvent interface: attribute hasUAVisualTransition'
-- 'NavigateEvent interface: attribute hashChange'
-- 'NavigateEvent interface: attribute info'
-- 'NavigateEvent interface: attribute navigationType'
-- 'NavigateEvent interface: attribute signal'
-- 'NavigateEvent interface: attribute sourceElement'
-- 'NavigateEvent interface: attribute userInitiated'
-- 'NavigateEvent interface: existence and properties of interface object'
-- 'NavigateEvent interface: existence and properties of interface prototype object'
-- 'NavigateEvent interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'NavigateEvent interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'NavigateEvent interface: operation intercept(optional NavigationInterceptOptions)'
-- 'NavigateEvent interface: operation scroll()'
-- Navigation interface object length
-- Navigation interface object name
-- 'Navigation interface: attribute activation'
-- 'Navigation interface: attribute canGoBack'
-- 'Navigation interface: attribute canGoForward'
-- 'Navigation interface: attribute currentEntry'
-- 'Navigation interface: attribute oncurrententrychange'
-- 'Navigation interface: attribute onnavigate'
-- 'Navigation interface: attribute onnavigateerror'
-- 'Navigation interface: attribute onnavigatesuccess'
-- 'Navigation interface: attribute transition'
-- 'Navigation interface: existence and properties of interface object'
-- 'Navigation interface: existence and properties of interface prototype object'
-- 'Navigation interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'Navigation interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'Navigation interface: operation back(optional NavigationOptions)'
-- 'Navigation interface: operation entries()'
-- 'Navigation interface: operation forward(optional NavigationOptions)'
-- 'Navigation interface: operation navigate(USVString, optional NavigationNavigateOptions)'
-- 'Navigation interface: operation reload(optional NavigationReloadOptions)'
-- 'Navigation interface: operation traverseTo(DOMString, optional NavigationOptions)'
-- 'Navigation interface: operation updateCurrentEntry(NavigationUpdateCurrentEntryOptions)'
-- NavigationActivation interface object length
-- NavigationActivation interface object name
-- 'NavigationActivation interface: attribute entry'
-- 'NavigationActivation interface: attribute from'
-- 'NavigationActivation interface: attribute navigationType'
-- 'NavigationActivation interface: existence and properties of interface object'
-- 'NavigationActivation interface: existence and properties of interface prototype
-  object'
-- 'NavigationActivation interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'NavigationActivation interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- NavigationCurrentEntryChangeEvent interface object length
-- NavigationCurrentEntryChangeEvent interface object name
-- 'NavigationCurrentEntryChangeEvent interface: attribute from'
-- 'NavigationCurrentEntryChangeEvent interface: attribute navigationType'
-- 'NavigationCurrentEntryChangeEvent interface: existence and properties of interface
-  object'
-- 'NavigationCurrentEntryChangeEvent interface: existence and properties of interface
-  prototype object'
-- 'NavigationCurrentEntryChangeEvent interface: existence and properties of interface
-  prototype object''s "constructor" property'
-- 'NavigationCurrentEntryChangeEvent interface: existence and properties of interface
-  prototype object''s @@unscopables property'
-- NavigationDestination interface object length
-- NavigationDestination interface object name
-- 'NavigationDestination interface: attribute id'
-- 'NavigationDestination interface: attribute index'
-- 'NavigationDestination interface: attribute key'
-- 'NavigationDestination interface: attribute sameDocument'
-- 'NavigationDestination interface: attribute url'
-- 'NavigationDestination interface: existence and properties of interface object'
-- 'NavigationDestination interface: existence and properties of interface prototype
-  object'
-- 'NavigationDestination interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'NavigationDestination interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- 'NavigationDestination interface: operation getState()'
-- NavigationHistoryEntry interface object length
-- NavigationHistoryEntry interface object name
-- 'NavigationHistoryEntry interface: attribute id'
-- 'NavigationHistoryEntry interface: attribute index'
-- 'NavigationHistoryEntry interface: attribute key'
-- 'NavigationHistoryEntry interface: attribute ondispose'
-- 'NavigationHistoryEntry interface: attribute sameDocument'
-- 'NavigationHistoryEntry interface: attribute url'
-- 'NavigationHistoryEntry interface: existence and properties of interface object'
-- 'NavigationHistoryEntry interface: existence and properties of interface prototype
-  object'
-- 'NavigationHistoryEntry interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'NavigationHistoryEntry interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- 'NavigationHistoryEntry interface: operation getState()'
-- NavigationPrecommitController interface object length
-- NavigationPrecommitController interface object name
-- 'NavigationPrecommitController interface: existence and properties of interface
-  object'
-- 'NavigationPrecommitController interface: existence and properties of interface
-  prototype object'
-- 'NavigationPrecommitController interface: existence and properties of interface
-  prototype object''s "constructor" property'
-- 'NavigationPrecommitController interface: existence and properties of interface
-  prototype object''s @@unscopables property'
-- 'NavigationPrecommitController interface: operation addHandler(NavigationInterceptHandler)'
-- 'NavigationPrecommitController interface: operation redirect(USVString, optional
-  NavigationNavigateOptions)'
-- NavigationTransition interface object length
-- NavigationTransition interface object name
-- 'NavigationTransition interface: attribute committed'
-- 'NavigationTransition interface: attribute finished'
-- 'NavigationTransition interface: attribute from'
-- 'NavigationTransition interface: attribute navigationType'
-- 'NavigationTransition interface: attribute to'
-- 'NavigationTransition interface: existence and properties of interface object'
-- 'NavigationTransition interface: existence and properties of interface prototype
-  object'
-- 'NavigationTransition interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'NavigationTransition interface: existence and properties of interface prototype
-  object''s @@unscopables property'
 - 'Navigator interface: attribute oscpu'
 - 'Navigator interface: operation taintEnabled()'
 - 'Navigator interface: window.navigator must inherit property "oscpu" with the proper
@@ -9028,16 +8864,6 @@ html/dom/idlharness.https.html:
 - 'Origin interface: operation from(any)'
 - 'Origin interface: operation isSameOrigin(Origin)'
 - 'Origin interface: operation isSameSite(Origin)'
-- PageSwapEvent interface object length
-- PageSwapEvent interface object name
-- 'PageSwapEvent interface: attribute activation'
-- 'PageSwapEvent interface: attribute viewTransition'
-- 'PageSwapEvent interface: existence and properties of interface object'
-- 'PageSwapEvent interface: existence and properties of interface prototype object'
-- 'PageSwapEvent interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'PageSwapEvent interface: existence and properties of interface prototype object''s
-  @@unscopables property'
 - Stringification of document.createElement("track").track
 - Stringification of document.createElement("video").addTextTrack("subtitles").cues
 - Stringification of document.createElement("video").textTracks
@@ -9198,7 +9024,6 @@ html/dom/idlharness.https.html:
   object''s "constructor" property'
 - 'VisibilityStateEntry interface: existence and properties of interface prototype
   object''s @@unscopables property'
-- 'Window interface: attribute navigation'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
   - setting to a new value via Object.setPrototypeOf should throw a TypeError'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
@@ -9211,7 +9036,6 @@ html/dom/idlharness.https.html:
   - setting to a new value via Reflect.setPrototypeOf should return false'
 - 'Window interface: internal [[SetPrototypeOf]] method of interface prototype object
   - setting to a new value via __proto__ should throw a TypeError'
-- 'Window interface: window must inherit property "navigation" with the proper type'
 - Worklet interface object length
 - Worklet interface object name
 - 'Worklet interface: existence and properties of interface object'
@@ -10004,6 +9828,29 @@ intersection-observer/transformed-iframe-004-cross-origin.html:
 # when the test or the text changes.
 intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
+navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
+- Navigation API intercept() focus reset should work if navigation was user-initiated
+- "[harness] TIMEOUT"
+navigation-api/navigate-event/navigate-form-userInitiated.html:
+- "<form> submission fires navigate event"
+navigation-api/navigation-methods/return-value/back-beforeunload.html:
+- back() inside onbeforeunload
+navigation-api/navigation-methods/return-value/forward-beforeunload.html:
+- forward() inside onbeforeunload
+navigation-api/navigation-methods/return-value/navigate-beforeunload.html:
+- navigate() inside onbeforeunload
+navigation-api/navigation-methods/return-value/navigate-rejection-order-beforeunload-unserializablestate.html:
+- navigate() with an unserializable state inside onbeforeunload "DataCloneError",
+  not "InvalidStateError"
+navigation-api/navigation-methods/return-value/navigate-rejection-order-invalidurl-beforeunload.html:
+- navigate() with an invalid URL inside onbeforeunload throws "SyntaxError", not "InvalidStateError"
+navigation-api/navigation-methods/return-value/reload-beforeunload.html:
+- reload() inside onbeforeunload
+navigation-api/navigation-methods/return-value/reload-rejection-order-beforeunload-unserializablestate.html:
+- reload() with an unserializable state inside onbeforeunload throws "DataCloneError",
+  not "InvalidStateError"
+navigation-api/navigation-methods/return-value/traverseTo-beforeunload.html:
+- traverseTo() inside onbeforeunload
 navigation-timing/prefetch-transfer-size-iframe.html:
 - Navigation timing transfer size for a prefetched navigation should be 0.
 # IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *`

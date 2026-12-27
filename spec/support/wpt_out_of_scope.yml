@@ -73949,6 +73949,28 @@ html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-a
   reason: 'Needs prerendering by speculation rules (`<script type=speculationrules>`),
     a WICG proposal (wicg.github.io/nav-speculation) no page here activates. CLAUDE.md
     rule 1: unratified.'
+? html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-cross-origin-redirect-no-bfcache.https.sub.html
+: - name: "[harness] TIMEOUT"
+    reason: Turns the back/forward cache off with `navigator.keyboard.lock()` (disable_bfcache.js),
+      the Keyboard Lock proposal's, which stays with the WICG; without it the pop-up
+      goes no further. What it tests otherwise, `pageswap` on a traversal, spec/navigation_api_spec.rb
+      holds.
+  - name: pageswap on traverse navigation from script
+    reason: Turns the back/forward cache off with `navigator.keyboard.lock()` (disable_bfcache.js),
+      the Keyboard Lock proposal's, which stays with the WICG; without it the pop-up
+      goes no further. What it tests otherwise, `pageswap` on a traversal, spec/navigation_api_spec.rb
+      holds.
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-no-bfcache.https.html:
+- name: "[harness] TIMEOUT"
+  reason: Turns the back/forward cache off with `navigator.keyboard.lock()` (disable_bfcache.js),
+    the Keyboard Lock proposal's, which stays with the WICG; without it the pop-up
+    goes no further. What it tests otherwise, `pageswap` on a traversal, spec/navigation_api_spec.rb
+    holds.
+- name: pageswap on traverse navigation from script
+  reason: Turns the back/forward cache off with `navigator.keyboard.lock()` (disable_bfcache.js),
+    the Keyboard Lock proposal's, which stays with the WICG; without it the pop-up
+    goes no further. What it tests otherwise, `pageswap` on a traversal, spec/navigation_api_spec.rb
+    holds.
 html/browsers/browsing-the-web/navigating-across-documents/010.tentative.html:
 - name: 'Link with onclick form submit to javascript url with delayed document.write
     and href navigation '
@@ -87429,6 +87451,164 @@ intersection-observer/v2/z-index-changes.html:
     occlusion), an Editor''s Draft from 2019 that only Chromium ships. Out of scope
     per CLAUDE.md rule 1 ("Unratified specs default OUT"); re-audit if a second engine
     ships it.'
+navigation-api/navigate-event/dangling-navigate-event-after-bfcache-restore.html:
+- name: navigateerror should not fire when calling pushState after restoring from
+    bfcache
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigate-event/defer/tentative/defer-after-dispatch.html:
+- name: event.deferPageSwap() throws if used after the dispatch phase
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/defer-same-document.html:
+- name: |2
+
+      navigateEvent.deferPageSwap: deferring is not allowed for same-document navigations
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/defer-with-multiple-handlers-and-single-reject.html:
+- name: |2
+
+      navigateEvent.deferPageSwap: rejecting a single handler resumes navigation and ignores
+      other handlers
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/defer-with-multiple-handlers.html:
+- name: |2
+
+      navigateEvent.deferPageSwap: multiple deferring methods should complete before
+      committing
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/defer-with-single-handler-reject.html:
+- name: 'navigateEvent.deferPageSwap: rejecting a handler does not stop navigation'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/defer-with-single-handler.html:
+- name: 'navigateEvent.deferPageSwap: deferring method should complete before committing'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/defer/tentative/restore-after-bfcache.html:
+- name: entries() must contain the forward-history page after navigating back to a
+    bfcached page
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+navigation-api/navigate-event/navigate-history-back-bfcache.html:
+- name: navigate event should fire when traversing to a bfcache hit
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigate-event/replaceState-inside-back-handler-infinite.optional.html:
+- name: infinite replaceState inside a navigate event for navigation.back()
+  reason: 'Marked optional: a `navigate` listener that calls replaceState() without
+    end, for which it expects a SecurityError. HTML "shared history push/replace state
+    steps" throws one of a document that is not fully active and of a URL it can''t
+    be rewritten to, and of no number of calls; here the stack runs out, a RangeError.
+    Chrome 159.0.8154.112 and Firefox 162.0.2 both time out in it (measured 2026-12-27).'
+navigation-api/navigation-activation/activation-after-bfcache-cross-origin-clears-from.html:
+- name: navigation.activation.from must be cleared on cross-origin bfcache restoration
+    when it was previously non-null
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigation-activation/activation-after-bfcache-cross-origin.html:
+- name: navigation.activation must be updated when restored from bfcache
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigation-activation/activation-after-bfcache.html:
+- name: navigation.activation must be updated when restored from bfcache
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigation-history-entry/entries-after-bfcache-in-iframe.html:
+- name: entries() in an iframe must be updated after navigating back to a bfcached
+    page
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigation-history-entry/entries-after-bfcache.html:
+- name: entries() must contain the forward-history page after navigating back to a
+    bfcached page
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
+navigation-api/navigation-methods/forward-to-pruned-entry.html:
+- name: If forward pruning clobbers the target of a traverse, abort
+  reason: 'Expects an AbortError. HTML "performing a navigation API traversal": "Let
+    targetSHE be the session history entry in navigableSHEs whose navigation API key
+    is key. If no such entry exists … reject the finished promise for apiMethodTracker
+    with an "InvalidStateError" DOMException." Firefox 162.0.2 does so and fails it,
+    Chrome 159.0.8154.112 passes (measured 2026-12-27).'
+navigation-api/navigation-methods/reload-service-worker-fetch-event.html:
+- name: reload() appears as a reload to service worker fetch event handlers
+  reason: Reloads /common/blank.html, out of its worker's scope, and expects what
+    the worker would answer. Chrome 159.0.8154.112 and Firefox 162.0.2 both fail it
+    alike ("got "We can't use /common/blank.html because of scope restrictions."",
+    measured 2026-12-27).
+navigation-api/ordering-and-transition/currententrychange-before-popstate-intercept.html:
+- name: currententrychange fires before popstate for navigation.back() and navigation.forward()
+  reason: Expects `popstate` after an intercepted traversal's `navigatesuccess` handlers
+    have not run. HTML "update document for history step application" updates the
+    navigation API's entries, whose commit handler steps finish in microtasks, before
+    it fires popstate. Chrome 159.0.8154.112 and Firefox 162.0.2 both fail it alike
+    ("expected true got false", measured 2026-12-27).
+navigation-api/ordering-and-transition/navigate-204-205-download-then-same-document.html:
+- name: event and promise ordering when navigate() is to a 204s and then to a same-document
+    navigation
+  reason: 'Expects the promises of a navigate() to another document rejected by the
+    navigation after it. HTML "commit a navigate event": "If endResultIsSameDocument
+    is false and apiMethodTracker is non-null, then clean up apiMethodTracker", so
+    nothing settles them afterwards. Firefox 162.0.2 does so and fails it, Chrome
+    159.0.8154.112 rejects them (measured 2026-12-27).'
+- name: event and promise ordering when navigate() is to a 205s and then to a same-document
+    navigation
+  reason: 'Expects the promises of a navigate() to another document rejected by the
+    navigation after it. HTML "commit a navigate event": "If endResultIsSameDocument
+    is false and apiMethodTracker is non-null, then clean up apiMethodTracker", so
+    nothing settles them afterwards. Firefox 162.0.2 does so and fails it, Chrome
+    159.0.8154.112 rejects them (measured 2026-12-27).'
+- name: 'event and promise ordering when navigate() is to a Content-Disposition: attachment
+    responses and then to a same-document navigation'
+  reason: 'Expects the promises of a navigate() to another document rejected by the
+    navigation after it. HTML "commit a navigate event": "If endResultIsSameDocument
+    is false and apiMethodTracker is non-null, then clean up apiMethodTracker", so
+    nothing settles them afterwards. Firefox 162.0.2 does so and fails it, Chrome
+    159.0.8154.112 rejects them (measured 2026-12-27).'
+navigation-api/ordering-and-transition/navigate-cross-document-double.html:
+- name: event and promise ordering when navigate() is called to a cross-document destination,
+    interrupting another navigate() to a cross-document destination
+  reason: 'Expects the promises of a navigate() to another document rejected by the
+    navigation after it. HTML "commit a navigate event": "If endResultIsSameDocument
+    is false and apiMethodTracker is non-null, then clean up apiMethodTracker", so
+    nothing settles them afterwards. Firefox 162.0.2 does so and fails it, Chrome
+    159.0.8154.112 rejects them (measured 2026-12-27).'
+navigation-api/per-entry-events/dispose-after-bfcache.html:
+- name: entries() must contain the forward-history page after navigating back to a
+    bfcached page
+  reason: Needs a back/forward cache, which HTML leaves to the user agent, and takes
+    one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
+    Every document a navigation leaves is destroyed here, its realm its successor's
+    (CLAUDE.md, one document per realm), so a traversal makes it again.
 preload/preload-referrer-policy-subresource-header.tentative.html:
 - name: referrer policy ( -> , cross-origin, cross-origin)
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
