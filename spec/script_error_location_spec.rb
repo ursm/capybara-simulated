@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # An exception an external script throws is reported at its script's URL, resolved — the file an `ErrorEvent` names
 # (Chrome: `http://…/js/a.js`) — at the line and column of its own frame, whatever a page named the function it threw
@@ -76,6 +77,74 @@ RSpec.describe 'script error locations' do
     s.visit '/'
     s.execute_script("const s = document.createElement('script'); s.text = '\\n\\nnull.z'; document.body.append(s)")
     expect(s.evaluate_script('seen')).to eq([[6, 8], [3, 6]])
+  end
+
+  # A value that is no Error has the place it was thrown at, whatever called the code that threw it (Chrome 159 and
+  # Firefox 162: these lines, and these columns but where a string timer is, Firefox's counted from the line that set it).
+  it 'reports where a primitive was thrown' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><button id="b">b</button>
+      <script>
+        window.seen = {};
+        addEventListener('error', (e) => { seen[String(e.error)] = [e.filename, e.lineno, e.colno]; e.preventDefault(); });
+        b.addEventListener('click', () => {
+          throw 'listener';
+        });
+        b.click();
+        b.addEventListener('focus', { handleEvent() { throw 5; } });
+        b.focus();
+        queueMicrotask(() => { throw 'microtask'; });
+        const inner = () => { throw null; };
+        setTimeout(() => { inner(); });
+        setTimeout('throw "string"');
+        setTimeout(() => { try { throw 'first'; } catch (e) { throw e; } });
+        requestAnimationFrame(() => { throw undefined; });
+        new MutationObserver(() => { throw 'observer'; }).observe(b, { attributes: true });
+        b.title = 'x';
+        customElements.define('x-y', class extends HTMLElement { connectedCallback() { throw 'reaction'; } });
+        document.body.append(document.createElement('x-y'));
+        const s = document.createElement('script');
+        s.textContent = '\\nthrow "script"';
+        document.body.append(s);
+        b.addEventListener('blur', { get handleEvent() { throw 'getter'; } });
+        b.blur();
+        customElements.define('x-z', class extends HTMLElement { constructor() { super(); throw 'constructor'; } });
+        document.createElement('x-z');
+      </script>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    s.visit '/'
+    expect(poll_until { s.evaluate_script('Object.keys(seen).length') == 12 }).to be(true)
+    seen = s.evaluate_script('seen')
+    expect(seen.values.map(&:first).uniq).to eq(['http://www.example.com/'])
+    expect(seen.transform_values {|at| at.drop(1) }).to eq(
+      'listener'    => [6, 5],
+      '5'           => [9, 49],
+      'microtask'   => [11, 26],
+      'null'        => [12, 25],
+      'string'      => [1, 1],
+      'first'       => [15, 57],
+      'undefined'   => [16, 33],
+      'observer'    => [17, 32],
+      'reaction'    => [19, 82],
+      'script'      => [2, 1],
+      'getter'      => [24, 52],
+      'constructor' => [27, 12]
+    )
+  end
+
+  # …what is no Error of a constructor the parser runs has none (Chrome and Firefox).
+  it 'tells no place of a primitive a constructor the parser runs throws' do
+    page = <<~HTML
+      <!DOCTYPE html><script>
+        seen = [];
+        onerror = (message, file, line) => { seen.push([message, line]) };
+        customElements.define('x-y', class extends HTMLElement { constructor() { super(); throw 'made'; } });
+      </script><x-y></x-y>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    s.visit '/'
+    expect(s.evaluate_script('seen')).to eq([['Uncaught made', 0]])
   end
 
   # …the lines `document.write` put in none of the document's (Chrome, Firefox: 6 below), and a script of a fragment

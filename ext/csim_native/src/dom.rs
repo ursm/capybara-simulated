@@ -3449,6 +3449,8 @@ pub(crate) struct Dom {
     // …as long as the isolate's compilation cache has stood since this many collections cleared one
     // (script.rs `compilation_cache_clears`)
     pub(crate) compiled_scripts_clears: u64,
+    // The value that is no Error the page's code threw last, until its report asks where (script.rs `watched`).
+    pub(crate) thrown: Option<crate::script::Thrown>,
     // …and the texts of classic scripts the host answers by number, by it — the order they were held in beside them, with
     // each one's length, and their code units all told (subresource_obtain.rs `held_text_in`).
     pub(crate) held_texts: rustc_hash::FxHashMap<u32, v8::Global<v8::String>>,
@@ -3557,6 +3559,8 @@ unsafe extern "C" {
 // isolate's count of them moved on, which the bindings ask before that (navigables.rs `retired`).
 pub(crate) fn retire_context(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::media::document_inactive(scope, cid);
+    // (…nor the value its code last threw, which may be of it)
+    dom(scope).thrown = None;
     if let Some(context) = dom(scope).realm_contexts.remove(&cid) {
         mark_retired(scope, &context);
     }

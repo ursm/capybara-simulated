@@ -399,6 +399,8 @@
 - **Text tracks**: a `<track>`'s WebVTT file is loaded as its track is enabled, by `default` or by its `mode`, with `load`
   and `error`; `video.textTracks`, `addTextTrack()`, `track.cues` and `activeCues`, `VTTCue` with `getCueAsHTML()`,
   `VTTRegion`; and `enter`, `exit` and `cuechange` as the element plays or is sought. Cues are not drawn over the video.
+- An `error` event says where a value that is no `Error` was thrown (`throw 'x'`), its file, line and column, whatever called
+  the code: a listener, a timer, a microtask, an observer.
 - `innerHTML`, `outerHTML` and `page.html` have the text of a `<noscript>` as it is written (`<noscript><img …></noscript>`), not escaped.
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the

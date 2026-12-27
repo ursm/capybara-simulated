@@ -509,7 +509,8 @@ pub(crate) fn worker_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, base:
 }
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
 // is of, code an `eval` or a `Function` made looked through to the script that made it (script.rs `page_frame`) — by
-// its name and the referring script it was compiled with (`referring_of`). What a timer's string handler is
+// its name — an inline one's without the line its text begins on, which a text compiled as it is not counted from
+// (script.rs `document_line`) — and the referring script it was compiled with (`referring_of`). What a timer's string handler is
 // compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where no
 // page's script is on the stack.
 fn active_script_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -517,7 +518,8 @@ fn active_script_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     let cid = realm_id(scope);
     let Some(frame) = crate::script::page_frame(scope) else { return };
     let referring = referring_of(scope, cid, frame.id);
-    let items = [text(scope, &frame.name), referring.to_value(scope)];
+    let name = if frame.name.starts_with("inline://") { frame.name.split('@').next().unwrap_or_default() } else { &frame.name };
+    let items = [text(scope, name), referring.to_value(scope)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // The referring script of the page's script whose code has the script id `id`, as the map of the realm it ran in
