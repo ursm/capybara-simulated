@@ -238,10 +238,13 @@ RSpec.describe 'a lazily loaded iframe' do
     expect(session.evaluate_script('log')).to eq(%w[g slow w c page])
   end
 
-  it 'is not scrolled to, nor loaded, as it is focused' do
-    visit_with
-    expect(after('i.focus()')).to eq([])
-    expect(session.evaluate_script("[scrollY, document.activeElement.id]")).to eq([0, 'i'])
+  it 'is not scrolled to, nor loaded, as it is focused, by a script or by Tab' do
+    [-> { session.execute_script("document.getElementById('i').focus()") }, -> { session.send_keys(:tab) }].each do |focus|
+      visit_with
+      focus.()
+      expect(after('')).to eq([])
+      expect(session.evaluate_script("[scrollY, document.activeElement.id]")).to eq([0, 'i'])
+    end
   end
 
   it 'is at its initial document to a test that enters it' do

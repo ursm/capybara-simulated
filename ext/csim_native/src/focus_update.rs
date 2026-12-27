@@ -763,9 +763,12 @@ pub(crate) fn changed_around(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
 
 // The element the user's focus went to scrolled into view where it is not, centred: Tab's, a label's control, a control
 // whose validity problem is reported — in the documents its frame is in too: Chrome and Firefox alike, where HTML's
-// focusing steps scroll nothing.
+// focusing steps scroll nothing. (…not a frame, one lazy loading put off, with no document made yet, among them: both)
 fn show_focused(scope: &mut v8::PinScope<'_, '_>, area: Option<Entry>) {
     let Some(Entry::Element(el)) = area else { return };
+    if crate::dom::dom(scope).arena.get(el).is_some_and(|n| n.is_frame()) {
+        return;
+    }
     if let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(el) {
         crate::scroll_into_view::show_focused(scope, realm, el);
     }
