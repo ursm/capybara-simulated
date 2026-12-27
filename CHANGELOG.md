@@ -11,6 +11,7 @@
 - A frame's `pageshow` comes after its `<iframe>`'s `load`, and a link, a script or a form leads no page to a `file:` URL, as in
   Chrome and Firefox.
 - An `<iframe>` of a `file:` URL stays at its document, and `open()` of one returns null.
+- A page's getter on `Promise.prototype.constructor` is not called by the platform's own promises.
 - An error of an inline script is reported at the URL its document had as the script ran, whatever `pushState` made of it.
 
 ### Content Security Policy

@@ -40,6 +40,11 @@ const CALL_TIME_INTRINSICS = {
   'Math.min':                             '__csimMathMin',
   'Promise.all':                          '__csimPromiseAll'
 };
+// (…and those it takes of a global as it loads)
+const LOAD_TIME_INTRINSICS = {
+  'Promise.resolve':        '__csimResolvedPromise',
+  'Promise.prototype.then': '__csimThen'
+};
 
 const rewritten = new Set();
 const propertyName = (property) => (property.computed ? undefined : property.key.name ?? property.key.value);
@@ -118,6 +123,9 @@ const polyfillPatches = {
         if (node.type === 'MemberExpression' && CALL_TIME_INTRINSICS[memberPath(node)] !== undefined && parent.type === 'CallExpression' && parent.callee === node && !branded.has(node)) {
           count(intrinsics, memberPath(node));
           edits.push({ start: node.start, end: node.end, text: CALL_TIME_INTRINSICS[memberPath(node)] });
+        } else if (node.type === 'MemberExpression' && LOAD_TIME_INTRINSICS[memberPath(node)] !== undefined) {
+          count(intrinsics, memberPath(node));
+          edits.push({ start: node.start, end: node.end, text: LOAD_TIME_INTRINSICS[memberPath(node)] });
         } else if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'call' && parent.type === 'CallExpression' && parent.callee === node) {
           // (…`f.call(a, …)` as `__csimCall(f, a, …)`: the function first, its arguments after it as they are)
           count(intrinsics, CALL);
@@ -135,8 +143,8 @@ const polyfillPatches = {
         if (stamps.get(name) !== 1) fail(`brands ${name}'s objects in ${stamps.get(name) ?? 0} constructors, not one`);
         if (!brandChecks.has(name)) fail(`has no brand check of ${name} to ask its brand`);
       }
-      for (const path of [...Object.keys(CALL_TIME_INTRINSICS), CALL]) {
-        if (!intrinsics.has(path)) fail(`reads no ${path} at call time, where it is patched to`);
+      for (const path of [...Object.keys(CALL_TIME_INTRINSICS), ...Object.keys(LOAD_TIME_INTRINSICS), CALL]) {
+        if (!intrinsics.has(path)) fail(`reads no ${path}, where it is patched to`);
       }
       if (microtask === null || pipeStep === null || pipeChunkSteps === null) fail("has no microtask queuing, or no pipe's read request, to patch");
       const loop = pipeStep.value.body.body.find((statement) => statement.type === 'ForStatement');
@@ -155,7 +163,7 @@ const polyfillPatches = {
         'import {',
         '  apply as __csimApply, brand as __csimBrand, call as __csimCall, hasBrand as __csimHasBrand,',
         '  hasOwn as __csimHasOwn, isView as __csimIsView, mathMin as __csimMathMin, objectCreate as __csimObjectCreate,',
-        `  promiseAll as __csimPromiseAll } from ${JSON.stringify(PLATFORM)};`
+        `  promiseAll as __csimPromiseAll, resolvedPromise as __csimResolvedPromise, then as __csimThen } from ${JSON.stringify(PLATFORM)};`
       ];
       return { contents: `${imports.join('\n')}\n${contents}`, loader: 'js' };
     });

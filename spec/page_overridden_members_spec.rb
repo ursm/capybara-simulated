@@ -356,6 +356,49 @@ RSpec.describe 'members a page overrides', engine_global: true do
     expect(got).to eq(%w[r1 r2])
   end
 
+  # …nor any of the platform's own reactions, which Web IDL has perform the intrinsic `then` on a promise of the platform's:
+  # none of these reads it in Chrome 159 or Firefox 162 (2026-12-27). A page's own promise handed to the platform is resolved
+  # with, which reads its `constructor` once, as the spec and Firefox have it.
+  it "reacts to its own promises without a page's Promise.prototype.constructor" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><p>text']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const got = {};
+      let reads = 0;
+      const own = Object.getOwnPropertyDescriptor(Promise.prototype, 'constructor');
+      const p = document.querySelector('p');
+      const source = () => new ReadableStream({ start(c) { c.enqueue('x'); c.close(); } });
+      const operations = {
+        fonts:     () => document.fonts.ready,
+        face:      () => new FontFace('f', 'url(/x)').load(),
+        animation: () => p.animate({ opacity: [0, 1] }, 20).finished,
+        navigate:  () => navigation.navigate('#z').finished,
+        intercept: () => { navigation.onnavigate = (e) => e.intercept(); return navigation.navigate('#y').finished; },
+        tee:       () => source().tee()[0].getReader().read(),
+        write:     () => new WritableStream().getWriter().write('x'),
+        pipe:      () => source().pipeTo(new WritableStream()),
+        fetch:     () => fetch('/x'),
+        locks:     () => navigator.locks?.request('l', () => 1),
+        ours:      () => navigation.navigate('#x', { history: 'replace' }).finished
+      };
+      const names = Object.keys(operations);
+      (function next() {
+        const name = names.shift();
+        if (!name) return done(got);
+        reads = 0;
+        Object.defineProperty(Promise.prototype, 'constructor', { configurable: true, get() { reads++; return Promise; } });
+        operations[name]();
+        setTimeout(() => {
+          got[name] = reads;
+          Object.defineProperty(Promise.prototype, 'constructor', own);
+          next();
+        }, 60);
+      })();
+    JS
+    expect(got.reject {|_, reads| reads.zero? }).to eq({})
+  end
+
   # …and the promises the platform hands back are the realm's own, whatever a page (Zone.js) put in `Promise`.
   it "hands back the realm's own promises whatever a page put in Promise" do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
