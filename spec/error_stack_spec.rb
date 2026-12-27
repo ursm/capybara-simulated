@@ -69,4 +69,107 @@ RSpec.describe "an error's stack" do
     expect(s.evaluate_script('seen')).to eq(['Error', 'TypeError: t', 'Named: n', 'x', 'Error: was', '<error>', 'Error'])
     expect(s.evaluate_script('prepared')).to eq([['p', 1, true], 'threw mine'])
   end
+
+  # `Error.stackTraceLimit` counts the page's frames alone, however many of the driver's stand between them.
+  it 'has as many frames as the page asked for' do
+    s = page_with(<<~'JS')
+      const names = (e) => e.stack.split('\n').slice(1).map((l) => l.replace(/^ +at /, '').replace(/ ?\(?inline:.*/, ''));
+      window.seen = {};
+      const target = new EventTarget();
+      let depth = 0;
+      target.addEventListener('deep', function listener() {
+        if (++depth < 6) target.dispatchEvent(new Event('deep'));
+        else seen.deep = names(new Error());
+      });
+      target.dispatchEvent(new Event('deep'));
+      (async function outer() {
+        await null;
+        await (async function inner() { await null; seen.awaited = names(new Error()); })();
+      })();
+      Error.stackTraceLimit = 3;
+      document.body.addEventListener('few', function listener() { seen.few = names(new Error()); });
+      (function a() { (function b() { (function c() { document.body.dispatchEvent(new Event('few')); })(); })(); })();
+      Error.stackTraceLimit = 1;
+      document.body.addEventListener('one', function listener() { seen.one = names(new Error()); });
+      document.body.dispatchEvent(new Event('one'));
+      Error.stackTraceLimit = 0;
+      seen.none = [names(new Error()), Error.stackTraceLimit, Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit')];
+      Error.stackTraceLimit = 10;
+    JS
+    body = 'HTMLBodyElement.listener'
+    expect(poll_until { s.evaluate_script('!!seen.awaited') }).to be(true)
+    expect(s.evaluate_script('seen')).to eq(
+      'deep'    => ['EventTarget.listener'] * 6 + [''],
+      'few'     => [body, 'c', 'b'],
+      'one'     => [body],
+      'none'    => [[], 0, {'value' => 0, 'writable' => true, 'enumerable' => true, 'configurable' => true}],
+      'awaited' => ['inner', 'async outer']
+    )
+  end
+
+  # …of an error made within a page's own `Error.prepareStackTrace` too, whose `stack` V8 formats itself: Chrome's goes on
+  # to the frames beneath the first call through the bindings (`listener`, the script's), which are left out here with them.
+  it "has none of the driver's frames in a page's prepareStackTrace" do
+    s = page_with(<<~'JS')
+      Error.prepareStackTrace = function prepare(e) { return e.message === 'outer' ? new Error('inner').stack : 'prepared'; };
+      document.body.addEventListener('ping', function listener() { window.seen = new Error('outer').stack; });
+      document.body.dispatchEvent(new Event('ping'));
+    JS
+    expect(s.evaluate_script('seen').lines.map {|line| line[/^ +at ([\w.]+)|^.*/] && ($1 || line.chomp) }).to eq(
+      ['Error: inner', 'Error.prepare', 'HTMLBodyElement.listener']
+    )
+  end
+
+  # (…a script with no name, the page's `eval` or a test's own, is the page's too)
+  it 'counts the frames of a script with no name' do
+    s = page_with(<<~'JS')
+      Error.stackTraceLimit = 50;
+      new Error();
+      Error.stackTraceLimit = 2;
+      const target = new EventTarget();
+      eval(`target.addEventListener('ping', function listener() { window.seen = new Error().stack.split('\\n').length - 1; })`);
+      eval(`(function a() { (function b() { target.dispatchEvent(new Event('ping')); })(); })()`);
+      document.body.addEventListener('ping', () => { window.asked = new Error().stack.split('\n')[1].includes('HTMLBodyElement'); });
+    JS
+    s.execute_script "document.body.dispatchEvent(new Event('ping'))"
+    expect(s.evaluate_script('[seen, asked]')).to eq([2, true])
+    expect(page_with("Error.prepareStackTrace = () => { eval('new Error()'); return 'prepared' }; window.seen = new Error().stack").evaluate_script('seen')).to eq('prepared')
+  end
+
+  # (…V8's own text of it, that is)
+  it 'has as many frames where prepareStackTrace reads it itself' do
+    s = page_with(<<~'JS')
+      Error.stackTraceLimit = 2;
+      document.body.addEventListener('ping', function listener() {
+        const e = new Error('m');
+        Error.prepareStackTrace = (e, sites) => { window.read = e.stack; return sites.length; };
+        window.seen = [e.stack, e.stack];
+      });
+      (function a() { document.body.dispatchEvent(new Event('ping')); })();
+    JS
+    expect(s.evaluate_script('seen')).to eq([2, 2])
+    expect(s.evaluate_script('read').lines.map {|line| line[/^ +at ([\w.]+)|^.*/] && ($1 || line.chomp) }).to eq(['Error: m', 'HTMLBodyElement.listener', 'a'])
+  end
+
+  it 'has all of them under a limit near the highest there is, after a higher one' do
+    s = page_with(<<~'JS')
+      Error.stackTraceLimit = Infinity;
+      new Error();
+      Error.stackTraceLimit = 2 ** 31 - 2;
+      document.body.addEventListener('ping', function listener() { window.seen = new Error().stack.split('\n').length - 1; });
+      (function a() { document.body.dispatchEvent(new Event('ping')); })();
+    JS
+    expect(s.evaluate_script('seen')).to eq(3)
+  end
+
+  it "is what the realm's own Error.prepareStackTrace makes of it, whatever `Error.prototype.constructor` is" do
+    s = page_with(<<~'JS')
+      Error.prepareStackTrace = (e, sites) => sites.length;
+      Error.prototype.constructor = class {};
+      window.seen = [new Error().stack];
+      delete Error.prototype.constructor;
+      seen.push(new Error().stack);
+    JS
+    expect(s.evaluate_script('seen')).to eq([1, 1])
+  end
 end

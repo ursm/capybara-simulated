@@ -282,4 +282,28 @@ null.d</script>
       expect { s.evaluate_async_script('/* no callback */') }.to raise_error(Capybara::Simulated::ScriptTimeoutError)
     end
   end
+
+  # An event handler content attribute's error is where its text is in the document (HTML: "the location where the script
+  # body originated"), its syntax error too. Chrome 159 counts the lines of the text from where the parser is as the
+  # attribute is set, the end of its start tag or of the running script, 3, 3, 8, 12 and 12, and Firefox 162 from the
+  # attribute's own first line, 1, 1, 3, 1 and 1, with the columns below.
+  it 'reports an event handler attribute’s error at its line of the document' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8">
+      <script>window.seen = []; onerror = (m, f, l, c, e) => { seen.push([new URL(f).pathname, l, c]); };</script>
+      <p id="one" onclick="1; nope()">x</p><p id="syntax" onclick="1; 2 3">x</p>
+      <p id="broken" onclick="
+
+        nope()">x</p>
+      <p id="set">x</p>
+      <script>
+        document.getElementById('set').setAttribute('onclick', 'nope()'); document.getElementById('set').insertAdjacentHTML('beforeend', '<b onclick="nope()"></b>');
+        for (const id of ['one', 'syntax', 'broken', 'set']) document.getElementById(id).dispatchEvent(new Event('click'));
+        document.querySelector('b').dispatchEvent(new Event('click'));
+      </script>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    s.visit '/'
+    expect(s.evaluate_script('seen')).to eq([['/', 3, 4], ['/', 3, 6], ['/', 6, 3], ['/', 9, 1], ['/', 9, 1]])
+  end
 end

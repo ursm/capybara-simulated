@@ -235,6 +235,28 @@ RSpec.describe 'selecting the text of a page', :engine_global do
         '<table><tr><td>|x</td></tr><tr><td><b> ^</b></td></tr></table>'       => "x\n",
         '<ul><li>|x</li><li>^</li></ul>'                                       => "x\n",
         '<ul><li>| <li>y^</ul>'                                                => "\ny",
+        # (…a blank block with a line after it)
+        '<div>|x</div><div>^</div><div>y</div>'                                => "x\n",
+        '<p>|x</p><p>^</p><p>y</p>'                                            => "x\n\n",
+        '<div>|x</div><div><b> </b>^</div><div>y</div>'                       => "x\n",
+        '<div>|x</div><div>^</div><div><img></div>'                            => "x\n",
+        '<div>|x</div><div><img><i>^</i></div><div>y</div>'                    => "x\n",
+        "<div>|x</div><div style='visibility:hidden'>n^n</div><div>y</div>"    => "x\n",
+        # (…white space beside what is hidden, amid a line)
+        '<div>|x <i hidden>n^</i>y</div>'                                      => 'x ',
+        '<div>|x<i hidden>n^</i> y</div>'                                      => 'x',
+        '<div>|x <i hidden>n^</i></div>'                                       => 'x',
+        '<div>|x</div> <i hidden>n^</i><div>y</div>'                           => "x\n",
+        '<div>x<i hidden>n|</i> y^</div>'                                      => ' y',
+        "<div>|x <i style='visibility:hidden'>n^n</i> y</div>"                 => 'x ',
+        "<div>x <i style='visibility:hidden'>n|n</i> y^</div>"                 => ' y',
+        "<div>x <i style='visibility:hidden'>|n^</i> y</div>"                  => '',
+        '<div>x <i hidden>|n^</i> y</div>'                                     => '',
+        '<p>x |<i hidden>n^</i>y</p>'                                          => '',
+        '<p hidden>x| ^n</p>y'                                                 => '',
+        '<div>|x</div><span>^</span>y'                                         => "x\n",
+        '<div>|x</div><div style="display: contents">^</div><div>y</div>'      => "x\n",
+        '<div>|x</div><div>^</div><hr>'                                        => "x\n",
         "<div>|\uFFFF</div>\uFFFF\uFFFF<div>^y</div>"                          => "\uFFFF\n\uFFFF\uFFFF\n"
       }.each do |html, text|
         expect(value(<<~JS)).to eq(text), html

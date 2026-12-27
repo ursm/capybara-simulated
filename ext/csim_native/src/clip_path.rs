@@ -281,15 +281,23 @@ fn rounded(arena: &RealmArena, id: NodeId, s: &ComputedValues, insets: impl FnOn
 }
 // What the pieces of `id`'s box, broken over columns, leave of what overflows it: each clips it at its own edge, in the
 // axes the box clips in, and nothing in the other — Firefox, and Chrome but past the
-// end of the last piece, where it clips nothing down the column. None of a box that is not broken.
-pub(crate) fn clip_pieces(arena: &RealmArena, id: NodeId) -> Option<ClipPieces> {
+// end of the last piece, where it clips nothing down the column. What `el` draws, or takes a hit at, in the rectangle `at` where
+// the layout put it (None for all of `el`) is clipped by the piece in its own column alone (Chrome and Firefox). None of a box
+// in one piece, but where it clips in one axis alone and what overflows it goes on in the next column.
+pub(crate) fn clip_pieces(arena: &RealmArena, id: NodeId, el: NodeId, at: Option<[f64; 4]>) -> Option<ClipPieces> {
     let axes = crate::hit_test::clip_axes(arena, id);
-    if axes == 0 || !broken(arena, id) {
+    if axes == 0 || !clips_by_column(arena, id) {
         return None;
     }
     let rect = laid_out_box(arena, id)?;
     let insets = |edges| crate::geometry::clip_insets(arena, id, edges);
-    Some(ClipPieces::of(arena, id, &*box_style(arena, id)?, rect, [axes & CLIP_X != 0, axes & CLIP_Y != 0], insets))
+    let pieces = ClipPieces::of(arena, id, &*box_style(arena, id)?, rect, [axes & CLIP_X != 0, axes & CLIP_Y != 0], insets);
+    let Some((across, shifts, column)) = crate::geometry::column_around(arena, el, at, id) else { return Some(pieces) };
+    Some(pieces.in_column(across, &shifts, column))
+}
+// …whether it clips what is in each column by itself.
+pub(crate) fn clips_by_column(arena: &RealmArena, id: NodeId) -> bool {
+    broken(arena, id) || arena.stitched.contains_key(&id) && crate::hit_test::clip_axes(arena, id) != CLIP_X | CLIP_Y
 }
 // Whether a style rounds a corner at all.
 fn rounds_corners(s: &ComputedValues) -> bool {

@@ -5,8 +5,9 @@
 // marks — are drawn as one, each where the cluster is (Chrome and Firefox).
 
 use crate::dom::{register, NodeId, RealmArena};
-use crate::svg_geometry::{apply, invert, is_foreign_object, is_svg, measured, numbers_value, rendered_text, renders_children, text_box_in_viewport, text_of, union_points, viewport_of, NOT_RENDERED};
+use crate::svg_geometry::{apply, ctm, invert, is_foreign_object, is_svg, measured, numbers_value, outer_svg, rendered_text, renders_children, style, text_box_in_viewport, text_of, then, union_points, viewport_of, NOT_RENDERED};
 use crate::svg_text_layout::{text_layout, Fragment};
+use style::computed_values::visibility::T as Visibility;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "svgTextLength", length_op);
@@ -115,6 +116,57 @@ pub(crate) fn text_rects(arena: &RealmArena, node: NodeId, from: u32, to: u32) -
     }
     rects.extend(after);
     Some(rects)
+}
+// The caret position at the viewport point `at` of a hit on `hit` in an SVG: on a text the place in that text, and on an `<svg>`
+// itself in the one of its texts nearest the point, or before its content where it has none — by how far the point is off the box
+// of each stretch laid out in one go, then across that between two characters, as in any line. None on another
+// shape (Chrome, Firefox).
+pub(crate) fn place_at(arena: &RealmArena, hit: NodeId, at: [f64; 2]) -> Option<(NodeId, u32)> {
+    let n = arena.get(hit).filter(|n| is_svg(n))?;
+    // (…what a `<use>` shows is no node of the document: the place before it — Chrome, Firefox)
+    if &*n.local_name == "use" {
+        return Some((n.parent?, arena.child_index(hit) as u32));
+    }
+    let svg = &*n.local_name == "svg";
+    let texts = if svg { texts_in(arena, outer_svg(arena, hit).unwrap_or(hit)) } else { vec![text_of(arena, hit).or((&*n.local_name == "text").then_some(hit))?] };
+    let mut near: Option<(f64, (NodeId, u32))> = None;
+    for text in texts {
+        let to_viewport = ctm(arena, text, true);
+        for f in fragments(arena, text).filter(|f| !f.hidden && style(arena, f.owner).is_some_and(|s| s.get_inherited_box().visibility == Visibility::Visible)) {
+            let m = then(&to_viewport, &f.map());
+            let Some([x, y]) = invert(&m).map(|m| apply(&m, at[0], at[1])) else { continue };
+            let clusters = f.clusters();
+            let (Some(first), Some(last)) = (clusters.first(), clusters.last()) else { continue };
+            let [left, right] = [first.edges[0].min(last.edges[0]), first.edges[1].max(last.edges[1])];
+            let [nx, ny] = apply(&m, x.clamp(left, right), y.clamp(-f.asc, f.desc.max(-f.asc)));
+            let off = (nx - at[0]).hypot(ny - at[1]);
+            if near.as_ref().is_some_and(|&(d, _)| off >= d) {
+                continue;
+            }
+            // (…before the first character whose middle the point is not past)
+            let past = |c: &&Cluster| {
+                let middle = (c.edges[0] + c.edges[1]) / 2.0;
+                if f.rtl { middle <= x } else { x <= middle }
+            };
+            let offset = clusters.iter().find(past).map_or_else(|| f.offsets[last.units[1] - 1] + 1, |c| f.offsets[c.units[0]]);
+            near = Some((off, (f.text, offset)));
+        }
+    }
+    near.map(|(_, place)| place).or(svg.then_some((hit, 0)))
+}
+// The `<text>`s drawn in the `<svg>` `root`, in document order.
+fn texts_in(arena: &RealmArena, root: NodeId) -> Vec<NodeId> {
+    let mut texts = Vec::new();
+    let mut within = vec![root];
+    while let Some(id) = within.pop() {
+        let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { continue };
+        if &*n.local_name == "text" {
+            texts.push(id);
+        } else if renders_children(n) {
+            within.extend(n.children.iter().rev());
+        }
+    }
+    texts
 }
 // How far `count` characters from the one numbered `from` advance, those there are — a cluster's with its first; none where
 // there is no such character.

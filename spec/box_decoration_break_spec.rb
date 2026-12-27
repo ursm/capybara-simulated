@@ -121,4 +121,111 @@ RSpec.describe 'box-decoration-break' do
     expect(pieces_of('aa <span id=s style="margin-left:-8px;border-left:8px solid">bb cc</span>')).to eq([[28, 68]])
     expect(pieces_of('aa <span id=s style="margin-left:-8px;border-left:8px solid"></span> cc')).to eq([[28, 8]])
   end
+
+  # A block broken over columns, 90px wide, 20px apart and 60px tall: every piece has all its edges, and the content room for
+  # them (CSS Fragmentation 3 §5.4; ext/csim_native/src/layout/columns.rs `Clones`). Chrome's and Firefox's figures alike but
+  # where one is named (measured 2026-12-27).
+  describe 'on a block in columns' do
+    let(:row) { '<p></p>' }
+
+    # The client rects, `x y width height`, of the box `#c` and of each `.r` in the columns.
+    def rects(body, css = '')
+      html = <<~HTML
+        <!doctype html><meta charset=utf-8>
+        <style>
+          body { margin: 0 } p { margin: 0; height: 20px }
+          #m { columns: 3; column-gap: 20px; width: 310px; height: 60px; column-fill: auto }
+          #c { box-decoration-break: clone; padding: 10px 0 }
+        </style>
+        <div id=m style="#{css}">#{body}</div>
+      HTML
+      session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] })
+      session.visit '/'
+      session.evaluate_script(<<~JS)
+        [...document.querySelectorAll('#c, .r')].map((e) => [...e.getClientRects()].map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join(' ')))
+      JS
+    end
+
+    it 'has its padding and border in every column' do
+      expect(rects("<div id=c>#{row * 5}</div><p class=r></p>")).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 40'], ['220 40 90 20']])
+      expect(rects("<div id=c style='padding:5px 0;border:5px solid'><div class=r>#{row * 4}</div></div>")).to eq([['0 0 90 60', '110 0 90 60'], ['5 10 80 40', '115 10 80 40']])
+    end
+
+    it 'has the edges of each cloned box around the content, and none of a sliced one' do
+      expect(rects("<div id=c><div class=r style='box-decoration-break:clone;border:4px solid'>#{row * 3}</div></div>")).to eq([['0 0 90 60', '110 0 90 56'], ['0 10 90 40', '110 10 90 36']])
+      expect(rects("<div id=c><div class=r style='border:4px solid'>#{row * 3}</div></div>")).to eq([['0 0 90 60', '110 0 90 48'], ['0 10 90 40', '110 10 90 28']])
+    end
+
+    it 'breaks a height it is given, least or not, by the content between the edges' do
+      expect(rects("<div id=c style='height:100px'></div>")).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 40']])
+      expect(rects("<div id=c style='min-height:90px'>#{row}</div><p class=r></p>")).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 30'], ['220 30 90 20']])
+    end
+
+    # (Chrome's figures, which css-break/box-decoration-break-clone-007.html asks for alone; Firefox counts them once,
+    # 60, 60 and 40 tall for the first)
+    it 'counts all the edges in a `border-box` height' do
+      box = ->(style, content = '') { rects("<div id=c style='box-sizing:border-box;#{style}'>#{content}</div><p class=r></p>") }
+      two = [['0 0 90 60', '110 0 90 60'], ['220 0 90 20']]
+      expect(box.('height:120px')).to eq(two)
+      expect(box.('height:100px')).to eq([['0 0 90 60', '110 0 90 40'], ['110 40 90 20']])
+      expect(box.('min-height:120px', row)).to eq(two)
+      expect(box.('height:120px', row)).to eq(two)
+      # (…where that leaves less than the edges for the last column, they are there whole all the same: neither engine's, 10
+      # tall in Chrome, that much of the edges cut off, and 30 in Firefox)
+      expect(box.('height:70px')).to eq([['0 0 90 60', '110 0 90 20'], ['110 20 90 20']])
+      # …which what overflows it does not move, nor what is taller than its least height
+      expect(box.('min-height:70px', row * 5)).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 40'], ['220 40 90 20']])
+    end
+
+    it 'balances the columns with the edges in each' do
+      auto = 'columns:2;width:200px;height:auto;column-fill:balance'
+      expect(rects("<div id=c>#{row * 6}</div>", auto)).to eq([['0 0 90 80', '110 0 90 80']])
+      expect(rects("<div id=c>#{row * 5}</div><p class=r></p>", auto)).to eq([['0 0 90 80', '110 0 90 60'], ['110 60 90 20']])
+    end
+
+    it 'balances them no longer than they need where the edges leave room at a break' do
+      height = ->(count, body) { rects("<div class=r style='columns:#{count};column-gap:20px;width:#{count * 110 - 20}px'>#{body}</div>", 'columns:auto;width:auto;height:auto').first.first[/\d+\z/].to_i }
+      box    = ->(style, rows) { "<div style='box-decoration-break:clone;#{style}'>#{row * rows}</div>" }
+      expect(height.(3, box.('padding:10px 0;margin-bottom:10px;break-inside:avoid', 1) * 4)).to eq(90)
+      expect(height.(2, box.('padding:10px 0', 3) + "<div style='border:2px solid'>#{row * 3}</div>")).to eq(80)
+      expect(height.(6, "<div style='height:353px'></div>" + box.('border:20px solid', 1).sub('<p>', "<p style='height:35px'>"))).to eq(75)
+    end
+
+    it 'has them on a float, a flex or a grid container, and a multi-column one' do
+      expect(rects("<div id=c style='float:left;width:40px'>#{row * 4}</div>")).to eq([['0 0 40 60', '110 0 40 60']])
+      expect(rects("<div id=c style='display:flex'><div class=r style='flex:1;height:90px'></div></div>")).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 30'], ['0 10 90 40', '110 10 90 40', '220 10 90 10']])
+      expect(rects("<div id=c style='display:grid'>#{row * 5}</div>")).to eq([['0 0 90 60', '110 0 90 60', '220 0 90 40']])
+      expect(rects("<div id=c><div class=r style='columns:2;column-gap:0'>#{row * 7}</div></div>")).to eq([['0 0 90 60', '110 0 90 50'], ['0 10 90 40', '110 10 90 30']])
+      expect(rects("<div id=c style='columns:2;column-gap:0'>#{row * 7}</div>")).to eq([['0 0 90 60', '110 0 90 50']])
+    end
+
+    it 'has them round neither what comes before it nor what overflows it' do
+      above = "<div style='height:50px'></div><div class=r style='height:10px'></div>"
+      expect(rects("#{above}<div id=c style='margin-top:-10px'>#{row * 2}</div>")).to eq([['0 50 90 10'], ['0 50 90 10', '110 0 90 60']])  # (…the second of `#c` alone in Chrome)
+      inner = "<div class=r style='box-decoration-break:clone;border-bottom:10px solid;height:60px'></div>"
+      expect(rects("<div id=c style='height:40px'>#{inner}</div>")).to eq([['0 0 90 60', '110 0 90 0'], ['0 10 90 50', '110 0 90 30']])
+    end
+
+    # (…though the break is before the end of its length, where that is in the column: nothing of the box is left after it)
+    it 'has them round nothing after the column the length of the box ends in' do
+      block = "<div class=r style='break-inside:avoid;height:30px'></div>"
+      over  = ->(style, above) { rects("<div id=c style='border:0;#{style}'><div style='height:#{above}px'></div>#{block}</div>") }
+      ended = [['0 0 90 60', '110 0 90 0'], ['110 0 90 30']]
+      expect(over.('padding:25px 0 0;height:35px', 25)).to eq(ended)
+      expect(over.('padding:25px 0 3px;height:60px;box-sizing:border-box', 25)).to eq(ended)
+      expect(over.('padding:25px 0 3px;height:30px', 22)).to eq([['0 0 90 58', '110 0 90 0'], ['110 0 90 30']])
+      expect(rects("<div class=r style='box-decoration-break:clone;padding-top:10px'><div id=c style='border:0;padding:15px 0 0;height:35px'><div style='height:25px'></div>#{block}</div></div>")).to eq(
+        [['0 0 90 60', '110 0 90 0'], ['0 10 90 50', '110 0 90 0'], ['110 0 90 30']]
+      )
+      # …but where some of it is, or its height is what the content makes it
+      expect(over.('padding:25px 0 0;height:36px', 25)).to eq([['0 0 90 60', '110 0 90 26'], ['110 25 90 30']])
+      expect(over.('padding:25px 0 0;min-height:35px', 25)).to eq([['0 0 90 60', '110 0 90 55'], ['110 25 90 30']])
+    end
+
+    # (…with a pixel of the content in each column they are too much for: Chrome. Firefox never ends)
+    it 'goes on where the edges leave no room' do
+      expect(rects("<div id=c style='padding:35px 0'><div style='height:3px'></div></div>")).to eq([['0 0 90 71', '110 0 90 71', '220 0 90 71']])
+      expect(rects("<div id=c style='padding:70px 0 0;box-sizing:border-box;min-height:190px'><div style='height:3px'></div></div>").first.size).to eq(3)
+    end
+  end
 end

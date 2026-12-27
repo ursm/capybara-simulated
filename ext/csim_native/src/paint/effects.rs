@@ -326,7 +326,7 @@ impl Painter<'_> {
                 let (Layer::Box(at) | Layer::Content(at) | Layer::Outline(at) | Layer::Collapsed(at)) = page.layers[i] else { continue };
                 let mut inked = Vec::new();
                 self.reached_by(page, i, bbox, true, &mut |b| inked.push(b));
-                let clips = self.clip_chain(at, matches!(page.layers[i], Layer::Content(_)));
+                let clips = self.clip_chain(at, None, matches!(page.layers[i], Layer::Content(_)));
                 for [x, y, w, h] in inked.into_iter().filter(|r| r[2] > 0.0 && r[3] > 0.0) {
                     let Some([left, top, right, bottom]) = left_by(&clips, [x, y, x + w, y + h]) else { continue };
                     let ink = [left, top, right - left, bottom - top];
@@ -370,7 +370,7 @@ impl Painter<'_> {
         let steps = self.steps(of, filter, rect, false);
         let mask = self.mask_of(of, rect);
         let clips = if clipped {
-            self.clip_chain(of.el, false)
+            self.clip_chain(of.el, None, false)
         } else if cut {
             self.own_clips(of.el)
         } else {

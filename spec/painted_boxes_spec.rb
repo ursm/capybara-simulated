@@ -534,6 +534,16 @@ RSpec.describe 'painted boxes' do
     })
   end
 
+  it "leaves a fieldset's border behind its legend out of the first of its pieces alone" do
+    session = visit(<<~HTML)
+      <div style="columns:2;column-gap:20px;width:200px;height:60px;column-fill:auto"><fieldset style="margin:0;padding:0;border:10px solid red;height:80px;box-sizing:border-box">
+      <legend style="padding:0;margin-left:20px;height:30px;width:20px"></legend></fieldset></div>
+    HTML
+    expect_pixels(shot(session), {
+      [5, 5] => page, [5, 15] => red, [25, 15] => red, [40, 15] => page, [60, 15] => red, [5, 55] => red, [60, 55] => page, [115, 5] => red, [150, 5] => page, [150, 15] => red
+    })
+  end
+
   # The box of a `::first-line` is round all that is on the line, as tall as its font's glyphs, under the inline boxes on it.
   # (Chrome 159 and Firefox 162; but Firefox stretches a gradient over the width of all the block's lines.)
   it "paints a first line's background and its lines" do

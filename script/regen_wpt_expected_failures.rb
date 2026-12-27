@@ -24,6 +24,10 @@
 #   - "Appending to a text node"        # IN-scope: subtest currently FAIL/TIMEOUT
 #   "dom/nodes/some-broken.html": HARNESS_ERROR   # harness never completed
 #
+# What is written by hand in the two files stays: their headers, and the comment above an entry (why its failure is none
+# to chase for now). An entry whose failures are the same is left as it is written, so a run with no change in results
+# changes neither file (spec/support/wpt_allowlist_file.rb).
+#
 # Serialized with Psych (not String#inspect) so the writer's escape grammar is
 # the exact inverse of the gate's YAML.safe_load_file reader — a subtest name
 # containing e.g. `#{` would make an inspect-quoted scalar that Psych rejects.
@@ -35,6 +39,7 @@
 require 'etc'
 require 'tmpdir'
 require 'fileutils'
+require_relative '../spec/support/wpt_allowlist_file'
 require_relative '../spec/support/wpt_runner'
 
 # A `.tentative` test (or one under a `tentative/` directory) targets an unratified
@@ -142,167 +147,6 @@ def unshipped_reason(rel, name = '')
     MEDIA_TRACKS_REASON
   end
 end
-
-# The note of the transformed-iframe files that hold an edge-on frame's target to be out of sight.
-TARGET_IN_A_FRAME_ON_EDGE =
-  'IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does ' \
-  'not intersect ("Target is not visible as it\'s rotated perpendicularly to viewport", `assert_false(isIntersecting)`). ' \
-  'Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect and rootBounds intersect or are ' \
-  'edge-adjacent, even if the intersection has zero area (because rootBounds or targetRect have zero area)", and the ' \
-  'frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the driver report it intersecting, its ratio 0 ' \
-  '(measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg) rotateZ(20deg)` a rectangle 199.34 by 0, under ' \
-  '`rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check when the test or the text changes.'
-
-# The note of the two list files that accumulate a `<length-percentage>` over iterations.
-LENGTH_PERCENTAGE_ACCUMULATED =
-  'IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third iteration ' \
-  'under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated. Current Web ' \
-  'Animations 2 has, "current iteration times", "the property value of target property on keyframe" replaced with "the ' \
-  'result of combining the property value on the final keyframe … with the property value on keyframe … using the ' \
-  'accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome 159 has no ' \
-  '`iterationComposite` (measured 2026-12-26). Re-check when the test changes.'
-
-# In-scope files whose failures are the driver following the spec's CURRENT text where the test asserts otherwise, and
-# the text is not withdrawn — so no earned out-of-scope (CLAUDE.md rule 1, case 3, needs a withdrawn text), but no
-# backlog to chase either until one of the two changes. Each note is written above its file's entry in the in-scope
-# allowlist, quoting both, so the next regen keeps it. Map: rel => note.
-IN_SCOPE_NOTES = {
-  'css/css-properties-values-api/animation/custom-property-animation-length-percentage-comma-list.html' =>
-    LENGTH_PERCENTAGE_ACCUMULATED,
-  'css/css-properties-values-api/animation/custom-property-animation-length-percentage-space-list.html' =>
-    LENGTH_PERCENTAGE_ACCUMULATED,
-  'css/css-properties-values-api/animation/custom-property-animation-transform-function.html' =>
-    'IN SCOPE, against the test: it has the `<transform-function>` `translateX(250px)` added to `translateX(100px)` make ' \
-    '`translateX(350px)`, as their accumulation does. Current css-properties-values-api-1 §2.5 has a transform function ' \
-    'interpolate "as per the transform property", and css-transforms-2 §15 "Addition of two transform lists Va and Vb is ' \
-    'defined as list concatenation": `translateX(100px) translateX(250px)`, as Firefox 162 has it; Chrome 159 has the ' \
-    'test\'s (measured 2026-12-26). Re-check when the test or the text changes.',
-  'css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html' =>
-    'IN SCOPE, against the test: it has no transition run from `translateX(100px)` to `translateX(200px) rotate(90deg)` ' \
-    'for the syntax `<transform-function>|<transform-list>`. Current css-properties-values-api-1 §2.5: "a value that ' \
-    'parsed as a <transform-list>, a <transform-function>, or a <transform-function>+ instead interpolates as per the ' \
-    'transform property", which interpolates those two. Firefox 162 runs it, Chrome 159 does not (measured 2026-12-26). ' \
-    'Re-check when the test or the text changes.',
-  'navigation-timing/response-start-after-coop-bcg-switch.https.html' =>
-    'IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *` ' \
-    'that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the ' \
-    'request has a referrer and "navigation TAO check given navigationParams\'s response and navigationParams\'s origin ' \
-    'returns success", and Fetch\'s "navigation TAO check" has "If taoValues contains "*", then continue" — ' \
-    'redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25). ' \
-    'Re-check when the test or the text changes.',
-  'svg/types/scripted/SVGLength-px.html' =>
-    'IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a basis ' \
-    'of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is ' \
-    'converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).',
-  'html/browsers/the-window-object/BarProp.window.js' =>
-    'IN SCOPE, a justified gap (CLAUDE.md, rule 1): "BarProp objects of an auxiliary Window" asserts that the Document of ' \
-    "a pop-up's initial about:blank is replaced as its navigation to a document of its origin commits " \
-    '(`assert_not_equals(openee.tiedToGlobalObject, openee.document)`), the Window kept. The driver keeps the Window and ' \
-    'renews the Document object in place (v8_runtime.rb `reuse_window_realm`): one document per realm. Its other subtest ' \
-    'holds text whatwg/html #6530 withdrew and is out of scope (wpt_out_of_scope.yml).',
-  'html/browsers/browsing-the-web/navigating-across-documents/javascript-url-referrer.window.js' =>
-    'IN SCOPE, against the test: it asserts that a `javascript:` URL\'s document has the referrer of the one it replaces ' \
-    '(`assert_equals(referrer, originalReferrer, ...)`). Current HTML "evaluate a javascript: URL" makes its navigation ' \
-    'params with "request: null", and "create and initialize a Document object" sets a referrer only "If ' \
-    'navigationParams\'s request is non-null"; the old referrer goes to the new entry\'s document state ("request ' \
-    'referrer: oldDocState\'s request referrer"), what a reload sends. So the document\'s is the empty string, a thing the ' \
-    'text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome ' \
-    'keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.',
-  'css/css-flexbox/intrinsic-size/row-005.html' =>
-    'IN SCOPE, subtest 4 (items of `flex: 1 0 200px` and `flex: 1 1 400px`, `width: 50px` each, 100px of content in them): ' \
-    'CSS Flexbox 1 §9.9.3 makes an item\'s contribution "the larger of its outer min-content size and outer preferred size ' \
-    'if that is not an automatic size", then "capped by the item\'s flex base size if the item is not growable, floored by ' \
-    'the item\'s flex base size if the item is not shrinkable", 300 in all. The driver has 250, as Chrome 159, which leaves ' \
-    '"the larger of" out; Firefox 162, which leaves the floor out too, 100. The two differ, so the text decides, and no ' \
-    'browser follows it (measured 2026-12-24).',
-  'service-workers/cache-storage/crashtests/cache-response-clone.https.html' =>
-    'IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took has ' \
-    'been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body\'s stream. ' \
-    'Set body\'s stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError. The driver ' \
-    'and Chrome 159 throw it; Firefox keeps the same stream, unlocked (measured 2026-12-22). The text is not withdrawn. ' \
-    'Re-check when the test or the text changes.',
-  'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html' =>
-    'IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside ' \
-    'the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that ' \
-    'navigates (`assert_equals(getParamValue(iframe, \'n2\'), null)`). Current HTML has the outer one replace it: the ' \
-    'inner `submit()` plans its navigation first, then the outer submission goes on past "Set form\'s firing submission ' \
-    'events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If ' \
-    'the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox ' \
-    '162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.',
-  'intersection-observer/clip-path-animation.html' =>
-    'IN SCOPE, against the test: it asserts that a target\'s own `clip-path: inset(30%)` clips its intersection. Current ' \
-    'Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the ' \
-    'containing block of target", and only "If container has a content clip or a css clip-path property, update ' \
-    'intersectionRect by applying container\'s clip" — nothing clips a target by its own. Chrome 159 does (an unclipped ' \
-    '100px target of `inset(30%)`: ratio 0.16); Firefox 162 and the driver don\'t (1; measured 2026-12-22). Re-check when ' \
-    'the test or the text changes.',
-  'intersection-observer/scroll-margin-propagation.html' =>
-    'IN SCOPE, against the test: it holds a target in a cross-origin frame to the scroll margin of the scrollers up to ' \
-    'the first cross-origin boundary (an implementation note of w3c/IntersectionObserver#431). Current Intersection ' \
-    'Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a same-origin-domain target" — ' \
-    'none for a cross-origin-domain one, as Chrome 159 and the driver have it; Firefox 162 does as the test asserts ' \
-    '(measured 2026-12-22). Re-check when the test or the text changes.',
-  'intersection-observer/target-in-detached-document.html' =>
-    'IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection ' \
-    'Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the ' \
-    'previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured ' \
-    '2026-12-22). Re-check when the test or the text changes.',
-  **%w[003-cross-origin 003-same-origin 004-cross-origin 004-same-origin].to_h {|name| ["intersection-observer/transformed-iframe-#{name}.html", TARGET_IN_A_FRAME_ON_EDGE] },
-  'clipboard-apis/async-navigator-clipboard-basics.https.html' =>
-    'IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError. ' \
-    'Current Clipboard APIs "write(data)": "If data\'s size is greater than 1, and the current operating system does ' \
-    'not support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If ' \
-    'sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"" ' \
-    '(w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test ' \
-    'or the text changes.',
-  'clipboard-apis/async-write-image-read-image.https.html' =>
-    'IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" ' \
-    'says "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError" ' \
-    'DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.',
-  'clipboard-apis/clipboard-item.https.html' =>
-    'IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the ' \
-    'constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then ' \
-    'throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured ' \
-    '2026-12-24). Re-check when the test or the text changes.',
-  'html/semantics/forms/the-button-element/active-onblur.html' =>
-    'IN SCOPE, against the test: it asserts that `document.querySelector(\':active\')` is the button Space is held on, ' \
-    'and says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" ' \
-    'be "being activated", and notes ":active also matches flat tree ancestors of elements that are being activated" ' \
-    '— so the first match is the `html` element, as under a pointer. Re-check when the test or the text changes.',
-  'html/semantics/forms/the-input-element/input-type-change-value.html' =>
-    'IN SCOPE, against the test: it asserts that a color input\'s "#000000", never set, is "" as its type becomes ' \
-    'text. Current HTML "update an input element\'s type" changes the value only where the old state\'s or the new ' \
-    'one\'s `value` is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which ' \
-    'leaves "#000000" a text input\'s value: the color state\'s own sanitization had set it. Chrome keeps it, Firefox ' \
-    'does not (measured 2026-12-24). Re-check when the test or the text changes.',
-  'html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html' =>
-    'IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was ' \
-    'removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject\'s node document\'s ' \
-    'top layer does not already contain subject, then add an element to the top layer given subject" — it is in it still, ' \
-    'where it was. Chrome and Firefox keep it there too (measured 2026-12-24). Re-check when the test or the text changes.',
-  'html/semantics/popovers/light-dismiss-remove-target.html' =>
-    'IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by ' \
-    'its listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the ' \
-    'pointerdown and, at the pointerup, "Let sameTarget be true if ancestor is document\'s popover pointerdown target" ' \
-    '— null for both, outside every popover — then hides. Firefox hides it, Chrome does not (measured 2026-12-24). ' \
-    'Re-check when the test or the text changes.',
-  'html/semantics/popovers/popover-light-dismiss-contextmenu.html' =>
-    'IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of ' \
-    'that press. Current HTML "light dismiss open popovers" has no word of a button: "set document\'s popover ' \
-    'pointerdown target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover ' \
-    'being open yet, and the pointerup finds the same null target and hides it. Firefox hides it, Chrome does not ' \
-    '(measured 2026-12-24). Re-check when the test or the text changes.',
-  'html/semantics/popovers/popover-events.html' =>
-    'IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" ' \
-    'expects two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker ' \
-    'is not null, "Set oldState to element\'s popover toggle task tracker\'s old state" and "Remove element\'s popover ' \
-    'toggle task tracker\'s task from its task queue" — one event. Firefox fires one (measured 2026-12-24). Re-check ' \
-    'when the test or the text changes.',
-  'html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html' =>
-    'IN SCOPE, against the test: it expects two `toggle` events of a popover hidden in its own focusing steps, which ' \
-    'current HTML "queue a popover toggle event task" coalesces into one (see popover-events.html). Re-check when the ' \
-    'test or the text changes.'
-}.freeze
 
 files = WptRunner.test_files
 warn "Running #{files.size} WPT files…"
@@ -533,82 +377,11 @@ files.each do |rel|
 end
 warn ''   # close the workers' \r progress line before the summary
 
-in_hdr = <<~H
-  # WPT IN-SCOPE backlog — subtests that currently fail but are real driver gaps
-  # we intend to fix (the conformance roadmap). Earned out-of-scope failures live
-  # in wpt_out_of_scope.yml. The gate (spec/support/wpt_gate.rb) loads BOTH and checks the
-  # union symmetrically: a non-PASS subtest in NEITHER file -> RED; a listed subtest
-  # that now PASSes -> RED. New failures default here (in-scope) until shown to be
-  # an earned non-goal, then moved to wpt_out_of_scope.yml with a reason.
-  #
-  # Each entry is one file: a list of not-yet-passing subtest names, or the string
-  # HARNESS_ERROR if the harness never completed. A harness status other than OK is a
-  # pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`), and so is
-  # what became of a crashtest that failed (`[crashtest] never dropped test-wait`).
-  # Shrinking THIS file is the roadmap.
-  #
-  # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
-  #
-H
-
-out_hdr = <<~H
-  # WPT OUT-OF-SCOPE failures — subtests that fail because they need a subsystem we
-  # deliberately do NOT model (per CLAUDE.md rule 1): a RENDERING engine (glyph shaping
-  # — kerning / ligatures — and the line-breaking algorithm; bidi is IN scope), a real async runtime,
-  # legacy-multibyte / Unicode-version-tied
-  # encoding tables, or a spec edge no real library/app depends on. NOT "layout" wholesale:
-  # box layout IS modeled (CLAUDE.md lists it as already in scope), so a failing geometry
-  # or resolved-value subtest is a coarse-model gap to diagnose, not an automatic exclusion.
-  # …and this header is the rule's own best example, THREE times: it kept naming `flex / grid track sizing`
-  # after that was retired on 2026-08-31, `display: contents` after CLAUDE.md moved it to "already in scope"
-  # on 2026-09-20 (the oracle models it in ONE enumeration and matches Chrome on thirty-one shapes — see
-  # `spec/display_contents_spec.rb`), and then it said both again: the corrections were made in the YAML by
-  # hand and this TEMPLATE was not, so the next regen reverted them silently. No allowlist ENTRY cited any of
-  # the three, so nothing was orphaned; only the header lied about why the list exists. Fix it HERE.
-  # A REASON GOES STALE when the subsystem it names gets built, and the entry then has to move:
-  # 1023 inset / used-value subtests came back on the first such sweep, and 1189 more on the
-  # 2026-08-31 audit (innerText's rendered-text collection, elementFromPoint / caret-from-point,
-  # pseudo-element computed style, the CSS animation and transition event families, IDNA,
-  # render-blocking, and every entry that blamed "no layout engine" for what is really the
-  # test_driver input shim discarding coordinates). Re-read the reasons here whenever an engine
-  # lands. These are NOT a backlog; each carries the reason it is earned out-of-scope. The
-  # in-scope roadmap is wpt_expected_failures.yml.
-  # One more kind is earned: a test that holds text the spec has since WITHDRAWN, where the
-  # current draft says the opposite (spec over a stale test, as over Blink — CLAUDE.md rule 1, case 3).
-  # Its reason quotes both texts, so it can be re-checked the day the test is updated.
-  # And a third: a test that holds the text where Chrome and Firefox both do the same other thing, which the driver does with
-  # them (CLAUDE.md rule 1, case 4). Its reason quotes the text and both engines' answer with their versions; where the
-  # two differ, the text decides and the subtest stays in scope.
-  #
-  # The gate (spec/support/wpt_gate.rb) merges this with the in-scope file and checks the union
-  # symmetrically, so an out-of-scope subtest that starts PASSing still turns RED (move
-  # it to the in-scope file / delete it). Format per file: a list of {name, reason} —
-  # or a single {name: HARNESS_ERROR, reason} entry for a whole file whose harness
-  # never completes as an earned non-goal (e.g. a target=_blank test that hangs
-  # without a real multi-window model); if such a file later completes, the gate goes
-  # RED so it gets reclassified.
-  #
-  # regen_wpt_expected_failures.rb PRESERVES these classifications + reasons across
-  # runs; to reclassify, move a line between this file and wpt_expected_failures.yml.
-  #
-H
-
-# Key-sorted hashes, emitted by Psych: real YAML escaping so every subtest name
-# round-trips through YAML.safe_load_file byte-for-byte.
-in_ordered  = in_map.keys.sort.each_with_object({})  {|rel, h| h[rel] = in_map[rel] }
-out_ordered = out_map.keys.sort.each_with_object({}) {|rel, h| h[rel] = out_map[rel] }
-
-# (…each file's entry emitted on its own — the form Psych gives its key whatever it is: plain, quoted, or `? key` past 128
-# characters — and each IN_SCOPE_NOTES note, wrapped, a comment above its file's; one whose file passes now named, for its
-# note to go)
-in_yaml = "---\n" + in_ordered.map {|rel, entry|
-  note = IN_SCOPE_NOTES[rel]
-  comment = note ? note.scan(/\S.{0,114}(?=\s|\z)/).map {|line| "# #{line}\n" }.join : ''
-  comment + {rel => entry}.to_yaml.delete_prefix("---\n")
-}.join
-(IN_SCOPE_NOTES.keys - in_map.keys).each {|rel| warn "IN_SCOPE_NOTES: #{rel} has no in-scope failure now — drop its note" }
-File.write(WptRunner::EXPECTED_PATH, in_hdr + in_yaml)
-File.write(WptRunner::OUT_OF_SCOPE_PATH, out_hdr + out_ordered.to_yaml)
+{WptRunner::EXPECTED_PATH => in_map, WptRunner::OUT_OF_SCOPE_PATH => out_map}.each do |path, contents|
+  file = WptAllowlistFile.new(File.read(path))
+  file.noted_without(contents).each {|rel| warn "#{File.basename(path)}: #{rel} has nothing left there — its comment goes with it" }
+  File.write path, file.update(contents)
+end
 
 warn "wrote #{WptRunner::EXPECTED_PATH}"
 warn "  and  #{WptRunner::OUT_OF_SCOPE_PATH}"

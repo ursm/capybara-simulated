@@ -84,6 +84,11 @@ RSpec.describe 'painted lines' do
       'a box moved off it'              => ['<div class=f>a <span class=b style="position:relative;top:20px">b</span></div>', ['', '..b']],
       'one moved onto it'               => ['<div class=f>a<br>a <span class=b style="position:relative;top:-20px">b</span></div>', ['..B', '']],
       'one beside it, in a next column' => ['<div class=f style="width:120px;height:20px;columns:2;column-gap:0">a<br><i class=b style="height:20px;vertical-align:top"></i></div>', ['.....B', '']],
+      # (…all of what is written on it, wherever it is)
+      'a float on it'                   => ['<div class=f><i class=b style="float:left;height:40px"></i>ab cd</div>', %w[b b]],
+      'an absolutely positioned box'    => ['<div class=f style="position:relative">ab<i class=b style="position:absolute;left:48px;top:20px;height:20px"></i></div>', ['', '....b']],
+      'one written where the line ends' => ['<div class=f style="position:relative">abcde <i class=b style="position:absolute;left:48px;top:20px;height:20px"></i>fg</div>', ['', '....B']],
+      'one written on a later line'     => ['<div class=f style="position:relative">ab<br>cd<i class=b style="position:absolute;left:48px;top:0;height:20px"></i></div>', ['....B', '']],
       # (…Chrome's too: an `opacity` is not inherited)
       'nothing of a block in its block' => ['<div class=f><div>a <span class=b>b</span></div></div>', ['..B', '']],
       'nothing of a block without one'  => ['<div class=f style="width:auto"><div>a</div><div class=b style="width:12px">b</div></div>', ['', 'B']]

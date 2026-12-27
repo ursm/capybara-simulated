@@ -46,6 +46,9 @@
   edge of a `clip-path` or a rounded clip is anti-aliased, and so is a canvas's `clip()`.
 - The `clip-path` of a box broken over columns goes by the whole of the box, and its `clip` and `overflow: clip` clip
   each of its pieces, in screenshots and for clicks.
+- What reaches out of a column — text too long for its line, a wide box — is under what is in the next one, and an
+  `overflow: clip` or `overflow-x: clip` box broken over columns clips it by the column.
+- **A `box-decoration-break: clone` block has its padding and border in every column it is in**, with room for them there.
 - **3D scenes are painted as they are seen**: a `backface-visibility: hidden` box shows its front alone — a flip card one of
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away
@@ -120,8 +123,10 @@
   changes the case.
 - `getSelection().toString()`, and what a copy puts on the clipboard, has one line feed for a `<br>` and the end of the block it
   ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it; and
-  one that ends where a block starts, as a triple click's, has the line feed before that block. A
-  copy takes the text of a `<textarea>` too.
+  one that ends where a block starts, as a triple click's, has the line feed before that block, an empty one with more after it
+  too. White space before a hidden element is kept where the line goes on after that. A copy takes the text of a `<textarea>` too.
+- `document.caretPositionFromPoint()` answers in an SVG's text, and at the start of a field that shows a placeholder or nothing;
+  **`document.caretRangeFromPoint()`** is there beside it, as in both browsers.
 - `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
   the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same
@@ -423,6 +428,9 @@
 - An `error` event says where a value that is no `Error` was thrown (`throw 'x'`), its file, line and column, whatever called
   the code: a listener, a timer, a microtask, an observer.
 - An error's `stack` has the page's own frames alone, none of the driver's (`<snapshot>`), on a page and in a worker.
+  The driver's are not counted to `Error.stackTraceLimit` in a listener, a timer or an observer, and an error made within
+  `Error.prepareStackTrace` has none of them either.
+- An error of an event handler attribute (`onclick="…"`) is reported at its line of the document.
 - `innerHTML`, `outerHTML` and `page.html` have the text of a `<noscript>` as it is written (`<noscript><img …></noscript>`), not escaped.
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the

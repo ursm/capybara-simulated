@@ -133,7 +133,11 @@ impl Painter<'_> {
         let skips = style.get_inherited_text().text_decoration_skip_ink != TextDecorationSkipInk::None;
         // (…a drop-down's beside its arrow)
         let room = super::widgets::text_room(self.arena, box_owner).filter(|r| band[0] < r[0] || band[0] + band[2] > r[0] + r[2]);
-        self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
+        // (…where the flow put the first of it)
+        let first = painted.row(rows[0]);
+        let turn = <[f64; 6]>::try_from(&first[10..16]).ok().filter(|_| !self.arena.column_gaps.is_empty());
+        let placed = turn.map(|turn| super::transformed_bounds(&turn, [first[0], first[2], first[3], 0.0]));
+        self.clipped_at(box_owner, placed, (m != IDENTITY).then_some(m), true, |p| {
             if let Some(room) = room {
                 p.list.cmds.extend([Cmd::Save, Cmd::Clip(crate::canvas::Region::rect(room))]);
             }

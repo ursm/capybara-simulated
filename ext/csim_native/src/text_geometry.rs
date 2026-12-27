@@ -751,8 +751,9 @@ impl RealmArena {
     // is the pointer's, on what is drawn there, not on a line a caret moves to.
     pub(crate) fn caret_from_point(&self, g: &TextView, x: f64, y: f64, hit: NodeId, pressed: bool) -> (NodeId, u32) {
         // (…an atom that shows no text — an image, a video, a checkbox — the place before it in its parent, wherever over
-        // it the point is (Chrome: a replaced box answers its start); a text field's place is in its value, below)
-        if let Some(n) = self.get(hit).filter(|n| n.kind == NodeKind::Element && crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name)) {
+        // it the point is (Chrome: a replaced box answers its start); a text field's place is in its value, below, or its
+        // start (Chrome, Firefox))
+        if let Some(n) = self.get(hit).filter(|n| n.kind == NodeKind::Element && crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) && !(n.is_html_named("input") && n.input_has(crate::input_types::SELECT))) {
             if let Some(parent) = n.parent.filter(|_| !g.by_node.contains_key(&hit)) {
                 return (parent, self.child_index(hit) as u32);
             }
@@ -820,6 +821,11 @@ impl RealmArena {
             best = Some(([0.0; 3], k, point));
         }
         let Some(([_, dy, _], k, [x, y])) = best else { return (hit, 0) };
+        // (…a placeholder no text a place is in: Chrome, Firefox)
+        let placeholder = g.mark(g.rows[k][0] as usize).filter(|m| m.placeholder).and_then(|m| source_at(&m.sources, g.rows[k][1] as u32));
+        if let Some(control) = placeholder {
+            return (control.node, 0);
+        }
         let (left, top) = (g.rows[k][3], g.rows[k][4]);
         // (…a point above every line the start of the first, below every line the end of the last — Chrome: of the
         // line's first piece or its last — and one at that line's bottom edge on it still, unless it is left of its
@@ -916,7 +922,11 @@ impl RealmArena {
     // before the first character whose middle is past it, a grapheme cluster one character.
     fn place_in(&self, g: &TextView, k: usize, x: f64) -> Option<(NodeId, u32)> {
         let r = &g.rows[k];
-        let reach = self.reach(g, k);
+        let mut reach = self.reach(g, k);
+        // (…white space before it that only goes on from what collapsed before it no place of a point's: Chrome, Firefox)
+        if reach.before == 0.0 {
+            reach.from = r[1] as u32;
+        }
         let text = g.texts.get(r[0] as usize).and_then(|t| t.as_deref()).unwrap_or(&[]);
         // (…each way from an end of the piece measured once, a long line's text not again for every place in it)
         let (start, end) = (r[1] as u32, r[2] as u32);
@@ -2055,7 +2065,22 @@ pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl
 // lands on — none where it lands on none.
 fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<(NodeId, u32)> {
     let hit = crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
-    Some(caret_in(scope, cid, x, y, hit))
+    let n = crate::dom::realm(scope, cid).get(hit)?;
+    // (…its start: Chrome, and Firefox where it holds nothing for where it can't be shown)
+    if n.is_html_named("canvas") {
+        return Some((hit, 0));
+    }
+    if crate::svg_geometry::is_svg(n) {
+        let place = crate::svg_geometry::measured_in(scope, cid, |arena| crate::svg_text::place_at(arena, hit, [x, y]));
+        if place.is_some() {
+            return place;
+        }
+    }
+    let place = caret_in(scope, cid, x, y, hit);
+    let arena = crate::dom::realm(scope, cid);
+    // (…of a control that takes no text, the place before it: Chrome — Firefox's in it, at an offset in what it is made of)
+    let button = arena.get(place.0).filter(|n| n.is_html_named("select") || n.is_html_named("input") && !n.input_has(crate::input_types::SELECT));
+    Some(button.and_then(|n| n.parent).map_or(place, |parent| (parent, arena.child_index(place.0) as u32)))
 }
 // …in the element `hit` there.
 pub(crate) fn caret_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64, hit: NodeId) -> (NodeId, u32) {

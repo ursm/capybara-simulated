@@ -1521,7 +1521,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "baseSteps", base_steps_op);
     crate::dom::register(scope, ns, "cspStringCompilationBlocked", string_compilation_op);
     crate::dom::register(scope, ns, "formActionBlocked", form_action_blocked_op);
-    crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
     crate::dom::register(scope, ns, "asDriverScript", as_driver_script);
     crate::dom::register(scope, ns, "cspCollect", collect_op);
     crate::dom::register(scope, ns, "cspAskingPlace", asking_place_op);
@@ -1592,13 +1591,6 @@ fn string_compilation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     rv.set_bool(blocked);
 }
 
-// __dom.trustedCompile(n): the next `n` strings the isolate compiles to code the driver's own — an inline handler's
-// function, which was checked as its attribute was set — no CSP of the page's governing them; 0 to take back what is left.
-fn trusted_compile_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let n = args.get(0).uint32_value(scope).unwrap_or(0);
-    crate::dom::dom(scope).trusted_compiles = n;
-}
-
 // __dom.asDriverScript(run) -> `run()`: a script the test runs (`evaluate_script`, `execute_script`,
 // `evaluate_async_script`) in the calling realm, from its compiling to the microtask checkpoint after it: the strings that
 // realm compiles meanwhile — the script's own `eval`, a page function's it calls — no Content Security Policy governs. WebDriver's
@@ -1623,18 +1615,13 @@ fn as_driver_script(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 
 // src/v8_shim.cc's hook: whether a string the realm of `context` compiles to code — `eval`, `Function`, WebAssembly
 // (`wasm`) — is blocked by its document's CSP list, its violation reported. Nothing is asked of an isolate where no
-// document had a policy, nor of the driver's own compiling (`trustedCompile`), which spends one of its compiles, or a
-// test's script's (`asDriverScript`).
+// document had a policy, nor of a test's script's (`asDriverScript`).
 #[unsafe(no_mangle)]
 extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, source: *const v8::Value, wasm: bool) -> bool {
     let mut ptr = isolate;
     // SAFETY: V8 calls the hook on the isolate's own thread, inside its compile, no borrow of the engine's state held.
     let iso = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut ptr) };
     match iso.get_slot_mut::<crate::dom::Dom>() {
-        Some(d) if d.trusted_compiles > 0 => {
-            d.trusted_compiles -= 1;
-            return false;
-        }
         Some(d) if d.csp_seen => {}
         _ => return false,
     }

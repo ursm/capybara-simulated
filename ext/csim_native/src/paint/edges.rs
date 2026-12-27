@@ -122,41 +122,58 @@ pub(crate) fn sliced(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [
 // As far as any box is.
 const OPEN: f64 = 1e7;
 // What the pieces of a box broken over columns leave of what overflows it, each at its own edge.
-pub(crate) struct ClipPieces(Vec<Rounded>);
+#[derive(Default)]
+pub(crate) struct ClipPieces {
+    // What each leaves, and which one it is of those the layout made.
+    edges: Vec<(usize, Rounded)>,
+    clips: [bool; 2],
+}
 impl ClipPieces {
     // …of `el`, whose box `rect` clips `insets` inside its border edge, of its edges: no further in on a side it was broken
     // at, where it has none; and of all of the plane in an axis it does not clip in (`clips`, across and down).
     pub(crate) fn of(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], clips: [bool; 2], insets: impl FnOnce([f64; 12]) -> [f64; 4]) -> ClipPieces {
         let area = crate::geometry::border_area(arena, el, rect);
         let insets = insets(area.edges);
-        let clipped = |piece: Piece| piece.edge.inset(std::array::from_fn(|side| if piece.cut[side] { 0.0 } else { insets[side] }));
+        let clipped = |piece: &Piece| piece.edge.inset(std::array::from_fn(|side| if piece.cut[side] { 0.0 } else { insets[side] }));
         let both = clips == [true; 2];
         // (…past the end of the box too, where what overflows it down the columns goes on, clipped across: Chrome and Firefox)
         let pieces = pieces_of(arena, el, s, area, None, !both);
-        if both {
-            return ClipPieces(pieces.into_iter().map(clipped).collect());
+        let all = [-OPEN, -OPEN, 2.0 * OPEN, 2.0 * OPEN];
+        let open = |edge: Rounded| Rounded::square(std::array::from_fn(|k| if clips[k % 2] { edge.rect[k] } else { all[k] }));
+        let left = |piece: Piece| (piece.place, if both { clipped(&piece) } else { open(clipped(&piece)) });
+        ClipPieces { edges: pieces.into_iter().map(left).collect(), clips }
+    }
+    // …of what is in the column `at` along the axis `across` from where it would be with them all in one, the pieces themselves
+    // being at `shifts`: its own piece alone, or, past the end of the box, where the next would be — nothing where they clip
+    // down the columns.
+    pub(crate) fn in_column(mut self, across: usize, shifts: &[f64], at: f64) -> ClipPieces {
+        let away = |&(place, _): &(usize, Rounded)| shifts.get(place).map_or(f64::INFINITY, |shift| at - shift);
+        let beside = |piece: &(usize, Rounded)| away(piece).abs() < 0.5;
+        if self.edges.iter().any(beside) {
+            self.edges.retain(beside);
+        } else {
+            self.edges.truncate(usize::from(!self.clips[1 - across]));
+            for piece in &mut self.edges {
+                let by = away(piece);
+                piece.1.rect[across] += if self.clips[across] && by.is_finite() { by } else { 0.0 };
+            }
         }
-        let open = |piece: Piece| {
-            let edge = clipped(piece).rect;
-            let all = [-OPEN, -OPEN, 2.0 * OPEN, 2.0 * OPEN];
-            Rounded { rect: std::array::from_fn(|k| if clips[k % 2] { edge[k] } else { all[k] }), corners: [[0.0; 2]; 4] }
-        };
-        ClipPieces(pieces.into_iter().map(open).collect())
+        self
     }
     pub(crate) fn holds(&self, [x, y]: [f64; 2]) -> bool {
-        self.0.iter().any(|edge| {
+        self.edges.iter().any(|(_, edge)| {
             let [left, top, w, h] = edge.rect;
             let inside = x >= left && x < left + w && y >= top && y < top + h;
             inside && (edge.is_square() || Shape::rounded(edge.rect, edge.corners).holds([x, y], true))
         })
     }
     pub(crate) fn region(&self) -> Region {
-        Region::Fill(self.0.iter().flat_map(Rounded::rings).collect(), false)
+        Region::Fill(self.edges.iter().flat_map(|(_, edge)| edge.rings()).collect(), false)
     }
 }
 // …the pieces its outline goes round: a fieldset's border box, its legend with it (Chrome and Firefox).
 pub(super) fn outlined_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, Some(map), false)
+    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None, above: 0.0 }, Some(map), false)
 }
 // (…on no pixels with no `map`: where they are laid out; and with `past_end` those of no length too, in the columns past the end
 // of a box, where what overflows it goes on and there is none of it to draw)
@@ -175,7 +192,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
     let blocks = if columns { Vec::new() } else { blocks_in(arena, el) };
     let around_blocks = |f: &[f64; 4]| blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
-    let lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
+    let mut lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
     let [sx, sy] = crate::geometry::scroll_shift(arena, el);
     let vertical = s.writing_mode.is_vertical() != columns;
     let reversed = if columns { s.writing_mode.is_vertical_rl() } else { !s.writing_mode.is_bidi_ltr() };
@@ -186,18 +203,23 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         (true, false) => (0, 2, 3),
         (true, true) => (2, 0, 3),
     };
+    // (…a fieldset's first without what of its legend is above its border)
+    if let Some(first) = lines.first_mut() {
+        first[length] -= area.above;
+        first[length - 2] += if reversed { 0.0 } else { area.above };
+    }
     let sliced = s.get_border().box_decoration_break == BoxDecorationBreak::Slice;
     let total: f64 = lines.iter().map(|f| f[length]).sum();
     let mut before = 0.0;
     let shown = |(i, f): &(usize, [f64; 4])| past_end || !columns || *i == 0 || f[length] > 0.0;
-    let lines: Vec<[f64; 4]> = lines.into_iter().enumerate().filter(shown).map(|(_, f)| f).collect();
+    let lines: Vec<(usize, [f64; 4])> = lines.into_iter().enumerate().filter(shown).collect();
     let count = lines.len();
     lines
         .into_iter()
         .enumerate()
-        .map(|(i, [x, y, w, h])| {
+        .map(|(i, (place, [x, y, w, h]))| {
             let rect = snap([x - sx, y - sy, w, h]);
-            let mut piece = Piece { place: i, ..Piece::unbroken(s, rect, border, padding) };
+            let mut piece = Piece { place, gap: area.gap.filter(|_| place == 0).map(snap), ..Piece::unbroken(s, rect, border, padding) };
             if !sliced {
                 return piece;
             }

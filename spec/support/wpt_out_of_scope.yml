@@ -5,12 +5,6 @@
 # encoding tables, or a spec edge no real library/app depends on. NOT "layout" wholesale:
 # box layout IS modeled (CLAUDE.md lists it as already in scope), so a failing geometry
 # or resolved-value subtest is a coarse-model gap to diagnose, not an automatic exclusion.
-# …and this header is the rule's own best example, THREE times: it kept naming `flex / grid track sizing`
-# after that was retired on 2026-08-31, `display: contents` after CLAUDE.md moved it to "already in scope"
-# on 2026-09-20 (the oracle models it in ONE enumeration and matches Chrome on thirty-one shapes — see
-# `spec/display_contents_spec.rb`), and then it said both again: the corrections were made in the YAML by
-# hand and this TEMPLATE was not, so the next regen reverted them silently. No allowlist ENTRY cited any of
-# the three, so nothing was orphaned; only the header lied about why the list exists. Fix it HERE.
 # A REASON GOES STALE when the subsystem it names gets built, and the entry then has to move:
 # 1023 inset / used-value subtests came back on the first such sweep, and 1189 more on the
 # 2026-08-31 audit (innerText's rendered-text collection, elementFromPoint / caret-from-point,
@@ -34,7 +28,7 @@
 # without a real multi-window model); if such a file later completes, the gate goes
 # RED so it gets reclassified.
 #
-# regen_wpt_expected_failures.rb PRESERVES these classifications + reasons across
+# regen_wpt_expected_failures.rb PRESERVES these classifications + reasons, and this header, across
 # runs; to reclassify, move a line between this file and wpt_expected_failures.yml.
 #
 ---
@@ -57209,59 +57203,6 @@ css/cssom/adoptedstylesheets-adopt-style-subresource.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 css/cssom/adoptedstylesheets-adopt-style.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint-replace-document.tentative.html:
-- name: document.caretRangeFromPoint(0, 0)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint-textarea-transform.tentative.html:
-- name: document.caretRangeFromPoint(0, 0)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint(10, 10)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/cssom/caretRangeFromPoint.tentative.html:
-- name: document.caretRangeFromPoint() (no supplied coordinates) returns Range with
-    0 0 values
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on a canvas should return a Range pointing
-    at canvas
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on a shadow should return a Range pointing
-    at the same node as caretPositionFromPoint
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() on an input should return a Range pointing
-    at input with offset 0
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return a Range at the specified location
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return a client rect close to the given
-    coords
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return null for a document with no viewport
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: document.caretRangeFromPoint() should return null if given coordinates outside
-    of the viewport
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
