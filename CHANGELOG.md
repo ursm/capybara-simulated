@@ -601,7 +601,8 @@
 - A file saved from a `blob:` URL is saved though the page revokes the URL as soon as it has clicked the link.
 - A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
   `window_opened_by` finds none.
-- **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret.
+- **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret. That
+  of an `<iframe>` scrolls nothing.
 - **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
 - `blur()` of a field in a frame leaves the focus in the frame. Nothing in a frame that is not shown (`display: none`,
   `visibility: hidden`) takes the focus or is scrolled.
