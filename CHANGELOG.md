@@ -83,6 +83,7 @@
   dom-to-image), and the border, padding, background images, outline, shadow, mask and rounded corners of its root; its text
   is set in the `@font-face`s whose `data:` URLs it holds.
 - Counters and the numbers of lists count in an `<svg>`'s `<foreignObject>`, a page's or an SVG image's.
+- An SVG image is drawn however deep its elements nest: 20,000 levels were a `SystemStackError`.
 - Each filter of an SVG element's `filter` list has a region of its own — a `blur()` before a `url()` of a flood drew nothing —
   and one of a turned element is turned with it.
 - What an SVG image's filter brings in from past its edges is drawn in a group with an `opacity`, a clip or a mask too.

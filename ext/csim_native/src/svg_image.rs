@@ -106,7 +106,7 @@ impl Vector {
         }
         let Some(drawing) = Drawing::of(&mut styled, size, whole) else { return Some(nothing()) };
         let Some(tree) = drawing.tree(scope) else { return Some(nothing()) };
-        contained(|| rendered(&tree, at, [w, h]).as_ref().map(unpremultiplied))
+        contained(move || rendered(&tree, at, [w, h]).as_ref().map(unpremultiplied))
     }
     // Its document styled as it is drawn at `size` px: the root's viewport, whatever `width` and `height` the document gives it, so
     // its `viewBox` and its `preserveAspectRatio` — `fit`, where one is given — place the drawing in it, and a percentage resolves
@@ -319,10 +319,12 @@ impl Held {
     }
 }
 
-// `text` as the SVG document it is: one whose root is of SVG's namespace.
+// `text` as the SVG document it is: one whose root is of SVG's namespace. (…however deep it nests, whose parser calls itself once
+// a level)
 pub(crate) fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().has_tag_name((&*ns!(svg), "svg")))
+    let document = crate::deep_stack::on_deep_stack(|| roxmltree::Document::parse_with_options(text, options));
+    document.ok().filter(|doc| doc.root_element().has_tag_name((&*ns!(svg), "svg")))
 }
 // The style sheets of a document, the elements in it that show an image, and whether one is a `<foreignObject>`.
 #[derive(Default)]

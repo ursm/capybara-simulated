@@ -406,4 +406,19 @@ RSpec.describe 'an SVG image as a document' do
     JS
     expect(got).to eq([0, 0, 0, 0])
   end
+
+  it 'takes an image however deep it nests' do
+    svg     = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>#{'<g>' * 20_000}<rect width='40' height='40'/>#{'</g>' * 20_000}</svg>"
+    session = simulated_session(lambda {|env|
+      env['PATH_INFO'] == '/i.svg' ? [200, {'content-type' => 'image/svg+xml'}, [svg]] : [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><img src="/i.svg">']]
+    })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([40, 255])
+      (() => {
+        const image = document.images[0], context = document.createElement('canvas').getContext('2d');
+        context.drawImage(image, 0, 0);
+        return [image.naturalWidth, context.getImageData(20, 20, 1, 1).data[3]];
+      })()
+    JS
+  end
 end
