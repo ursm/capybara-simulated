@@ -174,7 +174,7 @@ pub(crate) fn facts_of(scope: &mut v8::PinScope<'_, '_>, resp: Option<v8::Local<
             let network_error = from != SRC_ASSET && (flag(scope, "blocked") || flag(scope, "__networkError"));
             let response_type = member(scope, resp, "type").map_or_else(|| "default".to_owned(), |v| v.to_rust_string_lossy(scope));
             let status = member(scope, resp, "status").and_then(|v| v.number_value(scope)).map(|n| n as u32);
-            let typed = matches!(kind, J_CLASSIC_SCRIPT | J_WORKER_IMPORT | J_SHEET | J_CSS_MODULE | J_LINK);
+            let typed = matches!(kind, J_CLASSIC_SCRIPT | J_WORKER_IMPORT | J_SHEET | J_CSS_MODULE | J_LINK | crate::subresource_plan::J_TIMED);
             let headers = if typed { member(scope, resp, "headers").and_then(|h| v8::Local::<v8::Object>::try_from(h).ok()) } else { None };
             let sniffed = matches!(kind, J_CLASSIC_SCRIPT | J_SHEET | J_LINK);
             let [content_type, nosniff] = match headers {

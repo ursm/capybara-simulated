@@ -45,9 +45,13 @@ pub(crate) fn is_block_tag(t: &str) -> bool {
     BLOCK_TAGS.contains(&t) || t == "ul"
 }
 
-// …an element whose content is fallback: one of `FALLBACK_ONLY_TAGS`, or an `<object>` not showing its own.
+// …an element whose content is fallback: one of `FALLBACK_ONLY_TAGS`, or an `<object>` not showing its own — or replaced by
+// the image its `content` is (content_images.rs).
 fn has_fallback_only_content(arena: &RealmArena, n: &NodeData) -> bool {
-    FALLBACK_ONLY_TAGS.contains(&tag(n)) || (tag(n) == "object" && !renders_object_fallback(arena, n))
+    FALLBACK_ONLY_TAGS.contains(&tag(n)) || (tag(n) == "object" && !renders_object_fallback(arena, n)) || n.shows_image.get()
+}
+fn is_replaced_inline(n: &NodeData) -> bool {
+    REPLACED_INLINE_TAGS.contains(&tag(n)) || n.shows_image.get()
 }
 // Whether an `<object>` shows its fallback content (HTML's object processing model): it has no resource of its own —
 // no `data`, or an empty one — or its resource failed to load (`STATE_OBJECT_FALLBACK`).
@@ -349,7 +353,7 @@ fn on_line(arena: &RealmArena, id: NodeId) -> Option<bool> {
         NodeKind::Element => match WordBox::of(&*primary_style(arena, id)?, false)? {
             WordBox::Apart => Some(!block_display(arena, id)),
             WordBox::Inline if is_line_break(arena, id) => Some(false),
-            WordBox::Inline if REPLACED_INLINE_TAGS.contains(&tag(node)) => Some(true),
+            WordBox::Inline if is_replaced_inline(node) => Some(true),
             WordBox::Inline => on_deep_stack(|| node.children.iter().find_map(|&c| on_line(arena, c))),
         },
         _ => None,
@@ -723,7 +727,8 @@ impl Walk<'_> {
             let c_inside = inside_of(arena, c);
             // (…a cell and a row by their used `display`, whatever their tags: HTML's innerText puts a tab after a
             // `table-cell` and a line feed after a `table-row`, each but the last of its parent box or table)
-            let is_cell = c_inside == Some(DisplayInside::TableCell);
+            // (…a cell that shows an image in place of its contents is none: Chrome, Firefox)
+            let is_cell = c_inside == Some(DisplayInside::TableCell) && !cn.shows_image.get();
             let is_row = c_inside == Some(DisplayInside::TableRow);
             // (…an atomic inline — an inline-block, -flex, -grid or -table — and a cell lay their content out as a block of
             // their own does: its leading and trailing collapsible white space renders nothing, Chrome = Firefox: `123<span
@@ -797,7 +802,7 @@ impl Walk<'_> {
             // style="display:inline-block"></span> def` keeps both spaces, Chrome = Firefox)
             // (…as a replaced element does, but as a block, which ends the line before it)
             let replaced = is_element
-                && REPLACED_INLINE_TAGS.contains(&tag(cn))
+                && is_replaced_inline(cn)
                 && !(tag(cn) == "object" && renders_object_fallback(arena, cn))
                 && (!block_display(arena, c) || out_of_flow(arena, c) || floated(arena, c))
                 && generates_frame_box(self.engine, arena, c, self.now);
@@ -1035,7 +1040,7 @@ impl Walk<'_> {
                 if !generates_text_box(self.engine, arena, id, node, self.now) || selects_none(arena, id, &mut self.selectable) {
                     return false;
                 }
-                !hidden && (tag(node) == "br" || !node.children.is_empty() && is_item(arena, id) && is_blank(&arena.text_content(id)) || REPLACED_INLINE_TAGS.contains(&tag(node))) || node.children.iter().any(|&c| on_deep_stack(|| self.shows(c, hidden)))
+                !hidden && (tag(node) == "br" || !node.children.is_empty() && is_item(arena, id) && is_blank(&arena.text_content(id)) || is_replaced_inline(node)) || node.children.iter().any(|&c| on_deep_stack(|| self.shows(c, hidden)))
             }
             _ => false,
         }
@@ -1153,7 +1158,7 @@ impl Walk<'_> {
             NodeKind::Text => self.word_end.filter(|&(last, _)| last == id).map(|(_, ends)| ends).or_else(|| text_ends_in_word(&node.data)),
             NodeKind::Element => match WordBox::of(&*primary_style(arena, id)?, arena.parent_of(id).is_some_and(|p| holds_items(arena, p)))? {
                 WordBox::Apart => Some(false),
-                WordBox::Inline if is_line_break(arena, id) || REPLACED_INLINE_TAGS.contains(&tag(node)) => Some(false),
+                WordBox::Inline if is_line_break(arena, id) || is_replaced_inline(node) => Some(false),
                 WordBox::Inline => self.generated_ends_in_word(id, crate::dom::AFTER).or_else(|| {
                     let within = || crate::geometry::flat_children(arena, node).iter().rev().find_map(|&c| self.node_ends_in_word(c));
                     on_deep_stack(within).or_else(|| self.generated_ends_in_word(id, crate::dom::BEFORE))
@@ -1670,6 +1675,8 @@ pub(crate) struct CssImages {
     seen: std::collections::HashSet<String>,
     recent: [Option<style::servo_arc::Arc<url::Url>>; 8],
     next_recent: usize,
+    // The elements laid out by the size of an image that has not come, by its URL (content_images.rs).
+    pub(crate) waiting: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>,
     // …and what each URL obtained, for the painter to draw (paint/images.rs).
     pub(crate) pictures: crate::paint::Pictures,
 }
@@ -1723,7 +1730,12 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
     for cursor in style.get_inherited_ui().cursor.images.iter() {
         image_urls(&cursor.image, &mut urls);
     }
+    // (…those that size a box: a marker's its list item's, whatever inherits it)
+    let mut placed = urls.len();
     image_urls(&style.get_list().list_style_image, &mut urls);
+    if !style.get_box().clone_display().is_list_item() {
+        placed = urls.len();
+    }
     if let GenericContent::Items(items) = content {
         for item in items.items.iter() {
             if let GenericContentItem::Image(image) = item {
@@ -1731,6 +1743,7 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
             }
         }
     }
+    let placed = placed..urls.len();
     image_urls(&style.get_border().border_image_source, &mut urls);
     let masks = urls.len();
     for image in style.get_svg().mask_image.0.iter() {
@@ -1741,6 +1754,9 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
     }
     let mut images = arena.css_images.borrow_mut();
     for (k, url) in urls.into_iter().enumerate() {
+        if placed.contains(&k) && !images.pictures.has(url.as_str()) {
+            images.waiting.entry(url.as_str().to_owned()).or_default().insert(id);
+        }
         let cors = k >= masks;
         if cors && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
             continue;

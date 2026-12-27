@@ -269,13 +269,14 @@ pub(crate) struct ComputedKeyframes {
 // What an effect's keyframes were computed from: its target's style as it then was, the style it inherits from (the
 // base values a neutral keyframe stands on inherit from it, as does anything the keyframes say `inherit` to), whether
 // they refer to anything beyond the target's style — that parent's, the root's font (`rem`), the viewport or a container
-// (their units), an attribute — which a restyle can move without moving it, and the custom properties of it their
-// `var()`s name, which other animations move.
+// (their units), an attribute — which a restyle can move without moving it, whether they are of its font, and the custom
+// properties of it their `var()`s name, both of which animations move.
 #[derive(Clone, Debug)]
 pub(crate) struct KeyframeInputs {
     pub(crate) style: Arc<ComputedValues>,
     pub(crate) parent: Option<Arc<ComputedValues>>,
     pub(crate) contextual: bool,
+    pub(crate) font_relative: bool,
     pub(crate) variables: Vec<Atom>,
 }
 

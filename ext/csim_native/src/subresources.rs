@@ -1,7 +1,6 @@
-// The resources connecting an element fetches that nothing here consumes — a media element's poster, media data and
-// shown tracks, an SVG `<use>`'s external document — which the bindings fetch for what a page observes of them: their
-// Resource Timing entries, and a controlling service worker's `fetch` events. Which ones, by what URL and initiator, is
-// decided here; each once for the page (`RealmState::timed_resources`).
+// The resources connecting an element fetches with no element's load to report to — a video's poster (media.rs `Posters`), an
+// SVG `<use>`'s external document (sprites.rs) — each with its Resource Timing entry and a controlling service worker's `fetch`
+// event. Which ones, by what URL and initiator, is decided here; each once for the page (`RealmState::timed_resources`).
 
 use std::collections::HashSet;
 
@@ -51,7 +50,7 @@ pub(crate) fn use_reference(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> 
     Some(url.href().to_owned())
 }
 
-// The resources connecting element `id` (of document `doc`) fetches for no consumer, those the page has not fetched
+// The resources connecting element `id` (of document `doc`) fetches, those the page has not fetched
 // yet, each `(initiator, url, code)` — its Resource Timing initiator type and its request's code — none in a document with no browsing context, which loads nothing:
 //   a `<video>`'s `poster` ('video', an image) —
 //     its media data the element's own fetch, its load algorithm's (media.rs), and its tracks' theirs (text_tracks.rs);

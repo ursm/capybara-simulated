@@ -359,13 +359,13 @@ RSpec.describe 'font-relative units' do
       expect(s.evaluate_script("(animation.cancel(), width(byId('i')))")).to eq('7px')
     end
 
-    # (Chrome's `width` is 64px, of the animated font; 32 is Firefox's)
-    it "reads the root's own rem by the font it has unanimated, whatever its animation makes of it" do
+    # (…the `width` by the animated font, as Web Animations 1 §5.3.2 says and Chrome does; 32 is Firefox's)
+    it "reads the root's own rem by the font its animation makes, whose own is of the initial one" do
       s = rem_session('')
       s.execute_script("document.documentElement.animate({ width: ['2rem', '2rem'], fontSize: ['2rem', '2rem'] }, 1000)")
       read = '[getComputedStyle(document.documentElement).width, getComputedStyle(document.documentElement).fontSize]'
-      expect(s.evaluate_script(read)).to eq(%w[32px 32px])
-      expect(s.evaluate_async_script("const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => done(#{read})))")).to eq(%w[32px 32px])
+      expect(s.evaluate_script(read)).to eq(%w[64px 32px])
+      expect(s.evaluate_async_script("const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => done(#{read})))")).to eq(%w[64px 32px])
     end
   end
 

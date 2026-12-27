@@ -237,7 +237,7 @@ fn plugin_document_made(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let root = arena.frame_realm(el).and_then(|r| arena.realm_document(r)).and_then(|doc| crate::scroll_boxes::document_element(arena, doc));
-    let natural = root.and_then(|root| arena.get(root)).filter(|n| n.ns == ns!(svg) && &*n.local_name == "svg").map(|n| crate::image_decode::svg_natural_size(|name| n.plain_attr(name)));
+    let natural = root.and_then(|root| arena.get(root)).filter(|n| n.ns == ns!(svg) && &*n.local_name == "svg").map(|n| crate::image_decode::svg_natural_size(|name| n.plain_attr(name), &Default::default()));
     if natural.is_some() || arena.get(el).is_some_and(|n| n.natural_size.is_some()) {
         arena.set_natural_size(el, natural);
         arena.note_shown_changed(1);

@@ -192,7 +192,9 @@ pub(crate) const PICKER_ICON: usize = 4;
 pub(crate) const PICKER: usize = 5;
 // …and `::first-letter`, whose box is made of the text of the element it is linked to (`RealmArena::first_letters`).
 pub(crate) const FIRST_LETTER: usize = 6;
-pub(crate) const GENERATED_NAMES: [&str; 7] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter"];
+// …and an image in the `content` of a generated box, linked to that box (content_images.rs).
+pub(crate) const IMAGE: usize = 7;
+pub(crate) const GENERATED_NAMES: [&str; 8] = ["before", "after", "marker", "checkmark", "picker-icon", "picker(select)", "first-letter", "image"];
 // A `::first-letter`'s box as the walk made it: the block whose pseudo-element it is, the text node its characters are in and
 // which of its data they are, and its style — what it inherits, from the element that holds the text, included.
 pub(crate) struct LetterBox {
@@ -314,6 +316,8 @@ pub(crate) struct NodeData {
     pub(crate) pseudo_boxes: Option<Box<[Option<NodeId>; GENERATED_NAMES.len()]>>,
     // …and such a box's element and which of them it is: its parent in the flat tree, and whose style it has.
     pub(crate) generated_of: Option<(NodeId, u8)>,
+    // Whether the style the engine gave an element has an image in place of its contents (`content_images::replaces`).
+    pub(crate) shows_image: std::cell::Cell<bool>,
     // What the style engine keeps on a node (an element's id atom, parsed `style` attribute and computed style; a
     // parent's selector flags): made the first time the engine asks, so a realm with no style engine pays a pointer.
     pub(crate) style: std::cell::OnceCell<Box<crate::style::StyleSlot>>,
@@ -472,6 +476,7 @@ impl NodeData {
             natural_size: None,
             pseudo_boxes: None,
             generated_of: None,
+            shows_image: std::cell::Cell::new(false),
             style: std::cell::OnceCell::new(),
             written_style: None,
             stamp: std::cell::Cell::new(0),
@@ -542,11 +547,15 @@ impl NodeData {
     // The tag HTML's rendering rules know an element by: its local name in the HTML namespace, `svg` for an SVG root (a
     // replaced element to the HTML around it), and none — "" — for every other element, which CSS lays out by its style
     // alone (an element of an unknown namespace is no `<img>` and no `<br>`, whatever its local name) — a customizable
-    // `<select>` too, whose rules are all in the style sheet (pickers.rs).
+    // `<select>` too, whose rules are all in the style sheet (pickers.rs). One its `content` makes an image is that, whatever
+    // else it is (content_images.rs).
     pub(crate) fn rendering_tag(&self) -> &str {
         let svg_root = self.ns == ns!(svg) && &*self.local_name == "svg";
         if self.pseudo_boxes.as_ref().is_some_and(|boxes| boxes[PICKER].is_some()) {
             return "";
+        }
+        if self.shows_image.get() {
+            return crate::content_images::TAG;
         }
         if self.kind == NodeKind::Element && (self.ns == ns!(html) || svg_root) { &self.local_name } else { "" }
     }
@@ -1524,8 +1533,10 @@ pub(crate) struct RealmState {
     pub(crate) faces: crate::walk::SharedFaces,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
     pub(crate) css_images: std::cell::RefCell<crate::rendered::CssImages>,
-    // …and the resources connecting an element fetched for no consumer, by initiator and URL (subresources.rs).
+    // …and the resources connecting an element fetched, by initiator and URL (subresources.rs).
     pub(crate) timed_resources: crate::subresources::TimedResources,
+    // …and the documents its `<use>`s reference pieces of, by their URLs (sprites.rs).
+    pub(crate) sprites: crate::sprites::Sprites,
     // The root element the last layout laid out and the viewport it laid it out against, `[width, height]`: what the
     // geometry (geometry.rs) reads every box of that layout in.
     pub(crate) layout_root: Option<NodeId>,
@@ -1579,6 +1590,8 @@ pub(crate) struct RealmState {
     pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
     // Each `::first-letter`'s, by its box — one the last layout has no more too, until its slot is freed.
     pub(crate) first_letters: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, LetterBox>>,
+    // …and that of each image in one.
+    pub(crate) content_images: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, crate::content_images::ImageBox>>,
     // …and how much of each text the first lines a `::first-line` styles have, by the layout pass it was asked of, and whether
     // the text read last goes by those and by the letters (rendered.rs `place_firsts`).
     pub(crate) first_line_ends: (u64, rustc_hash::FxHashMap<NodeId, usize>),
@@ -1919,7 +1932,10 @@ impl RealmArena {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
         let generated = self.get(id).into_iter().flat_map(NodeData::generated_boxes);
-        generated.filter_map(|b| self.get(b)).for_each(|b| b.stamp.set(epoch));
+        for held in generated.filter_map(|b| self.get(b)) {
+            held.stamp.set(epoch);
+            held.image_boxes(self).filter_map(|image| self.get(image)).for_each(|image| image.stamp.set(epoch));
+        }
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
@@ -2288,6 +2304,9 @@ impl RealmArena {
                 self.part_styles.get_mut().remove(&(id, which));
             }
         }
+        if !self.content_images.get_mut().is_empty() {
+            self.content_images.get_mut().remove(&id);
+        }
         if !self.first_letters.get_mut().is_empty() {
             self.first_letters.get_mut().remove(&id);
         }
@@ -2358,6 +2377,7 @@ impl RealmArena {
         self.registered_properties.clear();
         *self.css_images.get_mut() = Default::default();
         self.timed_resources.clear();
+        self.sprites = Default::default();
         self.faces_handed = None;
         // (…in place: the style engine holds the same table, and outlives the page)
         self.faces.with(|faces| *faces = Default::default());
@@ -2495,9 +2515,32 @@ impl RealmArena {
         if let Some(at) = self.get(el).and_then(|n| n.pseudo_box(which)).filter(|&b| self.get(b).is_some()) {
             return at;
         }
+        let at = self.generated_slot(el, which);
+        if let Some(node) = self.get_mut_quietly(el) {
+            node.pseudo_boxes.get_or_insert_default()[which] = Some(at);
+        }
+        at
+    }
+    // …and the slots of the `count` images in it, each linked to the one before it (`NodeData::image_boxes`).
+    pub(crate) fn link_images(&mut self, holder: NodeId, count: usize) {
+        let mut last = holder;
+        for _ in 0..count {
+            last = match self.get(last).and_then(|n| n.pseudo_box(IMAGE)).filter(|&at| self.get(at).is_some()) {
+                Some(at) => at,
+                None => {
+                    let at = self.generated_slot(holder, IMAGE);
+                    if let Some(node) = self.get_mut_quietly(last) {
+                        node.pseudo_boxes.get_or_insert_default()[IMAGE] = Some(at);
+                    }
+                    at
+                }
+            };
+        }
+    }
+    fn generated_slot(&mut self, el: NodeId, which: usize) -> NodeId {
         let name = format!("::{}", GENERATED_NAMES[which]);
         let realm = self.get(el).map_or(self.cur, |n| n.realm);
-        let at = self.alloc(NodeData {
+        self.alloc(NodeData {
             local_name: LocalName::from(name.as_str()),
             ns: ns!(html),
             realm,
@@ -2505,11 +2548,7 @@ impl RealmArena {
             parent: (which == PICKER).then_some(el),
             generated_of: Some((el, which as u8)),
             ..NodeData::of_kind(NodeKind::Element, Vec::new())
-        });
-        if let Some(node) = self.get_mut_quietly(el) {
-            node.pseudo_boxes.get_or_insert_default()[which] = Some(at);
-        }
-        at
+        })
     }
     // …and let go of, one the element has no more.
     pub(crate) fn unlink_generated(&mut self, el: NodeId, which: usize) {
@@ -3463,12 +3502,13 @@ pub(crate) struct Dom {
 // node weak, and the teardown GC calls `first_pass_callback` with the freed memory for its parameter: a process crash when
 // a Context is finalized, wherever the allocator has reused that memory by then (`Check failed: node->IsInUse()`, an unwrap on
 // None, a SIGSEGV). So what holds weak handles is let go of whole, leaked: every
-// field of this struct that holds one, as spec/isolate_teardown_spec.rb checks.
+// field of this struct and of its arena that holds one, as spec/isolate_teardown_spec.rb checks.
 impl Drop for Dom {
     fn drop(&mut self) {
         std::mem::forget(std::mem::take(&mut self.arenas));
         std::mem::forget(std::mem::take(&mut self.factories));
         std::mem::forget(std::mem::take(&mut self.clone_shadow_hooks));
+        std::mem::forget(std::mem::take(&mut self.arena.canvas_contexts));
         self.arena.ce_reactions.leak_weak_handles();
         self.abort_signals.leak_weak_handles();
         self.message_ports.leak_weak_handles();
@@ -5052,18 +5092,37 @@ impl NaturalSize {
     pub(crate) fn sized(width: f64, height: f64) -> NaturalSize {
         NaturalSize { width: Some(width), height: Some(height), view_box: None }
     }
-    // The concrete size it is drawn at where nothing else sizes it (CSS Images 3 §5.2, the default sizing algorithm
-    // with no specified size): its own dimensions, a missing one from the other through the view box's ratio, else the
-    // default object size (300 × 150) — contained, keeping the ratio, where only a ratio is known.
-    pub(crate) fn concrete(self) -> (f64, f64) {
-        let ratio = self.view_box.map(|(w, h)| w / h);
-        match (self.width, self.height, ratio) {
-            (Some(w), Some(h), _) => (w, h),
-            (Some(w), None, r) => (w, r.map_or(150.0, |r| w / r)),
-            (None, Some(h), r) => (r.map_or(300.0, |r| h * r), h),
-            (None, None, Some(r)) => if r >= 2.0 { (300.0, 300.0 / r) } else { (150.0 * r, 150.0) },
-            (None, None, None) => (300.0, 150.0),
+    // Its natural ratio, its width over its height: that of its dimensions, else its view box's — none for a gradient, or an SVG
+    // image of neither.
+    pub(crate) fn ratio(self) -> Option<f64> {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) => (w > 0.0 && h > 0.0).then(|| w / h),
+            _ => self.view_box.map(|(w, h)| w / h),
         }
+    }
+    // The size of that ratio that just fits in `[w, h]`, or, to `cover` it, just covers it (CSS Images 3 §5.3): the whole of
+    // it for one of none.
+    pub(crate) fn fitted(self, [w, h]: [f64; 2], cover: bool) -> [f64; 2] {
+        match self.ratio() {
+            Some(ratio) if (w / h > ratio) == cover => [w, w / ratio],
+            Some(ratio) => [h * ratio, h],
+            None => [w, h],
+        }
+    }
+    // The concrete size it is drawn at where nothing else sizes it (CSS Images 3 §5.2, the default sizing algorithm
+    // with no specified size): its own dimensions, a missing one from the other through its ratio, else the default object
+    // size's — contained in that, keeping the ratio, where only a ratio is known.
+    pub(crate) fn sized_in(self, default: [f64; 2]) -> [f64; 2] {
+        match (self.width, self.height, self.ratio()) {
+            (Some(w), Some(h), _) => [w, h],
+            (Some(w), None, ratio) => [w, ratio.map_or(default[1], |r| w / r)],
+            (None, Some(h), ratio) => [ratio.map_or(default[0], |r| h * r), h],
+            (None, None, _) => self.fitted(default, false),
+        }
+    }
+    // …by the default object size of a replaced element, 300 × 150.
+    pub(crate) fn concrete(self) -> (f64, f64) {
+        self.sized_in([300.0, 150.0]).into()
     }
 }
 

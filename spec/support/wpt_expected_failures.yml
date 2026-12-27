@@ -2861,14 +2861,6 @@ css/css-masking/mask-image/mask-repeat-2-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-2-ref.html"
 css/css-masking/mask-image/mask-repeat-3-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-3-ref.html"
-css/css-masking/mask-image/mask-size-contain-clip-border.html:
-- "== css/css-masking/mask-image/mask-size-contain-clip-border-ref.html"
-css/css-masking/mask-image/mask-size-contain-position-fifty-fifty.html:
-- "== css/css-masking/mask-image/mask-size-contain-position-fifty-fifty-ref.html"
-css/css-masking/mask-image/mask-size-contain.html:
-- "== css/css-masking/mask-image/mask-size-contain-ref.html"
-css/css-masking/mask-image/mask-size-cover.html:
-- "== css/css-masking/mask-image/mask-size-cover-ref.html"
 css/css-masking/mask-svg-content/mask-text-001.svg:
 - "== css/css-masking/mask-svg-content/reference/mask-text-001-ref.svg"
 css/css-masking/parsing/clip-path-computed.html:
@@ -4519,28 +4511,6 @@ css/filter-effects/blur-text.html:
 - "== css/filter-effects/blur-text-ref.html"
 css/filter-effects/effect-reference-displacement-negative-scale-001.html:
 - "== css/filter-effects/reference/effect-reference-displacement-negative-scale-001-ref.html"
-css/filter-effects/effect-reference-feimage-001.html:
-- "== css/filter-effects/reference/effect-reference-feimage-001-ref.html"
-css/filter-effects/effect-reference-feimage-002.html:
-- "== css/filter-effects/reference/effect-reference-feimage-002-ref.html"
-css/filter-effects/effect-reference-feimage-003.html:
-- "== css/filter-effects/reference/effect-reference-feimage-003-ref.html"
-css/filter-effects/effect-reference-feimage-004.html:
-- "== css/filter-effects/reference/effect-reference-feimage-004-ref.html"
-css/filter-effects/feImage-with-hidden-container-defs.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-hidden-container-filter.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-hidden-container-linearGradient.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-hidden-container-mask.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-hidden-container-pattern.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-hidden-container-radialGradient.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/feImage-with-text-viewport-dependence.html:
-- "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/fecolormatrix-type.html:
 - "== css/filter-effects/fecolormatrix-type-ref.html"
 css/filter-effects/fecomponenttransfer-display-p3.html:
@@ -4602,14 +4572,8 @@ css/filter-effects/svg-empty-hidden-foreignobject-with-filter-001.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/svg-external-filter-resource.html:
 - "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-feimage-001.html:
-- "== css/filter-effects/reference/svg-feimage-ref.html"
-css/filter-effects/svg-feimage-002.html:
-- "== css/filter-effects/reference/svg-feimage-ref.html"
 css/filter-effects/svg-feimage-003.html:
 - "== css/filter-effects/reference/svg-feimage-ref.html"
-css/filter-effects/svg-feimage-005.html:
-- "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/svg-multiple-filter-functions.html:
 - "== css/filter-effects/reference/green-100x100.html"
 css/filter-effects/svg-mutation-function-to-url.html:
@@ -8299,12 +8263,6 @@ html/canvas/element/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html:
 - test srgb float16 canvas storing 8-bit display-p3 data accurately
 html/canvas/element/color-type/2d.color.type.u8srgb.to.f16p3.to.u8srgb.html:
 - test display-p3 float16 canvas storing 8-bit srgb data accurately
-html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.drawImage.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.drawImage-expected.html"
-html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.fillRect.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.fillRect-expected.html"
-html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.pattern.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.no_shadow.pattern-expected.html"
 html/canvas/element/compositing/2d.composite.grid.filter.shadow.drawImage.html:
 - "== html/canvas/element/compositing/2d.composite.grid.filter.shadow.drawImage-expected.html"
 html/canvas/element/compositing/2d.composite.grid.filter.shadow.fillRect.html:
@@ -8325,10 +8283,6 @@ html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.ht
 - "== html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod-expected.html"
 html/canvas/element/fill-and-stroke-styles/2d.gradient.relativecolor.html:
 - Relative color works as CanvasGradient color input
-html/canvas/element/filters/2d.filter.drop-shadow-globalAlpha.html:
-- "== html/canvas/element/filters/2d.filter.drop-shadow-globalAlpha-expected.html"
-html/canvas/element/filters/2d.filter.value.html:
-- test if ctx.filter works correctly
 html/canvas/element/layers/2d.layer.clearRect.partial.html:
 - "== html/canvas/element/layers/2d.layer.clearRect.partial-expected.html"
 html/canvas/element/layers/2d.layer.cross-layer-paths.html:
@@ -8381,18 +8335,6 @@ html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_canvas.html:
   125, dh = 125 --- Pixel 82,82 should be blue.'
 html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math.html:
 - "== html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math-ref.html"
-html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle.html:
-- "== html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle-expected.html"
-html/canvas/element/manual/filters/canvas-filter-opacity.html:
-- "== html/canvas/element/manual/filters/canvas-opacity-expected.html"
-html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-blur.html:
-- "== html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-blur-expected.html"
-html/canvas/element/manual/filters/canvas-filter-shadow-and-properties.html:
-- "== html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-expected.html"
-html/canvas/element/manual/filters/canvas-filter-shadow.html:
-- "== html/canvas/element/manual/filters/canvas-filter-shadow-expected.html"
-html/canvas/element/manual/filters/canvas-opacity-blend-modes.html:
-- "== html/canvas/element/manual/filters/canvas-opacity-blend-modes-expected.html"
 html/canvas/element/manual/filters/svg-diffuse-filter-visited-color-taints.html:
 - Tainting check for visited link in SVG diffuse lighting filter
 html/canvas/element/manual/filters/svg-drop-shadow-filter-visited-color-taints.html:
@@ -8416,27 +8358,15 @@ html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html:
 html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation_none.html:
 - "[harness] ERROR"
 html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html:
-- 'cross-origin HTMLImageElement: origin unclear bitmaprenderer.transferFromImageBitmap'
 - 'cross-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
 - 'cross-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
 - 'cross-origin HTMLVideoElement: origin unclear getImageData'
-- 'cross-origin SVGImageElement: origin unclear bitmaprenderer.transferFromImageBitmap'
 - 'redirected to cross-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
 - 'redirected to cross-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
 - 'redirected to cross-origin HTMLVideoElement: origin unclear getImageData'
 - 'redirected to same-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
 - 'redirected to same-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
 - 'redirected to same-origin HTMLVideoElement: origin unclear getImageData'
-- 'unclean HTMLCanvasElement: origin unclear bitmaprenderer.transferFromImageBitmap'
-- 'unclean ImageBitmap: origin unclear bitmaprenderer.transferFromImageBitmap'
-html/canvas/element/manual/imagebitmap/createImageBitmap-svg-resize.html:
-- "== html/canvas/element/manual/imagebitmap/createImageBitmap-svg-resize-ref.html"
-html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap-flipped.html:
-- "== html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap-flipped-expected.html"
-html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap.html:
-- "== html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap-expected.html"
-html/canvas/element/manual/shadows/canvas_shadows_system_colors.html:
-- "== html/canvas/element/manual/shadows/canvas_shadows_system_colors-expected.html"
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:
@@ -8517,20 +8447,8 @@ html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage.https.h
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, scaleImage=true
 - Display-P3-0.7333-0-0.svg, Context display-p3, ImageData display-p3, scaleImage=false
 - Display-P3-0.7333-0-0.svg, Context display-p3, ImageData display-p3, scaleImage=true
-- Display-P3-0.7333-0-0.svg, Context display-p3, ImageData srgb, scaleImage=false
-- Display-P3-0.7333-0-0.svg, Context display-p3, ImageData srgb, scaleImage=true
-- Display-P3-0.7333-0-0.svg, Context srgb, ImageData display-p3, scaleImage=false
-- Display-P3-0.7333-0-0.svg, Context srgb, ImageData display-p3, scaleImage=true
-- Display-P3-0.7333-0-0.svg, Context srgb, ImageData srgb, scaleImage=false
-- Display-P3-0.7333-0-0.svg, Context srgb, ImageData srgb, scaleImage=true
 - Display-P3-1-0-0.svg, Context display-p3, ImageData display-p3, scaleImage=false
 - Display-P3-1-0-0.svg, Context display-p3, ImageData display-p3, scaleImage=true
-- Display-P3-1-0-0.svg, Context display-p3, ImageData srgb, scaleImage=false
-- Display-P3-1-0-0.svg, Context display-p3, ImageData srgb, scaleImage=true
-- Display-P3-1-0-0.svg, Context srgb, ImageData display-p3, scaleImage=false
-- Display-P3-1-0-0.svg, Context srgb, ImageData display-p3, scaleImage=true
-- Display-P3-1-0-0.svg, Context srgb, ImageData srgb, scaleImage=false
-- Display-P3-1-0-0.svg, Context srgb, ImageData srgb, scaleImage=true
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-pattern-image.html:
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb
@@ -8599,17 +8517,6 @@ html/dom/idlharness.any.js:
   false'
 - 'DedicatedWorkerGlobalScope interface: internal [[SetPrototypeOf]] method of interface
   prototype object - setting to a new value via __proto__ should throw a TypeError'
-- ImageBitmapRenderingContext interface object length
-- ImageBitmapRenderingContext interface object name
-- 'ImageBitmapRenderingContext interface: attribute canvas'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface object'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- 'ImageBitmapRenderingContext interface: operation transferFromImageBitmap(ImageBitmap?)'
 - Origin interface object length
 - Origin interface object name
 - 'Origin interface: attribute opaque'
@@ -8666,17 +8573,6 @@ html/dom/idlharness.https.html:
   "srcObject" with the proper type'
 - 'HTMLMediaElement interface: new Audio() must inherit property "srcObject" with
   the proper type'
-- ImageBitmapRenderingContext interface object length
-- ImageBitmapRenderingContext interface object name
-- 'ImageBitmapRenderingContext interface: attribute canvas'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface object'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'ImageBitmapRenderingContext interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- 'ImageBitmapRenderingContext interface: operation transferFromImageBitmap(ImageBitmap?)'
 - 'Location interface: stringifier'
 - 'Navigator interface: attribute oscpu'
 - 'Navigator interface: operation taintEnabled()'
@@ -9215,8 +9111,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer-ref.html"
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
 html/semantics/popovers/popover-backdrop-appearance.html:

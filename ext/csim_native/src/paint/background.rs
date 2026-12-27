@@ -228,7 +228,7 @@ impl Painter<'_> {
         if !(far[0] > near[0] && far[1] > near[1]) {
             return;
         }
-        let scale = [map[0].hypot(map[1]), map[2].hypot(map[3])];
+        let scale = crate::canvas::axes_scale(&map);
         let Some(brush) = source.brush(self.arena, s, size, scale) else { return };
         let rings = if shown.is_square() { Rounded::square([near[0], near[1], far[0] - near[0], far[1] - near[1]]).rings() } else { shown.rings() };
         // (…laid right beside itself, where more than one of it shows)
@@ -292,16 +292,8 @@ pub(super) fn edge(piece: &Piece, clip: BackgroundClip) -> Rounded {
 
 // The size a layer's image is drawn at in its positioning area of size `room` (§2.9): None for one of no size.
 fn tile_size(size: &BackgroundSize, natural: NaturalSize, [w, h]: [f64; 2]) -> Option<[f64; 2]> {
-    // (…a ratio of its own, or none: a gradient, an SVG image of neither size nor view box)
-    let ratio = match (natural.width, natural.height) {
-        (Some(w), Some(h)) => (w > 0.0 && h > 0.0).then(|| w / h),
-        _ => natural.view_box.map(|(w, h)| w / h),
-    };
-    let fitted = |cover: bool| match ratio {
-        Some(ratio) if (w / h > ratio) == cover => [w, w / ratio],
-        Some(ratio) => [h * ratio, h],
-        None => [w, h],
-    };
+    let ratio = natural.ratio();
+    let fitted = |cover: bool| natural.fitted([w, h], cover);
     let used = |v: &GenericLengthPercentageOrAuto<style::values::computed::NonNegativeLengthPercentage>, room: f64| match v {
         GenericLengthPercentageOrAuto::LengthPercentage(lp) => Some(f64::from(lp.0.resolve(Length::new(room as f32)).px())),
         GenericLengthPercentageOrAuto::Auto => None,
@@ -313,13 +305,7 @@ fn tile_size(size: &BackgroundSize, natural: NaturalSize, [w, h]: [f64; 2]) -> O
             (Some(tw), Some(th)) => [tw, th],
             (Some(tw), None) => [tw, ratio.map_or_else(|| natural.height.unwrap_or(h), |r| tw / r)],
             (None, Some(th)) => [ratio.map_or_else(|| natural.width.unwrap_or(w), |r| th * r), th],
-            // (…its natural size, a missing length by its ratio, else the area's; with a ratio alone, contained in it)
-            (None, None) => match (natural.width, natural.height) {
-                (Some(nw), Some(nh)) => [nw, nh],
-                (Some(nw), None) => [nw, ratio.map_or(h, |r| nw / r)],
-                (None, Some(nh)) => [ratio.map_or(w, |r| nh * r), nh],
-                (None, None) => fitted(false),
-            },
+            (None, None) => natural.sized_in([w, h]),
         },
     };
     (out[0] > 0.0 && out[1] > 0.0).then_some(out)

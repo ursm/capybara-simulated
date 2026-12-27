@@ -92,7 +92,7 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
     let unmade = !laid_out
         && boxed.is_none()
         && match generated_index(pseudo) {
-            Some(which) => crate::walk::generated_text_of(arena, id, which).is_some(),
+            Some(which) => crate::walk::generates(arena, id, which),
             None => is_first_letter(pseudo) && engine.first_letter_style(id).is_some(),
         }
         && crate::rendered::rendered(engine, arena, id, true, false, None, now);

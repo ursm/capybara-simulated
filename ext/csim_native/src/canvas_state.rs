@@ -149,6 +149,7 @@ pub(crate) struct Font {
 // The settings a context was made with (CanvasRenderingContext2DSettings, its binding's to convert), which nothing
 // changes afterwards: not `reset()`, and not a resize, which reset its bitmap and its drawing state alone.
 const COLOR_SPACES: [&str; 4] = ["srgb", "srgb-linear", "display-p3", "display-p3-linear"];
+const DISPLAY_P3: u8 = 2;
 const COLOR_TYPES: [&str; 2] = ["unorm8", "float16"];
 struct Settings {
     alpha: bool,
@@ -199,7 +200,8 @@ pub(crate) struct State {
     pub(crate) shadow: Color,
     pub(crate) fill: Color,
     pub(crate) stroke: Color,
-    filter: String,
+    // (none: `none`)
+    pub(crate) filter: Option<std::rc::Rc<crate::canvas_filter::CanvasFilter>>,
     lang: String,
     pub(crate) font: Font,
     pub(crate) align: u8,
@@ -233,7 +235,7 @@ impl Default for State {
             shadow: Color::transparent_black(),
             fill: Color::opaque_black(),
             stroke: Color::opaque_black(),
-            filter: "none".into(),
+            filter: None,
             lang: "inherit".into(),
             font: default_font(),
             align: 0,
@@ -285,6 +287,12 @@ pub(crate) struct CanvasStateHandle {
     // again (HTML §4.12.5.1.2): `restore()`, `reset()` and a resize keep it — a resize as the spec and Firefox, where
     // Chrome cleans the bitmap (measured).
     origin_clean: Cell<bool>,
+    // The colour space its bitmap holds, by its index in `COLOR_SPACES`: its settings', but a transferred bitmap's own.
+    color_space: Cell<u8>,
+    // A `bitmaprenderer` context's: whether its output bitmap is one a script transferred to it ("valid", HTML
+    // §4.12.5.2.2), as large as that is, and whether it is shown over opaque black (its alpha flag false).
+    transferred: Cell<bool>,
+    opaque: bool,
     // The canvas element's direction as last read (`inherited_rtl`), with the element, its realm and that realm's
     // generations it was read at: a text op of a state whose `direction` inherits — the default — asks it every time.
     direction_read: Cell<Option<((NodeId, i32, [u32; 6]), bool)>>,
@@ -323,7 +331,15 @@ impl CanvasStateHandle {
     }
     // The colour space its bitmap holds, by its index in `COLOR_SPACES` (canvas.rs `Space::of_code`).
     pub(crate) fn color_space_code(&self) -> u8 {
-        self.settings.color_space
+        self.color_space.get()
+    }
+    // The size of the bitmap a script transferred to it, whatever its canvas's is.
+    pub(crate) fn transferred_size(&self) -> Option<[usize; 2]> {
+        self.transferred.get().then(|| self.size.get())
+    }
+    // Whether the canvas shows its bitmap over opaque black — which a script that reads the canvas does not get (Chrome).
+    pub(crate) fn shown_opaque(&self) -> bool {
+        self.opaque
     }
     // Whether its bitmap has an alpha channel: none has it fixed at opaque.
     pub(crate) fn alpha(&self) -> bool {
@@ -458,8 +474,8 @@ fn bitmap_size([w, h]: [f64; 2]) -> [usize; 2] {
     if w * h * 4.0 > crate::canvas_image::MAX_IMAGE_BYTES as f64 { [0, 0] } else { [w as usize, h as usize] }
 }
 
-// The constructor a context's state object is made with (`new __dom.CanvasStateBase(settings, width, height, canvas)`, a
-// converted CanvasRenderingContext2DSettings, its canvas's size and its canvas): branded, a wrapper of a fresh handle in
+// The constructor a context's state object is made with (`new __dom.CanvasStateBase(settings, width, height, canvas, opaque)`, a
+// converted CanvasRenderingContext2DSettings, its canvas's size, its canvas and `opaque`): branded, a wrapper of a fresh handle in
 // the default state — a `<canvas>`'s recorded as its context (`context_of`).
 fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if args.new_target().is_undefined() {
@@ -468,7 +484,8 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let obj = args.this();
     let size = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
     let settings = Settings::of(scope, args.get(0));
-    wrap(scope, obj, settings, size);
+    let opaque = args.get(4).is_true();
+    wrap(scope, obj, settings, size, opaque);
     if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(3)) {
         let context = v8::Weak::new(scope, obj);
         crate::dom::dom(scope).arena.canvas_contexts.insert(canvas, context);
@@ -476,10 +493,11 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 }
 // …an object of the template's branded and made the wrapper of a fresh handle of `settings` in the default state, over a
 // bitmap of `size`.
-fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settings: Settings, size: [f64; 2]) {
+fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settings: Settings, size: [f64; 2], opaque: bool) {
     let brand = v8::External::new(scope, std::ptr::addr_of!(BRAND) as *mut std::ffi::c_void);
     obj.set_internal_field(0, brand.into());
     let handle = CanvasStateHandle {
+        color_space: Cell::new(settings.color_space),
         settings,
         size: Cell::new(bitmap_size(size)),
         state: RefCell::new(State::default()),
@@ -488,6 +506,8 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settin
         saved: UnsafeCell::new(v8::TracedReference::empty()),
         bitmap: UnsafeCell::new(v8::TracedReference::empty()),
         origin_clean: Cell::new(true),
+        transferred: Cell::new(false),
+        opaque,
         direction_read: Cell::new(None),
     };
     let heap = scope.get_cpp_heap().expect("CanvasStateBase is installed only on an isolate with a C++ heap");
@@ -502,7 +522,7 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settin
 // its object, which keeps it, and its handle; none on an isolate with no C++ heap.
 pub(crate) fn surface<'s>(scope: &mut v8::PinScope<'s, '_>, width: f64, height: f64) -> Option<(v8::Local<'s, v8::Object>, &'s CanvasStateHandle)> {
     let obj = template(scope)?.instance_template(scope).new_instance(scope)?;
-    wrap(scope, obj, Settings::DEFAULT, [width, height]);
+    wrap(scope, obj, Settings::DEFAULT, [width, height], false);
     Some((obj, handle(scope, obj.into())?))
 }
 
@@ -556,6 +576,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "canvasFontFace", canvas_font_face);
     crate::dom::register(scope, ns, "canvasOriginClean", canvas_origin_clean);
     crate::dom::register(scope, ns, "canvasTakeBitmap", canvas_take_bitmap);
+    crate::dom::register(scope, ns, "canvasTransferBitmap", canvas_transfer_bitmap);
     crate::dom::register(scope, ns, "canvasResize", canvas_resize);
 }
 
@@ -569,11 +590,40 @@ fn canvas_take_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
     // SAFETY: the main thread writes the reference.
     unsafe { (*h.bitmap.get()).reset(scope, None) };
-    let space = crate::canvas::Space::of_code(h.settings.color_space);
+    let space = crate::canvas::Space::of_code(h.color_space_code());
     if let Some(pixels) = crate::canvas::bytes_mut(bitmap) {
         crate::canvas::convert_buffer(space, space.encoded(), pixels);
     }
     rv.set(bitmap);
+}
+// __dom.canvasTransferBitmap(state, canvas, bitmap | null, width, height) -> HTML's "set an ImageBitmapRenderingContext's
+// output bitmap": to the data of the ImageBitmap of the state `bitmap`, which is detached — false for one that is already —
+// or to transparent black of `width` × `height`. A `<canvas>` is laid out by the size of what is transferred: "The natural
+// dimensions of the canvas element … are equal to the dimensions of the element's bitmap" (Firefox; Chrome keeps to its
+// `width` and `height`).
+fn canvas_transfer_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(h) = handle(scope, args.get(0)) else { return rv.set_bool(false) };
+    let given = args.get(2);
+    let taken = if given.is_null() { None } else { crate::image_bitmaps::take(scope, given) };
+    if taken.is_none() && !given.is_null() {
+        return rv.set_bool(false);
+    }
+    let was = h.transferred_size();
+    // SAFETY: the main thread writes the reference.
+    unsafe { (*h.bitmap.get()).reset(scope, taken.as_ref().and_then(|t| t.pixels)) };
+    let size = taken.as_ref().map_or_else(|| bitmap_size([3, 4].map(|i| args.get(i).number_value(scope).unwrap_or(0.0))), |t| t.size.map(|n| n as usize));
+    h.size.set(size);
+    h.transferred.set(taken.is_some());
+    h.origin_clean.set(!taken.as_ref().is_some_and(|t| t.tainted));
+    h.color_space.set(if taken.is_some_and(|t| t.display_p3) { DISPLAY_P3 } else { h.settings.color_space });
+    if h.transferred_size() != was {
+        if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(1)) {
+            let natural = h.transferred_size().map(|[w, h]| crate::dom::NaturalSize::sized(w as f64, h as f64));
+            crate::dom::dom(scope).arena.set_natural_size(canvas, natural);
+            crate::dom::dom(scope).arena.replaced_resized(canvas);
+        }
+    }
+    rv.set_bool(true);
 }
 // __dom.canvasResize(state, width, height): HTML's "set bitmap dimensions": the context reset to its default state, its
 // bitmap of the canvas's new size.
@@ -597,7 +647,7 @@ fn string<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Va
 // __dom.canvasColorSpace(state) -> the PredefinedColorSpace its bitmap holds values in.
 fn canvas_color_space(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
-    rv.set(string(scope, h.settings.color_space()));
+    rv.set(string(scope, COLOR_SPACES[usize::from(h.color_space_code())]));
 }
 
 // __dom.canvasContextAttributes(state) -> `getContextAttributes()`: a new dictionary of its settings, its members in
@@ -650,7 +700,7 @@ fn canvas_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         STROKE_STYLE => s.stroke.serialize(),
         FILL_STYLE => s.fill.serialize(),
         SHADOW_COLOR => s.shadow.serialize(),
-        FILTER => s.filter.clone(),
+        FILTER => s.filter.as_ref().map_or_else(|| "none".to_owned(), |f| f.text.clone()),
         LINE_CAP => keyword(&CAPS, s.cap).into(),
         LINE_JOIN => keyword(&JOINS, s.join).into(),
         LANG => s.lang.clone(),
@@ -783,7 +833,7 @@ pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str
 // canvas element's (`current_color`), asked only where the value names it — a fill or stroke style's gradient or
 // pattern, its paint (canvas_paint.rs), a `font` that parses — its relative units of the canvas element's font and its
 // root's (`font_base`), asked only where it may have one, as each is a style read — a letter or word spacing that is a
-// length; else nothing.
+// length, a `filter` that parses (canvas_filter.rs); else nothing.
 fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
@@ -836,7 +886,14 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             let mut s = h.state.borrow_mut();
             if which == LETTER_SPACING { s.letter_spacing = css } else { s.word_spacing = css }
         }
-        FILTER => h.state.borrow_mut().filter = text(),
+        FILTER => {
+            let px = h.state.borrow().font.px;
+            let text = text();
+            let canvas = crate::node_handle::nid_of(scope, canvas);
+            if let Some(filter) = crate::canvas_filter::CanvasFilter::of(scope, text, px, canvas) {
+                h.state.borrow_mut().filter = Some(std::rc::Rc::new(filter));
+            }
+        }
         LANG => h.state.borrow_mut().lang = text(),
         SMOOTHING => h.state.borrow_mut().smoothing = value.boolean_value(scope),
         _ => {

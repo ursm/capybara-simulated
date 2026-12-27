@@ -4,11 +4,12 @@
 // `<video>` — the bindings classify the object, the engine judges it from what each holds (image_bitmaps.rs,
 // canvas_state.rs, offscreen_canvas.rs, image_requests.rs, media.rs).
 
-use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_buffer, draw, throw_oom, unorm8, Oom, Shape, Space};
+use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_buffer, draw, throw_oom, unorm8, Image, Oom, Paint, Shape, Space};
 use crate::canvas_path::Path;
 use crate::canvas_state::CanvasStateHandle;
 use crate::dom::{dom, register, NodeId};
 use crate::node_handle::nid_of;
+use crate::svg_image::Vector;
 
 // What the bindings classified the source as.
 const BITMAP: u32 = 0;
@@ -93,14 +94,26 @@ impl<'s> ImageSource<'s, 's> {
         let context = if kind == CANVAS { crate::canvas_state::context_of(scope, el) } else { None };
         ImageSource { kind, object: v8::undefined(scope).into(), node: Some(el), context }
     }
-    // Its pixels as a PNG, for the SVG renderer to draw (svg_paint.rs): None where it has none.
-    pub(crate) fn png(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<std::sync::Arc<Vec<u8>>> {
+    // What the SVG renderer draws of it (svg_paint.rs), an `<image>` it is: None where it has nothing to.
+    pub(crate) fn picture(&self, scope: &mut v8::PinScope<'_, '_>, shown: &crate::svg_paint::Shown) -> Option<crate::svg_paint::Picture> {
+        if let Some(vector) = self.vector(scope) {
+            return vector.shown(shown.size, shown.fit.as_deref().unwrap_or_default()).map(crate::svg_paint::Picture::Document);
+        }
         let judged = judge(scope, self);
         if judged.verdict != GOOD || judged.blank {
             return None;
         }
         let (pixels, _, _) = views_of(scope, self);
         crate::svg_paint::png(judged.size, &bytes_read(pixels, None)?)
+    }
+    // The document of the SVG image it is, where it is one, a video's poster frame alike.
+    fn vector(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<std::sync::Arc<Vector>> {
+        let arena = &dom(scope).arena;
+        match self.kind {
+            IMAGE => arena.image_vector(self.node?),
+            POSTER => arena.poster_frame(self.node?)?.vector.clone(),
+            _ => None,
+        }
     }
     // Whether this is a canvas never drawn on — of no context, or one that has drawn nothing: transparent black.
     pub(crate) fn blank_canvas(&self, scope: &mut v8::PinScope<'_, '_>) -> bool {
@@ -111,6 +124,7 @@ impl<'s> ImageSource<'s, 's> {
 // A source's verdict.
 fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged {
     let (clean, drawn) = src.context.map_or((true, false), |c| c.source_facts(scope));
+    let transferred = src.context.and_then(|c| c.transferred_size()).map(|size| size.map(|n| n as f64));
     match src.kind {
         BITMAP => match crate::image_bitmaps::source_facts(scope, src.object) {
             Some((true, _, tainted, _)) => Judged { verdict: DETACHED, ..Judged::bad(tainted) },
@@ -122,11 +136,11 @@ fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged 
         },
         CANVAS => {
             let size = src.node.and_then(|id| dom(scope).arena.get(id).map(crate::reflect::canvas_size)).unwrap_or([0, 0]);
-            canvas(size.map(f64::from), clean, drawn, false)
+            canvas(transferred.unwrap_or(size.map(f64::from)), clean, drawn, false)
         }
         OFFSCREEN => {
             let size = crate::offscreen_canvas::handle(scope, src.object).map_or([0.0, 0.0], |h| h.size());
-            canvas(size, clean, drawn, true)
+            canvas(transferred.unwrap_or(size), clean, drawn, true)
         }
         IMAGE => match src.node.map(|id| dom(scope).arena.image_source_facts(id)) {
             Some((true, _, tainted, _)) => Judged { verdict: BROKEN, ..Judged::bad(tainted) },
@@ -259,16 +273,41 @@ fn canvas_draw_image(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let src = ImageSource::of(scope, kind, args.get(2), args.get(3));
     rv.set_uint32(draw_image(scope, h, &src, given));
 }
-// …its steps from the usability check on, `given` finite — a page's, and the painter's replaced content (paint.rs).
-pub(crate) fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &ImageSource<'_, '_>, given: [Option<f64>; 8]) -> u32 {
-    let judged = judge(scope, src);
+// The replaced content of the element `el` as the painter draws it (paint.rs), in `rect` — a canvas never drawn on nothing: it
+// is transparent black, and no buffer of its size is made — an SVG image drawn at that size, its viewport's.
+pub(crate) fn draw_element(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, el: NodeId, [x, y, w, hgt]: [f64; 4]) {
+    let source = ImageSource::element(scope, el);
+    if let Some(vector) = source.vector(scope) {
+        let Some(drawn) = vector.drawn([w, hgt], crate::canvas::axes_scale(&h.state().m)) else { return };
+        let image = Image::whole(&drawn.rgba, [drawn.width, drawn.height], [x, y, w, hgt]);
+        let ring = vec![(x, y), (x + w, y), (x + w, y + hgt), (x, y + hgt)];
+        return crate::canvas::paint_rings(scope, h, &[ring], false, Paint::Image(image));
+    }
+    if source.context.is_some_and(CanvasStateHandle::shown_opaque) {
+        let ring = vec![(x, y), (x + w, y), (x + w, y + hgt), (x, y + hgt)];
+        crate::canvas::paint_rings(scope, h, &[ring], false, Paint::Solid { col: crate::canvas::Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 1.0 });
+    }
+    if !source.blank_canvas(scope) {
+        draw_image(scope, h, &source, [Some(0.0), Some(0.0), None, None, Some(x), Some(y), Some(w), Some(hgt)]);
+    }
+}
+// …`drawImage()`'s steps from the usability check on, `given` finite.
+fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &ImageSource<'_, '_>, given: [Option<f64>; 8]) -> u32 {
+    let mut judged = judge(scope, src);
     if judged.verdict == BAD {
         return GOOD;
     }
     if judged.verdict != GOOD {
         return judged.verdict;
     }
-    let natural = if src.kind == IMAGE { src.node.map_or([0, 0], |id| dom(scope).arena.image_natural_size(id)) } else { [0, 0] };
+    // (…of an SVG image short of a natural dimension the concrete object size, "the default object size being the size of the
+    // output bitmap": Chrome, where Firefox has it 300 × 150)
+    let vector = src.vector(scope);
+    let unsized_in = vector.as_ref().filter(|v| !v.is_sized()).map(|v| v.natural.sized_in(h.size().map(|n| n as f64)));
+    if let Some(size) = unsized_in {
+        judged.size = size.map(|v| v.round() as u32);
+    }
+    let natural = if src.kind == IMAGE && unsized_in.is_none() { src.node.map_or([0, 0], |id| dom(scope).arena.image_natural_size(id)) } else { [0, 0] };
     let rects = image_rects(given, judged.size, natural);
     if rects[2] == 0.0 || rects[3] == 0.0 {
         return GOOD;
@@ -277,25 +316,35 @@ pub(crate) fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
     // (…of a source wholly off the image, or a destination of no area, nothing to paint: a whole-canvas operator leaves the
     // destination, Chrome and Firefox, and a shape of no area under a shear covers nothing)
     if sw > 0.0 && sh > 0.0 && dw > 0.0 && dh > 0.0 {
-        let (pixels, space) = match pixels_of(scope, h, src, &judged) {
+        let (m, smoothing) = {
+            let s = h.state();
+            (s.m, s.smoothing)
+        };
+        // (…an SVG image larger than it is drawn again, as sharp as it shows: Chrome and Firefox)
+        let [iw, ih] = judged.size.map(f64::from);
+        let axes = crate::canvas::axes_scale(&m);
+        let scale = [dw / sw * axes[0], dh / sh * axes[1]].map(|by| by.max(1.0));
+        let found = match vector.filter(|_| scale != [1.0; 2] || unsized_in.is_some() || !crate::image_decode::fits(judged.size[0], judged.size[1])) {
+            Some(v) => Ok(v.drawn([iw, ih], scale).map(|b| (crate::dom::u8_clamped_array(scope, b.rgba.clone()), SRGB, [b.width, b.height].map(f64::from)))),
+            None => pixels_of(scope, h, src, &judged).map(|(pixels, space)| Some((pixels, space, [iw, ih]))),
+        };
+        let found = match found {
             Ok(found) => found,
             Err(Oom) => {
                 throw_oom(scope);
                 return GOOD;
             }
         };
-        let (m, smoothing) = {
-            let s = h.state();
-            (s.m, s.smoothing)
-        };
-        let [iw, ih] = judged.size.map(f64::from);
-        let paint = [6.0, iw, ih, f64::from(space), sx, sy, sw, sh, dx, dy, dw, dh, f64::from(u8::from(smoothing))];
-        let shape = if !smoothing && m[1] == 0.0 && m[2] == 0.0 {
-            Shape::Box(hard_box(m, [dx, dy, dw, dh]))
-        } else {
-            Shape::Rings { rings: Path::rect(m, [dx, dy, dw, dh]).fill_rings(), even_odd: false }
-        };
-        draw(scope, h, false, &shape, &paint, pixels);
+        if let Some((pixels, space, [bw, bh])) = found {
+            let [across, down] = [bw / iw, bh / ih];
+            let paint = [6.0, bw, bh, f64::from(space), sx * across, sy * down, sw * across, sh * down, dx, dy, dw, dh, f64::from(u8::from(smoothing))];
+            let shape = if !smoothing && m[1] == 0.0 && m[2] == 0.0 {
+                Shape::Box(hard_box(m, [dx, dy, dw, dh]))
+            } else {
+                Shape::Rings { rings: Path::rect(m, [dx, dy, dw, dh]).fill_rings(), even_odd: false }
+            };
+            draw(scope, h, false, &shape, &paint, pixels);
+        }
     }
     if judged.tainted {
         h.taint();
@@ -389,6 +438,19 @@ impl Steps {
         let [w, h] = self.resize;
         (self.crop.is_none() && !self.flip && w >= 1.0 && h >= 1.0).then_some((w as u32, h as u32))
     }
+    // An SVG image as they take it: "if image's media data has no natural dimensions …, it should be rendered to a bitmap of the
+    // size specified by the resizeWidth and the resizeHeight options", None for one of neither or either missing (as Chrome
+    // has it, of an image short of either dimension); any other as large as it is resized to.
+    fn drawn(&self, vector: &Vector) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
+        if !vector.is_sized() {
+            return self.resize.iter().all(|v| !v.is_nan()).then(|| vector.exact(self.resize, [1.0; 2])).flatten();
+        }
+        let whole = vector.whole([1.0; 2])?;
+        let [w, h] = [whole.width, whole.height].map(f64::from);
+        let by = [self.resize[0] / w, self.resize[1] / h];
+        let scale = [if by[0].is_nan() { by[1] } else { by[0] }, if by[1].is_nan() { by[0] } else { by[1] }];
+        if self.crop.is_some() || !scale.iter().any(|&by| by > 1.0) { Some(whole) } else { vector.whole(scale) }
+    }
     // The pixels cropped, resized and flipped (`bitmap_pixels`), their size, and whether they are other pixels than the
     // source's — none for a size too large to hold, which browsers too report an InvalidStateError (their max-texture limit).
     fn transformed(&self, px: &[u8], size @ [w, h]: [u32; 2]) -> Option<(Vec<u8>, [u32; 2], bool)> {
@@ -464,6 +526,11 @@ fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     if judged.verdict != GOOD {
         return rv.set_uint32(judged.verdict);
     }
+    if let Some(vector) = src.vector(scope) {
+        let Some(b) = steps.drawn(&vector) else { return rv.set_uint32(BAD) };
+        let p = Pixels { source: Source::Owned(b.rgba.clone()), size: [b.width, b.height], wide: v8::null(scope).into(), display_p3: false, tainted: judged.tainted };
+        return hand_back(scope, &steps, p, &mut rv);
+    }
     let (pixels, wide, space) = views_of(scope, &src);
     // (…an ImageBitmap keeps no linear values: a linear canvas's encoded)
     let (space, encoded) = (Space::of_code(space), Space::of_code(space).encoded());
@@ -501,6 +568,9 @@ fn image_bitmap_of_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let Some(bytes) = bytes_read(args.get(1), None) else { return rv.set_uint32(UNDECODABLE) };
     let decoded = std::panic::catch_unwind(|| crate::image_decode::decode(&bytes, steps.fit()));
     let Ok(crate::image_decode::Decoded::Bitmap(b)) = decoded else { return rv.set_uint32(UNDECODABLE) };
+    // (…an SVG image's drawn at its own size)
+    let whole = b.vector.as_ref().and_then(|v| v.whole([1.0; 2]));
+    let b = match &whole { Some(w) => crate::image_decode::Bitmap { rgba: w.rgba.clone(), ..b }, None => b };
     if b.rgba.is_empty() {
         return rv.set_uint32(UNDECODABLE);
     }

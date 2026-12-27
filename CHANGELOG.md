@@ -52,6 +52,18 @@
   can still take the hit where nothing is over it, as in Chrome and Firefox.
 - **Text right in a scrolled box is painted where the box is scrolled to**, as what is in the elements in it was, and a
   `background-attachment: local` moves with it. A point beside a scrolled box finds no text that is scrolled out of it.
+- **An SVG image is styled as a document is**: its style sheets in whole (`var()`, `calc()`, media queries, any selector),
+  CSS transforms, on gradients and patterns too, `rem` and the root's `font-size`, and the background of its root. And a
+  filter's `<feImage>`, of an image or of an element, in it and on the page.
+- **A `<use>` of another document** of the page's origin, `<use href="/icons.svg#name">`, draws what it names, which has a box
+  and is hit.
+- **A canvas's `bitmaprenderer` context** (`ImageBitmapRenderingContext`), a page's and an `OffscreenCanvas`'s.
+- **A canvas context's `filter`** is drawn through: the filter functions, and a `url()` of the page's own `<filter>`.
+- **Images of `content` and `list-style-image`** are shown: in a `::before`, an `::after` and a `::marker`, taking the room they
+  do in a browser, and one that is all of an element's own `content` in place of what is in it (`visible_text` is empty then).
+  A list item's first line is as tall as a taller marker beside it.
+- **An SVG image is drawn at the size it is shown at**: in an `<img>`, a background, a border's image, an SVG `<image>` or on a
+  canvas, its `viewBox` fits that size, and one with no size of its own fills it, where its left third was shown.
 - A multi-column scroller scrolls to the far edge of its last column, however little is in it.
 - **A `::first-line` is painted with its background, its `text-decoration` and its `opacity`**, which fades all that is on the
   line: its inline boxes, images and form controls too.
@@ -458,6 +470,7 @@
   or empties a later one is heeded.
 - `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
   own property names leave out its controls'.
+- Keyframes in `em` go by the `font-size` the element is animated to, its own or its parent's.
 - A CSS animation ends when its element is moved to where no rule names it.
 - `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
@@ -474,6 +487,7 @@
   (CVE-2023-49092).
 - **The Sanitizer API**: `Element.setHTML()`, `ShadowRoot.setHTML()` and `Document.parseHTML()`, the `sanitizer` option of
   the methods named Unsafe, and `Sanitizer`.
+- Quitting a session whose page had drawn on a canvas could crash the process.
 
 ### Customizable selects
 

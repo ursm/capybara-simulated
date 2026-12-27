@@ -1,7 +1,7 @@
 // SVG's LENGTHS (SVG 2 §4.3, CSS Values 4 §5, §6, §10): the text of an attribute that is one — a line's `x1`, a `<text>`'s
 // `dx`, a gradient's `r`, an `<svg>`'s natural `width` — parsed, and the user units it comes to: one resolver for what is
 // drawn (svg_geometry.rs, svg_paint.rs), what the layout takes of an `<svg>` (walk.rs), an image's natural size
-// (image_decode.rs) and the SVG DOM's `SVGLength` (svg_values.rs). A geometry property's is not of these: the style engine
+// (svg_image.rs) and the SVG DOM's `SVGLength` (svg_values.rs). A geometry property's is not of these: the style engine
 // computed it.
 //
 // What a unit of a font's or the viewport's is of, it is with no `zoom`, as a user space is. A face not told yet is stood in

@@ -314,6 +314,9 @@ pub(crate) struct Input {
     // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`) —
     // and a `<textarea>` one after those of its text, for the caret (`control_text`).
     pub(crate) keeps_line: bool,
+    // How far over and under its baseline the marker beside a list item's first line reaches, which that line is at least as
+    // tall as (walk.rs `marker_line`): `NO_MARKER` for one beside none.
+    pub(crate) marker_line: [f64; 2],
     // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
     // `contents_block`).
     pub(crate) contained: bool,
@@ -753,9 +756,12 @@ impl InlineBox {
             && unicode_bidi.bit_eq(&o.unicode_bidi) && rtl.bit_eq(&o.rtl) && *clone == o.clone
     }
 }
+// The `marker_line` of a line beside no marker: less than any line, which a `line-height` under its font's can take past its
+// baseline on either side.
+pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -822,6 +828,7 @@ impl Input {
             && text_align.bit_eq(&o.text_align)
             && unicode_bidi.bit_eq(&o.unicode_bidi)
             && keeps_line.bit_eq(&o.keeps_line)
+            && marker_line.bit_eq(&o.marker_line)
             && contained.bit_eq(&o.contained)
             && line_clamp.bit_eq(&o.line_clamp)
             && ws_mode.bit_eq(&o.ws_mode)
@@ -2433,7 +2440,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[] };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], marker: n.marker_line };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -2752,6 +2759,8 @@ struct LineStyle<'a> {
     over_is_end: bool,
     // What a `::first-line` makes of the first line (`Input::first_line`): empty where none styles it.
     first:   &'a [f64],
+    // …and the least it reaches over and under its baseline: `Input::marker_line`.
+    marker:  [f64; 2],
 }
 
 // Greedy line layout for a text block's run/marker STREAM (`runs` / `run_texts` parallel, this block's slice). TEXT
@@ -2788,7 +2797,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, marker} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -2938,6 +2947,7 @@ fn line_layout(
         [lh, asc, ..] => (asc, lh - asc),
         _ => (strut_asc, strut_desc),
     };
+    (line_asc, line_desc) = (line_asc.max(marker[0]), line_desc.max(marker[1]));
     // What a LINE-RELATIVE atomic (`vertical-align: top` / `bottom`) asks of the line: not an ascent or a
     // descent — it hangs from an edge the line does not have yet — but a HEIGHT the line must reach.
     let mut line_outer_min = 0.0f64;
@@ -5672,11 +5682,13 @@ struct LineLayout {
 }
 
 impl LineLayout {
-    // A line of nothing but the strut of the block `n`, after the others.
+    // A line of nothing but the strut of the block `n`, after the others — or the first, beside its marker.
     fn add_line(&mut self, n: &Input) {
-        self.last = Some((self.height, if n.over_is_end() { n.strut_lh - n.strut_asc } else { n.strut_asc }));
+        let marker = if self.first.is_none() { n.marker_line } else { NO_MARKER };
+        let (asc, desc) = (n.strut_asc.max(marker[0]), (n.strut_lh - n.strut_asc).max(marker[1]));
+        self.last = Some((self.height, if n.over_is_end() { desc } else { asc }));
         self.first = self.first.or(self.last);
-        self.height += n.strut_lh;
+        self.height += asc + desc;
     }
 }
 
@@ -7910,7 +7922,7 @@ fn measure_contents(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids)}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line}) {
                 Some(mut ll) => {
                     if n.keeps_line && (ll.last.is_none() || n.form_control) {
                         ll.add_line(&n);
@@ -13637,6 +13649,7 @@ mod tests {
             text_align: 0,
             unicode_bidi: crate::bidi::BIDI_NORMAL,
             keeps_line: false,
+            marker_line: NO_MARKER,
             contained: false,
             line_clamp: 0,
             ws_mode: 0,

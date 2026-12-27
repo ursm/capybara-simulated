@@ -330,11 +330,7 @@ impl Painter<'_> {
         let out = image_outset(s, border);
         let [x, y, w, h] = piece.edge.rect;
         let area = [x - out[3], y - out[0], w + out[1] + out[3], h + out[0] + out[2]];
-        let ratio = natural.view_box.map(|(w, h)| w / h);
-        let image = [
-            natural.width.or_else(|| Some(natural.height? * ratio?)).unwrap_or(area[2]),
-            natural.height.or_else(|| Some(natural.width? / ratio?)).unwrap_or(area[3]),
-        ];
+        let image = natural.sized_in([area[2], area[3]]);
         if !(image[0] > 0.0 && image[1] > 0.0 && area[2] > 0.0 && area[3] > 0.0) {
             return false;
         }
@@ -368,7 +364,7 @@ impl Painter<'_> {
         let repeat = [b.border_image_repeat.0, b.border_image_repeat.1];
         // (…a middle part as large as the sides beside it make it: the first of them that has one, else as it is)
         let ratio_of = |axis: usize| [0, 2].into_iter().find(|&k| from[axis][k][1] > 0.0 && to[axis][k][1] > 0.0).map(|k| to[axis][k][1] / from[axis][k][1]);
-        let device = [map[0].hypot(map[1]), map[2].hypot(map[3])];
+        let device = crate::canvas::axes_scale(map);
         for (col, row) in (0..9).map(|i| (i % 3, i / 3)) {
             let cell = [col, row];
             if cell == [1, 1] && !b.border_image_slice.fill {

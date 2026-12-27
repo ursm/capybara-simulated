@@ -328,7 +328,11 @@ pub(crate) fn numbers(s: &str) -> Vec<f64> {
 
 // Whether an element's `viewBox` is of no width or no height, which "disables rendering of the element" (SVG 2 §8.6).
 pub(crate) fn viewbox_empty(n: &NodeData) -> bool {
-    n.plain_attr("viewBox").map(numbers).is_some_and(|v| v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0))
+    n.plain_attr("viewBox").is_some_and(view_box_empty)
+}
+pub(crate) fn view_box_empty(value: &str) -> bool {
+    let v = numbers(value);
+    v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0)
 }
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
 // and meet or slice), the identity where it has none; and the size of that user space.
@@ -937,11 +941,11 @@ pub(crate) fn shape(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>
             let (w, h) = (size(pos.map(|p| &p.width), "width", vp[0]), size(pos.map(|p| &p.height), "height", vp[1]));
             // (…an image's `auto` its natural size, or by its ratio from the other side: SVG 2 §12.3)
             let auto = |v: Option<&style::values::computed::Size>| v.is_some_and(|v| matches!(v, style::values::generics::length::GenericSize::Auto));
-            let natural = n.natural_size.map(|n| n.concrete()).filter(|&(w, h)| w > 0.0 && h > 0.0);
+            let natural = n.natural_size.map(|n| (n, n.concrete())).filter(|&(_, (w, h))| w > 0.0 && h > 0.0);
             let (w, h) = match (natural, auto(pos.map(|p| &p.width)), auto(pos.map(|p| &p.height))) {
-                (Some((nw, nh)), true, true) => (nw, nh),
-                (Some((nw, nh)), true, false) => (h * nw / nh, h),
-                (Some((nw, nh)), false, true) => (w, w * nh / nw),
+                (Some((_, whole)), true, true) => whole,
+                (Some((n, (nw, _))), true, false) => (n.ratio().map_or(nw, |ratio| h * ratio), h),
+                (Some((n, (_, nh))), false, true) => (w, n.ratio().map_or(nh, |ratio| w / ratio)),
                 _ => (w, h),
             };
             Shape::Rect([x, y, w, h])
@@ -1252,11 +1256,42 @@ pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<Compu
     if around(id) || expanding(target) || EXPANDING.with_borrow(|stack| stack.iter().any(|e| e.by.is_some_and(around))) {
         return None;
     }
+    counted().then(|| expand_as(target, Some(id), s.cloned(), take))
+}
+// Whether one more instance is made.
+fn counted() -> bool {
     if !in_use_instance() {
         INSTANCES.set(0);
     }
     INSTANCES.set(INSTANCES.get() + 1);
-    (INSTANCES.get() <= USE_INSTANCES).then(|| expand_as(target, Some(id), s.cloned(), take))
+    INSTANCES.get() <= USE_INSTANCES
+}
+// …on the one it makes of an element of another document (sprites.rs), given that one's arena: whose nodes are none of those
+// being expanded here.
+pub(crate) fn expand_external<R>(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, take: impl Fn(&RealmArena, NodeId, &NodeData) -> R) -> Option<R> {
+    struct Restore(Vec<Expansion>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            EXPANDING.replace(std::mem::take(&mut self.0));
+        }
+    }
+    arena.in_sprite(id, n, |arena, engine, target| {
+        let tn = arena.get(target)?;
+        counted().then(|| {
+            let _restore = Restore(EXPANDING.take());
+            with_instance_styles(engine, || expand_as(target, None, s.cloned(), || take(arena, target, tn)))
+        })
+    })
+}
+// …whichever document it is of: its own first.
+fn instance<R>(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, take: impl Fn(&RealmArena, NodeId, &NodeData) -> R) -> Option<R> {
+    match use_target(arena, id, n) {
+        Some(target) => {
+            let tn = arena.get(target)?;
+            expand_use(arena, id, s, target, || take(arena, target, tn))
+        }
+        None => expand_external(arena, id, n, s, take),
+    }
 }
 pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option<NodeId> {
     referenced(arena, id, n.hyperlink_href()?)
@@ -1264,8 +1299,12 @@ pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option
 // The SVG element a same-document reference names, in `from`'s tree: `#id`, whatever the document's base URL (SVG 2
 // §3.1.1), or a URL that is the document's but for its fragment (`url(${location.href}#id)`).
 pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
-    let units: Vec<u16> = own_fragment(arena, from, reference)?.encode_utf16().collect();
-    arena.element_by_id(arena.root_of(from), &units).filter(|&id| arena.get(id).is_some_and(is_svg))
+    let fragment = own_fragment(arena, from, reference)?;
+    let root = arena.root_of(from);
+    let named = |id: &str| arena.element_by_id(root, &id.encode_utf16().collect::<Vec<u16>>());
+    // (…as it is written, else percent-decoded, as HTML finds a fragment's element)
+    let found = named(fragment).or_else(|| named(&percent_encoding::percent_decode_str(fragment).decode_utf8_lossy()).filter(|_| fragment.contains('%')));
+    found.filter(|&id| arena.get(id).is_some_and(is_svg))
 }
 // The fragment of a `reference` into the document `from` is of: None for one into another, or of none.
 pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u str) -> Option<&'u str> {
@@ -1301,9 +1340,8 @@ pub(crate) fn resource(arena: &RealmArena, from: NodeId, reference: &str) -> Opt
     referenced(arena, from, reference).filter(|&id| has_box(arena, id) && !dissolved(id))
 }
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
-    let target = use_target(arena, id, n)?;
-    let tn = arena.get(target)?;
-    let (b, m) = expand_use(arena, id, s, target, || instance_bbox(arena, target, tn, n, s.map(|s| &**s), vp, of))??;
+    let placed = Placed::of(arena, n, s.map(|s| &**s), vp);
+    let (b, m) = instance(arena, id, n, s, |arena, target, tn| instance_bbox(arena, target, tn, &placed, vp, of))??;
     union_points([[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|[x, y]| apply(&m, x, y)).into_iter())
 }
 // Where a `<use>` puts it, by its geometry properties `x` and `y` — its `width` and `height` are its attributes' alone
@@ -1317,18 +1355,27 @@ pub(crate) fn use_origin(arena: &RealmArena, n: &NodeData, s: Option<&ComputedVa
         None => [("x", vp[0]), ("y", vp[1])].map(|(name, basis)| attr_length(arena, n, None, name, basis).unwrap_or(0.0)),
     }
 }
+// Where a `<use>` puts its instance — at its `x` and `y`, where it has a box of its own — and the `width` and `height` it gives
+// the viewport of a `<symbol>` or an `<svg>`.
+pub(crate) struct Placed {
+    pub(crate) at: Affine,
+    pub(crate) size: [Option<f64>; 2],
+}
+impl Placed {
+    pub(crate) fn of(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Placed {
+        let [x, y] = if s.is_some_and(boxless) { [0.0; 2] } else { use_origin(arena, n, s, vp) };
+        Placed { at: translation(x, y), size: viewport_size(arena, n, s, vp) }
+    }
+}
 // …the instance's: the referenced element's box, and the map from it to the `<use>`'s user space.
-fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2], of: Extent) -> Option<([f64; 4], Affine)> {
+fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, &Placed { at, size: [width, height] }: &Placed, vp: [f64; 2], of: Extent) -> Option<([f64; 4], Affine)> {
     // (…a `display: none` referenced element none)
     let ts = style(arena, target);
     if ts.as_ref().is_some_and(|ts| ts.get_box().clone_display().is_none()) {
         return None;
     }
-    let [x, y] = if s.is_some_and(boxless) { [0.0; 2] } else { use_origin(arena, n, s, vp) };
-    let at = translation(x, y);
     match &*tn.local_name {
         "symbol" | "svg" => {
-            let [width, height] = viewport_size(arena, n, s, vp);
             let (own, own_vp) = of.zoom.into(arena, target, tn, ts.as_deref(), vp);
             let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), own_vp);
             let [w, h] = [width.unwrap_or(w), height.unwrap_or(h)];
@@ -1649,10 +1696,9 @@ fn kept_box(arena: &RealmArena, id: NodeId, find: impl FnOnce() -> Option<[f64; 
 // Whether the instance the `<use>` `id` of the user space `space` makes has graphics at the point.
 fn instance_at(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space, p: [f64; 2]) -> bool {
     let s = style(arena, id);
-    let [x, y] = if s.as_deref().is_some_and(boxless) { [0.0; 2] } else { use_origin(arena, n, s.as_deref(), vp) };
-    let at = then(&m, &translation(x, y));
-    let Some((target, tn)) = use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) else { return false };
-    let drawn = || {
+    let Placed { at, size: [width, height] } = Placed::of(arena, n, s.as_deref(), vp);
+    let at = then(&m, &at);
+    let drawn = |arena: &RealmArena, target: NodeId, tn: &NodeData| {
         if !matches!(&*tn.local_name, "symbol" | "svg") {
             return !graphics_at(arena, vec![(target, (at, vp))], p).is_empty();
         }
@@ -1661,7 +1707,6 @@ fn instance_at(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space, p: 
         if undisplayed(arena, target, tn, ts.as_deref()) {
             return false;
         }
-        let [width, height] = viewport_size(arena, n, s.as_deref(), vp);
         let (own, vp) = into(arena, target, tn, ts.as_deref(), vp);
         let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), vp);
         let [w, h] = [width.unwrap_or(w), height.unwrap_or(h)];
@@ -1673,7 +1718,7 @@ fn instance_at(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space, p: 
         let (map, inner) = viewbox_map(tn, w, h);
         !graphics_at(arena, on_top(tn, (then(&m, &map), inner)), p).is_empty()
     };
-    expand_use(arena, id, s.as_ref(), target, drawn) == Some(true)
+    instance(arena, id, n, s.as_ref(), drawn) == Some(true)
 }
 
 // Whether the `clip-path` of the SVG element `id` leaves the point `p` of its user space: its reference boxes its
@@ -1741,10 +1786,15 @@ pub(crate) fn clip_viewport(arena: &RealmArena, clip: NodeId, bbox: impl Fn() ->
 pub(crate) fn invisible(s: &ComputedValues) -> bool {
     s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible
 }
+// What `take` answers of the shape or the text the `<use>` `id` of a `<clipPath>` references: a `<use>` of anything else is none
+// of a clip's.
+fn clip_instance<R>(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, take: impl Fn(&RealmArena, NodeId) -> R) -> Option<R> {
+    instance(arena, id, n, s, |arena, target, tn| (&*tn.local_name != "use").then(|| take(arena, target))).flatten()
+}
 fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> bool {
     let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { return false };
-    let s = style(arena, id);
-    let s = s.as_deref();
+    let own_style = style(arena, id);
+    let s = own_style.as_deref();
     if undisplayed(arena, id, n, s) || s.is_some_and(invisible) {
         return false;
     }
@@ -1754,10 +1804,7 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
     let inside = match &*n.local_name {
         "use" => {
             let [x, y] = use_origin(arena, n, s, vp);
-            // (…a shape or a text: a `<use>` of anything else is none of a clip's)
-            use_target(arena, id, n)
-                .filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))
-                .is_some_and(|t| clip_child_holds(arena, t, [p[0] - x, p[1] - y], vp))
+            clip_instance(arena, id, n, own_style.as_ref(), |arena, target| clip_child_holds(arena, target, [p[0] - x, p[1] - y], vp)).unwrap_or(false)
         }
         "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
         // (…neither of which is a shape or a text: Chrome and Firefox clip everything away)
@@ -1828,8 +1875,8 @@ fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: &dyn Fn() -> [f64
 // …one child's, in the `<clipPath>`'s user space: None for one that adds nothing.
 fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Region> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
-    let s = style(arena, id);
-    let s = s.as_deref();
+    let own_style = style(arena, id);
+    let s = own_style.as_deref();
     if undisplayed(arena, id, n, s) || s.is_some_and(invisible) {
         return None;
     }
@@ -1838,8 +1885,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
     let inside = match &*n.local_name {
         "use" => {
             let [x, y] = use_origin(arena, n, s, vp);
-            let target = use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))?;
-            clip_child_region(arena, target, vp)?.map(&|(px, py)| (px + x, py + y))
+            clip_instance(arena, id, n, own_style.as_ref(), |arena, target| clip_child_region(arena, target, vp))??.map(&|(px, py)| (px + x, py + y))
         }
         "text" => {
             let [x0, y0, x1, y1] = local_bbox(arena, id, vp)?;

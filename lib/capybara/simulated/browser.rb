@@ -8938,12 +8938,14 @@ module Capybara
       end
 
       # What an `<img>` applies of a decoded entry (image_requests.rs `land_record`): its size, natural size and colour space, its
-      # bitmaps stashed for transfer — none for an image with no pixels, which loads with nothing to draw — and its
+      # bitmaps stashed for transfer — none for an SVG image, its document in their place, nor for one with no pixels, which
+      # loads with nothing to draw — and its
       # Resource Timing figures, and whether it taints a canvas it is drawn into: its response's (`meta`, none for a
       # `data:` image, which is basic).
       private def image_payload(entry, meta)
         out = {'width' => entry['width'], 'height' => entry['height'], 'natural' => entry['natural'], 'orientation' => entry['orientation'], 'tainted' => meta&.[]('tainted') == true, 'encoded' => entry['encoded'], 'meta' => meta}
-        return out.merge('noPixels' => true) if entry['noPixels']
+        return out.merge(entry.slice('svg', 'noPixels')) unless entry['bytes']
+
         out['colorSpace'] = entry['colorSpace']
         out['refId']      = transfer_buffer_stash(entry['bytes'])
         out['refIdP3']    = transfer_buffer_stash(entry['bytesP3']) if entry['bytesP3']
@@ -8967,8 +8969,8 @@ module Capybara
         # 'bytes'[, 'bytesP3']} — `natural` the natural size the layout sizes an `<img>` from ([width, height, view box
         # width, view box height], NaN where it has none), `colorSpace` ('srgb' | 'display-p3') the space the bytes are
         # in, for drawImage to convert from, `bytesP3` a wide-gamut (CMYK / Adobe RGB) source's Display P3 rendering
-        # beside the sRGB one — with 'noPixels' and no bytes for an image that loads with nothing to draw (one with no
-        # area, an SVG `width="0"`; one corrupt past the header that gave its size); or nil for no image (the caller
+        # beside the sRGB one — with an SVG image's document, 'svg', in place of the bytes, or 'noPixels' for an image that
+        # loads with nothing to draw (one corrupt past the header that gave its size); or nil for no image (the caller
         # fires `error`).
         entry = Native.decode_image(bytes, 0, 0)
         return nil unless entry

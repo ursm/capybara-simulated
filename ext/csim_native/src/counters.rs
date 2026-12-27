@@ -27,6 +27,7 @@ use style::servo_arc::Arc;
 use style::values::generics::counters::{GenericContent, GenericContentItem as Item};
 use style::Atom;
 
+use crate::content_images::Contents;
 use crate::counter_styles::Names;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, MARKER, PICKER_ICON};
@@ -38,7 +39,7 @@ use crate::style::StyleEngine;
 #[derive(Default)]
 pub(crate) struct Counted {
     pub(crate) walked: u64,
-    pub(crate) texts: FxHashMap<(NodeId, usize), Vec<u16>>,
+    pub(crate) texts: FxHashMap<(NodeId, usize), Contents>,
 }
 
 // Does a `content` read the document around it — a counter, or the quote depth?
@@ -50,10 +51,11 @@ pub(crate) fn reads_tree<I>(content: &GenericContent<I>) -> bool {
 }
 
 // What a list item's marker is (CSS Lists 3 §3.1): its `::marker`'s `content`, the `list-style-type`'s representation
-// of its `list-item` counter, or none at all. A `list-style-image` is drawn as that type, which is what a marker image
-// that has not loaded shows (§3.2) — no marker image is loaded here.
+// of its `list-item` counter, or none at all — or its `list-style-image`, in place of that type where it is an image: one
+// that has not loaded, or cannot be, is none (§3.2).
 pub(crate) enum Marker<'s> {
     None,
+    Image,
     Content(Arc<ComputedValues>),
     Type(&'s CounterStyle),
 }
@@ -67,6 +69,10 @@ pub(crate) fn marker_of<'s>(arena: &RealmArena, engine: Option<&StyleEngine>, it
             _ => {}
         }
     }
+    let image = &item.get_list().list_style_image;
+    if !matches!(image, style::values::computed::Image::None) && crate::paint::natural_size(arena, image).is_some() {
+        return Marker::Image;
+    }
     match &item.get_list().list_style_type.0 {
         CounterStyle::None => Marker::None,
         style => Marker::Type(style),
@@ -77,7 +83,7 @@ impl Marker<'_> {
     // its value), or the quote depth?
     pub(crate) fn reads_tree(&self, names: &Names) -> bool {
         match self {
-            Marker::None => false,
+            Marker::None | Marker::Image => false,
             Marker::Content(m) => reads_tree(&m.get_counters().content),
             Marker::Type(style) => crate::counter_styles::depends_on_value(style, names),
         }
@@ -130,7 +136,7 @@ struct Pass<'a> {
     // (…the depths of the boxes under style containment the pass is inside, innermost last)
     contained: Vec<u32>,
     quote_depth: u32,
-    texts: FxHashMap<(NodeId, usize), Vec<u16>>,
+    texts: FxHashMap<(NodeId, usize), Contents>,
 }
 
 // The texts of the generated boxes under `root`, the page's: those of the pass made before, where nothing in the tree has been
@@ -206,7 +212,7 @@ impl Pass<'_> {
         }
         self.apply(&style, depth, false, None);
         if reads_tree(&style.get_counters().content) {
-            let text = self.content_text(&style, id);
+            let text = self.contents(&style, id);
             self.texts.insert((id, which), text);
         }
     }
@@ -227,9 +233,9 @@ impl Pass<'_> {
             return;
         }
         let text = match marker {
-            Marker::Content(m) => self.content_text(&m, id),
-            Marker::Type(style) => type_text(style, item, self.innermost("list-item").map_or(0, |c| c.value), &names),
-            Marker::None => return,
+            Marker::Content(m) => self.contents(&m, id),
+            Marker::Type(style) => Contents::text(type_text(style, item, self.innermost("list-item").map_or(0, |c| c.value), &names)),
+            Marker::None | Marker::Image => return,
         };
         self.texts.insert((id, MARKER), text);
     }
@@ -335,48 +341,49 @@ impl Pass<'_> {
         Ok(())
     }
     // A `content`'s text: its strings, `attr()`s, counters and quote marks — none for the alternative text past `/`.
-    fn content_text(&mut self, style: &ComputedValues, element: NodeId) -> Vec<u16> {
-        let GenericContent::Items(items) = &style.get_counters().content else { return Vec::new() };
+    fn contents(&mut self, style: &ComputedValues, element: NodeId) -> Contents {
+        let GenericContent::Items(items) = &style.get_counters().content else { return Contents::default() };
         let node = self.arena.get(element);
         let names = names(self.arena, self.engine, element, style, LonghandId::Content);
-        let mut out = String::new();
-        for item in &items.items[..items.alt_start.min(items.items.len())] {
+        let mut out = Contents::default();
+        for (at, item) in items.items[..items.alt_start.min(items.items.len())].iter().enumerate() {
             match item {
                 Item::Counter(name, cs) => {
                     let value = self.innermost(&name.0).map_or(0, |c| c.value);
-                    out.push_str(&crate::counter_styles::counter_text(cs, value, &names));
+                    out.write(&crate::counter_styles::counter_text(cs, value, &names));
                 }
                 Item::Counters(name, separator, cs) => {
                     let values: Vec<i64> = self.counters.iter().filter(|c| c.name == name.0).map(|c| c.value).collect();
                     let values = if values.is_empty() { vec![0] } else { values };
                     let written: Vec<String> = values.iter().map(|&v| crate::counter_styles::counter_text(cs, v, &names)).collect();
-                    out.push_str(&written.join(&**separator));
+                    out.write(&written.join(&**separator));
                 }
                 Item::OpenQuote => {
-                    out.push_str(&quote(style, self.quote_depth, true));
+                    out.write(&quote(style, self.quote_depth, true));
                     self.quote_depth += 1;
                 }
                 Item::CloseQuote => {
                     if self.quote_depth > 0 {
                         self.quote_depth -= 1;
-                        out.push_str(&quote(style, self.quote_depth, false));
+                        out.write(&quote(style, self.quote_depth, false));
                     }
                 }
                 Item::NoOpenQuote => self.quote_depth += 1,
                 Item::NoCloseQuote => self.quote_depth = self.quote_depth.saturating_sub(1),
-                _ => plain_text(item, node, &mut out),
+                _ => plain_contents(at, item, node, &mut out),
             }
         }
-        out.encode_utf16().collect()
+        out
     }
 }
 
-// What a `content` item that reads nothing of the tree writes: a string, an `attr()` of `element` (its fallback where
-// the element has none) — nothing for an image.
-pub(crate) fn plain_text<I>(item: &Item<I>, element: Option<&crate::dom::NodeData>, out: &mut String) {
+// What the `content` item `at` is, one that reads nothing of the tree: a string, an `attr()` of `element` (its fallback where
+// the element has none), or an image.
+pub(crate) fn plain_contents<I>(at: usize, item: &Item<I>, element: Option<&crate::dom::NodeData>, out: &mut Contents) {
     match item {
-        Item::String(s) => out.push_str(s),
-        Item::Attr(attr) => out.push_str(element.and_then(|n| n.get_attr(&attr.attribute)).unwrap_or(&attr.fallback)),
+        Item::Image(_) => out.image(at),
+        Item::String(s) => out.write(s),
+        Item::Attr(attr) => out.write(element.and_then(|n| n.get_attr(&attr.attribute)).unwrap_or(&attr.fallback)),
         _ => {}
     }
 }

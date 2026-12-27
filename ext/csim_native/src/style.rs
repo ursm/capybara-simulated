@@ -135,6 +135,14 @@ impl Default for StyleLock {
 }
 
 impl StyleLock {
+    // The one of every SVG image's document (svg_image.rs), which come by the hundred: the user-agent sheet parsed once a
+    // thread for all of them.
+    pub(crate) fn of_images() -> StyleLock {
+        thread_local! {
+            static LOCK: StyleLock = StyleLock::default();
+        }
+        LOCK.with(|lock| StyleLock(lock.0.clone(), std::cell::OnceCell::from(lock.ua_sheets())))
+    }
     fn ua_sheets(&self) -> UaSheets {
         self.1
             .get_or_init(|| {
@@ -369,6 +377,8 @@ pub(crate) struct StyleEngine {
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
+    // …and the list items it has where a rule styles a `::marker`, whose images are owed a fetch (`note_marker_images`).
+    markers_restyled: RefCell<Vec<NodeId>>,
     // The selects and options it has styled since that a customizable select's `::picker-icon` and `::checkmark` are of, or
     // were (`style_select_parts`).
     with_parts: RefCell<Vec<NodeId>>,
@@ -657,6 +667,35 @@ fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen, s
     device
 }
 
+// `text` as a <filter-value-list>, or `none` — no CSS-wide keyword and no `var()` —, computed, its `em`s of a font of `px`: None
+// where it is neither.
+pub(crate) fn parse_filter(engine: Option<&StyleEngine>, arena: &RealmArena, text: &str, px: f64) -> Option<Vec<style::values::computed::effects::Filter>> {
+    let blank = crate::cssom_decl::url_data("about:blank");
+    let parsing = crate::cssom_decl::rule_context(engine.map_or(&blank, |engine| &engine.url), CssRuleType::Style, false);
+    let mut input = ParserInput::new(text);
+    let parsed = Parser::new(&mut input).parse_entirely(|input| style::properties::longhands::filter::parse(&parsing, input)).ok()?;
+    let made;
+    let device = match engine {
+        Some(engine) => engine.stylist.device(),
+        None => {
+            made = blank_device(arena);
+            &made
+        }
+    };
+    let mut builder = StyleBuilder::for_inheritance(device, None, None, None);
+    let size = style::values::generics::NonNegative(style::values::computed::Length::new(px as f32));
+    builder.mutate_font().font_size = style::values::computed::FontSize { computed_size: size, used_size: size, ..builder.get_font().font_size };
+    let mut conditions = RuleCacheConditions::default();
+    let mut counting = TreeCountingCaches::default();
+    let context = Context::new(builder, QuirksMode::NoQuirks, &mut conditions, ContainerSizeQuery::none(), RuleCascadeFlags::empty(), &DummyElementContext, &mut counting);
+    Some(style::values::computed::ToComputedValue::to_computed_value(&parsed, &context).0.into_vec())
+}
+
+// The device of a realm with no style engine.
+fn blank_device(arena: &RealmArena) -> Device {
+    device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty())
+}
+
 // `text` as a CSS `<color>`, resolved: `currentcolor` — the one it names, or one a `color-mix()` or a relative colour
 // names — as `current` is (black where that is none), a system colour as the document's device has it. None where it
 // is no colour.
@@ -669,7 +708,7 @@ pub(crate) fn parse_color(engine: Option<&StyleEngine>, arena: &RealmArena, text
     let device = match engine {
         Some(engine) => engine.stylist.device(),
         None => {
-            made = device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty());
+            made = blank_device(arena);
             &made
         }
     };
@@ -807,6 +846,7 @@ impl StyleEngine {
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
+            markers_restyled: Default::default(),
             with_parts: Default::default(),
             walked_pruned: Default::default(),
             redisplayed: Default::default(),
@@ -898,6 +938,7 @@ impl StyleEngine {
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
         self.walked_restyled.borrow_mut().clear();
+        self.markers_restyled.borrow_mut().clear();
         self.with_parts.borrow_mut().clear();
         self.redisplayed.borrow_mut().clear();
         self.in_unrendered_frame = false;
@@ -1339,6 +1380,7 @@ impl StyleEngine {
         self.style_lazy_pseudos(arena, false);
         self.lang_written = false;
         self.stamp_walked_lazily(arena);
+        self.note_marker_images(arena);
         self.style_select_parts(arena);
         crate::anchors::restyled(self, arena);
         self.forget_snapshots(arena);
@@ -2677,7 +2719,7 @@ impl StyleEngine {
     }
 
     // …and whether what they refer to moved with no restyle of the target: its parent's values (one of a property that does
-    // not inherit restyles no child), or a custom property of its own that another animation sets.
+    // not inherit restyles no child), or a custom property or the font of its own that an animation sets.
     fn keyframe_inputs_moved(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
         let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
         let parent_moved = || !same_style(&inputs.parent, &self.target_parent_style(arena, target));
@@ -2686,7 +2728,8 @@ impl StyleEngine {
             let value = |style: &ComputedValues, name| style.custom_properties().get(self.registration_of(name), name).cloned();
             !Arc::ptr_eq(&inputs.style, &now) && inputs.variables.iter().any(|name| value(&inputs.style, name) != value(&now, name))
         };
-        inputs.contextual && parent_moved() || !inputs.variables.is_empty() && variables_moved()
+        let font_moved = || self.effect_target_style(arena, target).is_some_and(|now| now.get_font() != inputs.style.get_font());
+        inputs.contextual && parent_moved() || !inputs.variables.is_empty() && variables_moved() || inputs.font_relative && font_moved()
     }
 
     // A keyframe's declaration of a registered custom property with its `var()`s replaced, for its value to be one of the
@@ -2794,8 +2837,9 @@ impl StyleEngine {
 
     // An effect's keyframes as values of its target (web-animations §5.3.3 "computing property values"): computed
     // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
-    // element — and the custom properties its animations give it for its `var()`s, and what they were computed from; None
-    // while the target has no style.
+    // element — but for what its animations give it that a value goes by: its font, for its `em`s (§5.3.2's example;
+    // Chrome, where Firefox has the font it has without them), and its custom properties, for its `var()`s. And what they
+    // were computed from; None while the target has no style.
     fn compute_keyframes(
         &self,
         arena: &RealmArena,
@@ -2811,7 +2855,10 @@ impl StyleEngine {
             let device = self.stylist.device();
             let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
             builder.substitution_functions.custom_properties = style.custom_properties().clone();
-            // (…a `rem` of the root's own is of the font it has unanimated, as a `font-size` in one is of the initial one)
+            if style.get_font() != base.get_font() {
+                *builder.mutate_font() = style.get_font().clone();
+            }
+            // (…a `rem` of the root's own is of its own font, as a `font-size` in one is of the initial one)
             builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
             let mut conditions = RuleCacheConditions::default();
             let mut counting = TreeCountingCaches::default();
@@ -2871,8 +2918,8 @@ impl StyleEngine {
             }
             (computed, refers)
         });
-        let KeyframeReferences { beyond, variables, .. } = refers;
-        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, variables }))
+        let KeyframeReferences { beyond, font, variables, .. } = refers;
+        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, font_relative: font || !variables.is_empty(), variables }))
     }
 
     // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
@@ -2988,6 +3035,7 @@ impl StyleEngine {
         }
         self.style_lazy_pseudos(arena, true);
         self.stamp_walked_lazily(arena);
+        self.note_marker_images(arena);
         self.style_select_parts(arena);
         crate::anchors::restyled(self, arena);
     }
@@ -3530,6 +3578,14 @@ impl StyleEngine {
         let _state = LayoutThreadState::enter();
         in_arena(arena, self, || self.stylist.resolve_position_try(style, &StylesheetGuards::same(&guard), level, StyleNode::new(arena, id), block, item))
     }
+    // The images the `::marker`s of the list items the traversal restyled show, noted as an element's are.
+    fn note_marker_images(&self, arena: &RealmArena) {
+        for item in self.markers_restyled.take() {
+            if let Some(style) = self.marker_style(arena, item) {
+                crate::rendered::note_css_images(arena, item, &style, true);
+            }
+        }
+    }
     // The elements the traversal restyled that a layout walk read a lazy pseudo-element's style of: stamped where that is
     // another now, for the layout — which its rules, its container or what it inherits can make it with the element's own
     // left as it was (`Recalc::process_preorder` stamps for that one).
@@ -3761,6 +3817,13 @@ impl StyleEngine {
                 &mut RuleCacheConditions::default(),
                 &mut TreeCountingCaches::default(),
             )
+        })
+    }
+    // The style of an anonymous box in one of the style `around`: what it inherits.
+    pub(crate) fn anonymous_style(&self, arena: &RealmArena, around: &ComputedValues) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            self.stylist.style_for_anonymous::<StyleNode>(&StylesheetGuards::same(&guard), &PseudoElement::ServoAnonymousBox, around)
         })
     }
     // …and a file `<input>`'s `::file-selector-button`.
@@ -4119,10 +4182,12 @@ fn transition_changes(
 // What the declarations of an effect's keyframes compute from but its element's own font, colour and rules: anything beyond
 // its style — its parent (`inherit`, `unset`, `revert`), the root's font or line (`rem`, `rlh`), the viewport or a container
 // (their units), an attribute, an environment variable, an anchor or its place among its siblings — and the custom
-// properties of it their `var()`s name. `attributed`: the values with an `attr()` in them.
+// properties of it their `var()`s name, and whether they are of its font (`em`, `lh`). `attributed`: the values with an
+// `attr()` in them.
 #[derive(Default)]
 struct KeyframeReferences {
     beyond: bool,
+    font: bool,
     variables: Vec<Atom>,
     attributed: Vec<VariableValue>,
 }
@@ -4138,6 +4203,8 @@ impl KeyframeReferences {
             let written = longhand.shorthands().any(|shorthand| block.shorthand_to_css(shorthand, &mut text).is_ok() && !text.is_empty());
             debug_assert!(written, "a declaration of no text");
         }
+        // (…a font's size or weight may be of its parent's: `2em`, `larger`, `bolder`)
+        self.beyond |= matches!(declaration.id(), PropertyDeclarationId::Longhand(LonghandId::FontSize | LonghandId::FontWeight));
         let mut input = ParserInput::new(&text);
         if self.scan(&mut Parser::new(&mut input), false) {
             let mut input = ParserInput::new(&text);
@@ -4162,8 +4229,8 @@ impl KeyframeReferences {
                 },
                 Token::Dimension { unit, .. } => {
                     let unit = unit.to_ascii_lowercase();
-                    self.beyond |= unit == "rem"
-                        || unit == "rlh"
+                    self.font |= ["em", "ex", "ch", "cap", "ic", "lh"].contains(&unit.as_str());
+                    self.beyond |= ["rem", "rex", "rch", "rcap", "ric", "rlh"].contains(&unit.as_str())
                         || unit.starts_with("cq")
                         || ["vw", "vh", "vi", "vb", "vmin", "vmax"].iter().any(|v| unit.ends_with(v));
                 },
@@ -4615,6 +4682,7 @@ pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Comput
 pub(crate) fn cascaded_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
         Some((_, which)) if usize::from(which) == crate::dom::FIRST_LETTER => letter_style(arena, id),
+        Some((_, which)) if usize::from(which) == crate::dom::IMAGE => image_style(arena, id),
         Some((origin, which)) if usize::from(which) != crate::dom::PICKER => cascaded_generated_style(arena, origin, usize::from(which)),
         _ => element_styles(arena, id)?.styles.get_primary().cloned(),
     }
@@ -4631,6 +4699,10 @@ pub(crate) fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> boo
 // The style of the `::first-letter` box `id`, as the walk made it.
 pub(crate) fn letter_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     arena.first_letters.borrow().get(&id).map(|letter| letter.style.clone())
+}
+// …and that of the box of an image in a generated box.
+pub(crate) fn image_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    arena.content_images.borrow().get(&id).map(|image| image.style.clone())
 }
 // Whether an element of `style` generates no box but its contents do: `display: contents`.
 pub(crate) fn boxless(style: &ComputedValues) -> bool {
@@ -4920,6 +4992,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 engine.walked_restyled.borrow_mut().push(el.id);
             }
             if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
+                if let Some(style) = &after[0] {
+                    el.node().shows_image.set(crate::content_images::replaces(el.node(), style));
+                }
                 // (…and a change that suppresses a scroll anchoring adjustment, the element's or a pseudo-element's of it,
                 // where some box holds an offset to adjust)
                 if !el.arena().scrolled_nodes.is_empty() {
@@ -4949,6 +5024,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         if let Some(style) = data.styles.pseudos.get(pseudo) {
                             crate::rendered::note_css_images(el.arena(), el.id, style, true);
                         }
+                    }
+                    if engine.marker_ruled() && style.get_box().clone_display().is_list_item() {
+                        engine.markers_restyled.borrow_mut().push(el.id);
                     }
                 }
             }

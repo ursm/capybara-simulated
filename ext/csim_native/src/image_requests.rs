@@ -11,8 +11,11 @@
 // a preload's, a controlling service worker's, the network's — is subresource_obtain.rs `obtain_image`'s. Kept per
 // element in the arena (`RealmArena::images`), from its first update.
 
+use std::sync::Arc;
+
 use crate::dom::{NaturalSize, NodeId, RealmArena};
 use crate::intersection::{Margin, NO_MARGIN};
+use crate::svg_image::Vector;
 
 // A request's state: nothing obtained yet (a fetch under way, or none made), the image whole, or no image.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +68,8 @@ enum Landed {
 }
 
 // An image's data: its decoded size, the EXIF turn the decode applied, whether it taints a canvas it is drawn into, its
-// natural size, and its decoded pixels — none for one with no pixels.
+// natural size, and its decoded pixels — none for one with no pixels, nor for an SVG image until a canvas reads them
+// (`source_pixels`), which is drawn from its document.
 #[derive(Clone)]
 pub(crate) struct Data {
     size: [u32; 2],
@@ -73,6 +77,12 @@ pub(crate) struct Data {
     tainted: bool,
     natural: Option<NaturalSize>,
     bitmap: Option<Bitmap>,
+    vector: Option<Arc<Vector>>,
+}
+impl Data {
+    fn has_pixels(&self) -> bool {
+        self.bitmap.is_some() || (self.vector.is_some() && crate::image_decode::fits(self.size[0], self.size[1]))
+    }
 }
 
 // A decoded image's pixels: its RGBA bytes in sRGB — and, for a wide-gamut source (Adobe RGB, CMYK), in Display P3 as
@@ -194,8 +204,12 @@ impl RealmArena {
     pub(crate) fn image_source_facts(&self, id: NodeId) -> (bool, [u32; 2], bool, bool) {
         self.image(id).filter(|r| !r.updating()).map_or((false, [0, 0], false, false), |r| {
             let data = r.current.data.as_ref();
-            (r.current.state == State::Broken, data.map_or([0, 0], |d| d.size), data.is_some_and(|d| d.tainted), data.is_some_and(|d| d.bitmap.is_some()))
+            (r.current.state == State::Broken, data.map_or([0, 0], |d| d.size), data.is_some_and(|d| d.tainted), data.is_some_and(Data::has_pixels))
         })
+    }
+    // The document of the SVG image an image element shows, as `image_source_facts` finds it.
+    pub(crate) fn image_vector(&self, id: NodeId) -> Option<Arc<Vector>> {
+        self.image(id).filter(|r| !r.updating())?.current.data.as_ref()?.vector.clone()
     }
     // Whether `id` shows an image: an `<object>` or an `<embed>` whose resource is one (`show_plugin_image`).
     pub(crate) fn shows_image(&self, id: NodeId) -> bool {
@@ -310,11 +324,15 @@ fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
         Some(Kind::Img)
     } else if n.is_html_named("input") && n.plain_attr("type").is_some_and(|t| t.eq_ignore_ascii_case("image")) {
         Some(Kind::InputImage)
-    } else if n.kind == crate::dom::NodeKind::Element && n.ns == web_atoms::ns!(svg) && &*n.local_name == "image" {
+    } else if is_svg_image(n) {
         Some(Kind::SvgImage)
     } else {
         None
     }
+}
+// An SVG `<image>`, or a filter's `<feImage>`, which has its image as one does.
+pub(crate) fn is_svg_image(n: &crate::dom::NodeData) -> bool {
+    n.kind == crate::dom::NodeKind::Element && n.ns == web_atoms::ns!(svg) && matches!(&*n.local_name, "image" | "feImage")
 }
 // Whether an element is one of the image elements.
 pub(crate) fn is_image_element(n: &crate::dom::NodeData) -> bool {
@@ -332,7 +350,8 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     let n = arena.get(id)?;
     match kind {
         Kind::Img => n.plain_attr("src").filter(|_| !uses_srcset_or_picture(arena, id)).map(str::to_owned),
-        Kind::SvgImage => n.svg_href().map(str::to_owned),
+        // (…a `<feImage>`'s of an element of its document none: the painter draws that, svg_paint.rs `fe_image`)
+        Kind::SvgImage => n.svg_href().filter(|href| &*n.local_name == "image" || crate::svg_geometry::own_fragment(arena, id, href).is_none()).map(str::to_owned),
         Kind::InputImage => n.plain_attr("src").map(str::to_owned),
     }
 }
@@ -700,7 +719,7 @@ fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tai
         let p3 = b.rgba_p3.map(|p| crate::dom::u8_clamped_array(scope, p));
         Pixels::of(scope, srgb).map(|srgb| Bitmap { srgb, p3: p3.and_then(|p| Pixels::of(scope, p)), display_p3: b.display_p3 })
     };
-    Data { size: [b.width, b.height], orientation: b.orientation, tainted, natural: Some(b.natural), bitmap }
+    Data { size: [b.width, b.height], orientation: b.orientation, tainted, natural: Some(b.natural), bitmap, vector: b.vector }
 }
 // The image an `<object>` or an `<embed>` shows (plugins.rs) become `image`, none for none: no request of the element's, but
 // kept as one's data, which the painter draws.
@@ -714,7 +733,7 @@ pub(crate) fn show_plugin_image(scope: &mut v8::PinScope<'_, '_>, id: NodeId, im
     (request.current.state, request.current.data) = (State::Complete, Some(data));
 }
 // …with the host decoder's record `r` (a host load's): `{width, height, pixels[, pixelsP3, colorSpace], natural,
-// orientation, tainted}` for an image, `{noPixels, …}` for one with none — no area (an SVG whose width or height is 0), or
+// orientation, tainted}` for an image, `{svg, …}` for an SVG one, its document, `{noPixels, …}` for one with none — no area (an SVG whose width or height is 0), or
 // data corrupt past the header that gave its size — and null, `{broken}` (no image in what was fetched) or `{unsupported}`
 // (a scheme the host fetches nothing of: Chrome's `error`) for none; its task queued `due` ms from now.
 pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u32, r: Option<v8::Local<'_, v8::Object>>, due: f64) -> bool {
@@ -730,7 +749,8 @@ pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u3
     let number = |scope: &mut v8::PinScope<'_, '_>, k: &str| field(scope, r, k).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
     let pixels = field(scope, r, "pixels");
     let no_pixels = flag(scope, "noPixels");
-    let image = r.is_some() && !flag(scope, "broken") && !flag(scope, "unsupported") && (no_pixels || pixels.is_some());
+    let svg = field(scope, r, "svg").filter(|v| v.is_string()).map(|v| v.to_rust_string_lossy(scope));
+    let image = r.is_some() && !flag(scope, "broken") && !flag(scope, "unsupported") && (no_pixels || pixels.is_some() || svg.is_some());
     let landed = if image {
         let display_p3 = field(scope, r, "colorSpace").is_some_and(|v| v.to_rust_string_lossy(scope) == "display-p3");
         let p3 = field(scope, r, "pixelsP3");
@@ -740,11 +760,12 @@ pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u3
             .map(|srgb| Bitmap { srgb, p3: p3.and_then(|p| Pixels::of(scope, p)), display_p3 });
         // (…an Array of the host's, a Float64Array of a decode's: read by index either way)
         let natural = field(scope, r, "natural").and_then(|n| v8::Local::<v8::Object>::try_from(n).ok()).map(|n| {
-            let [w, h, vw, vh] = [0, 1, 2, 3].map(|k| n.get_index(scope, k).and_then(|v| v.number_value(scope)));
+            let [w, h, vw, vh] = [0, 1, 2, 3].map(|k| n.get_index(scope, k).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()));
             NaturalSize { width: w, height: h, view_box: vw.zip(vh) }
         });
+        let vector = svg.zip(natural).map(|(source, natural)| Vector::of(source, natural));
         let size = [number(scope, "width"), number(scope, "height")];
-        Landed::Image(Data { size, orientation: number(scope, "orientation") as u8, tainted: flag(scope, "tainted"), natural, bitmap })
+        Landed::Image(Data { size, orientation: number(scope, "orientation") as u8, tainted: flag(scope, "tainted"), natural, bitmap, vector })
     } else {
         Landed::Broken
     };
@@ -934,9 +955,20 @@ fn decodes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 // What a draw or a pattern reads of an image element's decoded bitmap: its pixels, its Display P3 ones, whether the first
-// are Display P3 values.
+// are Display P3 values. An SVG image's are drawn the first time.
 pub(crate) fn source_pixels<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Option<(v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, bool)> {
-    let b = crate::dom::dom(scope).arena.image(id).and_then(|r| r.current.data.as_ref()).and_then(|d| d.bitmap.clone())?;
+    let data = crate::dom::dom(scope).arena.image(id)?.current.data.as_ref()?;
+    let b = match (&data.bitmap, &data.vector) {
+        (Some(bitmap), _) => bitmap.clone(),
+        (None, Some(vector)) => {
+            let pixels = vector.whole([1.0; 2])?.rgba.clone();
+            let pixels = crate::dom::u8_clamped_array(scope, pixels);
+            let bitmap = Bitmap { srgb: Pixels::of(scope, pixels)?, p3: None, display_p3: false };
+            crate::dom::dom(scope).arena.images.get_mut(&id)?.current.data.as_mut()?.bitmap = Some(bitmap.clone());
+            bitmap
+        }
+        _ => return None,
+    };
     let p3 = match &b.p3 {
         Some(p) => p.view(scope),
         None => v8::null(scope).into(),

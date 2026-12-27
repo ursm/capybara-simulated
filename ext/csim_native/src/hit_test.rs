@@ -862,7 +862,7 @@ impl<'a> Painting<'a> {
         self.arena.get(id).is_some_and(|n| match n.rendering_tag() {
             // (…a `multiple` one of a single row too, which HTML §15.5.16 lets be one)
             "select" => self.arena.select_display_size(id) == 1,
-            tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object")
+            tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object" | crate::content_images::TAG)
         })
     }
     // Whether `id` takes no hit for how a transform turns it: what one leaves unshown (geometry.rs `unshown`), but a layer of

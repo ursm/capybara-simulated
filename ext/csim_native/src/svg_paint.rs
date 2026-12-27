@@ -1,5 +1,5 @@
 // PAINTING an `<svg>` of the page (paint.rs): its content written out as an SVG document of its own, which the renderer
-// that rasterises an SVG IMAGE (image_decode.rs: usvg and resvg) draws — one renderer for both. What it is handed is
+// that rasterises an SVG IMAGE (svg_image.rs: usvg and resvg) draws — one renderer for both. What it is handed is
 // resolved: every element carries what the page's cascade computed for it (`fill`, `currentColor` and all, whether a
 // style sheet, a `style` or a presentation attribute said so), its geometry is svg_geometry.rs's — the one
 // `getBoundingClientRect` and a click go by — a `<use>` is the clone it makes, a text the outlines of its glyphs in the
@@ -9,8 +9,8 @@
 // And a `<mask>` or a `<filter>` a CSS box names is a document of its own too (`mask_document`, `filter_document`): what the
 // painter masks the box's group by, and what draws the picture of that group through the filter.
 //
-// Not painted: a bitmap glyph (a colour emoji), a `<use>` of
-// another document, a `mask-image` that is no `<mask>` inside the `<svg>`, `<image>`s inside a filter (`<feImage>`).
+// Not painted: a bitmap glyph (a colour emoji), an `<image>` of another document's, a `mask-image` that is no `<mask>` inside
+// the `<svg>`.
 
 use std::fmt::Write;
 
@@ -27,7 +27,7 @@ use crate::canvas_path::Ring;
 use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
-use crate::svg_geometry::{self as geometry, Affine, IDENTITY};
+use crate::svg_geometry::{self as geometry, Affine, Placed, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
 use crate::svg_text_layout::{text_layout, Fragment};
 
@@ -35,7 +35,28 @@ use crate::svg_text_layout::{text_layout, Fragment};
 // `image:N` by its place among them (a `<foreignObject>`'s, `object:N`, the painter's).
 pub(crate) struct Document {
     pub(crate) text: String,
-    pub(crate) images: Vec<NodeId>,
+    pub(crate) images: Vec<Shown>,
+}
+// An `<image>` as it is drawn: in a rectangle of this size, fitted as its `preserveAspectRatio` says.
+#[derive(PartialEq)]
+pub(crate) struct Shown {
+    pub(crate) el: NodeId,
+    pub(crate) size: [f64; 2],
+    pub(crate) fit: Option<String>,
+}
+// …and what is drawn there: pixels, as a PNG, or an SVG image's own document, made for that rectangle.
+#[derive(Clone)]
+pub(crate) enum Picture {
+    Pixels(std::sync::Arc<Vec<u8>>),
+    Document(usvg::Tree),
+}
+impl From<Picture> for usvg::ImageKind {
+    fn from(picture: Picture) -> usvg::ImageKind {
+        match picture {
+            Picture::Pixels(png) => usvg::ImageKind::PNG(png),
+            Picture::Document(tree) => usvg::ImageKind::SVG(tree),
+        }
+    }
 }
 // A `<foreignObject>` as the painter painted its content: its number, and where in the picture its pixels are.
 pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
@@ -43,18 +64,28 @@ pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
 // The document of the outer `<svg>` `svg` (None: nothing to draw), whose viewport coordinates `page` maps to the
 // picture, `size` pixels; `clipped`, to its content box. Its own effects are its box's, the painter's (paint/effects.rs).
 pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, svg: NodeId, page: Affine, size: [f64; 2], clipped: bool, objects: &Objects) -> Option<Document> {
-    let [x, y, w, h] = geometry::content_box(arena, svg).filter(|_| !arena.get(svg).is_some_and(geometry::viewbox_empty))?;
-    let (m, vp) = geometry::root_map(arena, svg, w, h)?;
+    let [x, y, w, h] = geometry::content_box(arena, svg)?;
     let page = geometry::then(&page, &geometry::translation(x, y));
-    let at = At { m: geometry::then(&page, &m), vp };
-    written(arena, engine, svg, objects, page, size, |writer| {
-        writer.children(arena.get(svg), at);
-        let content = std::mem::take(&mut writer.out);
-        if !content.contains("<path") && !content.contains("<image") {
-            return None;
-        }
-        let clip = if clipped { writer.clipping([0.0, 0.0, w, h]) } else { String::new() };
-        writer.group(&page, &clip, |writer| writer.group(&m, "", |writer| writer.out.push_str(&content)));
+    written(arena, engine, svg, objects, page, size, |writer| writer.outermost(svg, [w, h], clipped))
+}
+// …of an SVG image whose root is `svg`, `drawn` px large, in a picture `size` pixels: its content, over the background of its root
+// and under that one's effects (svg_image.rs).
+pub(crate) fn image_document(arena: &RealmArena, engine: &crate::style::StyleEngine, svg: NodeId, drawn: [f64; 2], size: [f64; 2]) -> Option<Document> {
+    let page = [size[0] / drawn[0], 0.0, 0.0, size[1] / drawn[1], 0.0, 0.0];
+    written(arena, engine, svg, &Objects::default(), page, size, |writer| {
+        let s = geometry::style(arena, svg).filter(|s| !s.get_box().display.is_none())?;
+        let effects = writer.effects(svg, &s, At { m: page, vp: drawn });
+        let (background, alpha) = color(&s, &s.get_background().background_color);
+        let turned = geometry::declared_transform(arena, svg, arena.get(svg)?, &s, drawn);
+        writer.group(&IDENTITY, &effects, |writer| {
+            if alpha > 0.0 && !geometry::invisible(&s) {
+                let [w, h] = size;
+                let _ = write!(writer.out, r#"<path d="M0 0H{w}V{h}H0Z" fill="{background}" fill-opacity="{alpha}"/>"#);
+            }
+            writer.page = geometry::then(&page, &turned);
+            // (…the picture's edges are its own, but turned: the renderer cuts what a filter in a clipped group is of)
+            writer.outermost(svg, drawn, turned != IDENTITY);
+        });
         Some(())
     })
 }
@@ -69,7 +100,7 @@ fn written(
     size: [f64; 2],
     write: impl FnOnce(&mut Writer) -> Option<()>,
 ) -> Option<Document> {
-    let mut writer = Writer { arena, svg: from, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false };
+    let mut writer = Writer::new(arena, from, objects, page, size);
     geometry::with_instance_styles(engine, || on_deep_stack(|| write(&mut writer)))?;
     let [w, h] = size;
     let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{}</svg>"#, writer.defs, writer.out);
@@ -142,19 +173,10 @@ pub(crate) fn undone(arena: &RealmArena, filter: NodeId) -> bool {
 }
 
 // What of `document` falls in `limit` (`[left, top, right, bottom]`, whole pixels), rasterised: its left, top, width and
-// height, and its RGBA pixels — None where nothing does. `images` and `objects` its pictures, each a PNG where it has one.
-type Picture = Option<std::sync::Arc<Vec<u8>>>;
-pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], objects: &[Picture]) -> Option<([f64; 4], Vec<u8>)> {
-    let picture = |name: &str| -> Picture {
-        let (kind, at) = name.split_once(':')?;
-        (if kind == "image" { images } else { objects }).get(at.parse::<usize>().ok()?)?.clone()
-    };
-    let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(move |name, _| picture(name).map(usvg::ImageKind::PNG)), ..Default::default() },
-        ..Default::default()
-    };
+// height, and its RGBA pixels — None where nothing does. `images` and `objects` its pictures, None for one of nothing.
+pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Option<Picture>], objects: &[Option<Picture>]) -> Option<([f64; 4], Vec<u8>)> {
     let render = || {
-        let tree = usvg::Tree::from_str(&document.text, &options).ok()?;
+        let tree = tree(&document.text, images, objects)?;
         let ink = tree.root().abs_layer_bounding_box();
         let (left, top) = (f64::from(ink.left()).floor().max(limit[0]), f64::from(ink.top()).floor().max(limit[1]));
         let (right, bottom) = (f64::from(ink.right()).ceil().min(limit[2]), f64::from(ink.bottom()).ceil().min(limit[3]));
@@ -168,13 +190,25 @@ pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], o
     // (…a document the renderer cannot take draws nothing, the rest of the page as it is)
     on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).ok().flatten()
 }
+// …the renderer's own of it.
+pub(crate) fn tree(document: &str, images: &[Option<Picture>], objects: &[Option<Picture>]) -> Option<usvg::Tree> {
+    let picture = |name: &str| -> Option<Picture> {
+        let (kind, at) = name.split_once(':')?;
+        (if kind == "image" { images } else { objects }).get(at.parse::<usize>().ok()?)?.clone()
+    };
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(move |name, _| picture(name).map(Into::into)), ..Default::default() },
+        ..Default::default()
+    };
+    usvg::Tree::from_str(document, &options).ok()
+}
 // RGBA pixels as the PNG such a picture is, made for its speed.
-pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Picture {
+pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Option<Picture> {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     use image::ImageEncoder;
     let mut out = Vec::new();
     PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::NoFilter).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).ok()?;
-    Some(std::sync::Arc::new(out))
+    Some(Picture::Pixels(std::sync::Arc::new(out)))
 }
 
 // What a paint server or another resource is resolved in: the viewport its lengths' percentages are of; the box its
@@ -225,12 +259,17 @@ struct Writer<'a> {
     ids: usize,
     // The size of the picture.
     size: [f64; 2],
-    images: Vec<NodeId>,
+    images: Vec<Shown>,
     // Whether a filter's primitives are all of sRGB, whatever they say.
     srgb: bool,
+    // Whether the arena is an external document's (sprites.rs), whose `<image>`s have no picture.
+    external: bool,
 }
 
 impl<'a> Writer<'a> {
+    fn new(arena: &'a RealmArena, svg: NodeId, objects: &'a Objects, page: Affine, size: [f64; 2]) -> Self {
+        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false, external: false }
+    }
     // `content` written in a group of the transform `m` and the attributes `effects`.
     fn group(&mut self, m: &Affine, effects: &str, content: impl FnOnce(&mut Self)) {
         if *m == IDENTITY && effects.is_empty() {
@@ -254,6 +293,22 @@ impl<'a> Writer<'a> {
         for &c in n.iter().flat_map(|n| &n.children) {
             on_deep_stack(|| self.element(c, at, [None; 2]));
         }
+    }
+
+    // The content of the outermost `<svg>`, in its content box of `w` by `h` on `page`, `clipped` to it: None where it has none.
+    fn outermost(&mut self, svg: NodeId, [w, h]: [f64; 2], clipped: bool) -> Option<()> {
+        let n = self.arena.get(svg).filter(|n| !geometry::viewbox_empty(n))?;
+        let (m, vp) = geometry::root_map(self.arena, svg, w, h)?;
+        let page = self.page;
+        let before = std::mem::take(&mut self.out);
+        self.children(Some(n), At { m: geometry::then(&page, &m), vp });
+        let content = std::mem::replace(&mut self.out, before);
+        if !content.contains("<path") && !content.contains("<image") {
+            return None;
+        }
+        let clip = if clipped { self.clipping([0.0, 0.0, w, h]) } else { String::new() };
+        self.group(&page, &clip, |writer| writer.group(&m, "", |writer| writer.out.push_str(&content)));
+        Some(())
     }
 
     // One element, in the painting order that is its place in the tree. `size` the `width` and `height` a `<use>` gives the
@@ -320,23 +375,41 @@ impl<'a> Writer<'a> {
     // is of) — at its `x` and `y`, where it has a box of its own.
     fn instance(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, At { m, vp }: At) {
         let arena = self.arena;
-        let Some((target, tn)) = geometry::use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) else { return };
-        let [x, y] = if geometry::boxless(s) { [0.0; 2] } else { geometry::use_origin(arena, n, Some(s), vp) };
-        let step = geometry::translation(x, y);
+        let Placed { at: step, size } = Placed::of(arena, n, Some(s), vp);
         let at = At { m: geometry::then(&m, &step), vp };
-        let size = geometry::viewport_size(arena, n, Some(s), vp);
-        geometry::expand_use(arena, id, Some(s), target, || {
-            self.group(&step, "", |w| {
-                if &*tn.local_name != "symbol" {
-                    return w.element(target, at, size);
-                }
-                let Some(ts) = geometry::style(arena, target) else { return };
-                let (own, vp) = geometry::into(arena, target, tn, Some(&ts), vp);
-                let at = At { m: geometry::then(&at.m, &own), vp };
-                let effects = w.effects(target, &ts, at);
-                w.group(&own, &effects, |w| w.viewport(tn, &ts, size, at));
-            });
+        if let Some((target, tn)) = geometry::use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) {
+            geometry::expand_use(arena, id, Some(s), target, || self.group(&step, "", |w| w.instanced(target, tn, size, at)));
+            return;
+        }
+        self.external(id, n, s, |w, target, tn| w.group(&step, "", |w| w.instanced(target, tn, size, at)));
+    }
+    // …the one a `<use>` makes of an element of another document, written by `write` with a writer of that document's, its
+    // resources' ids following these.
+    fn external(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, write: impl Fn(&mut Writer, NodeId, &NodeData)) {
+        let (page, ids, picture, srgb) = (self.page, self.ids, self.size, self.srgb);
+        let written = geometry::expand_external(self.arena, id, n, Some(s), |arena, target, tn| {
+            let objects = Objects::default();
+            let mut writer = Writer { ids, srgb, external: true, ..Writer::new(arena, target, &objects, page, picture) };
+            write(&mut writer, target, tn);
+            (writer.out, writer.defs, writer.ids)
         });
+        if let Some((out, defs, ids)) = written {
+            self.out.push_str(&out);
+            self.defs.push_str(&defs);
+            self.ids = ids;
+        }
+    }
+    // …of `target`, a `<symbol>` or an `<svg>` in a viewport of the `size` its `<use>` gives it.
+    fn instanced(&mut self, target: NodeId, tn: &NodeData, size: [Option<f64>; 2], at: At) {
+        if &*tn.local_name != "symbol" {
+            return self.element(target, at, size);
+        }
+        let arena = self.arena;
+        let Some(ts) = geometry::style(arena, target) else { return };
+        let (own, vp) = geometry::into(arena, target, tn, Some(&ts), at.vp);
+        let at = At { m: geometry::then(&at.m, &own), vp };
+        let effects = self.effects(target, &ts, at);
+        self.group(&own, &effects, |w| w.viewport(tn, &ts, size, at));
     }
 
     fn shape(&mut self, n: &NodeData, s: &ComputedValues, d: &str, at: At) {
@@ -381,13 +454,11 @@ impl<'a> Writer<'a> {
     fn image(&mut self, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) {
         use style::computed_values::image_rendering::T as Rendering;
         let Some([x0, y0, x1, y1]) = geometry::shape(self.arena, n, Some(s), vp).and_then(|shape| geometry::shape_bbox(&shape)).filter(|b| b[2] > b[0] && b[3] > b[1]) else { return };
-        let fit = n.plain_attr("preserveAspectRatio").map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let rendering = if matches!(s.get_inherited_box().image_rendering, Rendering::Auto) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let (w, h) = (x1 - x0, y1 - y0);
-        let image = self.images.iter().position(|&image| image == id).unwrap_or(self.images.len());
-        if image == self.images.len() {
-            self.images.push(id);
-        }
+        let fit = n.plain_attr("preserveAspectRatio");
+        let image = self.shown(Shown { el: id, size: [w, h], fit: fit.map(str::to_owned) });
+        let fit = fit.map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{image}"/>"#);
     }
     // A `<text>`: each fragment of its layout as its glyphs' outlines, filled and stroked as the element it is in is — a
@@ -758,8 +829,14 @@ impl<'a> Writer<'a> {
             "use" => {
                 let [x, y] = geometry::use_origin(arena, n, Some(&s), vp);
                 let step = geometry::then(&m, &geometry::translation(x, y));
-                let target = geometry::use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"));
-                target.and_then(|target| geometry::expand_use(arena, id, Some(&s), target, || self.clip_child(target, &step, vp)));
+                let plain = |t: &NodeData| &*t.local_name != "use";
+                match geometry::use_target(arena, id, n) {
+                    Some(target) if arena.get(target).is_some_and(plain) => {
+                        geometry::expand_use(arena, id, Some(&s), target, || self.clip_child(target, &step, vp));
+                    }
+                    Some(_) => {}
+                    None => self.external(id, n, &s, |w, target, tn| if plain(tn) { w.clip_child(target, &step, vp) }),
+                }
                 return;
             }
             "text" => {
@@ -780,6 +857,7 @@ impl<'a> Writer<'a> {
     fn filters(&mut self, s: &ComputedValues, At { m, vp }: At) -> String {
         use style::values::generics::effects::GenericFilter as Filter;
         let mut out: Vec<String> = Vec::new();
+        let reach = crate::canvas_filter::reach(&s.get_effects().filter.0);
         for filter in s.get_effects().filter.0.iter() {
             match filter {
                 Filter::Url(url) => {
@@ -794,22 +872,27 @@ impl<'a> Writer<'a> {
                     let [dx, dy] = geometry::apply(&turned(&m), f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
                     let id = self.id();
                     let shadow = cast(&id, "", [dx, dy], &shadow.blur.0.px().to_string(), &format!(r#"flood-color="{color}" flood-opacity="{alpha}""#), "sRGB", "");
-                    out.push(self.unbounded(&shadow, &m));
+                    out.push(self.unbounded(&shadow, &m, reach));
                 }
-                Filter::Blur(sigma) => out.push(self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{}" color-interpolation-filters="sRGB"/>"#, sigma.0.px()), &m)),
+                Filter::Blur(sigma) => out.push(self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{}" color-interpolation-filters="sRGB"/>"#, sigma.0.px()), &m, reach)),
                 function => out.push(function.to_css_string()),
             }
         }
         out.join(" ")
     }
     // A filter function that inks past the box it is of, as the `<filter>` of the `primitives` it is — as far as the picture goes
-    // from the user space `m` maps to it, where the renderer's own of a function has a region of half the box around it.
-    fn unbounded(&mut self, primitives: &str, m: &Affine) -> String {
+    // from the user space `m` maps to it, and `reach` past that, what may show in it: the renderer's own of a function has a
+    // region of half the box around it. (…no further than the picture is large: past two of it the renderer has nothing)
+    fn unbounded(&mut self, primitives: &str, m: &Affine, reach: f64) -> String {
         let [w, h] = self.size;
         let Some(back) = geometry::invert(m) else { return String::new() };
         let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|[x, y]| geometry::apply(&back, x, y));
         let span = |k: usize| corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| (low.min(p[k]), high.max(p[k])));
-        let ((left, right), (top, bottom)) = (span(0), span(1));
+        let past = |(low, high): (f64, f64)| {
+            let by = reach.min(high - low);
+            (low - by, high + by)
+        };
+        let ((left, right), (top, bottom)) = (past(span(0)), past(span(1)));
         let id = self.id();
         let _ = write!(
             self.defs,
@@ -837,30 +920,30 @@ impl<'a> Writer<'a> {
                 let _ = write!(w.out, r#" primitiveUnits="{}""#, escaped(units));
             }
             w.out.push('>');
-            w.primitives(n, &turned, of_box, if own_units { [1.0; 2] } else { space.vp });
+            w.primitives(n, &Filtering { turned, of_box, basis: if own_units { [1.0; 2] } else { space.vp }, region: [width, height], vp: space.vp });
             w.out.push_str("</filter>");
             Some(())
         })
     }
-    // The primitives of a `<filter>`, or the children of one: the lengths of `of_box` where that is a box, else percentages of
-    // `basis`.
-    fn primitives(&mut self, n: &NodeData, turned: &Affine, of_box: Option<[f64; 4]>, basis: [f64; 2]) {
+    // The primitives of a `<filter>`, or the children of one.
+    fn primitives(&mut self, n: &NodeData, of: &Filtering) {
+        let Filtering { turned, of_box, basis, .. } = *of;
         let of_filter = &*n.local_name == "filter";
         const RESOLVED: [&str; 7] = ["id", "class", "style", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters"];
         let arena = self.arena;
-        let primitive = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
-        for (id, n) in n.children.iter().filter_map(primitive) {
-            // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
-            // result after it)
+        let child = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
+        let children = || n.children.iter().filter_map(child);
+        // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
+        // result after it)
+        let displayed = |&(id, _): &(NodeId, &NodeData)| !geometry::style(arena, id).is_some_and(|s| s.get_box().clone_display().is_none());
+        let written: Vec<_> = if of_filter { in_result(arena, children().filter(|(_, n)| is_primitive(n)).filter(displayed).collect()) } else { children().collect() };
+        for (id, n) in written {
             let s = geometry::style(arena, id);
-            if of_filter && s.as_ref().is_some_and(|s| s.get_box().clone_display().is_none()) {
-                continue;
-            }
             let tag = &*n.local_name;
             let size = of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
             let offset = |or: f64| {
                 let by = |name: &str, k: usize| n.plain_attr(name).and_then(number).unwrap_or(or) * size[k];
-                geometry::apply(turned, by("dx", 0), by("dy", 1))
+                geometry::apply(&turned, by("dx", 0), by("dy", 1))
             };
             // An attribute's value as the document has it, where it has one there.
             let lengths = Lengths::new(arena, s.as_deref());
@@ -881,7 +964,7 @@ impl<'a> Writer<'a> {
                 continue;
             }
             let _ = write!(self.out, "<{tag}");
-            let moved = (*turned != IDENTITY || of_box.is_some()) && tag == "feOffset";
+            let moved = (turned != IDENTITY || of_box.is_some()) && tag == "feOffset";
             if moved {
                 let [dx, dy] = offset(0.0);
                 let _ = write!(self.out, r#" dx="{dx}" dy="{dy}""#);
@@ -898,11 +981,98 @@ impl<'a> Writer<'a> {
             if let Some(s) = &s {
                 let _ = write!(self.out, r#" {flood} lighting-color="{}" color-interpolation-filters="{space}""#, color(s, &s.get_svg().lighting_color).0);
             }
+            if tag == "feImage" {
+                let side = |key: &str, k: usize| value(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).unwrap_or(of.region[k]);
+                self.fe_image(id, n, s.as_ref(), [side("width", 0), side("height", 1)], of.vp);
+            }
             self.out.push('>');
-            on_deep_stack(|| self.primitives(n, turned, of_box, basis));
+            on_deep_stack(|| self.primitives(n, of));
             let _ = write!(self.out, "</{tag}>");
         }
     }
+    // What a `<feImage>` of a subregion `size` is of: the element of its document its `href` names, drawn as a `<use>` of it is
+    // (Filter Effects 1 §9.13; Chrome — Firefox has no element's), else an image.
+    fn fe_image(&mut self, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, size: [f64; 2], vp: [f64; 2]) {
+        use style::computed_values::image_rendering::T as Rendering;
+        let arena = self.arena;
+        let Some(href) = n.svg_href() else { return };
+        if geometry::own_fragment(arena, id, href).is_some() {
+            let name = geometry::referenced(arena, id, href).and_then(|target| {
+                let at = At { m: self.page, vp };
+                self.resource(id, Space::of(vp), |w, name| {
+                    let _ = write!(w.out, r#"<g id="{name}">"#);
+                    geometry::expand_use(arena, id, s, target, || w.element(target, at, [None; 2]))?;
+                    w.out.push_str("</g>");
+                    Some(())
+                })
+            });
+            if let Some(name) = name {
+                let _ = write!(self.out, r##" href="#{name}""##);
+            }
+            return;
+        }
+        let image = self.shown(Shown { el: id, size, fit: n.plain_attr("preserveAspectRatio").map(str::to_owned) });
+        let rendering = if s.is_none_or(|s| matches!(s.get_inherited_box().image_rendering, Rendering::Auto)) { "" } else { r#" image-rendering="optimizeSpeed""# };
+        let _ = write!(self.out, r#"{rendering} href="image:{image}""#);
+    }
+    // The place of `shown` among the images the document draws.
+    fn shown(&mut self, shown: Shown) -> usize {
+        if self.external {
+            return usize::MAX;
+        }
+        self.images.iter().position(|image| *image == shown).unwrap_or_else(|| {
+            self.images.push(shown);
+            self.images.len() - 1
+        })
+    }
+}
+
+// What a `<filter>`'s primitives are resolved by: what an offset is `turned` by, the box its lengths are of where that is a box,
+// else what a percentage is of (`basis`); its region's size, and the viewport its `<feImage>`s' elements are drawn in.
+struct Filtering {
+    turned: Affine,
+    of_box: Option<[f64; 4]>,
+    basis: [f64; 2],
+    region: [f64; 2],
+    vp: [f64; 2],
+}
+
+// Whether `n` is a filter primitive (Filter Effects 1 §9).
+pub(crate) fn is_primitive(n: &NodeData) -> bool {
+    const PRIMITIVES: [&str; 17] = [
+        "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDropShadow",
+        "feFlood", "feGaussianBlur", "feImage", "feMerge", "feMorphology", "feOffset", "feSpecularLighting", "feTile", "feTurbulence",
+    ];
+    geometry::is_svg(n) && PRIMITIVES.contains(&&*n.local_name)
+}
+// Those of the `primitives` of a filter the last one's result is made of, itself with them: an image in another is in nothing
+// drawn. (…an `in` that names no result before it is of the one before, as an absent one is)
+fn in_result<'a>(arena: &'a RealmArena, primitives: Vec<(NodeId, &'a NodeData)>) -> Vec<(NodeId, &'a NodeData)> {
+    let mut reached = vec![false; primitives.len()];
+    if let Some(last) = reached.last_mut() {
+        *last = true;
+    }
+    for at in (0..primitives.len()).rev() {
+        let n = primitives[at].1;
+        if !reached[at] || matches!(&*n.local_name, "feFlood" | "feImage" | "feTurbulence") {
+            continue;
+        }
+        let mut reach = |input: Option<&str>| {
+            if matches!(input.map(str::trim), Some("SourceGraphic" | "SourceAlpha")) {
+                return;
+            }
+            let named = input.and_then(|name| primitives[..at].iter().rposition(|(_, n)| n.plain_attr("result").is_some_and(|result| result.trim() == name.trim())));
+            if let Some(from) = named.or(at.checked_sub(1)) {
+                reached[from] = true;
+            }
+        };
+        match &*n.local_name {
+            "feMerge" => n.children.iter().filter_map(|&c| arena.get(c)).for_each(|node| reach(node.plain_attr("in"))),
+            "feBlend" | "feComposite" | "feDisplacementMap" => ["in", "in2"].iter().for_each(|&key| reach(n.plain_attr(key))),
+            _ => reach(n.plain_attr("in")),
+        }
+    }
+    primitives.into_iter().zip(reached).filter_map(|(primitive, reached)| reached.then_some(primitive)).collect()
 }
 
 // The value `value` of the attribute `key` of a filter primitive as the document has it — a length resolved, of `of_box` where
@@ -993,7 +1163,7 @@ fn transform(name: &str, m: &Affine) -> String {
 }
 // …text in an attribute: a form feed, white space to SVG and no character of XML's, a space; another XML has none of, an
 // error to every grammar, one that is it still.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let forbidden = |c: char| (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{fffe}' | '\u{ffff}');
     text.replace('\u{c}', " ").replace(forbidden, "\u{fffd}").replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
 }

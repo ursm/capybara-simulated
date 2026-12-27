@@ -6,7 +6,7 @@ use crate::subresource_judge::{J_AUDIO, J_CLASSIC_SCRIPT, J_CSS_MODULE, J_FONT, 
 
 // The consumer (`kind`, low byte; a link's what it obtains, a timed resource's its CORS code, in the high bits): those of
 // the judge (subresource_judge.rs `J_*`), a CSS image (a `background-image` `url()` …; a mask's by its high bit), and a
-// resource fetched for its Resource Timing entry alone (subresources.rs `timed_resources`).
+// resource an element is connected with, or has its attribute name (subresources.rs `timed_resources`).
 pub(crate) const J_CSS_IMAGE: u32 = 12;
 pub(crate) const J_CSS_MASK: u32 = J_CSS_IMAGE | 1 << 8;
 pub(crate) const J_TIMED: u32 = 14;

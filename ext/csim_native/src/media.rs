@@ -213,7 +213,7 @@ pub(crate) struct Posters {
 enum Poster {
     Obtained(Vec<u8>),
     // …none for bytes that are no image.
-    Decoded(Option<std::rc::Rc<crate::image_decode::Bitmap>>),
+    Decoded(Option<std::sync::Arc<crate::image_decode::Bitmap>>),
 }
 impl Posters {
     // The video `id`'s poster attribute `value` names `url` (None: it has none).
@@ -241,14 +241,14 @@ impl Posters {
 impl RealmArena {
     // The poster frame of the video `id`: the image its `poster` attribute's URL obtained — none where it has no such
     // attribute, or one that names no image obtained.
-    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::rc::Rc<crate::image_decode::Bitmap>> {
+    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
         let (value, url) = self.posters.named.get(&id)?;
         self.get(id)?.plain_attr("poster").filter(|v| v == value)?;
         let mut frames = self.posters.frames.borrow_mut();
         let poster = frames.get_mut(url)?;
         if let Poster::Obtained(bytes) = poster {
             let decoded = match std::panic::catch_unwind(|| crate::image_decode::decode(bytes, None)) {
-                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() => Some(std::rc::Rc::new(b)),
+                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() || b.vector.is_some() => Some(std::sync::Arc::new(b)),
                 _ => None,
             };
             *poster = Poster::Decoded(decoded);
@@ -282,9 +282,9 @@ impl RealmArena {
         let m = self.media(id);
         (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
     }
-    // …which moved: its box laid out again, in the realm whose tree it is in — stamped, as a write to it is, so the walk
+    // …which moved, as a canvas's does with its bitmap (canvas_state.rs): its box laid out again, in the realm whose tree it is in — stamped, as a write to it is, so the walk
     // reads its size again rather than splice back the record of the last (walk.rs `splice`).
-    fn video_resized(&mut self, id: NodeId) {
+    pub(crate) fn replaced_resized(&mut self, id: NodeId) {
         if let Some(cid) = self.get(id).map(|n| n.realm) {
             let arena = self.enter(cid);
             arena.stamp_change(id);
@@ -296,7 +296,7 @@ impl RealmArena {
         let named: Vec<NodeId> = self.posters.named.iter().filter(|(_, (_, u))| *u == url).map(|(&id, _)| id).collect();
         self.posters.obtained(url, bytes);
         for id in named {
-            self.video_resized(id);
+            self.replaced_resized(id);
         }
     }
     fn media(&self, id: NodeId) -> &Media {
@@ -379,7 +379,7 @@ fn resizing<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl Fn
     let before = size(scope);
     steps(scope);
     if size(scope) != before {
-        crate::dom::dom(scope).arena.video_resized(id);
+        crate::dom::dom(scope).arena.replaced_resized(id);
     }
 }
 
