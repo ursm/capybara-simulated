@@ -573,6 +573,14 @@
 
 ### Actions
 
+- **`evaluate_script` waits for a promise**, as Capybara's Selenium driver does: `evaluate_script('fetch("/x").then((r) => r.status)')`
+  answers with the status, where it answered `{}` at once, and a rejection raises a JavaScript error. So does `execute_script`
+  for a promise it returns (`return save()`), whose text is a function's body now: a `return` in it was a syntax error. One that
+  never settles raises `ScriptTimeoutError` after 30 seconds, and one whose document is navigated away from raises at once. A
+  test that called something for its effect alone waits for that now, and sees it fail; `execute_script` without a `return`
+  does not. The answer of any script is taken once its microtasks have run.
+- `evaluate_async_script` takes a promise its callback is given for what that comes to, and raises where the promise the
+  script returns is rejected.
 - **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,
   `visibility: hidden`, in a closed `<details>`), disabled or inert — with `ElementNotInteractable`, which Capybara retries
   for as long as it waits; its value was written before. A field cleared (`set('')`), a checkbox changed, or an editing

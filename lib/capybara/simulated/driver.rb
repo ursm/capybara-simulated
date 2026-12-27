@@ -504,19 +504,15 @@ module Capybara
         # function's text is a function, else as a script — and the rest of `args` after it, its answer awaited, a
         # rejection raised as a throw is)
         private def settled(body, expression, *args)
-          answer = @driver.evaluate_async_script(<<~JS, expression, *args)
-            const done = arguments[arguments.length - 1], args = Array.prototype.slice.call(arguments, 0, -1);
-            new Promise((resolve) => {
-              const wrapped = '(' + args[0] + '\\n)';
+          @driver.evaluate_script(<<~JS, expression, *args)
+            (() => {
+              const args = Array.prototype.slice.call(arguments), wrapped = '(' + args[0] + '\\n)';
               let expression = true;
               try { new Function('return ' + wrapped); } catch (e) { expression = false; }
               args[0] = (0, eval)(expression ? wrapped : args[0]);
-              resolve((function () { #{body} }).apply(null, args));
-            }).then((value) => done({ value }), (e) => done({ rejected: String(e && e.stack || e) }));
+              return (function () { #{body} }).apply(null, args);
+            })()
           JS
-          raise RustyRacer::RuntimeError, answer['rejected'] if answer.key?('rejected')
-
-          answer['value']
         end
       end
 
