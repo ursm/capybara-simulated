@@ -37,6 +37,8 @@
 - **Graphical effects are painted**: `filter` (its functions, and an SVG `<filter>` of the page), `backdrop-filter`,
   `mix-blend-mode`, `background-blend-mode`, `isolation`, and a mask that is a `<mask>` element or goes by luminance. The
   edge of a `clip-path` or a rounded clip is anti-aliased, and so is a canvas's `clip()`.
+- The `clip-path` of a box broken over columns goes by the whole of the box, and its `clip` and `overflow: clip` clip
+  each of its pieces, in screenshots and for clicks.
 - **3D scenes are painted as they are seen**: a `backface-visibility: hidden` box shows its front alone — a flip card one of
   its two sides — and the nearer plane of a `transform-style: preserve-3d` scene is over the others. Clicks,
   `elementFromPoint` and Capybara's obscured check go by the same, but that a positioned element in a side turned away

@@ -1537,8 +1537,6 @@ css/css-break/block-in-inline-011.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/block-in-inline-012.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/borders-005.html:
-- "== css/css-break/borders-005-ref.html"
 css/css-break/borders-008.html:
 - "== css/css-break/borders-008-ref.html"
 css/css-break/box-decoration-break-clone-001.html:
@@ -1602,10 +1600,6 @@ css/css-break/class-c-breakpoint-after-float-003.html:
 css/css-break/clearance-parallel-flow-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/clearance-parallel-flow-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/clipping-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/clipping-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/fieldset-001.html:
 - "== css/css-break/fieldset-001-ref.html"
@@ -1857,8 +1851,6 @@ css/css-break/overflow-clip-000.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/overflow-clip-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/overflow-clip-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/overflow-clip-012.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-break/overflow-clip-017.html:
@@ -1891,8 +1883,6 @@ css/css-break/relpos-inline-hit-testing.html:
 - Below line4
 css/css-break/relpos-inline.html:
 - "== css/css-break/relpos-inline-ref.html"
-css/css-break/rounded-clipped-border.html:
-- "== css/css-break/rounded-clipped-border-ref.html"
 css/css-break/ruby-000.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/ruby-001.html:

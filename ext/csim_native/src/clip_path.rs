@@ -15,6 +15,8 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, declared_edges, is_boxless, laid, laid_frags, laid_out_box, render_parent, Frame};
 use crate::intersection::intersect;
+use crate::layout::{CLIP_X, CLIP_Y};
+use crate::paint::edges::{sliced, ClipPieces};
 use crate::svg_geometry::{Outline, Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
@@ -48,13 +50,13 @@ impl ClippedOff {
         off
     }
 }
-// What clips what `id` paints: each region its own `clip` and `clip-path` and its groups' leave (`own_region`), outermost
+// What clips what `id` paints: each region its own `clip` and `clip-path` and its groups' leave (`painted_region`), outermost
 // first, with the element whose box it is laid out with — the clip of a box's group as the hit test asks it of a point —
 // and what the containers a `<foreignObject>` is in leave of it, which have no box (svg_geometry.rs `clip_regions`).
 pub(crate) fn group_regions(arena: &RealmArena, id: NodeId) -> Vec<(NodeId, Region)> {
     let mut out: Vec<(NodeId, Region)> = Vec::new();
     for at in std::iter::successors(Some(id), |&at| render_parent(arena, at)) {
-        out.extend(own_region(arena, at).map(|region| (at, region)));
+        out.extend(painted_region(arena, at).map(|region| (at, region)));
         if arena.get(at).is_some_and(crate::svg_geometry::is_foreign_object) {
             out.extend(crate::svg_geometry::clip_regions(arena, at));
         }
@@ -128,13 +130,29 @@ impl Left {
 
 // The border box `id`'s `clip-path` goes by, in the viewport: an inline box's first piece, broken over lines or around a block —
 // Chrome, whatever its `box-decoration-break`, and Firefox for the size, which it places at the corner of all of them; §5.1
-// has a reference box "for each fragment individually" or "sliced together with the box's decorations".
+// has a reference box "for each fragment individually" or "sliced together with the box's decorations". A box broken over
+// columns goes by its box unbroken, `slice` (Chrome, and the text; Firefox by the first piece alone), from the top left
+// corner of its first piece, a vertical-rl one's too, so a point finds nothing of it past its first column (both) — where its
+// `clip` is sliced over them (both: `column_pieces`).
 fn clipped_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
-    match laid_frags(arena, node).filter(|_| laid(arena, node).is_none()) {
-        Some(pieces) => Some(Frame::Viewport.of(arena, id, *pieces.first()?)),
-        None => laid_out_box(arena, id),
+    let Some(pieces) = laid_frags(arena, node).filter(|f| f.len() > 1 || laid(arena, node).is_none()) else { return laid_out_box(arena, id) };
+    let first = Frame::Viewport.of(arena, id, *pieces.first()?);
+    if laid(arena, node).is_none() {
+        return Some(first);
     }
+    let &(_, [_, _, w, h]) = column_pieces(arena, id, &*box_style(arena, id)?).first()?;
+    Some([first[0], first[1], w, h])
+}
+// The pieces of `id`'s box where it is broken over columns (`edges::sliced`), none where it is not.
+fn column_pieces(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> Vec<([f64; 4], [f64; 4])> {
+    if !broken(arena, id) || arena.get(id).and_then(|n| laid(arena, n)).is_none() {
+        return Vec::new();
+    }
+    laid_out_box(arena, id).map_or_else(Vec::new, |rect| sliced(arena, id, s, rect))
+}
+fn holds([left, top, w, h]: [f64; 4], [x, y]: [f64; 2]) -> bool {
+    x >= left && x < left + w && y >= top && y < top + h
 }
 // Whether a style has a `clip-path`…
 pub(crate) fn clips(s: &ComputedValues) -> bool {
@@ -150,12 +168,10 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
     let Some(s) = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s)) else { return false };
     let Some(border) = clipped_box(arena, id) else { return false };
     let Some(p) = crate::hit_test::untransformed(arena, id, x, y) else { return true };
-    if let ClipRectOrAuto::Rect(rect) = &s.get_effects().clip {
-        let [bx, by, bw, bh] = border;
-        let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
-        let within = |p: f64, from: f64, to: f64| p >= from && p < to;
-        let left = within(p[0] - bx, side(&rect.left, 0.0), side(&rect.right, bw)) && within(p[1] - by, side(&rect.top, 0.0), side(&rect.bottom, bh));
-        if clip_applies(&s) && !left {
+    if clip_applies(&s) {
+        let left = |border: [f64; 4]| clip_rect(&s, border).is_none_or(|rect| holds(rect, p));
+        let pieces = column_pieces(arena, id, &s);
+        if !(pieces.is_empty() && left(border) || pieces.into_iter().any(|(part, whole)| holds(part, p) && left(whole))) {
             return true;
         }
     }
@@ -174,29 +190,52 @@ fn has_clip(arena: &RealmArena, id: NodeId) -> bool {
     let clipped = |s: &ComputedValues| clips(s) || clip_applies(s);
     arena.get(id).is_some_and(|n| n.generated_of.is_some() || crate::style::element_styles(arena, id).is_some_and(|d| d.styles.get_primary().is_some_and(|s| clipped(s))))
 }
+// What the `clip` of a box, its border box `border`, leaves of it, as `[x, y, w, h]`.
+fn clip_rect(s: &ComputedValues, [x, y, w, h]: [f64; 4]) -> Option<[f64; 4]> {
+    let ClipRectOrAuto::Rect(rect) = &s.get_effects().clip else { return None };
+    let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
+    let [left, top] = [side(&rect.left, 0.0), side(&rect.top, 0.0)];
+    let [right, bottom] = [side(&rect.right, w), side(&rect.bottom, h)];
+    Some([x + left, y + top, (right - left).max(0.0), (bottom - top).max(0.0)])
+}
 // The region `id`'s own `clip` and `clip-path` leave of the viewport, before its transform — what `clips_away` asks of a
 // point, as rings — or None where they clip nothing.
 fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
+    region_of(arena, id, false)
+}
+// …and as it is painted: a `clip-path` too, of a box broken over columns, is what it leaves of each piece, sliced as its
+// decorations are (§5.1; Chrome lays the whole of it at the corner of every piece, and Firefox paints the first alone).
+fn painted_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
+    region_of(arena, id, true)
+}
+fn region_of(arena: &RealmArena, id: NodeId, painted: bool) -> Option<Region> {
     if !has_clip(arena, id) {
         return None;
     }
     let s = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s))?;
-    let border @ [bx, by, bw, bh] = clipped_box(arena, id)?;
-    let mut regions = Vec::new();
-    if let (true, ClipRectOrAuto::Rect(rect)) = (clip_applies(&s), &s.get_effects().clip) {
-        let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
-        let [left, top] = [side(&rect.left, 0.0), side(&rect.top, 0.0)];
-        let [right, bottom] = [side(&rect.right, bw), side(&rect.bottom, bh)];
-        regions.push(Region::rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]));
-    }
-    let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
+    let border = clipped_box(arena, id)?;
+    let pieces = column_pieces(arena, id, &s);
+    let of_pieces = |leaves: &dyn Fn([f64; 4]) -> Option<Region>| {
+        if pieces.is_empty() {
+            return leaves(border);
+        }
+        let of_piece = |&(part, whole): &([f64; 4], [f64; 4])| Some(Region::All(vec![Region::rect(part), leaves(whole)?]));
+        pieces.iter().map(of_piece).collect::<Option<Vec<_>>>().map(Region::Any)
+    };
+    let path = |border: [f64; 4]| clip_path_leaves(arena, id, &s, border);
+    let clip = clip_applies(&s).then(|| of_pieces(&|border| clip_rect(&s, border).map(Region::rect))).flatten();
+    let mut regions: Vec<Region> = clip.into_iter().chain(if painted { of_pieces(&path) } else { path(border) }).collect();
+    if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }
+}
+// The region `id`'s `clip-path` leaves, its border box `border`.
+fn clip_path_leaves(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: [f64; 4]) -> Option<Region> {
+    let [bx, by, bw, bh] = border;
+    let reference = |of: Reference| reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
     // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
     let zoom = f64::from(s.effective_zoom.value());
-    let clip_path = path_region(arena, id, &s, reference, |clip| {
+    path_region(arena, id, s, reference, |clip| {
         crate::svg_geometry::clip_path_region(arena, clip, &|| [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
-    });
-    regions.extend(clip_path);
-    if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }
+    })
 }
 
 // Whether the viewport point is outside the curve of `id`'s border edge, in the corner a `border-radius` rounds off, where
@@ -239,6 +278,18 @@ fn rounded(arena: &RealmArena, id: NodeId, s: &ComputedValues, insets: impl FnOn
     let area = crate::geometry::border_area(arena, id, laid_out_box(arena, id)?);
     let (rect, corners) = inset_box(s, area.rect, insets(area.edges));
     Some(Shape::rounded(rect, corners))
+}
+// What the pieces of `id`'s box, broken over columns, leave of what overflows it: each clips it at its own edge, in the
+// axes the box clips in, and nothing in the other — Firefox, and Chrome but past the
+// end of the last piece, where it clips nothing down the column. None of a box that is not broken.
+pub(crate) fn clip_pieces(arena: &RealmArena, id: NodeId) -> Option<ClipPieces> {
+    let axes = crate::hit_test::clip_axes(arena, id);
+    if axes == 0 || !broken(arena, id) {
+        return None;
+    }
+    let rect = laid_out_box(arena, id)?;
+    let insets = |edges| crate::geometry::clip_insets(arena, id, edges);
+    Some(ClipPieces::of(arena, id, &*box_style(arena, id)?, rect, [axes & CLIP_X != 0, axes & CLIP_Y != 0], insets))
 }
 // Whether a style rounds a corner at all.
 fn rounds_corners(s: &ComputedValues) -> bool {
@@ -285,27 +336,31 @@ pub(crate) fn insets(e: [f64; 12], of: Reference) -> [f64; 4] {
         _ => [0.0; 4],
     }
 }
-fn inset_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], [top, right, bottom, left]: [f64; 4]) -> ReferenceBox {
+fn inset_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], inside: [f64; 4]) -> ReferenceBox {
+    let [top, right, bottom, left] = inside;
+    let rect = [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+    (rect, fitted(rect, declared_radii(s, [w, h], inside)))
+}
+// The radii the style `s` declares of the corners of a box `w` by `h`, from the top left clockwise, `inside` its edge.
+pub(crate) fn declared_radii(s: &ComputedValues, [w, h]: [f64; 2], [top, right, bottom, left]: [f64; 4]) -> [[f64; 2]; 4] {
     let b = s.get_border();
     let radius = |c: &BorderCornerRadius, dx: f64, dy: f64| {
         let [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
         if rx > 0.0 && ry > 0.0 { [(rx - dx).max(0.0), (ry - dy).max(0.0)] } else { [0.0; 2] }
     };
-    let corners = [
+    [
         radius(&b.border_top_left_radius, left, top),
         radius(&b.border_top_right_radius, right, top),
         radius(&b.border_bottom_right_radius, right, bottom),
         radius(&b.border_bottom_left_radius, left, bottom),
-    ];
-    let rect = [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
-    (rect, fitted(rect, corners))
+    ]
 }
 // The used radii of the corners of a border box of style `s` at `rect`, from the top left clockwise.
 pub(crate) fn border_radii(s: &ComputedValues, rect: [f64; 4]) -> [[f64; 2]; 4] {
     reference_box(s, rect, [0.0; 12], Reference::StrokeBox).1
 }
 // Corner radii that overlap along a side, all reduced by the one factor that makes them fit (CSS Backgrounds 3 §4.5).
-fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+pub(crate) fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
     let [tl, tr, br, bl] = corners;
     let sides = [(w, tl[0] + tr[0]), (w, bl[0] + br[0]), (h, tl[1] + bl[1]), (h, tr[1] + br[1])];
     let f = sides.iter().filter(|(_, sum)| *sum > 0.0).map(|(side, sum)| side / sum).fold(1.0, f64::min);
