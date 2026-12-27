@@ -3377,6 +3377,8 @@ pub(crate) struct Dom {
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
     snapshot_scripts: rustc_hash::FxHashSet<i32>,
+    // …whose frames no error's stack shows (error_stacks.rs).
+    pub(crate) error_stacks: crate::error_stacks::ErrorStacks,
     // The ops every realm's `__dom` holds, by name (`register`)…
     op_entries: rustc_hash::FxHashMap<&'static str, OpEntry>,
     // …and the function template of each but a fast one, made once an isolate, by the number its realms' `__dom` find
@@ -3552,7 +3554,6 @@ pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
         None => {
             scope.set_slot(Dom::default());
             crate::script::count_compilation_cache_clears(scope);
-            crate::script::hide_driver_frames(scope);
         }
         Some(d) if d.arena.external.abs() >= EXTERNAL_STEP => {
             let delta = std::mem::take(&mut d.arena.external);
@@ -3587,6 +3588,7 @@ const REALM_FIELD: i32 = 2;
 const ANNEX_FIELD: i32 = 1;
 // …and the one that says the context is retired (`retire_context`), set on none of a live realm's.
 const RETIRED_FIELD: i32 = 3;
+// (…and the next the shim's, which holds the realm's Error: v8_shim.cc `kErrorField`)
 // src/v8_shim.cc: a context's realm, set and read; and whether an object's realm is retired.
 unsafe extern "C" {
     fn csim_context_set_field(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, annex: i32, index: i32, value: i32);
@@ -3959,6 +3961,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     // (…and its context, the one its ops run in: `realm_id`)
     // SAFETY: `context` is a live context of this isolate, entered on its thread.
     unsafe { csim_context_set_field(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, REALM_FIELD, context_id) };
+    crate::error_stacks::hide_bindings(scope, context);
     // (…the context it replaces, a realm id's last — main's, at every warm reset — retired)
     if let Some(old) = dom(scope).realm_contexts.insert(context_id, ctx.clone()).filter(|old| old != ctx) {
         mark_retired(scope, &old);

@@ -1,7 +1,11 @@
 // V8 APIs rusty_v8 does not bind, for node_handle.rs, script.rs, legacy.rs and module_map.rs (build.rs compiles this
 // against the v8 crate's headers).
 
+#include <algorithm>
 #include <bit>
+#include <climits>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "v8-container.h"
@@ -177,7 +181,6 @@ extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* 
 #include "v8-primitive.h"
 
 #include <cstdio>
-#include <string_view>
 
 extern "C" bool csim_codegen_blocked(v8::Isolate* isolate, const v8::Context* context, const v8::Value* source, bool wasm);
 
@@ -286,74 +289,213 @@ extern "C" const void* csim_heap_profiler(v8::Isolate* isolate) {
   return isolate->GetHeapProfiler();
 }
 
-// The `stack` of an error as the page sees it: the bindings' own frames — the snapshot's script's, which a browser has in
-// C++ — left out of the call sites V8 captured, and the rest made of them as V8 does (messages.cc
-// `ErrorUtils::FormatStackTrace`): what the realm's own `Error.prepareStackTrace` answers, where a page set one, else
-// the error's text and a line for each. (Those left out have had their places in `Error.stackTraceLimit`: V8 keeps no more of
-// the page's.) Called as a `stack` is first read; an exception goes on to whoever read it.
+// The `stack` of an error as the page sees it, the bindings' own frames left out (error_stacks.rs).
+extern "C" int csim_frames_to_keep(v8::Isolate* isolate, int limit, bool in_microtask);
+constexpr int kUnbroken = -1;   // (…its answer that is no number: error_stacks.rs `UNBROKEN`)
+extern "C" void csim_set_preparing(v8::Isolate* isolate, bool preparing);
+
 namespace {
-bool driver_site(v8::Isolate* isolate, v8::Local<v8::Context> context, v8::Local<v8::Object> site) {
-  auto asked = [&](const char* method) -> v8::Local<v8::Value> {
+constexpr std::string_view kBindings = "<snapshot>";   // (…the name of the script they are, rusty_racer's)
+constexpr std::string_view kFrame = "\n    at ";
+
+// Two private members of v8::TryCatch, which an explicit instantiation may name.
+template <typename Member, typename Member::Type pointer>
+struct Named {
+  friend typename Member::Type named(Member) { return pointer; }
+};
+struct NextHandler {
+  using Type = v8::TryCatch* v8::TryCatch::*;
+  friend Type named(NextHandler);
+};
+struct HandlerFlags {
+  using Type = uint8_t v8::TryCatch::*;
+  friend Type named(HandlerFlags);
+};
+template struct Named<NextHandler, &v8::TryCatch::next_>;
+template struct Named<HandlerFlags, &v8::TryCatch::flags_>;
+
+// Whether a property's getter is asked by V8 itself, which reads a property for its own use with no message of what may be
+// thrown (js-objects.cc `JSReceiver::GetDataProperty`), and nothing else of an isolate's does.
+bool asked_by_v8(v8::Isolate* isolate) {
+  v8::TryCatch here(isolate);
+  const v8::TryCatch* asking = here.*named(NextHandler{});
+  if (asking == nullptr) return false;
+  here.SetCaptureMessage(false);
+  return asking->*named(HandlerFlags{}) == here.*named(HandlerFlags{});
+}
+
+// How many of the frames on the stack, `most` at the most, hold `limit` of the page's, or — `unbroken` — those above the first
+// of the bindings'.
+int frames_holding(v8::Isolate* isolate, int limit, int most, bool unbroken) {
+  constexpr int kWalked = 200;
+  v8::HandleScope handles(isolate);
+  auto trace = v8::StackTrace::CurrentStackTrace(isolate, std::min(most, kWalked), v8::StackTrace::kScriptName);
+  auto bindings = v8::String::NewFromUtf8(isolate, kBindings.data(), v8::NewStringType::kInternalized, kBindings.size()).ToLocalChecked();
+  int walked = 0;
+  for (; walked < trace->GetFrameCount() && limit > 0; walked++) {
+    // (…none at all for a script with no name: what the page evaluates, or a test does)
+    auto script = trace->GetFrame(isolate, walked)->GetScriptName();
+    if (script.IsEmpty() || !script->StrictEquals(bindings)) limit--;
+    else if (unbroken) return walked;
+  }
+  return limit < most - walked ? walked + limit : most;
+}
+
+// `Error.stackTraceLimit`: its value in a field of an object of its own — or, asked by V8 as an error is made, how many frames to
+// keep. V8 says of an error only what it kept, so the highest limit one of the realm was made under, in the other field, is the
+// most of the page's any shows (`page_stack`); of one made under a lower limit no more are kept than hold that many.
+constexpr int kLimit = 0, kHighest = 1;
+void stack_trace_limit(v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
+  v8::Isolate* isolate = info.GetIsolate();
+  auto holder = info.Data().As<v8::Object>();
+  auto limit = holder->GetInternalField(kLimit).As<v8::Value>();
+  info.GetReturnValue().Set(limit);
+  if (!limit->IsNumber() || !asked_by_v8(isolate)) return;
+  // (…as V8 makes an integer of it)
+  double number = limit.As<v8::Number>()->Value();
+  int asked = number >= INT_MAX ? INT_MAX : number > 0 ? static_cast<int>(number) : 0;
+  auto queue = isolate->GetCurrentContext()->GetMicrotaskQueue();
+  int kept = csim_frames_to_keep(isolate, asked, queue ? queue->IsRunningMicrotasks() : v8::MicrotasksScope::IsRunningMicrotasks(isolate));
+  int highest = holder->GetInternalField(kHighest).As<v8::Value>().As<v8::Int32>()->Value();
+  if (asked > highest) holder->SetInternalField(kHighest, v8::Integer::New(isolate, asked));
+  if (kept == kUnbroken) {
+    kept = frames_holding(isolate, asked, asked, true);
+  } else if (kept > asked && asked < highest) {
+    kept = frames_holding(isolate, asked, kept, false);
+  }
+  if (kept != asked) info.GetReturnValue().Set(kept);
+}
+void set_stack_trace_limit(v8::Local<v8::Name>, v8::Local<v8::Value> value, const v8::PropertyCallbackInfo<void>& info) {
+  info.Data().As<v8::Object>()->SetInternalField(kLimit, value);
+}
+
+// Whether a line of V8's own text of a stack, after its `at `, is of the bindings' code: `name (<snapshot>:1:2)` or
+// `<snapshot>:1:2` — and not code evaluated, a page's whatever `//# sourceURL` it has: `f (eval at g (…), <snapshot>:1:2)`.
+bool bindings_line(std::u16string_view line) {
+  if (line.ends_with(u')')) line.remove_suffix(1);
+  for (int number = 0; number < 2; number++) {
+    size_t colon = line.rfind(u':');
+    if (colon == line.npos) return false;
+    line = line.substr(0, colon);
+  }
+  if (line.size() < kBindings.size() || !std::equal(kBindings.begin(), kBindings.end(), line.end() - kBindings.size())) return false;
+  line.remove_suffix(kBindings.size());
+  return !line.ends_with(u", ");
+}
+
+// V8's own text of a stack of `frames` frames, without the bindings', and with `shown` of the page's at most: none where that
+// is the text itself.
+v8::MaybeLocal<v8::String> page_text(v8::Isolate* isolate, v8::Local<v8::String> whole, uint32_t frames, uint32_t shown) {
+  std::u16string text(whole->Length(), u'\0');
+  whole->WriteV2(isolate, 0, whole->Length(), reinterpret_cast<uint16_t*>(text.data()));
+  // (…the last lines of it: the message before them may hold anything)
+  std::u16string_view all = text;
+  std::u16string mark(kFrame.begin(), kFrame.end());
+  std::vector<std::u16string_view> lines;
+  for (size_t end = all.size(); lines.size() < frames;) {
+    size_t at = all.rfind(mark, end - 1);
+    if (end == 0 || at == all.npos) break;
+    lines.push_back(all.substr(at, end - at));
+    end = at;
+  }
+  size_t head = all.size();
+  for (auto line : lines) head -= line.size();
+  std::u16string kept(all.substr(0, head));
+  for (auto line = lines.rbegin(); line != lines.rend() && shown > 0; ++line) {
+    if (bindings_line(line->substr(mark.size()))) continue;
+    kept += *line;
+    shown--;
+  }
+  if (kept.size() == text.size()) return {};
+  return v8::String::NewFromTwoByte(isolate, reinterpret_cast<const uint16_t*>(kept.data()), v8::NewStringType::kNormal, static_cast<int>(kept.size()));
+}
+
+// The call sites V8 kept that are the page's own, `shown` of them at most.
+v8::MaybeLocal<v8::Array> page_sites(v8::Isolate* isolate, v8::Local<v8::Context> context, v8::Local<v8::Array> sites, uint32_t shown) {
+  auto asked = [&](v8::Local<v8::Object> site, const char* method) -> v8::Local<v8::Value> {
     v8::TryCatch caught(isolate);
     v8::Local<v8::Value> f, answer;
     if (!site->Get(context, v8::String::NewFromUtf8(isolate, method).ToLocalChecked()).ToLocal(&f) || !f->IsFunction()) return v8::Undefined(isolate);
     if (!f.As<v8::Function>()->Call(context, site, 0, nullptr).ToLocal(&answer)) return v8::Undefined(isolate);
     return answer;
   };
-  // (…code the page evaluated its own, whatever `//# sourceURL` it has)
-  return asked("getScriptNameOrSourceURL")->StrictEquals(v8::String::NewFromUtf8Literal(isolate, "<snapshot>")) && !asked("isEval")->IsTrue();
+  auto bindings = v8::String::NewFromUtf8(isolate, kBindings.data(), v8::NewStringType::kNormal, kBindings.size()).ToLocalChecked();
+  v8::LocalVector<v8::Value> kept(isolate);
+  for (uint32_t i = 0; i < sites->Length() && kept.size() < shown; i++) {
+    v8::Local<v8::Value> site;
+    if (!sites->Get(context, i).ToLocal(&site)) return {};
+    // (…code the page evaluated its own, whatever `//# sourceURL` it has)
+    bool own = !site->IsObject() || !asked(site.As<v8::Object>(), "getScriptNameOrSourceURL")->StrictEquals(bindings) || asked(site.As<v8::Object>(), "isEval")->IsTrue();
+    if (own) kept.push_back(site);
+  }
+  return v8::Array::New(isolate, kept.data(), kept.size());
 }
 
+// The context's fields its realm's Error and the holder of that one's limits are kept in, past those dom.rs gives it
+// (`REALM_FIELD`).
+constexpr int kErrorField = 4, kLimitsField = 5;
+
+// The `stack` of `error`, which V8 kept `sites` of, as it is first read — as V8 makes it (messages.cc
+// `ErrorUtils::FormatStackTrace`): what the realm's own `Error.prepareStackTrace` answers, where a page set one, else the
+// error's text and a line for each. An exception goes on to whoever read it.
 v8::MaybeLocal<v8::Value> page_stack(v8::Local<v8::Context> context, v8::Local<v8::Value> error, v8::Local<v8::Array> sites) {
   v8::Isolate* isolate = v8::Isolate::GetCurrent();
   v8::EscapableHandleScope handles(isolate);
   v8::Context::Scope entered(context);
-  v8::LocalVector<v8::Value> shown(isolate);
-  for (uint32_t i = 0; i < sites->Length(); i++) {
-    v8::Local<v8::Value> site;
-    if (!sites->Get(context, i).ToLocal(&site)) return {};
-    if (!site->IsObject() || !driver_site(isolate, context, site.As<v8::Object>())) shown.push_back(site);
-  }
-  // (…the realm's Error by its prototype, whatever a page made of its global of the name)
-  v8::Local<v8::Value> constructor, prepare;
-  auto made = v8::Exception::Error(v8::String::Empty(isolate)).As<v8::Object>();
-  if (!made->Get(context, v8::String::NewFromUtf8Literal(isolate, "constructor")).ToLocal(&constructor)) return {};
-  if (constructor->IsObject()) {
-    if (!constructor.As<v8::Object>()->Get(context, v8::String::NewFromUtf8Literal(isolate, "prepareStackTrace")).ToLocal(&prepare)) return {};
-    if (prepare->IsFunction()) {
-      v8::Local<v8::Value> args[] = {error, v8::Array::New(isolate, shown.data(), shown.size())}, stack;
-      if (!prepare.As<v8::Function>()->Call(context, constructor, 2, args).ToLocal(&stack)) return {};
-      return handles.Escape(stack);
-    }
-  }
-  // (…V8's own text, which a read within this one is answered with: its frames, the last of it, made again but for the
-  // driver's)
+  uint32_t shown = UINT32_MAX;
+  // V8's own text, which a read within this one is answered with, as the page sees it: none where that is the text itself.
+  auto stack = v8::String::NewFromUtf8Literal(isolate, "stack", v8::NewStringType::kInternalized);
   v8::Local<v8::Value> whole;
-  if (!error->IsObject() || !error.As<v8::Object>()->Get(context, v8::String::NewFromUtf8Literal(isolate, "stack")).ToLocal(&whole)) return {};
-  if (!whole->IsString() || shown.size() == sites->Length()) return handles.Escape(whole);
-  int frames = 0;
-  auto kept = v8::String::Empty(isolate);
-  for (uint32_t i = 0, next = 0; i < sites->Length(); i++) {
-    v8::Local<v8::Value> site;
-    v8::Local<v8::String> line;
-    if (!sites->Get(context, i).ToLocal(&site) || !site->ToString(context).ToLocal(&line)) return {};
-    line = v8::String::Concat(isolate, v8::String::NewFromUtf8Literal(isolate, "\n    at "), line);
-    frames += line->Length();
-    if (next < shown.size() && shown[next] == site) {
-      kept = v8::String::Concat(isolate, kept, line);
-      next++;
+  auto formatted = [&] { return error->IsObject() && error.As<v8::Object>()->Get(context, stack).ToLocal(&whole); };
+  auto own_text = [&]() -> v8::MaybeLocal<v8::String> {
+    return whole->IsString() ? page_text(isolate, whole.As<v8::String>(), sites->Length(), shown) : v8::MaybeLocal<v8::String>();
+  };
+  v8::Local<v8::String> text;
+  if (static_cast<int>(context->GetNumberOfEmbedderDataFields()) > kLimitsField) {
+    shown = context->GetEmbedderDataV2(kLimitsField).As<v8::Object>()->GetInternalField(kHighest).As<v8::Value>().As<v8::Int32>()->Value();
+    auto constructor = context->GetEmbedderDataV2(kErrorField).As<v8::Object>();
+    v8::Local<v8::Value> prepare;
+    if (!constructor->Get(context, v8::String::NewFromUtf8Literal(isolate, "prepareStackTrace", v8::NewStringType::kInternalized)).ToLocal(&prepare)) return {};
+    if (prepare->IsFunction()) {
+      v8::Local<v8::Array> own;
+      if (!page_sites(isolate, context, sites, shown).ToLocal(&own)) return {};
+      // (…the `stack` the function itself reads of it, too)
+      if (own->Length() < sites->Length()) {
+        if (!formatted()) return {};
+        if (own_text().ToLocal(&text) && error.As<v8::Object>()->Set(context, stack, text).IsNothing()) return {};
+      }
+      v8::Local<v8::Value> args[] = {error, own}, prepared;
+      csim_set_preparing(isolate, true);
+      bool answered = prepare.As<v8::Function>()->Call(context, constructor, 2, args).ToLocal(&prepared);
+      csim_set_preparing(isolate, false);
+      if (!answered) return {};
+      return handles.Escape(prepared);
     }
   }
-  auto text = whole.As<v8::String>();
-  if (text->Length() < frames) return handles.Escape(whole);
-  std::vector<uint16_t> head(text->Length() - frames);
-  text->WriteV2(isolate, 0, head.size(), head.data());
-  v8::Local<v8::String> header;
-  if (!v8::String::NewFromTwoByte(isolate, head.data(), v8::NewStringType::kNormal, static_cast<int>(head.size())).ToLocal(&header)) return handles.Escape(whole);
-  return handles.Escape(v8::String::Concat(isolate, header, kept));
+  if (!formatted()) return {};
+  if (own_text().ToLocal(&text)) return handles.Escape(text);
+  return handles.Escape(whole);
 }
 }  // namespace
 
-extern "C" void csim_hide_driver_frames(v8::Isolate* isolate) {
+// Leave the bindings' frames out of the errors of `context`'s realm: its Error kept in the context, and that one's
+// `stackTraceLimit`, the data property it was to every script, read through a getter V8 knows to have no side effect, which it
+// asks too.
+extern "C" void csim_hide_bindings(v8::Isolate* isolate, const v8::Context* context) {
+  auto ctx = local_of(context);
+  auto name = v8::String::NewFromUtf8Literal(isolate, "stackTraceLimit", v8::NewStringType::kInternalized);
+  // (…the realm's Error by its prototype's: no page has run yet)
+  auto prototype = v8::Exception::Error(v8::String::Empty(isolate)).As<v8::Object>()->GetPrototypeV2().As<v8::Object>();
+  auto constructor = prototype->Get(ctx, v8::String::NewFromUtf8Literal(isolate, "constructor")).ToLocalChecked().As<v8::Object>();
+  auto holder = v8::ObjectTemplate::New(isolate);
+  holder->SetInternalFieldCount(2);
+  auto value = holder->NewInstance(ctx).ToLocalChecked();
+  auto limit = constructor->Get(ctx, name).ToLocalChecked();
+  value->SetInternalField(kLimit, limit);
+  value->SetInternalField(kHighest, limit->ToInt32(ctx).ToLocalChecked());
+  constructor->SetNativeDataProperty(ctx, name, stack_trace_limit, set_stack_trace_limit, value, v8::None,
+                                     v8::SideEffectType::kHasNoSideEffect).Check();
+  ctx->SetEmbedderDataV2(kErrorField, constructor);
+  ctx->SetEmbedderDataV2(kLimitsField, value);
   isolate->SetPrepareStackTraceCallback(page_stack);
 }
