@@ -508,7 +508,11 @@ impl Painter<'_> {
     // `clip` and `clip-path` of the element and of its groups leave of it (clip_path.rs `group_regions`) — the region
     // the hit test leaves it too.
     fn clipped(&mut self, el: NodeId, m: Option<[f64; 6]>, content: bool, draw: impl FnOnce(&mut Self)) {
-        let mut chain = self.clip_chain(el, content);
+        self.clipped_at(el, None, m, content, draw);
+    }
+    // …what of it is at `at`, where the layout put it: what a box broken over columns clips by the column.
+    fn clipped_at(&mut self, el: NodeId, at: Option<[f64; 4]>, m: Option<[f64; 6]>, content: bool, draw: impl FnOnce(&mut Self)) {
+        let mut chain = self.clip_chain(el, at, content);
         // …and the element's own PROJECTED QUAD where its map is one a canvas cannot draw: the affine the painter falls
         // back to carries three of the four corners and puts the fourth at `p1 + p2 - p0`, a parallelogram where the
         // truth is a trapezoid. Clipping to the real quad keeps the ink inside the shape.
@@ -539,7 +543,7 @@ impl Painter<'_> {
         crate::svg_geometry::with_instance_styles(self.engine, || ask(self.arena))
     }
     // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
-    fn clip_chain(&self, el: NodeId, content: bool) -> Vec<Cmd> {
+    fn clip_chain(&self, el: NodeId, at: Option<[f64; 4]>, content: bool) -> Vec<Cmd> {
         let arena = self.arena;
         let inside = |at: NodeId, itself: bool| {
             self.within.is_none_or(|group| if at == group { itself } else { std::iter::successors(Some(at), |&at| crate::geometry::render_parent(arena, at)).any(|at| at == group) })
@@ -549,7 +553,7 @@ impl Painter<'_> {
         let mut chain = Vec::new();
         for b in boxes.iter().filter(|b| inside(b.clipper, true)) {
             chain.push(self.under(Some(&b.m)));
-            if let Some(pieces) = crate::clip_path::clip_pieces(self.arena, b.clipper) {
+            if let Some(pieces) = crate::clip_path::clip_pieces(self.arena, b.clipper, el, at) {
                 chain.push(Cmd::Clip(pieces.region()));
                 continue;
             }
@@ -667,7 +671,7 @@ impl Painter<'_> {
 
     // One box — or, of an inline one broken over lines, each of its pieces (paint/edges.rs): its shadows (CSS Backgrounds 3
     // §7: under its background, or, inset, over it), its background and its borders, and a form control's widget.
-    fn paint_box(&mut self, page: &Page<'_>, el: NodeId, part: Option<bool>) {
+    fn paint_box(&mut self, page: &Page<'_>, el: NodeId, part: Option<Part>) {
         let Some(s) = self.style(el, None).filter(|s| visible(s)) else { return };
         let (widget, grip) = (widgets::widget(self.arena, el, &s), widgets::has_grip(&s));
         // (…a control's own look in place of both)
@@ -683,37 +687,61 @@ impl Painter<'_> {
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let scale = map[0].hypot(map[1]).max(map[2].hypot(map[3]));
         let mut pieces = edges::pieces(self.arena, el, &s, r, &map);
+        let whole = pieces.len() == 1;
         self.keep_part(el, part, &mut pieces);
         let cells = if background { tables::cell_pieces(self.arena, el, &s, r, &map) } else { None };
-        self.clipped(el, m, false, |p| {
-            if cast > 0.0 {
-                p.paint_outer_shadows(&s, &pieces, scale);
+        // (…all of them with the first piece)
+        let background = background && (cells.is_none() || !matches!(part, Some(Part::Piece(1..))));
+        for (at, pieces) in self.clipped_apart(el, &pieces, cells.is_none()) {
+            self.clipped_at(el, at, m, false, |p| {
+                if cast > 0.0 {
+                    p.paint_outer_shadows(&s, pieces, scale);
+                }
+                if background {
+                    p.paint_background(Some(page), el, &s, cells.as_deref().unwrap_or(pieces), m);
+                }
+                if inset {
+                    p.paint_inset_shadows(&s, pieces, scale);
+                }
+                if borders {
+                    p.paint_borders(&s, pieces, &map);
+                }
+                if let (Some(widget), [piece], true) = (widget, pieces, whole) {
+                    p.paint_widget(el, &s, widget, piece);
+                }
+                if let (true, [piece], true) = (grip, pieces, whole) {
+                    p.paint_grip(&s, piece);
+                }
+            });
+        }
+    }
+    // The `pieces` of `el` by what clips them, each with where the layout put it: one by one where a box around them that clips is
+    // itself broken over columns, and otherwise all together.
+    fn clipped_apart<'a>(&self, el: NodeId, pieces: &'a [edges::Piece], apart: bool) -> Vec<(Option<[f64; 4]>, &'a [edges::Piece])> {
+        let arena = self.arena;
+        if let (Some(places), true) = (crate::geometry::column_pieces(arena, el), apart) {
+            let mut clipped = false;
+            crate::hit_test::clipping_ancestors(arena, el, |at, clip| {
+                clipped = clip != 0 && crate::clip_path::clips_by_column(arena, at);
+                !clipped
+            });
+            if clipped {
+                return pieces.chunks(1).map(|piece| (places.get(piece[0].place).copied(), piece)).collect();
             }
-            if background {
-                p.paint_background(Some(page), el, &s, cells.as_deref().unwrap_or(&pieces), m);
-            }
-            if inset {
-                p.paint_inset_shadows(&s, &pieces, scale);
-            }
-            if borders {
-                p.paint_borders(&s, &pieces, &map);
-            }
-            if let (Some(widget), [piece]) = (widget, &pieces[..]) {
-                p.paint_widget(el, &s, widget, piece);
-            }
-            if let (true, [piece]) = (grip, &pieces[..]) {
-                p.paint_grip(&s, piece);
-            }
+        }
+        vec![(None, pieces)]
+    }
+    // Of the `pieces` of `el`, those in `part`.
+    fn keep_part(&self, el: NodeId, part: Option<Part>, pieces: &mut Vec<edges::Piece>) {
+        let first = self.arena.on_first_line.get(&el).copied().unwrap_or(0);
+        pieces.retain(|piece| match part {
+            Some(Part::Line(on)) => (piece.place < first) == on,
+            Some(Part::Piece(at)) => piece.place == at,
+            None => true,
         });
     }
-    // Of the `pieces` of the inline box `el`, those on the first line it is split over, or those that are not (`Page::split`).
-    fn keep_part(&self, el: NodeId, part: Option<bool>, pieces: &mut Vec<edges::Piece>) {
-        let Some(on) = part else { return };
-        let first = self.arena.on_first_line.get(&el).copied().unwrap_or(0);
-        pieces.retain(|piece| (piece.place < first) == on);
-    }
     // …its outline, over its content.
-    fn paint_box_outline(&mut self, el: NodeId, part: Option<bool>) {
+    fn paint_box_outline(&mut self, el: NodeId, part: Option<Part>) {
         let Some(s) = self.style(el, None).filter(|s| visible(s)) else { return };
         if self.skipped.node(self.arena, el) {
             return;
@@ -722,7 +750,9 @@ impl Painter<'_> {
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let mut pieces = edges::outlined_pieces(self.arena, el, &s, r, &map);
         self.keep_part(el, part, &mut pieces);
-        self.clipped(el, m, false, |p| p.paint_outline(&s, &pieces, &map));
+        for (at, pieces) in self.clipped_apart(el, &pieces, true) {
+            self.clipped_at(el, at, m, false, |p| p.paint_outline(&s, pieces, &map));
+        }
     }
 
     // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
@@ -1103,7 +1133,8 @@ impl Painter<'_> {
     fn paint_each(&mut self, page: &Page<'_>, order: &[usize]) {
         for &i in order {
             // (…of one split over a faded first line and the lines after it, what is on that, or what is not)
-            let part = page.split.get(&i).map(|block| self.on_line == Some(*block));
+            let on_line = page.split.get(&i).map(|block| self.on_line == Some(*block));
+            let part = on_line.map(Part::Line).or_else(|| page.pieces.get(&i).map(|&piece| Part::Piece(piece)));
             let el = match page.layers[i] {
                 Layer::Box(el) => {
                     if self.root == Some(el) {
@@ -1111,7 +1142,11 @@ impl Painter<'_> {
                     } else {
                         self.paint_box(page, el, part);
                     }
-                    self.paint_column_rules(el);
+                    // (…with the last piece of one broken over other columns, over all of them)
+                    let pieces = page.pieces.get(&i).and_then(|_| crate::geometry::column_pieces(self.arena, el)).map_or(0, <[_]>::len);
+                    if page.pieces.get(&i).is_none_or(|piece| piece + 1 == pieces) {
+                        self.paint_column_rules(el);
+                    }
                     continue;
                 }
                 Layer::Outline(el) => {
@@ -1137,7 +1172,7 @@ impl Painter<'_> {
             }
             if c.first_line.is_some() || page.faded.contains_key(&el) {
                 self.paint_first_line(page, c, el);
-            } else if let Some(on) = part {
+            } else if let Some(on) = on_line {
                 let rows: Vec<_> = c.rows.iter().copied().filter(|(_, owner)| owner.first_line == on).collect();
                 self.paint_runs(page.painted, &rows, el);
             } else {
@@ -1407,6 +1442,15 @@ struct Page<'a> {
     // those, painted once with it and once without.
     faded: FxHashMap<NodeId, Faded>,
     split: FxHashMap<usize, NodeId>,
+    // The layers that are one piece of a box broken over columns, and which.
+    pieces: FxHashMap<usize, usize>,
+}
+// What is drawn of a box in several pieces, in one turn: those on the first line it is split over, or those that are not
+// (`Page::split`), or one of those over columns (`Page::pieces`).
+#[derive(Clone, Copy)]
+enum Part {
+    Line(bool),
+    Piece(usize),
 }
 // A first line drawn as one picture, all that is on it (CSS Pseudo-Elements 4 §2.1: a box around it) — Firefox's, where Chrome
 // leaves the opacity out: how opaque, and the layers on it but its block's own text, in the order they paint.
@@ -1570,11 +1614,21 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
     }
     let mut isolated = FxHashSet::default();
+    let mut pieces = FxHashMap::default();
     let order = {
         let mut painting = crate::hit_test::Painting::new(arena, Some(&*p.engine));
         // (…and the `::backdrop` of each element in the top layer)
         layers.extend(painting.backdrops().into_iter().map(Layer::Backdrop));
-        let order = painting.sort(&layers);
+        let mut order = painting.sort(&layers);
+        if !arena.column_gaps.is_empty() {
+            for (i, piece) in painting.by_column(&layers, &std::mem::take(&mut order)) {
+                order.push(piece.map_or(i, |_| layers.len()));
+                if let Some(piece) = piece {
+                    pieces.insert(layers.len(), piece);
+                    layers.push(layers[i]);
+                }
+            }
+        }
         if !(blended.is_empty() && through.is_empty()) {
             isolated = isolated_by(arena, &painting, root, framed.is_some(), &blended, &through);
         }
@@ -1604,7 +1658,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             None => true,
         });
     }
-    let mut page = Page { painted, layers, contents, inside, faded, split: FxHashMap::default() };
+    let mut page = Page { painted, layers, contents, inside, faded, split: FxHashMap::default(), pieces };
     if !page.faded.is_empty() {
         own.retain(|&i| page.in_own_turn(arena, i));
     }

@@ -1603,8 +1603,6 @@ css/css-break/fieldset-001.html:
 - "== css/css-break/fieldset-001-ref.html"
 css/css-break/fieldset-003.html:
 - "== css/css-break/fieldset-003-ref.html"
-css/css-break/fieldset-004.html:
-- "== css/css-break/fieldset-004-ref.html"
 css/css-break/flexbox/flex-container-fragmentation-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/flexbox/multi-line-column-flex-fragmentation-013.html:
@@ -3419,10 +3417,6 @@ css/css-multicol/fixed-in-nested-multicol-with-viewport-container.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html:
 - "== css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1-ref.html"
-css/css-multicol/multicol-breaking-004.html:
-- "== css/css-multicol/multicol-breaking-004-ref.html"
-css/css-multicol/multicol-breaking-nobackground-004.html:
-- "== css/css-multicol/multicol-breaking-nobackground-004-ref.html"
 css/css-multicol/multicol-fill-balance-020.html:
 - Nested balanced multicol with very tall content
 css/css-multicol/multicol-fill-balance-021.html:
@@ -3461,10 +3455,6 @@ css/css-multicol/multicol-span-all-margin-nested-002.xht:
 - "== css/css-multicol/multicol-span-all-margin-nested-001-ref.xht"
 css/css-multicol/multicol-span-all-margin-nested-firstchild-001.xht:
 - "== css/css-multicol/multicol-span-all-margin-nested-firstchild-ref.xht"
-css/css-multicol/multicol-width-small-001.xht:
-- "== css/css-multicol/multicol-width-small-001-ref.xht"
-css/css-multicol/multicol-zero-height-003.html:
-- "== css/css-multicol/multicol-zero-height-003-ref.html"
 css/css-multicol/parsing/column-pseudo-computed.html:
 - "::column font-size applied"
 - "::column scroll-snap-align"

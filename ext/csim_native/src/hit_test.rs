@@ -588,10 +588,10 @@ impl<'a> Painting<'a> {
         }
         if let (Layer::Box(c), Layer::Box(b)) = (cand, best) {
             if self.is_ancestor(b, c) {
-                return self.descendant_above(b, [parting[1], parting[0]]);
+                return self.descendant_above(b, [parting[1], parting[0]]) && !self.in_later_column(b, c);
             }
             if self.is_ancestor(c, b) {
-                return !self.descendant_above(c, parting);
+                return !self.descendant_above(c, parting) || self.in_later_column(c, b);
             }
         }
         match parting {
@@ -615,6 +615,60 @@ impl<'a> Painting<'a> {
             return false;
         }
         !(d == Some(PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
+    }
+    // Whether the box `around`, broken over columns, is drawn at the point in a later column than what `id`, a box in it, has
+    // there: over it, as each column is after the one before (Chrome and Firefox).
+    fn in_later_column(&self, around: NodeId, id: NodeId) -> bool {
+        let Some([x, y]) = self.point.filter(|_| crate::geometry::column_pieces(self.arena, around).is_some()) else { return false };
+        let piece = |of: NodeId| {
+            let at = pieces_at(self.arena, of, x, y).filter(|&at| !piece_clipped_at(self.arena, of, Some(at), x, y)).last()?;
+            crate::geometry::piece_around(self.arena, id, at, around).filter(|_| of == id).or_else(|| crate::geometry::column_pieces(self.arena, around)?.iter().position(|p| *p == at))
+        };
+        self.drawn_by_column(around, id) && piece(around) > piece(id)
+    }
+    // Whether the backgrounds of `around` and of `id`, a box in it, are drawn one column after the other: both of blocks in the
+    // flow of one stacking context, or of the float or item `around` is. (Not those of a positioned one, which is all under what
+    // is in it: Chrome. Firefox draws that by the column too, and CSS says nothing of it.)
+    fn drawn_by_column(&self, around: NodeId, id: NodeId) -> bool {
+        let plain = |at: NodeId| self.style(at).filter(|s| !self.establishes(at, s) && !self.positioned(s)).map(|s| self.rank(at, &s));
+        let mut boxes = std::iter::successors(Some(id), |&at| render_parent(self.arena, at)).take_while(|&at| at != around);
+        plain(around).is_some() && boxes.all(|at| plain(at) == Some(PAINT_BLOCK))
+    }
+    // The painter's `order` of `layers`, the boxes in one broken over columns drawn with the piece of it they are in: each layer
+    // with the piece of its box that is drawn there, or None for all of it.
+    pub(crate) fn by_column(&self, layers: &[Layer], order: &[usize]) -> Vec<(usize, Option<usize>)> {
+        let boxed = |i: usize| if let Layer::Box(id) = layers[i] { Some(id) } else { None };
+        let mut out = Vec::with_capacity(order.len());
+        let mut rest = order;
+        while let [first, after @ ..] = rest {
+            rest = after;
+            let broken = boxed(*first).and_then(|id| Some((id, crate::geometry::column_pieces(self.arena, id)?)));
+            let Some((around, pieces)) = broken else {
+                out.push((*first, None));
+                continue;
+            };
+            let inside = after.iter().take_while(|&&i| boxed(i).is_some_and(|id| self.is_ancestor(around, id) && self.drawn_by_column(around, id))).count();
+            if inside == 0 {
+                out.push((*first, None));
+                continue;
+            }
+            let mut columns = vec![Vec::new(); pieces.len()];
+            for &i in &after[..inside] {
+                let Some(id) = boxed(i) else { continue };
+                let own = crate::geometry::column_pieces(self.arena, id);
+                let whole = crate::geometry::placed_box(self.arena, id);
+                for (k, at) in own.map_or_else(|| whole.as_slice(), |own| own).iter().enumerate() {
+                    let column = crate::geometry::piece_around(self.arena, id, *at, around).unwrap_or(0);
+                    columns[column].push((i, own.map(|_| k)));
+                }
+            }
+            for (k, column) in columns.into_iter().enumerate() {
+                out.push((*first, Some(k)));
+                out.extend(column);
+            }
+            rest = &after[inside..];
+        }
+        out
     }
     // (…what is INSIDE a box being what is drawn inside it: an element in the top layer is inside none of its
     // ancestors, a spanner in none short of its multi-column container)
@@ -1031,16 +1085,17 @@ fn apply_homography(h: &[f64; 9], x: f64, y: f64) -> Option<[f64; 2]> {
 // would cover the end of one line and the start of the next)? Half-open, as a browser hit-tests: the near edges belong
 // to the box, the far ones to whatever is behind it (Chrome: (99.9, 25) is in a 100x50 box at the origin, (100, 25) not).
 fn contains_point(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
-    let Some([px, py]) = untransformed(arena, id, x, y) else { return false };
-    let Some(node) = arena.get(id) else { return false };
-    let covers = |[bx, by, bw, bh]: [f64; 4]| px >= bx && px < bx + bw && py >= by && py < by + bh;
-    match laid_frags(arena, node) {
-        Some(frags) => {
-            let [sx, sy] = crate::geometry::scroll_shift(arena, id);
-            frags.iter().any(|&[fx, fy, fw, fh]| covers([fx - sx, fy - sy, fw, fh]))
-        }
-        None => laid_out_box(arena, id).is_some_and(covers),
-    }
+    pieces_at(arena, id, x, y).next().is_some()
+}
+// …the pieces it is inside, where the layout put them.
+fn pieces_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> impl Iterator<Item = [f64; 4]> + '_ {
+    let point = untransformed(arena, id, x, y);
+    let covers = move |[bx, by, bw, bh]: [f64; 4]| point.is_some_and(|[px, py]| px >= bx && px < bx + bw && py >= by && py < by + bh);
+    let frags = point.and_then(|_| arena.get(id)).and_then(|node| laid_frags(arena, node));
+    let shift = frags.map_or([0.0; 2], |_| crate::geometry::scroll_shift(arena, id));
+    let broken = frags.into_iter().flatten().copied().filter(move |&[fx, fy, fw, fh]| covers([fx - shift[0], fy - shift[1], fw, fh]));
+    let whole = if frags.is_none() { laid_out_box(arena, id).filter(|&rect| covers(rect)) } else { None };
+    broken.chain(whole.and_then(|_| crate::geometry::placed_box(arena, id)))
 }
 
 // Is the viewport point CLIPPED AWAY from `id` by a box whose overflow clips it: one in `id`'s containing-block chain —
@@ -1048,6 +1103,10 @@ fn contains_point(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
 // between (a `fixed` one placed against the viewport escapes them all) — that does not reach the point in an axis it
 // clips, at its padding edge?
 fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    // (…of one in several that overlap, each piece by what clips its column)
+    if arena.column_gaps.is_empty() { piece_clipped_at(arena, id, None, x, y) } else { pieces_at(arena, id, x, y).all(|at| piece_clipped_at(arena, id, Some(at), x, y)) }
+}
+fn piece_clipped_at(arena: &RealmArena, id: NodeId, piece: Option<[f64; 4]>, x: f64, y: f64) -> bool {
     use crate::layout::{CLIP_X, CLIP_Y};
     let mut away = false;
     clipping_ancestors(arena, id, |at, clip| {
@@ -1056,7 +1115,7 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
                 away = true;
                 return false;
             };
-            if let Some(pieces) = crate::clip_path::clip_pieces(arena, at) {
+            if let Some(pieces) = crate::clip_path::clip_pieces(arena, at, id, piece) {
                 away = !pieces.holds([px, py]);
                 return !away;
             }
@@ -1085,6 +1144,14 @@ pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
     });
     away
 }
+// The next box up the containing-block chain of `id`.
+pub(crate) fn clipping_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let node = arena.get(id)?;
+    match laid(arena, node) {
+        Some(b) if b.out_of_flow != 0 => node.containing_block,
+        _ => crate::geometry::spanned_columns(arena, id).or_else(|| box_parent(arena, id)),
+    }
+}
 // The boxes `id`'s containing-block chain passes up through, nearest first — an out-of-flow box's containing block, a
 // spanner's multi-column container, any other's box parent — each told to `visit` with the axes it CLIPS it in (`CLIP_X` / `CLIP_Y`, or 0: an inline box,
 // which `overflow` does not apply to, and a fieldset's rendered legend by its own fieldset, whose `overflow` is its
@@ -1092,14 +1159,9 @@ pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl FnMut(NodeId, u8) -> bool) {
     let mut at = id;
     loop {
-        let Some(node) = arena.get(at) else { return };
-        let b = laid(arena, node);
-        let next = match b {
-            Some(b) if b.out_of_flow != 0 => node.containing_block,
-            _ => crate::geometry::spanned_columns(arena, at).or_else(|| box_parent(arena, at)),
-        };
-        let Some(next) = next else { return };
-        let clip = if b.is_some_and(|b| b.legend) { 0 } else { clip_axes(arena, next) };
+        let Some(next) = clipping_parent(arena, at) else { return };
+        let legend = arena.get(at).and_then(|n| laid(arena, n)).is_some_and(|b| b.legend);
+        let clip = if legend { 0 } else { clip_axes(arena, next) };
         if !visit(next, clip) {
             return;
         }

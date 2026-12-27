@@ -10,7 +10,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, CHECKMARK, FIRST_LETTER, IMAGE, MARKER, PICKER_ICON};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
-use crate::hit_test::{box_parent, box_parent_or_inline};
+use crate::hit_test::{box_parent, box_parent_or_inline, clipping_parent};
 use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
@@ -859,6 +859,64 @@ pub(crate) fn spanned_columns(arena: &RealmArena, id: NodeId) -> Option<NodeId> 
     let holds = |p: &NodeId| arena.column_gaps.contains_key(p) || arena.stitched.get(p).is_some_and(|flow| flow.open);
     let around = box_parent(arena, id).filter(holds)?;
     std::iter::successors(Some(around), |&at| box_parent(arena, at)).find(|at| arena.column_gaps.contains_key(at))
+}
+// Which column of those the clipping box `clipper` is broken over what `el` draws at `at`, where the layout put it, is in: how
+// far that column is across from the first, along which axis, with how far each piece of `clipper` is — None where `at` is
+// not given and `el` is in several.
+pub(crate) fn column_around(arena: &RealmArena, el: NodeId, at: Option<[f64; 4]>, clipper: NodeId) -> Option<(usize, Vec<f64>, f64)> {
+    let whole = |id: NodeId| arena.get(id).and_then(|n| laid_frags(arena, n)).is_none_or(|f| f.len() < 2);
+    let at = at.or_else(|| placed_box(arena, el).filter(|_| whole(el)))?;
+    // (…the box around it that was put in those columns by itself: not one in columns within them, which moved with them)
+    let (mut up, mut own) = (el, None);
+    loop {
+        if arena.column_gaps.contains_key(&up) {
+            own = None;
+        }
+        own = own.or_else(|| arena.stitched.contains_key(&up).then_some(up));
+        if up == clipper {
+            break;
+        }
+        up = clipping_parent(arena, up)?;
+    }
+    let columns = std::iter::successors(box_parent(arena, clipper), |&at| box_parent(arena, at)).find(|at| arena.column_gaps.contains_key(at))?;
+    use crate::walk::{flow_sides, Side};
+    let across = usize::from(matches!(flow_sides(&*box_style(arena, columns)?)[0], Side::Left | Side::Right));
+    let pieces = |id: NodeId| arena.get(id).and_then(|n| laid_frags(arena, n)).map_or_else(|| placed_box(arena, id).into_iter().collect(), <[_]>::to_vec);
+    let from = |id: NodeId| arena.stitched.get(&id).map(|flow| flow.rect[across]);
+    // (…the piece it is beside, and starts in: what is too long for its line goes past the end of that — else the nearest that
+    // starts after it, as what a negative margin takes out of its column does)
+    let own = own?;
+    let backwards = matches!(flow_sides(&*box_style(arena, own)?)[2], Side::Right | Side::Bottom);
+    let away = |p: &[f64; 4]| {
+        let down = 1 - across;
+        let middle = at[down] + at[down + 2] / 2.0;
+        let starts = at[across] - p[across];
+        let into = if backwards { p[across + 2] - at[across + 2] - starts } else { starts };
+        let off = if into > p[across + 2] + 0.01 { 2.0 } else { f64::from(u8::from(into < -0.01)) };
+        ((p[down] - middle).max(middle - p[down] - p[down + 2]).max(0.0), off, into.abs())
+    };
+    let beside = pieces(own).into_iter().min_by(|a, b| away(a).partial_cmp(&away(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+    let start = from(clipper)?;
+    Some((across, pieces(clipper).iter().map(|p| p[across] - start).collect(), beside[across] - from(own)?))
+}
+// …and which piece of `around`, a box broken over columns, is in that column, the nearest down it.
+pub(crate) fn piece_around(arena: &RealmArena, el: NodeId, at: [f64; 4], around: NodeId) -> Option<usize> {
+    let (across, shifts, column) = column_around(arena, el, Some(at), around)?;
+    let pieces = column_pieces(arena, around)?;
+    let down = 1 - across;
+    let away = |piece: &[f64; 4]| (at[down] - piece[down] - piece[down + 2]).max(piece[down] - at[down] - at[down + 2]);
+    let beside = pieces.iter().enumerate().filter(|&(k, _)| (shifts[k] - column).abs() < 0.5);
+    beside.min_by(|a, b| away(a.1).total_cmp(&away(b.1))).map(|(k, _)| k)
+}
+// The pieces of a box broken over columns, where the layout put them; None of any other, and of one in more of them than what
+// is done with each beside every other is worth.
+pub(crate) fn column_pieces(arena: &RealmArena, id: NodeId) -> Option<&[[f64; 4]]> {
+    const MOST: usize = 512;
+    if arena.column_gaps.is_empty() {
+        return None;
+    }
+    let node = arena.get(id)?;
+    laid_frags(arena, node).filter(|f| (2..=MOST).contains(&f.len()) && laid(arena, node).is_some())
 }
 // …where it is with those columns one after the other in one, None for one in none of them: a spanner, and all it holds.
 fn unbroken(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
