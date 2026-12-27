@@ -88740,6 +88740,424 @@ resource-timing/tentative/stylesheet-initiated.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+sanitizer-api/parsehtmlunsafe-with-trustedtypes.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+sanitizer-api/sanitizer-default-config.html:
+- name: Get the expected default config
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sanitizer-get.html:
+- name: Sorting of attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of element's attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of element's removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of processingInstructions
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of removeElements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of removeProcessingInstructions
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: Sorting of replaceWithChildrenElements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sanitizer-javascript-url.html:
+- name: parseHTML testcase built-in-navigating-url-attributes-list/2, "<base href="javascript:alert(1)"></base>"
+  reason: 'The file at this pin has been changed since: it keeps a <base>, which the
+    text now counts as unsafe (HTML, "all HTML elements normatively marked as Unsafe"),
+    and upstream''s file has the case no more. Chrome 159 and Firefox 162 fail it
+    as the driver does (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase built-in-navigating-url-attributes-list/2, "<base href="javascript:alert(1)"></base>"
+  reason: 'The file at this pin has been changed since: it keeps a <base>, which the
+    text now counts as unsafe (HTML, "all HTML elements normatively marked as Unsafe"),
+    and upstream''s file has the case no more. Chrome 159 and Firefox 162 fail it
+    as the driver does (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sanitizer-modifiers.html:
+- name: sanitizer.allowAttribute() with global attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowAttribute() with global attributes and elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowAttribute() with global removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowAttribute() with global removeAttributes and element's attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowAttribute() with global removeAttributes and element's removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowElement() with global elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowElement() with global elements and attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowElement() with global elements and removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.allowElement() with global removeElements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeAttribute() with global attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeAttribute() with global attributes and elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeAttribute() with global removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeAttribute() with global removeAttributes and element's attributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeAttribute() with global removeAttributes and element's removeAttributes
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeElement() with global elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.removeElement() with global removeElements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.replaceElementWithChildren() does not allow non-replaceable elements.
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.replaceElementWithChildren() with global elements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+- name: sanitizer.replaceElementWithChildren() with global removeElements
+  reason: 'The files at this pin have been changed since: their helper takes the names
+    of a configuration''s members for the whole of them, and has no "javascriptURLs",
+    which the text gives every configuration (HTML, "SanitizerConfig": "boolean javascriptURLs");
+    upstream''s support/util.js has it. Chrome 159 and Firefox 162 fail it with the
+    same message (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sanitizer-processing-instructions.html:
+- name: ShadowRoot.setHTML testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTML testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTML testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTMLUnsafe testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTMLUnsafe testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTMLUnsafe testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2
+    data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: ShadowRoot.setHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2
+    data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTML testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTML testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTML testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTMLUnsafe testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTMLUnsafe testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTMLUnsafe testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: parseHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTMLUnsafe testcase agnostic/0, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTMLUnsafe testcase agnostic/1, "<?target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTMLUnsafe testcase agnostic/2, "<?Target data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+- name: setHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
+  reason: 'The file at this pin has been changed since: its helper throws "Unknown
+    line type. Maybe test data is malformed" on the tree it expects itself, "<?target
+    data>", which upstream''s file writes "<?target data?>". Chrome 159 and Firefox
+    162 both fail it so (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sanitizer-removeUnsafe.html:
+- name: removeUnsafe removes the right elements and attributes
+  reason: 'The file at this pin has been changed since: it lists seven unsafe elements,
+    where the text has "base" among them (HTML, "all HTML elements normatively marked
+    as Unsafe"), as upstream''s file has now. Chrome 159 and Firefox 162 fail it with
+    the same message (measured 2026-12-27). Re-check when the pin moves.'
+sanitizer-api/sethtml-with-declarative-shadow-root.tentative.html:
+- name: shadowRoot.referenceTarget does not propagate to the shadow root when shadowrootreferencetarget
+    is removed by sanitizer
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+sanitizer-api/sethtml-with-trustedtypes-createParserOptions.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+sanitizer-api/sethtml-with-trustedtypes-immutable.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+sanitizer-api/sethtml-with-trustedtypes.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+sanitizer-api/sethtml-xml-document.html:
+- name: 'Testcase #0, shadow inside xmlDoc, shadowroot.setHTML("Hello!")'
+  reason: 'The test has a createElement("div") of an application/xml document take
+    a shadow root. DOM''s createElement gives it the HTML namespace only "if this
+    is an HTML document or this’s content type is \"application/xhtml+xml\"; otherwise
+    null", and "attach a shadow root" begins: "If element’s namespace is not the HTML
+    namespace, then throw a \"NotSupportedError\" DOMException". Firefox 162 throws
+    as the driver does; Chrome 159 passes (measured 2026-12-27).'
+- name: 'Testcase #1, shadow inside xmlDoc, shadowroot.setHTML("<br>")'
+  reason: 'The test has a createElement("div") of an application/xml document take
+    a shadow root. DOM''s createElement gives it the HTML namespace only "if this
+    is an HTML document or this’s content type is \"application/xhtml+xml\"; otherwise
+    null", and "attach a shadow root" begins: "If element’s namespace is not the HTML
+    namespace, then throw a \"NotSupportedError\" DOMException". Firefox 162 throws
+    as the driver does; Chrome 159 passes (measured 2026-12-27).'
+- name: 'Testcase #2, shadow inside xmlDoc, shadowroot.setHTML("<p>Hi</p>")'
+  reason: 'The test has a createElement("div") of an application/xml document take
+    a shadow root. DOM''s createElement gives it the HTML namespace only "if this
+    is an HTML document or this’s content type is \"application/xhtml+xml\"; otherwise
+    null", and "attach a shadow root" begins: "If element’s namespace is not the HTML
+    namespace, then throw a \"NotSupportedError\" DOMException". Firefox 162 throws
+    as the driver does; Chrome 159 passes (measured 2026-12-27).'
+- name: 'Testcase #3, shadow inside xmlDoc, shadowroot.setHTML("<iframe></iframe><p>text</p>")'
+  reason: 'The test has a createElement("div") of an application/xml document take
+    a shadow root. DOM''s createElement gives it the HTML namespace only "if this
+    is an HTML document or this’s content type is \"application/xhtml+xml\"; otherwise
+    null", and "attach a shadow root" begins: "If element’s namespace is not the HTML
+    namespace, then throw a \"NotSupportedError\" DOMException". Firefox 162 throws
+    as the driver does; Chrome 159 passes (measured 2026-12-27).'
 selection/contenteditable/initial-selection-on-focus.tentative.html:
 - name: editor should collapse selection before the non-editable <p> node having a
     <br> node and followed by a text node

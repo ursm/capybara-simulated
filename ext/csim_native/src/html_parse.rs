@@ -25,24 +25,24 @@ use crate::dom::register;
 
 // The steps, as the page side reads them: an op code and its operands (handles, numbers, strings), flattened.
 // (…the XML parser's, xml_parse.rs, as the HTML parser's sink makes them, but for those that are its own)
-const OP_ELEMENT: i32 = 1; // handle, ns, local name, attribute count, [prefix, ns, local name, value]…, contents handle
+pub(crate) const OP_ELEMENT: i32 = 1; // handle, ns, local name, attribute count, [prefix, ns, local name, value]…, contents handle
 pub(crate) const OP_COMMENT: i32 = 2; // handle, text
 pub(crate) const OP_APPEND: i32 = 3; // parent, child
 pub(crate) const OP_APPEND_TEXT: i32 = 4; // parent, text
-const OP_APPEND_BASED: i32 = 5; // element, previous element, child
-const OP_APPEND_BASED_TEXT: i32 = 6; // element, previous element, text
-const OP_INSERT_BEFORE: i32 = 7; // sibling, child
-const OP_INSERT_TEXT_BEFORE: i32 = 8; // sibling, text
+pub(crate) const OP_APPEND_BASED: i32 = 5; // element, previous element, child
+pub(crate) const OP_APPEND_BASED_TEXT: i32 = 6; // element, previous element, text
+pub(crate) const OP_INSERT_BEFORE: i32 = 7; // sibling, child
+pub(crate) const OP_INSERT_TEXT_BEFORE: i32 = 8; // sibling, text
 pub(crate) const OP_DOCTYPE: i32 = 9; // name, public id, system id
-const OP_QUIRKS: i32 = 10; // 0 no-quirks, 1 limited-quirks, 2 quirks
-const OP_ADD_ATTRS: i32 = 11; // handle, attribute count, [prefix, ns, local name, value]…
+pub(crate) const OP_QUIRKS: i32 = 10; // 0 no-quirks, 1 limited-quirks, 2 quirks
+pub(crate) const OP_ADD_ATTRS: i32 = 11; // handle, attribute count, [prefix, ns, local name, value]…
 pub(crate) const OP_REMOVE: i32 = 12; // handle
-const OP_REPARENT: i32 = 13; // node, new parent
+pub(crate) const OP_REPARENT: i32 = 13; // node, new parent
 pub(crate) const OP_POP: i32 = 14; // handle
-const OP_FORM: i32 = 15; // element, form
-const OP_SELECTED_CONTENT: i32 = 16; // option
-const OP_SCRIPT_STARTED: i32 = 17; // script
-const OP_SHADOW_ROOT: i32 = 18; // host, template, root, parent
+pub(crate) const OP_FORM: i32 = 15; // element, form
+pub(crate) const OP_SELECTED_CONTENT: i32 = 16; // option
+pub(crate) const OP_SCRIPT_STARTED: i32 = 17; // script
+pub(crate) const OP_SHADOW_ROOT: i32 = 18; // host, template, root, parent
 pub(crate) const OP_SCRIPT_LINE: i32 = 19; // script, the line its start tag ends on
 // …handle, namespace, prefix, local name, attribute count, [qualified name, namespace, local name, value]…, contents handle
 pub(crate) const OP_XML_ELEMENT: i32 = 20;
@@ -1289,12 +1289,12 @@ fn doc_parser(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // names, a select's options — they run after, for the elements the build names.
 
 // A namespace as `ns_code` numbers it, as the arena names it.
-fn arena_namespace(code: i32) -> web_atoms::Namespace {
+pub(crate) fn arena_namespace(code: i32) -> web_atoms::Namespace {
     web_atoms::Namespace::from(&*namespace_of(code))
 }
 
 // …and an attribute's: the foreign attributes' namespaces too (xlink, xml, xmlns), as `ns_code` numbers them.
-fn attribute_namespace(code: i32) -> &'static str {
+pub(crate) fn attribute_namespace(code: i32) -> &'static str {
     match code {
         4 => crate::dom::XLINK_NS,
         5 => "http://www.w3.org/XML/1998/namespace",
@@ -2052,13 +2052,14 @@ impl<'s> Build<'s> {
     }
 }
 
-// __dom.htmlParseFragment(html, wellFormed, contextNid, document, declarative, registry, registryObject) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
+// __dom.htmlParseFragment(html, wellFormed, contextNid, document, declarative, registry, registryObject, sanitizer) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
 // element (none: a body), built by the engine — the nodes
 // in `document`, those in template contents in its inert template document — and answered as the parse's top-level nodes, out
 // of any parent, then the elements the bindings have steps for (`BUILT_*`), each with the names of its attributes whose
 // steps are theirs (undefined for none). With `declarative` (setHTMLUnsafe's), the declarative shadow roots the markup
 // makes are attached; with a `registry` code (ce_reactions.rs: 0 none), the context's registry association, which every
-// element made takes — `registryObject` the registry it names. [-1] for a parse a panic wound down.
+// element made takes — `registryObject` the registry it names — and with a `sanitizer`, a configuration's text
+// (sanitizer.rs), what that leaves of the markup. [-1] for a parse a panic wound down.
 fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     parser_op(scope, None, &mut rv, &[-1], |scope, rv| {
         let mut standins = StandIns::default();
@@ -2096,7 +2097,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let registry_object = v8::Local::<v8::Object>::try_from(args.get(6)).ok().map(|r| v8::Local::new(scope, r));
         build.registry = (registry != 0).then_some((registry, registry_object));
         build.images = true;
-        let ops = parsed(tokenizer, html);
+        let ops = sanitized(scope, args.get(7), parsed(tokenizer, html), true);
         build.standins = standins;
         let root = build.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
         build.set(0, root);
@@ -2114,10 +2115,10 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     });
 }
 
-// __dom.htmlParseDocument(html, wellFormed, document) -> [0, element, names, flags, …] ([-2] for a parse a panic wound
+// __dom.htmlParseDocument(html, wellFormed, document, sanitizer) -> [0, element, names, flags, …] ([-2] for a parse a panic wound
 // down): HTML's parse of a whole document no script runs in (DOMParser's, scripting off), built by the engine into
 // `document` (empty) as a fragment parse is (`htmlParseFragment`) — its doctype and its mode too, and where it allows
-// them its declarative shadow roots — answered as the elements the bindings have steps for.
+// them its declarative shadow roots, and what a `sanitizer` leaves of it — answered as the elements the bindings have steps for.
 fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     parser_op(scope, None, &mut rv, &[-2], |scope, rv| {
         let mut standins = StandIns::default();
@@ -2129,7 +2130,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
         let cid = crate::dom::realm_id(scope);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
-        let ops = parsed(tokenizer, html);
+        let ops = sanitized(scope, args.get(3), parsed(tokenizer, html), false);
         let mut build = Build::new(cid, doc, vec![Some(document), None, None]);
         build.standins = standins;
         if build.take(scope, ops.into_iter()).is_none() {
@@ -2140,6 +2141,16 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             rv.set(v8::Array::new_with_elements(scope, &out).into());
         }
     });
+}
+
+// The steps of a parse with what `sanitizer`, a configuration's text, takes out left out: all of them where there is none —
+// and none of them for a text that is no configuration's.
+fn sanitized(scope: &mut v8::PinScope<'_, '_>, sanitizer: v8::Local<'_, v8::Value>, ops: Vec<Operand>, fragment: bool) -> Vec<Operand> {
+    if !sanitizer.is_string() {
+        return ops;
+    }
+    let held = crate::sanitizer::Held::of(&sanitizer.to_rust_string_lossy(scope));
+    held.map_or_else(Vec::new, |h| crate::html_sanitize::sanitized(ops, &crate::sanitizer::Rules::of(&h.config), fragment))
 }
 
 // A document mode as `htmlParse` numbers it.

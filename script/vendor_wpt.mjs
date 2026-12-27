@@ -98,6 +98,8 @@ const TREES = [
   'html/webappapis/dynamic-markup-insertion', // document.open / write / writeln / close and the script-created
                                        // parser they drive, innerHTML / outerHTML and the *HTMLUnsafe methods —
                                        // the input stream a page writes into
+  'sanitizer-api',                     // setHTML / parseHTML, the `sanitizer` of the *HTMLUnsafe methods, and Sanitizer:
+                                       // what a configuration keeps of a markup as it is parsed
   'html/webappapis/scripting/events',  // the HTML "event handler" algorithm — IDL/inline on-handler
                                        // reflection, compile-on-first-use + lexical scopes, listener
                                        // registration order, OnErrorEventHandler; validates the

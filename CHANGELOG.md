@@ -425,6 +425,8 @@
   are dispatched.
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
   (CVE-2023-49092).
+- **The Sanitizer API**: `Element.setHTML()`, `ShadowRoot.setHTML()` and `Document.parseHTML()`, the `sanitizer` option of
+  the methods named Unsafe, and `Sanitizer`.
 
 ### Customizable selects
 
