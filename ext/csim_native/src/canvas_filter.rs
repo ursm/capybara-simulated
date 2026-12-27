@@ -13,6 +13,16 @@ use crate::svg_paint::Applied;
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
+// How far from what they are of the filter functions `functions` draw, one after another, in px.
+pub(crate) fn reach(functions: &[Filter]) -> f64 {
+    let of = |f: &Filter| match f {
+        Filter::Blur(sigma) => filter_reach(f64::from(sigma.0.px())),
+        Filter::DropShadow(s) => filter_reach(f64::from(s.blur.0.px())) + f64::from(s.horizontal.px()).abs().max(f64::from(s.vertical.px()).abs()),
+        _ => 0.0,
+    };
+    functions.iter().map(of).sum()
+}
+
 pub(crate) struct CanvasFilter {
     // …as it was set, which it reads back as.
     pub(crate) text: String,
@@ -35,19 +45,7 @@ impl CanvasFilter {
     }
     // How far from what is drawn it draws, in px — whether it draws whatever the shape is.
     pub(crate) fn reach(&self) -> (f64, bool) {
-        let mut reach = 0.0;
-        let mut anywhere = false;
-        for f in &self.functions {
-            match f {
-                Filter::Url(_) => anywhere = true,
-                Filter::Blur(sigma) => reach += filter_reach(f64::from(sigma.0.px())),
-                Filter::DropShadow(s) => {
-                    reach += filter_reach(f64::from(s.blur.0.px())) + f64::from(s.horizontal.px()).abs().max(f64::from(s.vertical.px()).abs());
-                }
-                _ => {}
-            }
-        }
-        (reach, anywhere)
+        (reach(&self.functions), self.functions.iter().any(|f| matches!(f, Filter::Url(_))))
     }
     // The picture `rgba` of `size` px, its corner at `corner` of a canvas of `canvas` px, taken through it: whether an image
     // that taints a canvas is in what comes out.

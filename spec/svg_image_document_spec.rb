@@ -225,4 +225,29 @@ RSpec.describe 'an SVG image as a document' do
     ])
     expect(session.evaluate_script('heard')).to contain_exactly('load a', 'error b', 'load d')
   end
+
+  it 'draws what a filter brings in from past its edges' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    session.visit '/'
+    wide = '<filter id="f" filterUnits="userSpaceOnUse" x="-200" y="-20" width="400" height="120" color-interpolation-filters="sRGB">'
+    seen = {
+      "#{wide}<feGaussianBlur stdDeviation='10'/></filter><rect x='81' y='20' width='40' height='40' filter='url(#f)'/>"        => [75, 72],
+      "#{wide}<feOffset dx='-60'/></filter><rect x='-41' y='20' width='181' height='40' filter='url(#f)'/>"                    => [75, 255],
+      "<rect x='81' y='20' width='40' height='40' style='filter:blur(10px)'/>"                                                  => [75, 72],
+      "<rect x='-41' y='20' width='162' height='40' style='filter:blur(5px)'/>"                                                 => [5, 255],
+      "<rect x='90' y='20' width='40' height='40' style='filter:drop-shadow(-60px 0 0 black)'/>"                                => [50, 255]
+    }
+    read = session.evaluate_async_script(<<~JS, seen.map {|content, (x, _)| [content, x] })
+      const [cases, done] = arguments;
+      Promise.all(cases.map(async ([content, x]) => {
+        const image = new Image();
+        image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">${content}</svg>`);
+        await image.decode();
+        const context = Object.assign(document.createElement('canvas'), {width: 80, height: 80}).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return context.getImageData(x, 40, 1, 1).data[3];
+      })).then(done, error => done(String(error)));
+    JS
+    read.zip(seen) {|alpha, (content, (_, expected))| expect(alpha).to be_within(1).of(expected), content }
+  end
 end

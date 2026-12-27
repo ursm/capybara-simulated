@@ -857,6 +857,7 @@ impl<'a> Writer<'a> {
     fn filters(&mut self, s: &ComputedValues, At { m, vp }: At) -> String {
         use style::values::generics::effects::GenericFilter as Filter;
         let mut out: Vec<String> = Vec::new();
+        let reach = crate::canvas_filter::reach(&s.get_effects().filter.0);
         for filter in s.get_effects().filter.0.iter() {
             match filter {
                 Filter::Url(url) => {
@@ -871,22 +872,27 @@ impl<'a> Writer<'a> {
                     let [dx, dy] = geometry::apply(&turned(&m), f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
                     let id = self.id();
                     let shadow = cast(&id, "", [dx, dy], &shadow.blur.0.px().to_string(), &format!(r#"flood-color="{color}" flood-opacity="{alpha}""#), "sRGB", "");
-                    out.push(self.unbounded(&shadow, &m));
+                    out.push(self.unbounded(&shadow, &m, reach));
                 }
-                Filter::Blur(sigma) => out.push(self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{}" color-interpolation-filters="sRGB"/>"#, sigma.0.px()), &m)),
+                Filter::Blur(sigma) => out.push(self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{}" color-interpolation-filters="sRGB"/>"#, sigma.0.px()), &m, reach)),
                 function => out.push(function.to_css_string()),
             }
         }
         out.join(" ")
     }
     // A filter function that inks past the box it is of, as the `<filter>` of the `primitives` it is — as far as the picture goes
-    // from the user space `m` maps to it, where the renderer's own of a function has a region of half the box around it.
-    fn unbounded(&mut self, primitives: &str, m: &Affine) -> String {
+    // from the user space `m` maps to it, and `reach` past that, what may show in it: the renderer's own of a function has a
+    // region of half the box around it. (…no further than the picture is large: past two of it the renderer has nothing)
+    fn unbounded(&mut self, primitives: &str, m: &Affine, reach: f64) -> String {
         let [w, h] = self.size;
         let Some(back) = geometry::invert(m) else { return String::new() };
         let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|[x, y]| geometry::apply(&back, x, y));
         let span = |k: usize| corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| (low.min(p[k]), high.max(p[k])));
-        let ((left, right), (top, bottom)) = (span(0), span(1));
+        let past = |(low, high): (f64, f64)| {
+            let by = reach.min(high - low);
+            (low - by, high + by)
+        };
+        let ((left, right), (top, bottom)) = (past(span(0)), past(span(1)));
         let id = self.id();
         let _ = write!(
             self.defs,
