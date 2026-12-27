@@ -546,6 +546,7 @@
   One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
 - **An `<img>` moved into or out of a `<picture>` shows the source it has there.** A lazy image that has loaded once loads a new
   `src` at once wherever it is, and one put off loads the source that fits the window as it comes into view.
+- An image in a frame loads where its response arrives while the frame's parser waits for a script, and the page's `load` with it.
 - The page's `load` fires where an image still being fetched loses its `src`, `srcset` or `<source>`, and an `img.decode()` resolves
   where the same image, loaded already, is selected again meanwhile.
 - An `<img>` with no `src` fires no `error` where its `<picture>` or `srcset` gives it no source (`<source data-srcset>`), and one

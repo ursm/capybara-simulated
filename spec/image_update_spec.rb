@@ -223,6 +223,27 @@ RSpec.describe 'update the image data' do
     end
   end
 
+  it "lands an image's response in a frame whose parser waits for a script" do
+    app = lambda {|env|
+      case env['PATH_INFO']
+      when '/a.png' then [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [png]]
+      when '/slow.js'
+        sleep 0.15
+        [200, {'content-type' => 'text/javascript'}, ['parent.log.push("script")']]
+      else
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><meta charset=utf-8><script>window.log = []; onload = () => log.push('load');</script>
+          <iframe srcdoc="<img src=/a.png onload=&quot;parent.log.push('image')&quot;><script src=/slow.js></script>" onload="log.push('frame')"></iframe>
+        HTML
+      end
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    poll_page s, 'log.includes("load")'
+    expect(s.evaluate_script('log')).to match_array(%w[script image frame load])
+    expect(s.evaluate_script('log.slice(-2)')).to eq(%w[frame load])
+  end
+
   it 'loads an image again as its crossorigin changes state, not as it is spelled another way' do
     s = image_session(png, small)
     s.execute_script(<<~'JS')

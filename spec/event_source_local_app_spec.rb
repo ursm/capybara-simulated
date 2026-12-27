@@ -70,6 +70,17 @@ RSpec.describe 'an EventSource to the app' do
         rescue Timeout::Error
           [503, {'content-type' => 'text/plain'}, ['timed out']]
         end
+      when '/framing'
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><script>got = [];</script><iframe src="/frame"></iframe>']]
+      when '/frame'
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><meta charset=utf-8>
+          <script>new EventSource('/stream').onmessage = (e) => parent.got.push(`${e.data} ${document.readyState}`);</script>
+          <script src="/slow.js"></script><script>parent.got.push('parsed')</script>
+        HTML
+      when '/slow.js'
+        sleep 0.4
+        [200, {'content-type' => 'text/javascript'}, ['parent.got.push("script")']]
       when '/w.js'
         [200, {'content-type' => 'text/javascript'}, [<<~JS]]
           const es = new EventSource('/stream');
@@ -94,6 +105,15 @@ RSpec.describe 'an EventSource to the app' do
     release << true
     expect(poll_until { session.evaluate_script('window.got.length') == 2 }).to be(true)
     expect(session.evaluate_script('window.got')).to eq(%w[one two])
+  end
+
+  it "delivers a frame's events while its document's parser waits for a script" do
+    session.visit '/framing'
+    expect(poll_until { session.evaluate_script('window.got.includes("parsed")') }).to be(true)
+    expect(session.evaluate_script('window.got')).to eq(['one loading', 'script', 'parsed'])
+    release << true
+    expect(poll_until { session.evaluate_script('window.got.length') == 4 }).to be(true)
+    expect(session.evaluate_script('window.got.at(-1)')).to eq('two complete')
   end
 
   it 'reconnects once its stream ends, asking with the last event ID it left' do

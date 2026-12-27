@@ -482,9 +482,11 @@ module Capybara
       # against the wrong registry. Callers (`Browser#dom_call`) gate on
       # `frame_realm_alive?` first, so a disposed realm surfaces as a stale
       # element rather than silently mis-resolving against the main registry.
+      # (…a realm whose document is still parsing too: an image's response or an event source's event delivered while a
+      # script its parser waits for is on its way)
       def realm_call(realm_id, step, *args)
         return call(step, *args) if realm_id.nil? || realm_id.zero?
-        fr = frame_realms[realm_id]
+        fr = frame_realm(realm_id)
         return call(step, *args) unless fr
         result = outermost { V8Runtime.engine_call(fr, step, *args) }
         ScriptCache.warm_pending!
@@ -507,6 +509,8 @@ module Capybara
       def frame_realm_present?(realm_id)
         frame_realm_alive?(realm_id) || loading_frame_realms.key?(realm_id)
       end
+      # …the frame realm itself, loading or loaded: nil for none.
+      private def frame_realm(realm_id) = frame_realms[realm_id] || loading_frame_realms[realm_id]
 
       # bridge.js owns the virtual clock; Ruby still drives it because
       # Capybara's polling cadence is wall-clock-anchored. Use `call`
@@ -1330,7 +1334,7 @@ module Capybara
       # inside a V8 callback (the module resolver), where `call`'s script-cache warm must not run — nil where the realm is
       # gone.
       def realm_direct_call(realm_id, step, *args)
-        realm = realm_id.to_i.zero? ? ctx : (frame_realms[realm_id] || loading_frame_realms[realm_id]) or return nil
+        realm = realm_id.to_i.zero? ? ctx : frame_realm(realm_id) or return nil
         V8Runtime.engine_call(realm, step, *args)
       rescue StandardError
         nil
