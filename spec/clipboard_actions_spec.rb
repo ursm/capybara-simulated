@@ -368,6 +368,12 @@ RSpec.describe 'Clipboard actions' do
       script("E('plain').innerHTML = 'a<span id=sh></span>b'; E('sh').attachShadow({mode: 'open'}).innerHTML = '<i>S</i>'; document.activeElement.blur(); getSelection().selectAllChildren(E('plain'));")
       press 'c'
       expect(clipboard_text).to eq('aSb')
+      # (…its lines a selection's, and what a text area holds: Firefox, and Chrome but that it has an inline one on a line of
+      # its own; 2026-12-27)
+      expect(copied.call('<div>a<br></div>b', nil, nil)).to eq("a\nb")
+      expect(copied.call('a<div style="visibility:hidden">x</div>b', nil, nil)).to eq("a\nb")
+      expect(copied.call('<div><textarea>T</textarea></div>x', nil, nil)).to eq("T\nx")
+      expect(copied.call('a<textarea style="display:block">T</textarea>c', nil, nil)).to eq("a\nT\nc")
     end
 
     # (…an image alone on the clipboard pasted as one, its files in the InputEvents: Chrome, Firefox)

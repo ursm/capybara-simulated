@@ -506,7 +506,7 @@ struct Walk<'a> {
     clip_root: Option<NodeId>,
     reading: Reading,
     // (…each element's used `user-select` none, as the walk of a selection has found it)
-    selectable: rustc_hash::FxHashMap<NodeId, bool>,
+    selectable: FxHashMap<NodeId, bool>,
     // Nothing rendered yet: a leading collapsible space is dropped.
     at_start: bool,
     // …and the one written last is to go (`break_unseen`).
@@ -532,7 +532,7 @@ struct Walk<'a> {
     // Whether the line goes on past the box out of the flow asked of last, until something in the flow comes.
     goes_on: Option<bool>,
     // Whether a host's light child renders, and hidden, per slot: 0 not rendered, 1 visible, 2 visibility-hidden.
-    slots: rustc_hash::FxHashMap<NodeId, u8>,
+    slots: FxHashMap<NodeId, u8>,
     // For `capitalize` (`starts_in_word`): the text asked of last and whether it ends inside a word, and where among its
     // siblings a node was found last, by its parent.
     word_end: Option<(NodeId, bool)>,
@@ -640,23 +640,29 @@ impl Walk<'_> {
             return Vec::new();
         }
         let (mut transform, mut ws) = (transform, ws);
+        let selected = self.reading.is_selected();
         if node.kind == NodeKind::Element {
             if let Some(options) = options_as_lines(self.engine, arena, id, self.now) {
-                return if hidden || self.reading.is_selected() { Vec::new() } else { self.lines_of(&options, transform) };
+                return if hidden || selected { Vec::new() } else { self.lines_of(&options, transform) };
             }
             if !generates_text_box(self.engine, arena, id, node, self.now) {
                 return Vec::new();
             }
             // (…a textarea's content is its VALUE, no rendered text of an ancestor's — asked about itself, it is)
             if tag(node) == "textarea" && id != self.root {
+                // (…but a copy's, `user-select: none` or not: Chrome — on a line of its own — and Firefox, which takes the default one)
+                if self.reading == Reading::Copy && !hidden && !arena.is_inert(id) {
+                    let value: Vec<u16> = arena.raw_value(node).encode_utf16().collect();
+                    return self.text(&value, TextTransform::none(), true, Ws::PreWrap);
+                }
                 return Vec::new();
             }
             // (…a select's options no text of the page's a user selects: Chrome, Firefox)
-            if self.reading.is_selected() && tag(node) == "select" {
+            if selected && tag(node) == "select" {
                 return Vec::new();
             }
             // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
-            if self.reading.is_selected() && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+            if selected && selects_none(arena, id, &mut self.selectable) {
                 return Vec::new();
             }
             // (…an image a copy takes as its `alt`, Chrome and Firefox)
@@ -673,7 +679,7 @@ impl Walk<'_> {
                 if id == self.root || !generates_box(arena, id) {
                     return Vec::new();
                 }
-                if hidden {
+                if hidden && !selected {
                     self.break_unseen();
                     return Vec::new();
                 }
@@ -738,9 +744,9 @@ impl Walk<'_> {
         // followed by another)
         let (mut last_cell, mut last_row): (Option<Option<NodeId>>, Option<Option<NodeId>>) = (None, None);
         let (clip, clip_root) = (self.clip, self.clip_root);
-        let last_of = |row: bool| {
+        let last_of = |row: bool, selectable: &mut FxHashMap<NodeId, bool>| {
             kids.iter().rev().copied().filter(|&k| in_range(arena, k, clip, clip_root)).find(|&k| match inside_of(arena, k) {
-                Some(DisplayInside::TableCell) => !row,
+                Some(DisplayInside::TableCell) => !row && !(selected && selects_none(arena, k, selectable)),
                 Some(DisplayInside::TableRow) => row,
                 // (…a row group's rows its table's, as a row is: one before it is followed by them)
                 inside => row && is_row_group(inside) && arena.get(k).is_some_and(|g| g.children.iter().any(|&r| inside_of(arena, r) == Some(DisplayInside::TableRow))),
@@ -787,7 +793,7 @@ impl Walk<'_> {
             let atomic = is_element && is_atomic_inline(arena, c);
             // (…a box out of the flow, which the line `innerText` reads goes on past: the white space on either side of it one
             // stretch, and the line's end alone the end of it — Chrome, Firefox)
-            let line = (self.reading == Reading::InnerText && is_element && !flex_context && leaves_flow(arena, c)).then(|| {
+            let line = (self.reading != Reading::Driver && is_element && !flex_context && leaves_flow(arena, c)).then(|| {
                 let started = !self.at_start && !self.break_pending;
                 (self.at_start, self.ends_collapsible || space_since, self.break_pending, started, self.ends_unseen)
             });
@@ -858,12 +864,17 @@ impl Walk<'_> {
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
             // display (HTML: two breaks); and a `<br>` that is no line break — block-level, floated, absolutely
             // positioned — is one)
-            // (…an out-of-flow one no line of its own where a selection is read: `base<span style="position:
-            // absolute">abs </span>` is "baseabs", Chrome and Firefox)
+            // (…a selection has no line of its own of one out of the flow — `a<span style="float: left">b</span>c` is "abc", as
+            // of a `<p style="display: inline">`, nor two of a `<br style="display: block">` — but the lines of a hidden one, and
+            // a row, which one holding nothing adds nothing to: Chrome and Firefox)
             let is_block = is_element
-                && !c_hidden
-                && !(self.reading == Reading::Selection && out_of_flow(arena, c))
-                && (block_display(arena, c) || tag(cn) == "p" || flex_context && generates_box(arena, c) || (tag(cn) == "br" && generates_box(arena, c) && !is_line_break(arena, c)));
+                && if selected { !leaves_flow(arena, c) } else { !c_hidden }
+                && match tag(cn) {
+                    "p" if !selected => true,
+                    "br" if selected => false,
+                    "br" if generates_box(arena, c) && !is_line_break(arena, c) => true,
+                    _ => block_display(arena, c) || selected && is_row || flex_context && generates_box(arena, c)
+                };
             // (…a block that renders contributes its breaks even with no text — `abc<div></div>def` — but a shadow HOST,
             // whose tree this walk does not descend, has nothing to put between them)
             // (…nor an inline whose content owes nothing either side: `abc<span><div></div></span>def` breaks)
@@ -908,7 +919,7 @@ impl Walk<'_> {
                     if space_before && !through && !shown_since && out.last() == Some(&SPACE) {
                         out.pop();
                     }
-                    if out.is_empty() && self.reading == Reading::InnerText {
+                    if out.is_empty() && self.reading != Reading::Driver {
                         // (…a box with no text of its own before the first of it: its breaks the parent's, as above)
                         leading = leading.max(pending);
                         self.ends_collapsible = true;
@@ -917,7 +928,8 @@ impl Walk<'_> {
                             out.extend(std::iter::repeat_n(NEWLINE, since as usize));
                             out.push(SPACE);
                         }
-                        out.extend(std::iter::repeat_n(NEWLINE, if spaced { before } else { pending } as usize));
+                        let breaks = self.breaks_after(&out, if spaced { before } else { pending });
+                        out.extend(std::iter::repeat_n(NEWLINE, breaks));
                         self.ends_collapsible = true;
                         self.any_rendered = true;
                     }
@@ -967,12 +979,13 @@ impl Walk<'_> {
             // (…and a cell is followed by a tab, a row by a line feed — text, which the required breaks before it are
             // written in front of and do not merge with: `<tr><td><div>x</div></td></tr><tr><td>y` is "x\n\ny", Chrome =
             // Firefox; a hidden one adds its children's items and no separator)
-            let separator = if c_hidden {
+            // (…but in a selection, which has none for a cell nothing of is selectable: Chrome and Firefox)
+            let separator = if if selected { is_cell && selects_none(arena, c, &mut self.selectable) } else { c_hidden } {
                 None
             } else if is_cell {
-                (*last_cell.get_or_insert_with(|| last_of(false)) != Some(c)).then_some(0x09)
-            } else if is_row {
-                (*last_row.get_or_insert_with(|| last_of(true)) != Some(c) || self.row_after(id)).then_some(NEWLINE)
+                (*last_cell.get_or_insert_with(|| last_of(false, &mut self.selectable)) != Some(c)).then_some(0x09)
+            } else if is_row && !selected {
+                (*last_row.get_or_insert_with(|| last_of(true, &mut self.selectable)) != Some(c) || self.row_after(id)).then_some(NEWLINE)
             } else {
                 None
             };
@@ -986,7 +999,8 @@ impl Walk<'_> {
                 if out.is_empty() {
                     leading = leading.max(pending);
                 } else if pending > 0 && self.any_rendered {
-                    out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
+                    let breaks = self.breaks_after(&out, pending);
+                    out.extend(std::iter::repeat_n(NEWLINE, breaks));
                 }
                 if pending > 0 {
                     pending = 0;
@@ -1011,6 +1025,11 @@ impl Walk<'_> {
         out
     }
 
+    // How many line feeds the required line breaks `breaks` are after what is written in `out`: in a selection the line break it
+    // ends with is the first of them — `<div>a<br></div>b` is "a\nb", and "a\n\nb" of an `innerText` (Chrome, Firefox).
+    fn breaks_after(&self, out: &[u16], breaks: u32) -> usize {
+        breaks as usize - usize::from(self.reading.is_selected() && out.last() == Some(&NEWLINE))
+    }
     // A line ends where nothing shows it: a `visibility: hidden` box's edge or `<br>`. The collapsible space before it goes, and
     // the one after it.
     fn break_unseen(&mut self) {
@@ -1316,7 +1335,7 @@ fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, readin
 // Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
 // — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
 // reaches it, its parent's answer kept (`selectable`), so a deep tree asks each once.
-fn user_select_none(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
+fn user_select_none(arena: &RealmArena, id: NodeId, kept: &mut FxHashMap<NodeId, bool>) -> bool {
     use style::values::computed::UserSelect;
     if let Some(&known) = kept.get(&id) {
         return known;
@@ -1334,8 +1353,12 @@ fn user_select_none(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHas
     none
 }
 // …or it is inert: text no user selects (Chrome, Firefox; HTML leaves an inert node's to the user agent).
-pub(crate) fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
+pub(crate) fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut FxHashMap<NodeId, bool>) -> bool {
     arena.is_inert(id) || user_select_none(arena, id, kept)
+}
+// …with all that is in it.
+fn selects_none(arena: &RealmArena, id: NodeId, kept: &mut FxHashMap<NodeId, bool>) -> bool {
+    unselectable(arena, id, kept) && !has_selectable_descendant(arena, id)
 }
 // (…whether anything under `id` makes its own `user-select` other than `none`, or is the modal dialog the rest is inert
 // for: the walk goes in for it)
@@ -1408,7 +1431,7 @@ pub(crate) fn place_firsts(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeI
 pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), reading: Reading, now: f64) -> Vec<u16> {
     let common = crate::ranges::common_ancestor(arena, start.0, end.0);
     let root = if arena.is_element(common) || arena.get(common).is_some_and(|n| n.kind == NodeKind::Document) { common } else { arena.parent_of(common).unwrap_or(common) };
-    if arena.is_element(root) && unselectable(arena, root, &mut rustc_hash::FxHashMap::default()) && !has_selectable_descendant(arena, root) {
+    if arena.is_element(root) && selects_none(arena, root, &mut FxHashMap::default()) {
         return Vec::new();
     }
     let mut text = visible_text_in(engine, arena, root, Some((start, end)), reading, now);
@@ -1494,7 +1517,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         clip,
         clip_root: clip.map(|((start, _), _)| tree_root(arena, start)),
         reading,
-        selectable: rustc_hash::FxHashMap::default(),
+        selectable: FxHashMap::default(),
         at_start: !(in_line && holds_text(arena, id) && crate::editing::follows_content(arena, id)),
         drops_space: false,
         ends_collapsible: false,
@@ -1507,7 +1530,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         last_collapsible_only: true,
         last_leading: 0,
         last_owed: 0,
-        slots: rustc_hash::FxHashMap::default(),
+        slots: FxHashMap::default(),
         word_end: None,
         places: FxHashMap::default(),
     };

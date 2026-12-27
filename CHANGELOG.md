@@ -86,6 +86,9 @@
   width space.
 - `innerText` keeps the white space before or after a float, a positioned box and a `<select>` in a line of text, and an
   option's in a closed drop-down is its text as written.
+- `getSelection().toString()`, and what a copy puts on the clipboard, has one line feed for a `<br>` and the end of the block it
+  ends, the lines of what is `visibility: hidden`, and none round a float, an unselectable cell or a row with nothing in it. A
+  copy takes the text of a `<textarea>` too.
 - `innerText` of an inline element keeps the space at its ends that its line shows (` c ` for the `<b>` of `a<b> c </b>d`), and
   the space beside a `visibility: hidden` element is kept where it takes room.
 - A box given the width it measured (`el.style.width = el.getBoundingClientRect().width + 'px'`) keeps its text on the same

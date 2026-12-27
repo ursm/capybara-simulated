@@ -144,5 +144,56 @@ RSpec.describe 'selecting the text of a page', :engine_global do
       js 'S.selectAllChildren(inert)'
       expect(value('S.toString()')).to eq('')
     end
+
+    def selected(html)
+      value("(over.innerHTML = #{html.to_json}, S.selectAllChildren(over), S.toString())")
+    end
+
+    # Chrome 159 and Firefox 162 alike, but where it says otherwise (2026-12-27). An `innerText` has both line feeds.
+    it 'makes one line feed of a line break and the end of the block it ends' do
+      {
+        'a<br><div>b</div>'                                      => "a\nb",
+        '<div>a<br></div>b'                                      => "a\nb",
+        '<div>a<br> <i></i></div>b'                              => "a\nb",
+        '<div>a<br><br></div>b'                                  => "a\n\nb",
+        'a<div><br></div>b'                                      => "a\n\nb",
+        '<ul><li>a<br><li>b</ul>'                                => "a\nb",
+        "<pre>a\n\n</pre>c"                                      => "a\n\nc",
+        "<div style='white-space:pre'>a\n<div>b</div></div>"     => "a\nb",
+        # (…Chrome ends a table with one more line feed)
+        '<table><tr><td>a<br></td></tr><tr><td>b</td></tr></table>' => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+      expect(value("(over.innerHTML = '<div>a<br></div>b', over.innerText)")).to eq("a\n\nb")
+    end
+
+    it 'has the lines of what is hidden, and none of a float' do
+      hidden = "style='visibility:hidden'"
+      {
+        "a<div #{hidden}>x</div>b"                                             => "a\nb",
+        "a<br #{hidden}>b"                                                     => "a\nb",
+        "a<span #{hidden}>x<br>y</span>b"                                      => "a\nb",
+        "a<div #{hidden}>x<div style='visibility:visible'>v</div></div>b"      => "a\nv\nb",
+        "a<span style='float:left'>b</span>c"                                  => 'abc',
+        "<p style='display:inline'>a</p>b"                                     => 'ab',
+        "a<br style='display:block'>b"                                         => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
+
+    # (…Chrome ends a table with one more line feed)
+    it 'separates the cells that can be selected, and no row holding nothing' do
+      {
+        "<table><tr><td>a<td style='visibility:hidden'>x<td>b</table>"             => "a\t\tb",
+        "<table><tr><td>a<td style='user-select:none'>x<td>b</table>"              => "a\tb",
+        "<table><tr><td>a<td style='user-select:none'>x<tr><td>b</table>"          => "a\nb",
+        "<table><tr><td>a<tr style='visibility:hidden'><td>x<tr><td>b</table>"     => "a\nb",
+        '<table><tr><td>a<tr><td><tr><td>b</table>'                                => "a\nb"
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
   end
 end

@@ -260,11 +260,11 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text('b <b style="position:absolute;white-space:pre">a </b> c')).to                  eq("b \na \nc")
   end
 
-  # (…where Firefox has one line feed)
-  it 'leaves the selection the break before a block with a control alone in it' do
+  # …and so in a selection: Firefox, where Chrome has two line feeds.
+  it 'puts one break before a block with a control alone in it, in a selection too' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>b<div><div><input></div>two</div>']] })
     session.visit '/'
-    expect(session.evaluate_script('(getSelection().selectAllChildren(document.body), getSelection().toString())')).to eq("b\n\ntwo")
+    expect(session.evaluate_script('(getSelection().selectAllChildren(document.body), getSelection().toString())')).to eq("b\ntwo")
     expect(inner_text('b<div><div><input></div>two</div>')).to eq("b\ntwo")
   end
 
