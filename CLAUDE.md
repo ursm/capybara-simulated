@@ -386,6 +386,10 @@ Firefox 162, but for those that give a date:
 - What a service worker makes with `new Response()` is `basic`, not filtered by
   its request's tainting — but for another element's no-cors request than a
   script's, where the two part and the text stands.
+- A request to a page's own origin that its service worker answers with another origin's `cors` or opaque response has its
+  timings hidden in the page's Resource Timing entry, which the text's TAO check, asking about the request, shows; and an
+  answer the worker made itself has a `transferSize` of 0 and no `nextHopProtocol`, where the text counts 300 octets of
+  headers (`sw_timing_spec.rb`; 2026-12-28).
 - An RP ID that is not already the domain it parses to is refused, and a host
   with an underscore taken.
 - `DOMParser` makes an `XMLDocument` of XML; `PerformanceObserver.observe` takes
