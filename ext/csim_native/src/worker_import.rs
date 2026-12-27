@@ -11,7 +11,8 @@ use crate::dom::{realm, realm_id};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, J_WORKER_IMPORT, SRC_NETWORK, SRC_SCHEME, V_CROSS_ORIGIN, V_OK};
 use crate::dom::member;
-use crate::subresource_obtain::{call, text, H_IMPORT_NETWORK, H_SW_IMPORT};
+use crate::resource_timing::WorkerLeg;
+use crate::subresource_obtain::{call, sw_answer, text, H_IMPORT_NETWORK, H_SW_IMPORT};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "workerImport", worker_import_op);
@@ -46,9 +47,10 @@ fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let (muted, referring) = (v8::Boolean::new(scope, muted).into(), v8::Number::new(scope, referring as f64).into());
     let entry = match entry {
         // (…a service worker's answer the entry's facts as one, the network's as its response)
-        Some((resp, answered)) => {
+        Some((resp, answered, leg)) => {
             let desc = v8::Object::new(scope);
-            for (key, value) in [("name", text(scope, &url)), ("startTime", start), (if answered { "answer" } else { "resp" }, resp.into())] {
+            let worker = WorkerLeg::value(scope, leg);
+            for (key, value) in [("worker", worker), ("name", text(scope, &url)), ("startTime", start), (if answered { "answer" } else { "resp" }, resp.into())] {
                 let key = v8::String::new(scope, key).unwrap();
                 desc.set(scope, key.into(), value);
             }
@@ -59,8 +61,9 @@ fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     rv.set(v8::Array::new_with_elements(scope, &[body, muted, entry, referring]).into());
 }
 
-// (…`entry` the response its fetch's Resource Timing entry is filed of, and whether a service worker answered it)
-fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str, entry: &mut Option<(v8::Local<'s, v8::Object>, bool)>) -> Result<Option<Imported<'s>>, Terminated> {
+// (…`entry` the response its fetch's Resource Timing entry is filed of, whether a service worker answered it, and its
+// request's time with that worker)
+fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str, entry: &mut Option<(v8::Local<'s, v8::Object>, bool, Option<WorkerLeg>)>) -> Result<Option<Imported<'s>>, Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(None) };
     let handle = state.identity.worker_handle();
     let service = state.service_worker.is_some();
@@ -91,12 +94,14 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         // (…a version an update spawned the Update probe's response — the 404 its byte check saw the one this sees, once
         // per URL — a controlled worker's its service worker's answer, null where it let the request through, and the
         // network's last: a script's request, its cache mode a service worker's updateViaCache's)
-        let mut answered = false;
+        let (mut answered, mut leg) = (false, None);
         let resp = match probed.and_then(|json| v8::String::new(scope, &json)).and_then(|json| v8::json::parse(scope, json)) {
             Some(resp) => Some(resp),
             None => {
                 let (u, h) = (text(scope, url), v8::Integer::new_from_unsigned(scope, handle).into());
-                match call(scope, host, H_SW_IMPORT, &[u, h])? {
+                let (answer, told) = sw_answer(scope, host, H_SW_IMPORT, &[u, h])?;
+                leg = told;
+                match answer {
                     Some(answer) => {
                         answered = true;
                         Some(v8::Local::new(scope, answer))
@@ -118,7 +123,7 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         // (…filed where its fetch came to a response, whatever its status or MIME type — no network error's: Fetch
         // "finalize and report timing", a URL list of none — and an Update probe's not this fetch's)
         if !facts.network_error && probed_none {
-            *entry = resp.map(|r| (r, answered));
+            *entry = resp.map(|r| (r, answered, leg));
         }
         let base = resp.and_then(|r| member(scope, r, "url")).map(|u| u.to_rust_string_lossy(scope)).filter(|u| !u.is_empty());
         (facts, body, source, base)

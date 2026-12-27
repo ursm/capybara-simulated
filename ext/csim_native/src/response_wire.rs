@@ -253,9 +253,10 @@ fn tagged(body: RString, index: magnus::encoding::Index) -> Result<RString, Erro
 }
 
 // A filtered response that shows script nothing (Fetch §2.2.6: status 0, an empty header list, a null body) of type
-// `kind`, at `url` — what the fields its consumers read past the filter are added to.
-fn hidden(ruby: &Ruby, kind: &str, url: Value, encoded: Option<u64>) -> Result<RHash, Error> {
-    let shape = Shape { kind: Some(kind.to_owned()), body_null: true, encoded, ..Shape::default() };
+// `kind`, at `url` — what the fields its consumers read past the filter are added to, those its Resource Timing entry is
+// made of `raw_headers` the first.
+fn hidden(ruby: &Ruby, kind: &str, url: Value, encoded: Option<u64>, raw_headers: Option<Value>) -> Result<RHash, Error> {
+    let shape = Shape { kind: Some(kind.to_owned()), body_null: true, encoded, raw_headers, ..Shape::default() };
     let out = shaped(ruby, 0, ruby.hash_new().as_value(), ruby.str_new(""), url, shape)?;
     Ok(out.expect("a response of no headers is no network error"))
 }
@@ -283,7 +284,7 @@ fn header_named(headers: RHash, wanted: &[u8]) -> Result<String, Error> {
 // download's, which saves them), its headers.
 pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<RHash, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
-    let out = hidden(ruby, "opaque", ruby.str_new("").as_value(), Some(encoded))?;
+    let out = hidden(ruby, "opaque", ruby.str_new("").as_value(), Some(encoded), Some(headers.as_value()))?;
     if body.len() > 0 {
         // SAFETY: copied at once, before anything could run Ruby code.
         out.aset("opaque_render", ruby.str_from_slice(unsafe { body.as_slice() }))?;
@@ -314,7 +315,7 @@ pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, bod
 // resolved against the response's URL, its bytes percent-encoded as the URL parser does; its several as script reads
 // them (a network error as they are followed) — or, none to follow, its Content-Type and its own body to commit.
 pub(crate) fn opaque_redirect_wire(ruby: &Ruby, status: u32, headers: Value, body: RString, url: String) -> Result<RHash, Error> {
-    let out = hidden(ruby, "opaqueredirect", ruby.str_new(&url).as_value(), None)?;
+    let out = hidden(ruby, "opaqueredirect", ruby.str_new(&url).as_value(), None, None)?;
     let fields = crate::response_headers::ResponseFields::read(Some(headers))?;
     out.aset("redirect_status", status)?;
     let as_came = ruby.ary_new();
@@ -386,13 +387,13 @@ pub(crate) fn resource_timing_meta(ruby: &Ruby, wire: RHash) -> Result<RHash, Er
     Ok(out)
 }
 
-// Capybara::Simulated::Native.preload_response_wire(status, headers, body, url, status_text, cut_short) -> a Navigation
+// Capybara::Simulated::Native.preload_response_wire(status, headers, body, url, status_text, cut_short, encoded) -> a Navigation
 // Preload response as a service worker's fetch event carries it (`event.preloadResponse`: sw_request.rs `preload`), JSON:
 // the network's response's status, its status message and its headers as script reads them — less the forbidden
 // response-header names no script sees (Set-Cookie, which Rack 2 joins with a newline) — its URL, type `basic`, its
-// bytes (already decoded of their content codings), and a body the wire cut short marked so (what came, then a network
+// bytes (already decoded of their content codings, `encoded` before that), and a body the wire cut short marked so (what came, then a network
 // error as the worker reads it); nil for a network error: a NUL in a header's value or in its reason phrase.
-pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, url: String, status_text: Option<RString>, cut_short: bool) -> Result<Option<String>, Error> {
+pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, url: String, status_text: Option<RString>, cut_short: bool, encoded: u64) -> Result<Option<String>, Error> {
     let ruby = Ruby::get().expect("called from Ruby");
     let reason = status_text.map(ruby_bytes);
     if reason.as_deref().is_some_and(|r| r.contains(&0)) {
@@ -420,6 +421,8 @@ pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, 
         "headers": shown,
         "url": url,
         "type": "basic",
+        "bytes": bytes.len(),
+        "encoded": encoded,
         "body_b64": crate::data_url::base64_encode(bytes)
     });
     if cut_short {
@@ -452,7 +455,7 @@ pub(crate) fn define(native: magnus::RModule) -> Result<(), Error> {
     native.define_module_function("header_text", function!(header_text, 1))?;
     native.define_module_function("opaque_response_wire", function!(opaque_response_wire, 6))?;
     native.define_module_function("opaque_redirect_wire", function!(opaque_redirect_wire, 4))?;
-    native.define_module_function("preload_response_wire", function!(preload_response_wire, 6))?;
+    native.define_module_function("preload_response_wire", function!(preload_response_wire, 7))?;
     native.define_module_function("fetched_module", function!(fetched_module, 2))?;
     native.define_module_function("resource_timing_meta", function!(resource_timing_meta, 1))?;
     Ok(())

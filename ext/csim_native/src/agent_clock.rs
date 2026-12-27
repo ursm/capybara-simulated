@@ -68,11 +68,21 @@ impl AgentTime {
     // the host's, which opens none and leaves the time last read where it was.
     fn stands(&mut self, clock: f64, open: bool) -> Stands {
         let script = self.script_time(open);
-        let (own, ran) = ((clock + script).max(self.reached), script.max(self.ran));
+        let now = self.stood(clock, script);
         if open {
-            (self.reached, self.ran) = (own, ran);
+            (self.reached, self.ran) = (now.own, now.ran);
         }
-        Stands { own, ran, held: self.held.now(ran) }
+        now
+    }
+    // …at the script time `script`.
+    fn stood(&self, clock: f64, script: f64) -> Stands {
+        let ran = script.max(self.ran);
+        Stands { own: (clock + script).max(self.reached), ran, held: self.held.now(ran) }
+    }
+    // …to the host a script waits for (`agentWait`), as the wait began: how much of its real time since is the script's is
+    // told as it ends.
+    fn stands_waiting(&self, clock: f64) -> Stands {
+        self.stood(clock, self.now(self.wait_began.unwrap_or_else(Instant::now)))
     }
     fn now(&self, at: Instant) -> f64 {
         self.closed + self.open.map_or(0.0, |o| at.saturating_duration_since(o).as_secs_f64() * 1000.0)
@@ -278,7 +288,10 @@ impl Read<'_> {
 // Realm `cid`'s clock read now: a page's read, which opens the agent's turn (`open`), or the host's (`AgentTime::stands`).
 fn read(d: &mut Dom, cid: i32, open: bool) -> Read<'_> {
     let now = d.agent_time.stands(d.arena.event_loop.clock, open);
-    let state = state_of(&mut d.arena, cid, now);
+    read_at(&mut d.arena, cid, now)
+}
+fn read_at(arena: &mut RealmArena, cid: i32, now: Stands) -> Read<'_> {
+    let state = state_of(arena, cid, now);
     let origin = state.time_origin.expect("state_of takes one");
     Read { epoch: origin.epoch, travel: origin.travel, hr: origin.hr(now.own), held: origin.hr(now.held), ran: now.ran, clock: &mut state.clock }
 }
@@ -330,6 +343,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "workerOrigin", worker_origin_op);
     register(scope, ns, "wireNow", wire_now);
     register(scope, ns, "windowTimeHere", window_time_here);
+    register(scope, ns, "navigationClock", navigation_clock);
+    register(scope, ns, "navigationDispatched", navigation_dispatched);
+    register(scope, ns, "navigationAnswered", navigation_answered);
     register(scope, ns, "spentSince", spent_since);
     register(scope, ns, "timeOrigin", time_origin);
     register(scope, ns, "clockAtLeast", clock_at_least);
@@ -426,10 +442,12 @@ pub(crate) fn perf_seen(d: &mut Dom, cid: i32) -> f64 {
 pub(crate) fn agent_now(d: &mut Dom) -> f64 {
     d.agent_time.stands(d.arena.event_loop.clock, false).now()
 }
-// Realm `cid`'s document, made now by a navigation that took `took` ms: when that began on the realm's clock, its time
-// origin that long ago at the least — HTML's time origin of a Window a navigation makes is its navigation's start, so its
-// `Date` as much earlier there — or, a Window kept from the document before, where it was.
-pub(crate) fn navigation_began(d: &mut Dom, cid: i32, took: f64) -> f64 {
+// Realm `cid`'s document, made now by a navigation that took `took` ms — or longer, one that began at `since`
+// (`navigationClock`): when that began on the realm's clock, its time origin that long ago at the least — HTML's time
+// origin of a Window a navigation makes is its navigation's start, so its `Date` as much earlier there — or, a Window kept
+// from the document before, where it was.
+pub(crate) fn navigation_began(d: &mut Dom, cid: i32, took: f64, since: Option<f64>) -> f64 {
+    let took = since.map_or(took, |since| took.max(navigation_now(d, cid) - since));
     let short = took - read(d, cid, false).hr_now();
     if short > 0.0 {
         let origin = realm_state_now(d, cid).time_origin.as_mut().expect("state_of takes one");
@@ -518,6 +536,47 @@ fn wire_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgumen
     rv.set_double(now + agent_shift_of(d, cid));
 }
 
+// The clock a navigation is timed on that was offered to a service worker, in three places: its window's as it is offered
+// (`navigationClock`) and as the worker's answer is back at it (`navigationAnswered`), the worker's as its fetch event is
+// dispatched (`navigationDispatched`) and as it answers (`wireNow`) — one time, on the agent's scale (`agent_shift_of`),
+// which the document's timing is then placed at (`navigation_began`). A page and a worker each read it in ticks from a time
+// origin itself in ticks (`coarsen`), so what one agent hands the other comes HANDED_MS after, and the navigation's
+// document is made NAVIGATION_MS after its response: `fetchStart` is past what the worker read as it activated and before
+// what its handler reads, whatever the machine's speed (WPT navigation-timing-extended).
+const HANDED_MS: f64 = 0.3;
+// __dom.navigationClock() -> it now, for the host: no turn opened, none of the real time a script waits for the host in it.
+fn navigation_clock(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    rv.set_double(navigation_now(dom(scope), cid));
+}
+fn navigation_now(d: &mut Dom, cid: i32) -> f64 {
+    let now = d.agent_time.stands_waiting(d.arena.event_loop.clock);
+    let mut read = read_at(&mut d.arena, cid, now);
+    let now = read.epoch + read.hr_now();
+    now + agent_shift_of(d, cid)
+}
+// __dom.navigationDispatched(asked) -> it as a navigation offered at `asked` has its fetch event dispatched, the worker's
+// clock held to it and past it for the handler.
+fn navigation_dispatched(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let asked = args.get(0).number_value(scope).unwrap_or(0.0);
+    let cid = realm_id(scope);
+    let d = dom(scope);
+    let at = navigation_now(d, cid).max(asked) + HANDED_MS;
+    let shift = agent_shift_of(d, cid);
+    hold(d, cid, at + HANDED_MS - shift);
+    rv.set_double(at);
+}
+// __dom.navigationAnswered(at) — a navigation's window is told the answer that came at `at`: its clock held to when the
+// document can be made of it.
+fn navigation_answered(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(at) = args.get(0).number_value(scope) else { return };
+    let cid = realm_id(scope);
+    let d = dom(scope);
+    let shift = agent_shift_of(d, cid);
+    let now = d.agent_time.stands_waiting(d.arena.event_loop.clock);
+    hold_at(d, cid, at + crate::navigation_timing::NAVIGATION_MS - shift, now);
+}
+
 // __dom.windowTimeHere() -> the window's time a worker stands at: the time it caught up with and the virtual time since,
 // none of its scripts' (a window's own, its `Date`'s on its virtual clock) — what `spentSince` counts from.
 fn window_time_here(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -568,8 +627,11 @@ fn clock_at_least(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     hold(dom(scope), cid, ms);
 }
 pub(crate) fn hold(d: &mut Dom, cid: i32, ms: f64) {
-    let led = leads_to(d, cid, ms);
     let now = d.agent_time.stands(d.arena.event_loop.clock, false);
+    hold_at(d, cid, ms, now);
+}
+fn hold_at(d: &mut Dom, cid: i32, ms: f64, now: Stands) {
+    let led = led_to(d, cid, ms, now);
     let at = ms - state_of(&mut d.arena, cid, now).time_origin.expect("state_of takes one").agent_epoch();
     d.agent_time.held.raise(at, now.ran);
     if let Some(led) = led {
@@ -586,8 +648,11 @@ pub(crate) fn hold_on(d: &mut Dom, ms: f64) {
 // …and the time on the virtual clock the event loop of a window's realm is led to then, in whole milliseconds, that clock's
 // steps: a worker's is led nowhere (`Read::worker_lead`).
 pub(crate) fn leads_to(d: &mut Dom, cid: i32, ms: f64) -> Option<f64> {
+    let now = d.agent_time.stands(d.arena.event_loop.clock, false);
+    led_to(d, cid, ms, now)
+}
+fn led_to(d: &mut Dom, cid: i32, ms: f64, now: Stands) -> Option<f64> {
     let clock = d.arena.event_loop.clock;
-    let now = d.agent_time.stands(clock, false);
     let state = state_of(&mut d.arena, cid, now);
     let at = ms - state.time_origin.expect("state_of takes one").agent_epoch();
     (!state.clock.worker).then(|| clock + (at - now.own).floor())

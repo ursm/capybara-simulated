@@ -451,6 +451,13 @@
   their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
   frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
   `notRestoredReasons` is there.
+- **What a service worker takes of a request is in its timing**: `workerStart` as the request is offered to it, a
+  navigation's `fetchStart` as the worker, activated, has its `fetch` event, and the response's times from the worker's answer —
+  or the network's, once it let the request go. An answer of the worker's own has no `transferSize` and no `nextHopProtocol`, and
+  a navigation preload has its entry in the worker's timeline and comes in after its server's time, beside the handler.
+  An `XMLHttpRequest` a worker answers with a stream completes once the stream is read, with its bytes, an `<img>` whose
+  request a worker redirects to an SVG image on the network shows it, and a script or a style sheet redirected so is waited
+  for as long as its server takes, as is what a `race-network-and-fetch-handler` route has of the network.
 - **What an inline event handler calls by its own name is the page's**: `<body onload="onload()">` ran itself for ever. An
   SVG element's handler has its event as `evt`.
 - A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose

@@ -12,6 +12,7 @@ use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW,
 use crate::dom::member;
 use crate::frame_navigation::ErrorDocument;
 use crate::navigation_timing::{navigated_of, navigated_value, Fetched, NavigationType};
+use crate::resource_timing::WorkerLeg;
 use crate::subresource_obtain::{call, now, text, text_or_null, H_FILE, H_FRAME_NAVIGATION, H_LOAD_BLOCKER_SETTLED};
 
 // What a build makes of the response (`frameResponse`'s first item): the document it answers; none yet, its navigation
@@ -433,8 +434,9 @@ fn local_url(source: &FrameSource) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, container: NodeId, reload: bool, defer: bool, r: &mut Response<'s>) -> Result<u32, Terminated> {
     let held = realm(scope, cid).take_held_frame_response(container);
-    let started = match &held {
-        Some((_, started, _)) => *started,
+    let parked = realm(scope, cid).take_parked_frame_navigation(container);
+    let started = match held.as_ref().map(|&(_, started, _)| started).or(parked.map(|(started, _)| started)) {
+        Some(started) => started,
         None => now(scope, host)?,
     };
     let arena = realm(scope, cid);
@@ -476,6 +478,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         ("activated", v8::Boolean::new(scope, activated).into()),
         ("replacesRealm", active.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
         ("serverTimed", v8::Boolean::new(scope, defer).into()),
+        ("offered", parked.map_or_else(|| v8::null(scope).into(), |(_, at)| v8::Number::new(scope, at).into())),
     ];
     let request = crate::dom::record(scope, &fields).into();
     let (generation, resp, fresh) = match held {
@@ -510,7 +513,9 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     if flag(scope, "deferred") {
         // (…shelved with no realm made and no `load`: the replay — or a read of its window meanwhile, which parks it
         // again — builds it, its `load` re-armed to fire then)
+        let offered = resp.and_then(|resp| member(scope, resp, "offered")).and_then(|at| at.number_value(scope)).unwrap_or(0.0);
         let arena = realm(scope, cid);
+        arena.park_frame_navigation(container, started, offered);
         arena.set_frame_nav(container, DEFERRED_SW, true);
         arena.set_frame_nav(container, LOAD_FIRED, false);
         return Ok(FRAME_DEFERRED);
@@ -519,6 +524,8 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     // resource-timing iframe-failed-commit — a 204's and a 205's its response's; none a download's, handed off: Chrome
     // and Firefox)
     let entry = v8::Object::new(scope);
+    let leg = resp.and_then(|resp| member(scope, resp, "worker")).and_then(|leg| WorkerLeg::of(scope, leg)).map(|leg| leg.after(started));
+    let answered = resp.and_then(|resp| member(scope, resp, "answered")).unwrap_or_else(|| v8::undefined(scope).into());
     let resp_value: v8::Local<v8::Value> = resp.map_or_else(|| v8::null(scope).into(), Into::into);
     let fields = [
         ("name", text(scope, &r.url)),
@@ -526,6 +533,8 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         ("nid", v8::Number::new(scope, container.to_f64()).into()),
         ("startTime", v8::Number::new(scope, started).into()),
         ("resp", resp_value),
+        ("worker", WorkerLeg::value(scope, leg)),
+        ("answered", answered),
     ];
     for (k, v) in fields {
         let k = text(scope, k);

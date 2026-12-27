@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use crate::dom::{NaturalSize, NodeId, RealmArena};
 use crate::intersection::{Margin, NO_MARGIN};
+use crate::subresource_obtain::Start;
 use crate::svg_image::Vector;
 
 // A request's state: nothing obtained yet (a fetch under way, or none made), the image whole, or no image.
@@ -50,7 +51,7 @@ struct Filing {
     host: v8::Global<v8::Function>,
     record: Option<v8::Global<v8::Object>>,
     src: String,
-    start: f64,
+    start: Start,
 }
 
 impl Request {
@@ -193,7 +194,7 @@ pub(crate) struct HostFetch {
     _held: v8::Global<v8::Value>,
     load: u32,
     src: String,
-    start: f64,
+    start: Start,
 }
 
 impl RealmArena {
@@ -986,7 +987,7 @@ fn url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>
 // server took — its sleeps (`slept`, which the host counts as a script fetch's: Browser#image_fetch_start), virtual ms on
 // the event loop's clock from `began` (its flight's, for one that joined another's: none of it before now) — a load gate
 // whose due a visit steps to, its entry filed as it lands (`file_image`; at once for one due now).
-pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, load: u32, src: &str, start: f64, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
+pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, load: u32, src: &str, start: Start, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
     let clock = crate::dom::dom(scope).arena.event_loop.now();
     let began = r.and_then(|o| crate::dom::member(scope, o, "began")).and_then(|v| v.number_value(scope)).unwrap_or(clock);
     let slept = r.and_then(|o| crate::dom::member(scope, o, "slept")).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()).unwrap_or(0.0);
@@ -1006,7 +1007,7 @@ pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
 // The host fetches request `load` of the image `node`'s — of realm `realm`'s making — on a thread of its own, as host
 // request `id`, `src` begun at `start` on the page's clock (`HostFetch`), its result handed back to the realm that began
 // it (`imageFetchLand`).
-pub(crate) fn begin_host_fetch(scope: &mut v8::PinScope<'_, '_>, realm: i32, id: u32, node: NodeId, load: u32, src: &str, start: f64) {
+pub(crate) fn begin_host_fetch(scope: &mut v8::PinScope<'_, '_>, realm: i32, id: u32, node: NodeId, load: u32, src: &str, start: Start) {
     let element = crate::dom::node_value(scope, Some(node));
     let _held = v8::Global::new(scope, element);
     crate::dom::dom(scope).arena.image_fetches.insert(id, HostFetch { realm, node, _held, load, src: src.to_owned(), start });
