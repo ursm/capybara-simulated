@@ -14,8 +14,8 @@
 use std::sync::Arc;
 
 use crate::dom::{NaturalSize, NodeId, RealmArena};
-use crate::image_decode::Vector;
 use crate::intersection::{Margin, NO_MARGIN};
+use crate::svg_image::Vector;
 
 // A request's state: nothing obtained yet (a fetch under way, or none made), the image whole, or no image.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -324,11 +324,15 @@ fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
         Some(Kind::Img)
     } else if n.is_html_named("input") && n.plain_attr("type").is_some_and(|t| t.eq_ignore_ascii_case("image")) {
         Some(Kind::InputImage)
-    } else if n.kind == crate::dom::NodeKind::Element && n.ns == web_atoms::ns!(svg) && &*n.local_name == "image" {
+    } else if is_svg_image(n) {
         Some(Kind::SvgImage)
     } else {
         None
     }
+}
+// An SVG `<image>`, or a filter's `<feImage>`, which has its image as one does.
+pub(crate) fn is_svg_image(n: &crate::dom::NodeData) -> bool {
+    n.kind == crate::dom::NodeKind::Element && n.ns == web_atoms::ns!(svg) && matches!(&*n.local_name, "image" | "feImage")
 }
 // Whether an element is one of the image elements.
 pub(crate) fn is_image_element(n: &crate::dom::NodeData) -> bool {
@@ -346,7 +350,8 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     let n = arena.get(id)?;
     match kind {
         Kind::Img => n.plain_attr("src").filter(|_| !uses_srcset_or_picture(arena, id)).map(str::to_owned),
-        Kind::SvgImage => n.svg_href().map(str::to_owned),
+        // (…a `<feImage>`'s of an element of its document none: the painter draws that, svg_paint.rs `fe_image`)
+        Kind::SvgImage => n.svg_href().filter(|href| &*n.local_name == "image" || crate::svg_geometry::own_fragment(arena, id, href).is_none()).map(str::to_owned),
         Kind::InputImage => n.plain_attr("src").map(str::to_owned),
     }
 }

@@ -328,7 +328,11 @@ pub(crate) fn numbers(s: &str) -> Vec<f64> {
 
 // Whether an element's `viewBox` is of no width or no height, which "disables rendering of the element" (SVG 2 §8.6).
 pub(crate) fn viewbox_empty(n: &NodeData) -> bool {
-    n.plain_attr("viewBox").map(numbers).is_some_and(|v| v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0))
+    n.plain_attr("viewBox").is_some_and(view_box_empty)
+}
+pub(crate) fn view_box_empty(value: &str) -> bool {
+    let v = numbers(value);
+    v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0)
 }
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
 // and meet or slice), the identity where it has none; and the size of that user space.

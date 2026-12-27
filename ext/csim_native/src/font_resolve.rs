@@ -280,27 +280,48 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
 // can read is learnt as that fallback outright. The walk lays it out with either rather than declining the page.
 pub(crate) fn teach(scope: &mut v8::PinScope<'_, '_>, cid: i32, wanted: &[crate::walk::FaceKey], in_pass: bool) -> Result<(), Terminated> {
     for &(ref family, styling) in wanted {
-        let face = measured(scope, cid, family, styling, in_pass)?;
+        let face = measured(family, &mut |family| family_face(scope, cid, family, styling, in_pass))?;
         crate::walk_ops::learn_face(scope, cid, family.clone(), styling, face);
     }
     Ok(())
 }
-// …the face the stack `family` is measured with: its own where that measures, else that one setting what it maps and the
-// rest of the stack's (itself so measured, `serif` past the last family) the rest — or the rest's outright, where its
-// own reads no file.
-fn measured(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, styling: Styling, in_pass: bool) -> Result<Resolved, Terminated> {
-    let face = family_face(scope, cid, family, styling, in_pass)?;
+// …the face the stack `family` is measured with, `face_of` a stack the face it takes: its own where that measures, else that one
+// setting what it maps and the rest of the stack's (itself so measured, `serif` past the last family) the rest — or the rest's
+// outright, where its own reads no file.
+fn measured<E>(family: &str, face_of: &mut dyn FnMut(&str) -> Result<Resolved, E>) -> Result<Resolved, E> {
+    let face = face_of(family)?;
     if measures(face) || family == "serif" {
         return Ok(face);
     }
     let families = crate::font_faces::serialized_family_list(family);
     let rest = if families.len() > 1 { families[1..].join(", ") } else { "serif".to_owned() };
-    let fallback = measured(scope, cid, &rest, styling, in_pass)?;
+    let fallback = measured(&rest, face_of)?;
     if !measures(fallback) {
         return Ok(face);
     }
     let composite = crate::font::register_fallback(face.0, fallback.0);
     Ok(if measures((composite, face.1)) { (composite, face.1) } else { fallback })
+}
+// …in a document of no `@font-face`s, an SVG image's (svg_image.rs): the system's of each of its families, and the standard font
+// past them.
+pub(crate) fn system_face(family: &str, styling: Styling) -> Resolved {
+    let measured = measured(family, &mut |family| {
+        let mut candidates: Vec<Candidate> = Vec::new();
+        let named = crate::font_faces::family_list(family).into_iter().map(|(name, quoted)| crate::system_fonts::family(&name, quoted, styling));
+        for path in named.chain([crate::system_fonts::standard(styling)]).flatten().filter(|p| crate::font::register_path(p) >= 0) {
+            if !candidates.iter().any(|(_, c, _)| c.as_ref() == Some(&path)) {
+                candidates.push((None, Some(path), false));
+            }
+        }
+        let handle = match &candidates[..] {
+            [] => -1,
+            [(_, path, _)] => path.as_deref().map_or(-1, crate::font::register_path),
+            _ => stack_handle((-1, 0), &[], 0, &candidates),
+        };
+        Ok::<_, std::convert::Infallible>((handle, [None; 3]))
+    });
+    let Ok(face) = measured;
+    face
 }
 // …whether native can lay a run out with it (`FontMetrics::face`).
 fn measures((handle, overrides): Resolved) -> bool {

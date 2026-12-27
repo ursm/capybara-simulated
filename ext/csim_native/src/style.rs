@@ -135,6 +135,14 @@ impl Default for StyleLock {
 }
 
 impl StyleLock {
+    // The one of every SVG image's document (svg_image.rs), which come by the hundred: the user-agent sheet parsed once a
+    // thread for all of them.
+    pub(crate) fn of_images() -> StyleLock {
+        thread_local! {
+            static LOCK: StyleLock = StyleLock::default();
+        }
+        LOCK.with(|lock| StyleLock(lock.0.clone(), std::cell::OnceCell::from(lock.ua_sheets())))
+    }
     fn ua_sheets(&self) -> UaSheets {
         self.1
             .get_or_init(|| {

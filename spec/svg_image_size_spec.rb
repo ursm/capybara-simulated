@@ -5,7 +5,7 @@ require 'tmpdir'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
-# An SVG image drawn at the size it is shown at, whose viewport that is (ext/csim_native/src/image_decode.rs `Vector`): its
+# An SVG image drawn at the size it is shown at, whose viewport that is (ext/csim_native/src/svg_image.rs `Vector`): its
 # own `viewBox` and `preserveAspectRatio` place what it draws there, and one with no `viewBox` is stretched from the size it
 # has, on each axis it has one. Every figure is Chrome 159's and Firefox 162's, but where the two part: there the spec's,
 # which is Firefox's for one of `preserveAspectRatio="none"` (its `viewBox` a ratio still: SVG 2 §8.12) and for the
@@ -242,5 +242,61 @@ RSpec.describe 'the size of an SVG image' do
       })();
     JS
     expect(made).to eq(%w[InvalidStateError InvalidStateError 120x40 InvalidStateError InvalidStateError 120x40 40x20 120x60 120x40])
+  end
+
+  # (…of more than 2^24 pixels, the most of one that is painted)
+  {
+    'drawn'                       => 'context.drawImage(image, 0, 0)',
+    'drawn in part'               => 'context.drawImage(image, 2060, 0, 80, 20, 2060, 0, 80, 20)',
+    'tiled'                       => "context.fillStyle = context.createPattern(image, 'repeat'); context.fillRect(0, 0, 4200, 20)",
+    'as an ImageBitmap'           => 'context.drawImage(await createImageBitmap(image), 0, 0)',
+    'as an ImageBitmap of a part' => 'context.drawImage(await createImageBitmap(image, 2060, 0, 80, 20), 2060, 0)'
+  }.each do |how, draw|
+    it "has every pixel of a large one, #{how}" do
+      read = session_of(roots, '').evaluate_async_script(<<~JS)
+        const done = arguments[0];
+        (async () => {
+          const image = new Image();
+          image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4200" height="4200"><rect width="2100" height="4200" fill="red"/><rect x="2100" width="2100" height="4200" fill="blue"/></svg>');
+          await image.decode();
+          const context = Object.assign(document.createElement('canvas'), {width: 4200, height: 20}).getContext('2d');
+          #{draw};
+          done([2095, 2105].map(x => context.getImageData(x, 10, 1, 1).data.join()));
+        })().catch(error => done(String(error)));
+      JS
+      expect(read).to eq(['255,0,0,255', '0,0,255,255'])
+    end
+  end
+
+  it 'enlarges a large one from no fewer pixels than its own' do
+    read = session_of(roots, '').evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      (async () => {
+        const image = new Image();
+        image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="6000" height="4000"><rect width="2999" height="4000" fill="red"/><rect x="2999" width="2" height="4000" fill="lime"/><rect x="3001" width="2999" height="4000" fill="blue"/></svg>');
+        await image.decode();
+        const context = Object.assign(document.createElement('canvas'), {width: 200, height: 20}).getContext('2d');
+        context.translate(100, 0);
+        context.scale(3, 3);
+        context.drawImage(image, -3000, 0);
+        done([90, 98, 100, 108].map(x => context.getImageData(x, 10, 1, 1).data.join()));
+      })().catch(error => done(String(error)));
+    JS
+    expect(read).to eq(['255,0,0,255', '0,255,0,255', '0,255,0,255', '0,0,255,255'])
+  end
+
+  it 'draws nothing of one whose viewBox is of no area' do
+    read = session_of(roots, '').evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      Promise.all(['width="40" height="20" viewBox="0 0 0 20"', 'viewBox="0 0 0 0"'].map(async root => {
+        const image = new Image();
+        image.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${root}><rect width="40" height="20"/></svg>`);
+        await image.decode();
+        const context = Object.assign(document.createElement('canvas'), {width: 40, height: 20}).getContext('2d');
+        context.drawImage(image, 0, 0, 40, 20);
+        return context.getImageData(10, 10, 1, 1).data.join();
+      })).then(done, error => done(String(error)));
+    JS
+    expect(read).to eq(['0,0,0,0'] * 2)
   end
 end

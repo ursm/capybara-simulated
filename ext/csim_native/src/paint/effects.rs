@@ -18,7 +18,7 @@ use style_traits::ToCss;
 
 use super::edges::{self, Piece};
 use super::masks::has_mask;
-use super::{affine_product, around, overlap, transformed_bounds, visible, whole_pixels, Cmd, Group, Page, Painter, IDENTITY};
+use super::{affine_product, around, overlap, pictures, transformed_bounds, visible, whole_pixels, Cmd, Group, Page, Painter, IDENTITY};
 use crate::canvas::{bytes_read, Edges, Image, Oom, Paint, Past, Rgb};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color};
@@ -56,7 +56,7 @@ impl Step {
         matches!(self, Step::Svg(_))
     }
     // The pixels `w` wide taken through it.
-    fn take(&self, rgba: &mut [u8], w: usize, edges: Edges) -> Result<(), Oom> {
+    fn take(&self, scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], w: usize, edges: Edges) -> Result<(), Oom> {
         let byte = |v: f64| v.round_ties_even().clamp(0.0, 255.0) as u8;
         match self {
             Step::Colors { matrix, alpha } => {
@@ -82,7 +82,7 @@ impl Step {
             Step::Svg(document) => {
                 let h = rgba.len() / 4 / w.max(1);
                 let source = crate::svg_paint::png([w as u32, h as u32], rgba);
-                let drawn = crate::svg_paint::raster(document, [0.0, 0.0, w as f64, h as f64], &[], &[source]);
+                let drawn = crate::svg_paint::raster(document, [0.0, 0.0, w as f64, h as f64], &pictures(scope, document), &[source]);
                 rgba.fill(0);
                 if let Some(([x, y, columns, _], pixels)) = drawn {
                     let (x, y, columns) = (x as usize, y as usize, columns as usize);
@@ -96,8 +96,8 @@ impl Step {
     }
 }
 // RGBA pixels, rows of `w`, taken through a filter's steps.
-pub(super) fn filtered(rgba: &mut [u8], w: usize, steps: &[Step], edges: Edges) -> Result<(), Oom> {
-    steps.iter().try_for_each(|step| step.take(rgba, w, edges))
+pub(super) fn filtered(scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], w: usize, steps: &[Step], edges: Edges) -> Result<(), Oom> {
+    steps.iter().try_for_each(|step| step.take(scope, rgba, w, edges))
 }
 
 // What is behind a box, as its `backdrop-filter` shows it: the rectangle of the surface `[left, top, width, height]` it is the
@@ -116,7 +116,7 @@ impl Backdrop {
         let pixels = bytes_read(pixels, None)?;
         let rows = pixels.chunks_exact(columns * 4).skip(top).take(h);
         let mut rgba: Vec<u8> = rows.flat_map(|row| &row[left * 4..][..w * 4]).copied().collect();
-        filtered(&mut rgba, w, &self.steps, Edges::Mirrored).ok().map(|()| rgba)
+        filtered(scope, &mut rgba, w, &self.steps, Edges::Mirrored).ok().map(|()| rgba)
     }
     // …which it is drawn as on the surface `g` of the group, whose corner is at `from` of the one it is behind.
     pub(super) fn draw(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, rgba: Vec<u8>, from: [f64; 2]) {

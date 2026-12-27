@@ -132,6 +132,11 @@ struct Svg {
     objects: Vec<(List, [f64; 4])>,
 }
 
+// The pictures of the images such a document draws (`Document::images`).
+fn pictures(scope: &mut v8::PinScope<'_, '_>, document: &crate::svg_paint::Document) -> Vec<Option<crate::svg_paint::Picture>> {
+    document.images.iter().map(|image| crate::canvas_image::ImageSource::element(scope, image.el).picture(scope, image)).collect()
+}
+
 // A group of layers drawn as one at its opacity (CSS Color 4 §4: "the element (including its content) is rendered into an
 // off-screen image"): its list, over what is `behind` it on the canvas where a `backdrop-filter` shows that, and the
 // rectangle of the canvas it is the picture of, `[left, top, width, height]` — taken through the `steps` of a filter, and of
@@ -294,7 +299,7 @@ impl List {
             Cmd::Image(el, rect) => crate::canvas_image::draw_element(scope, g, *el, *rect),
             Cmd::Svg(at) => {
                 let Svg { document, limit, objects } = &self.svgs[*at];
-                let images = document.images.iter().map(|image| crate::canvas_image::ImageSource::element(scope, image.el).picture(scope, image)).collect::<Vec<_>>();
+                let images = pictures(scope, document);
                 let objects = objects.iter().map(|(list, [_, _, w, h])| crate::svg_paint::png([*w as u32, *h as u32], &list.pixels(scope, *w, *h)?)).collect::<Vec<_>>();
                 if let Some((rect, rgba)) = crate::svg_paint::raster(document, *limit, &images, &objects) {
                     crate::canvas_image::draw_pixels(scope, g, rgba, 1.0, rect);
@@ -320,7 +325,7 @@ impl List {
                 let cuts = matches!(COMPOSITE_OPS[usize::from(g.state().composite)], "source-in" | "source-out");
                 let made = || (cuts || steps.iter().any(effects::Step::makes_ink)).then(|| vec![0; (w * h) as usize * 4]);
                 if let Some(mut rgba) = drawn.or_else(made) {
-                    if effects::filtered(&mut rgba, *w as usize, steps, crate::canvas::Edges::Held).is_err() {
+                    if effects::filtered(scope, &mut rgba, *w as usize, steps, crate::canvas::Edges::Held).is_err() {
                         return crate::canvas::throw_oom(scope);
                     }
                     if let Some(mask) = mask {

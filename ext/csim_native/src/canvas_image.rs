@@ -8,8 +8,8 @@ use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_bu
 use crate::canvas_path::Path;
 use crate::canvas_state::CanvasStateHandle;
 use crate::dom::{dom, register, NodeId};
-use crate::image_decode::Vector;
 use crate::node_handle::nid_of;
+use crate::svg_image::Vector;
 
 // What the bindings classified the source as.
 const BITMAP: u32 = 0;
@@ -324,7 +324,7 @@ fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &Ima
         let [iw, ih] = judged.size.map(f64::from);
         let axes = crate::canvas::axes_scale(&m);
         let scale = [dw / sw * axes[0], dh / sh * axes[1]].map(|by| by.max(1.0));
-        let found = match vector.filter(|_| scale != [1.0; 2] || unsized_in.is_some()) {
+        let found = match vector.filter(|_| scale != [1.0; 2] || unsized_in.is_some() || !crate::image_decode::fits(judged.size[0], judged.size[1])) {
             Some(v) => Ok(v.drawn([iw, ih], scale).map(|b| (crate::dom::u8_clamped_array(scope, b.rgba.clone()), SRGB, [b.width, b.height].map(f64::from)))),
             None => pixels_of(scope, h, src, &judged).map(|(pixels, space)| Some((pixels, space, [iw, ih]))),
         };
@@ -443,7 +443,7 @@ impl Steps {
     // has it, of an image short of either dimension); any other as large as it is resized to.
     fn drawn(&self, vector: &Vector) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
         if !vector.is_sized() {
-            return self.resize.iter().all(|v| !v.is_nan()).then(|| vector.drawn(self.resize, [1.0; 2])).flatten();
+            return self.resize.iter().all(|v| !v.is_nan()).then(|| vector.exact(self.resize, [1.0; 2])).flatten();
         }
         let whole = vector.whole([1.0; 2])?;
         let [w, h] = [whole.width, whole.height].map(f64::from);

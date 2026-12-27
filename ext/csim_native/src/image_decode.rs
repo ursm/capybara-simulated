@@ -7,14 +7,16 @@
 // cannot be both: gamut mapping into sRGB is not a clip of the P3 value).
 
 use std::io::Cursor;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use moxcms::{ColorProfile, DataColorSpace, Layout, RenderingIntent, TransformOptions};
-use resvg::{tiny_skia, usvg};
+use resvg::tiny_skia;
 
 use crate::dom::NaturalSize;
+use crate::svg_image::{parsed, Vector};
+use crate::svg_lengths::Lengths;
 
 // The most pixels an image is decoded to: 2^27, 512 MB as RGBA — what a canvas backs (canvas.js `MAX_BITMAP_AREA`).
 // A header claiming more is not believed into an allocation: the image loads at its size, with nothing to draw.
@@ -229,112 +231,9 @@ fn adobe_app14(bytes: &[u8]) -> bool {
 
 // The natural size of an SVG document whose root's attributes `attribute` gives. (…relative to what an image has: `Lengths`;
 // a negative length is none; one past Chrome's largest layout unit, 33554428px, is that)
-pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>) -> NaturalSize {
-    let length = |name: &str| attribute(name).and_then(|v| crate::svg_lengths::Lengths::default().declared(v)).map(|v| v.clamp(0.0, 33_554_428.0));
+pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>, lengths: &Lengths) -> NaturalSize {
+    let length = |name: &str| attribute(name).and_then(|v| lengths.declared(v)).map(|v| v.clamp(0.0, 33_554_428.0));
     NaturalSize { width: length("width"), height: length("height"), view_box: attribute("viewBox").and_then(crate::walk::view_box) }
-}
-
-// An SVG image's document, and the picture last drawn of it: at which size, in px, and in how many pixels. It is an image:
-// it loads nothing (`<image href>` to a file or a URL draws nothing; a `data:` one does), and its text is set in the faces
-// fontconfig resolves its families to (`TextFonts`).
-pub(crate) struct Vector {
-    source: String,
-    pub(crate) natural: NaturalSize,
-    drawn: Mutex<Option<([f64; 2], [u32; 2], Arc<Bitmap>)>>,
-}
-// The most pixels such a picture has: one drawn larger — behind the whole of a tall page — is enlarged from them.
-const MOST_RENDERED: f64 = (1u32 << 24) as f64;
-impl Vector {
-    pub(crate) fn of(source: String, natural: NaturalSize) -> Arc<Vector> {
-        Arc::new(Vector { source, natural, drawn: Mutex::default() })
-    }
-    // Drawn at `size` px, `scale` pixels each, sharp however it is scaled: None for one of no area, or that the renderer
-    // cannot take.
-    pub(crate) fn drawn(&self, size: [f64; 2], scale: [f64; 2]) -> Option<Arc<Bitmap>> {
-        let pixels: [f64; 2] = std::array::from_fn(|k| (size[k] * scale[k]).round().max(1.0));
-        let over = (pixels[0] * pixels[1] / MOST_RENDERED).sqrt().max(1.0);
-        let pixels = pixels.map(|n| ((n / over) as u32).max(1));
-        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
-        if !drawn.as_ref().is_some_and(|(at, of, _)| *at == size && *of == pixels) {
-            let rgba = crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(|| self.raster(size, pixels))).ok().flatten()?;
-            let [width, height] = pixels;
-            let made = Bitmap { width, height, natural: self.natural, rgba, rgba_p3: None, display_p3: false, orientation: 1, vector: None };
-            *drawn = Some((size, pixels, Arc::new(made)));
-        }
-        drawn.as_ref().map(|(.., bitmap)| bitmap.clone())
-    }
-    // …at its concrete size: what an ImageBitmap is made of, `scale` pixels each.
-    pub(crate) fn whole(&self, scale: [f64; 2]) -> Option<Arc<Bitmap>> {
-        let (width, height) = self.natural.concrete();
-        fits(width as u32, height as u32).then(|| self.drawn([width, height], scale)).flatten()
-    }
-    // Whether it has both of its natural dimensions.
-    pub(crate) fn is_sized(&self) -> bool {
-        self.natural.width.is_some() && self.natural.height.is_some()
-    }
-    // …as an SVG `<image>` of `size` shows it: by that one's `preserveAspectRatio`, in place of its own (SVG 2 §12.3; Firefox,
-    // where Chrome goes by its own) — which one of no `viewBox` has no use for.
-    pub(crate) fn shown(&self, size: [f64; 2], fit: &str) -> Option<usvg::Tree> {
-        crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(|| self.tree(size, Some(fit)))).ok().flatten()
-    }
-    fn raster(&self, [width, height]: [f64; 2], [w, h]: [u32; 2]) -> Option<Vec<u8>> {
-        let tree = self.tree([width, height], None)?;
-        let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
-        let scale = tiny_skia::Transform::from_scale((f64::from(w) / width) as f32, (f64::from(h) / height) as f32);
-        resvg::render(&tree, scale, &mut pixmap.as_mut());
-        Some(unpremultiplied(&pixmap))
-    }
-    // `size` is the root's viewport, whatever `width` and `height` the document gives it, so its `viewBox` and its
-    // `preserveAspectRatio` — `fit`, where one is given — place the drawing in it, and a percentage resolves against it; one of
-    // no `viewBox` is stretched from the size it has, on each axis it has one (Chrome and Firefox).
-    fn tree(&self, [width, height]: [f64; 2], fit: Option<&str>) -> Option<usvg::Tree> {
-        if [self.natural.width, self.natural.height].contains(&Some(0.0)) {
-            return None;
-        }
-        let (text, natural) = (&self.source, self.natural);
-        let doc = parsed(text)?;
-        let root = doc.root_element();
-        // (…in place of the root's own attributes, ranges replaced from the last)
-        let mut written = format!(r#" width="{width}" height="{height}""#);
-        let mut replaced = vec!["width", "height"];
-        let fit = if natural.view_box.is_none() {
-            let own = [natural.width.unwrap_or(width), natural.height.unwrap_or(height)];
-            written.push_str(&format!(r#" viewBox="0 0 {} {}""#, own[0], own[1]));
-            replaced.push("viewBox");
-            Some("none")
-        } else {
-            fit
-        };
-        if let Some(fit) = fit {
-            written.push_str(&format!(r#" preserveAspectRatio="{}""#, crate::svg_paint::escaped(fit)));
-            replaced.push("preserveAspectRatio");
-        }
-        let mut sized = text.to_owned();
-        let mut edits: Vec<(std::ops::Range<usize>, &str)> =
-            root.attributes().filter(|a| a.namespace().is_none() && replaced.contains(&a.name())).map(|a| (a.range(), "")).collect();
-        let open = root.range().start + 1;
-        let name_end = open + text[open..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
-        edits.push((name_end..name_end, &written));
-        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        for (range, with) in edits {
-            sized.replace_range(range, with);
-        }
-        let fonts = TextFonts::default();
-        let options = usvg::Options {
-            font_family: fonts.standard.clone(),
-            font_size: 16.0,
-            fontdb: Arc::new(usvg::fontdb::Database::new()),
-            font_resolver: fonts.resolver(),
-            image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
-            ..Default::default()
-        };
-        usvg::Tree::from_str(&sized, &options).ok()
-    }
-}
-// `text` as the SVG document it is.
-fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
-    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    roxmltree::Document::parse_with_options(text, options).ok().filter(|doc| doc.root_element().tag_name().name() == "svg")
 }
 
 // An SVG image, of its concrete size, rounded (`NaturalSize::concrete`: its root's `width` and `height` where they are
@@ -343,7 +242,7 @@ fn parsed(text: &str) -> Option<roxmltree::Document<'_>> {
 fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     let text = std::str::from_utf8(bytes).map_err(|_| Decoded::Broken)?;
     let doc = parsed(text).ok_or(Decoded::Broken)?;
-    let natural = svg_natural_size(|name| doc.root_element().attribute(name));
+    let natural = crate::svg_image::natural_size(&doc);
     let (width, height) = natural.concrete();
     let none = Bitmap::undrawable(width.round() as u32, height.round() as u32);
     Ok(Bitmap { natural, vector: Some(Vector::of(text.to_owned(), natural)), ..none })
@@ -356,78 +255,6 @@ pub(crate) fn unpremultiplied(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
         [c.red(), c.green(), c.blue(), c.alpha()]
     });
     rgba.collect()
-}
-
-// The faces an SVG image's text is set in: each family's system face, as a page's CSS family's is (system_fonts.rs) — a
-// generic by the family Chrome asks on its behalf, a named one where a font is installed under its name, the standard
-// font after them all — and a character none of them has, by the face fontconfig finds for it. A face is read from its
-// file when it is first used.
-struct TextFonts {
-    // The family Chrome's standard font resolves to here.
-    standard: String,
-}
-
-impl Default for TextFonts {
-    fn default() -> TextFonts {
-        let standard = crate::fontconfig::font_match("Times New Roman").and_then(|(_, f)| f.into_iter().next()).unwrap_or_else(|| "serif".into());
-        TextFonts { standard }
-    }
-}
-
-impl TextFonts {
-    fn resolver(&self) -> usvg::FontResolver<'static> {
-        usvg::FontResolver {
-            select_font: Box::new(|font, db| {
-                use crate::system_fonts::{generic, named, standard};
-                let styling = styling(font);
-                let face = font.families().iter().find_map(|family| match family {
-                    usvg::FontFamily::Serif => generic("serif", styling),
-                    usvg::FontFamily::SansSerif => generic("sans-serif", styling),
-                    usvg::FontFamily::Cursive => generic("cursive", styling),
-                    usvg::FontFamily::Fantasy => generic("fantasy", styling),
-                    usvg::FontFamily::Monospace => generic("monospace", styling),
-                    usvg::FontFamily::Named(name) => named(name, styling),
-                });
-                face_of(db, &face.or_else(|| standard(styling))?)
-            }),
-            select_fallback: Box::new(|c, used, db| {
-                let (face, _) = crate::fontconfig::font_match(&format!(":charset={:x}", u32::from(c)))?;
-                face_of(db, &face).filter(|id| !used.contains(id))
-            }),
-        }
-    }
-}
-// The face fontconfig named (`font::face_name`) in `db`, its file read into it the first time.
-fn face_of(db: &mut Arc<usvg::fontdb::Database>, name: &str) -> Option<usvg::fontdb::ID> {
-    let (file, index) = crate::font::face_file(name);
-    let path = std::path::Path::new(file);
-    let find = |db: &usvg::fontdb::Database| db.faces().find(|f| f.index == index && matches!(&f.source, usvg::fontdb::Source::File(p) if p == path)).map(|f| f.id);
-    if let Some(id) = find(db) {
-        return Some(id);
-    }
-    Arc::make_mut(db).load_font_file(path).ok()?;
-    find(db)
-}
-// The weight, slant and stretch an SVG text's font asks a family's face by.
-fn styling(font: &usvg::Font) -> crate::font_faces::Styling {
-    use crate::font_faces::Slant;
-    let slant = match font.style() {
-        usvg::FontStyle::Normal => Slant::NORMAL,
-        usvg::FontStyle::Italic => Slant::Italic,
-        usvg::FontStyle::Oblique => Slant::Oblique(Slant::DEFAULT_OBLIQUE),
-    };
-    let stretch = match font.stretch() {
-        usvg::FontStretch::UltraCondensed => 50.0,
-        usvg::FontStretch::ExtraCondensed => 62.5,
-        usvg::FontStretch::Condensed => 75.0,
-        usvg::FontStretch::SemiCondensed => 87.5,
-        usvg::FontStretch::Normal => 100.0,
-        usvg::FontStretch::SemiExpanded => 112.5,
-        usvg::FontStretch::Expanded => 125.0,
-        usvg::FontStretch::ExtraExpanded => 150.0,
-        usvg::FontStretch::UltraExpanded => 200.0,
-    };
-    crate::font_faces::Styling::of(f64::from(font.weight()), slant, stretch)
 }
 
 // `b` scaled down (Lanczos3) to fit inside `max_w` × `max_h`, its aspect ratio kept.
