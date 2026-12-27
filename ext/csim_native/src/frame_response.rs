@@ -153,9 +153,9 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
                 r.supplied = Some(content_type.clone());
                 r.content_type = content_type;
             }
-            r.referrer = Some(String::from_utf16_lossy(&content.referrer)).filter(|s| !s.is_empty());
-            r.policy = Some(String::from_utf16_lossy(&content.policy)).filter(|s| !s.is_empty());
-            r.csp = Some(String::from_utf16_lossy(&content.csp)).filter(|s| !s.is_empty());
+            if let Some((policy, csp)) = content.policies {
+                (r.policy, r.csp) = (Some(policy), csp);
+            }
         }
         FrameSource::Srcdoc(text_of) => r.body = text(scope, &text_of),
         // (…its initial about:blank document's referrer its creator's URL, this document's: HTML "create a new browsing
@@ -209,7 +209,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
                 r.fetched = Some(Fetched::local(bytes.len()));
                 let content_type = if content_type.is_empty() { "text/html".to_owned() } else { content_type };
                 let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-                let content = Content { url: units(&url), bytes: bytes.clone(), content_type: units(&content_type), referrer: Vec::new(), policy: Vec::new(), csp: Vec::new() };
+                let content = Content { url: units(&url), bytes: bytes.clone(), content_type: units(&content_type), policies: None };
                 realm(scope, cid).keep_frame_loaded(container, content);
                 r.body = crate::dom::u8_array(scope, bytes);
                 r.content_type = content_type;
@@ -278,12 +278,13 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         None => arena.take_frame_target(container),
     };
     // (…and the policy container of the document that began its navigation, where another than this one did: a sibling
-    // frame's script, a link targeting it — `take_frame_source` — which a document of a local URL clones; the CSP-derived
+    // frame's script, a link targeting it — or this one's own as it did, a `<meta>` having changed it since —
+    // `take_frame_source` — which a document of a local URL clones; the CSP-derived
     // sandboxing of the policy container document_init.rs settles on is the document's own to take as it is made:
     // document_init.rs `documentCreate`)
     let source = match error_document {
         Some(error) => error.source,
-        None if initial => None,
+        None if initial => arena.frame_creator(container),
         None => arena.take_frame_source(container),
     };
     let mut created = crate::realm_location::frame_origins(arena, cid, &r.url, target.sandbox.as_deref(), r.csp.as_deref());
@@ -315,7 +316,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     let local = ["about:", "blob:", "data:"].iter().any(|scheme| href.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)));
     let source = if local {
         let (policy, csp) = (r.policy.take(), r.csp.take());
-        source.or(policy.map(|policy| (policy, csp)))
+        policy.map(|policy| (policy, csp)).or(source)
     } else {
         None
     };

@@ -245,6 +245,35 @@ RSpec.describe 'Content Security Policy' do
     expect(log).to eq(['before', 'sandboxed false', 'violation:inline:script-src-elem:enforce'])
   end
 
+  # (…`now` as its `<meta>` is in, `later` once the frames' navigations have made their documents: Chrome 159 and Firefox
+  # 162 alike)
+  it "refuses eval from a meta policy's insertion on, not in the documents of frames begun before it" do
+    log = page_log(<<~HTML)
+      <body><script>
+        const ran = (win) => { try { return win.eval('1'); } catch (e) { return e.name; } };
+        const frame = (set = () => {}) => { const f = document.createElement('iframe'); set(f); document.body.append(f); return f; };
+        const made = () => [
+          frame(), frame((f) => { f.src = 'about:blank'; }), frame((f) => { f.srcdoc = '<p>'; }),
+          frame((f) => { f.src = URL.createObjectURL(new Blob(['<p>'], { type: 'text/html' })); }), frame((f) => { f.src = 'javascript:"<p>"'; })
+        ];
+        const before = made(), read = frame(), again = () => eval('1');
+        read.contentWindow.document;
+        again();
+        const meta = document.createElement('meta');
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = "script-src 'unsafe-inline'; img-src 'none'";
+        document.head.append(meta);
+        read.src = 'javascript:"<p>"';
+        const after = made();
+        const all = () => [ran(window), (() => { try { return again(); } catch (e) { return e.name; } })(), before.map((f) => ran(f.contentWindow)), after.map((f) => ran(f.contentWindow))].flat().join(' ');
+        const now = all();
+        setTimeout(() => log.push(now, all(), read.contentDocument.body.innerHTML + ran(read.contentWindow)), 20);
+      </script>
+    HTML
+    held = 'EvalError EvalError 1 1 1 1 1 EvalError EvalError EvalError EvalError EvalError'
+    expect(log.grep_v(/\Aviolation:/)).to eq([held, held, '<p></p>1'])
+  end
+
   it "hides a nonce only under a header's policy" do
     probe = '<script nonce="n0">log.push("nonce attr " + JSON.stringify(document.currentScript.getAttribute("nonce")));</script>'
     meta  = %(<meta http-equiv="content-security-policy" content="script-src 'nonce-n0'">)

@@ -230,4 +230,25 @@ RSpec.describe 'the meta referrer policy', :app_answers_every_host do
     s.visit '/p'
     expect(seen).to eq([['/n/w', '0', nil]])
   end
+
+  # …and what an about:srcdoc document clones is its container's document's policy as its navigation began (Chrome; Firefox
+  # 162 sends none, HTML's source snapshot params against it).
+  it 'leaves the policy of a srcdoc frame begun before it as it was' do
+    seen = {}
+    s = simulated_session(->(env) {
+      seen[env['QUERY_STRING']] = env['HTTP_REFERER'] if env['PATH_INFO'] == '/n'
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset="utf-8"><body><script>
+          const frame = () => { const f = document.createElement('iframe'); f.srcdoc = '<p>'; document.body.append(f); return f; };
+          const before = frame();
+          document.head.insertAdjacentHTML('beforeend', '<meta name="referrer" content="no-referrer">');
+          const after = frame();
+          window.sent = new Promise((done) => setTimeout(() => done(Promise.all([before.contentWindow.fetch('/n?before'), after.contentWindow.fetch('/n?after')])), 20));
+        </script>
+      HTML
+    })
+    s.visit '/p'
+    s.evaluate_async_script('sent.then(() => arguments[0]())')
+    expect(seen).to eq('before' => 'http://www.example.com/p', 'after' => nil)
+  end
 end

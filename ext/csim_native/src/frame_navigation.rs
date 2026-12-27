@@ -42,13 +42,9 @@ pub(crate) struct Content {
     pub(crate) url: Vec<u16>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) content_type: Vec<u16>,
-    // The Referer the request it answered sent — the referrer of the document it makes — and the referrer policy it
-    // makes it with (a javascript: URL's result its frame's active document's: HTML), each empty for none.
-    pub(crate) referrer: Vec<u16>,
-    pub(crate) policy: Vec<u16>,
-    // …and the CSP list of the policy container it is made with (a javascript: URL's result its frame's active document's:
-    // HTML "evaluate a javascript: URL"), empty for none.
-    pub(crate) csp: Vec<u16>,
+    // The policy container `(referrer policy, CSP list)` the document it makes is made with — a javascript: URL's result
+    // its frame's active document's (HTML "evaluate a javascript: URL") — None where the navigation says.
+    pub(crate) policies: Option<(String, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -70,8 +66,12 @@ struct FrameNavigation {
     activated: bool,
     // …and the policy container of the document that began it, as it did — a host navigation's initiator's (a sibling
     // frame's script, a link targeting it: `HostNavigation::Navigate`); none for one its container's document began, whose
-    // own it is — taken by the document it makes (`take_frame_source`, frame_response.rs).
+    // own it is, unless a `<meta>` changed that one since (`keep_frame_sources`) — taken by the document it makes
+    // (`take_frame_source`, frame_response.rs).
     source: Option<(String, Option<String>)>,
+    // …and its container's document's as its initial about:blank document was made, where a `<meta>` changed that one
+    // before the realm of the frame's was (`keep_frame_sources`).
+    creator: Option<(String, Option<String>)>,
     history: Option<Vec<u16>>,
     reload: Option<Vec<u16>>,
     // When the element's last `load` fired, on the virtual clock: a navigation begun at that same instant waits a
@@ -595,6 +595,29 @@ impl crate::dom::RealmArena {
     pub(crate) fn take_frame_source(&mut self, container: NodeId) -> Option<(String, Option<String>)> {
         self.frame_navigations.0.get_mut(&container).and_then(|nav| nav.source.take())
     }
+    // …and the one its initial about:blank document clones, likewise.
+    pub(crate) fn frame_creator(&self, container: NodeId) -> Option<(String, Option<String>)> {
+        self.frame_navigations.0.get(&container).and_then(|nav| nav.creator.clone())
+    }
+    // The policy container of realm `realm`'s document about to be changed by a `<meta>` of its own: what the documents of
+    // its frames clone was read as each navigation began, and as the frame's initial about:blank was made (HTML's source
+    // snapshot params, "create a new browsing context and document"), so those not made yet are kept the one it has now.
+    pub(crate) fn keep_frame_sources(&mut self, realm: i32) {
+        let waits = |arena: &RealmArena, c: NodeId, nav: &FrameNavigation| nav.created.is_some() && arena.frame_realm(c).is_none() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED) != 0;
+        let waiting: Vec<NodeId> = self.frame_navigations.0.iter().filter(|(c, nav)| waits(self, **c, nav)).map(|(&c, _)| c).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let policies = crate::referrer::policy_container(self, realm);
+        for container in waiting {
+            let unmade = self.frame_realm(container).is_none();
+            let nav = self.frame_navigation(container);
+            nav.source.get_or_insert_with(|| policies.clone());
+            if unmade {
+                nav.creator.get_or_insert_with(|| policies.clone());
+            }
+        }
+    }
     // …taken by the document it makes: the next navigation's its own.
     pub(crate) fn take_frame_target(&mut self, container: NodeId) -> TargetSnapshot {
         let begun = self.frame_navigations.0.get_mut(&container).and_then(|nav| nav.target.take());
@@ -689,10 +712,7 @@ fn frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let url = utf16_value(scope, &content.url);
     let bytes = crate::dom::u8_array(scope, content.bytes);
     let content_type = utf16_value(scope, &content.content_type);
-    let referrer = utf16_value(scope, &content.referrer);
-    let policy = utf16_value(scope, &content.policy);
-    let csp = utf16_value(scope, &content.csp);
-    rv.set(v8::Array::new_with_elements(scope, &[url, bytes, content_type, referrer, policy, csp]).into());
+    rv.set(v8::Array::new_with_elements(scope, &[url, bytes, content_type]).into());
 }
 
 // The blob a navigation of container `container`'s navigable to a `blob:` URL took as it began, `(url, bytes, type)`,
@@ -713,21 +733,18 @@ pub(crate) fn carries_document(arena: &RealmArena, container: NodeId) -> bool {
 }
 // A `javascript:` URL's string result, `markup`, the document the navigation of `container`'s navigable carries at `url`, made
 // with the policy container `policies` (`CONTENT_NAV`).
-pub(crate) fn carry_document(arena: &mut RealmArena, container: NodeId, url: &str, markup: String, (policy, csp): (String, Option<String>)) {
+pub(crate) fn carry_document(arena: &mut RealmArena, container: NodeId, url: &str, markup: String, policies: (String, Option<String>)) {
     let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
     arena.frame_navigation(container).contents[CONTENT_NAV] = Some(Content {
         url: units(url),
         bytes: markup.into_bytes(),
         content_type: units("text/html;charset=utf-8"),
-        referrer: Vec::new(),
-        policy: units(&policy),
-        csp: units(csp.as_deref().unwrap_or_default()),
+        policies: Some(policies),
     });
 }
 
-// __dom.setFrameContent(containerNid, slot, url, bytes, contentType[, referrer[, policy[, csp]]]) — the document the
-// navigation carries in `slot`: `url`, `bytes` (a Uint8Array), `contentType`, the Referer its request sent and the
-// referrer policy and CSP list it is made with; none where no bytes are given (`setFrameContent(nid, slot)`).
+// __dom.setFrameContent(containerNid, slot, url, bytes, contentType) — the document the navigation carries in
+// `slot`: `url`, `bytes` (a Uint8Array), `contentType`; none where no bytes are given (`setFrameContent(nid, slot)`).
 fn set_frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let slot = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
@@ -739,9 +756,7 @@ fn set_frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         view.copy_contents(&mut bytes);
         let url = utf16_arg(scope, args.get(2));
         let content_type = utf16_arg(scope, args.get(4));
-        let text = |scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>| if v.is_null_or_undefined() { Vec::new() } else { utf16_arg(scope, v) };
-        let (referrer, policy, csp) = (text(scope, args.get(5)), text(scope, args.get(6)), text(scope, args.get(7)));
-        Content { url, bytes, content_type, referrer, policy, csp }
+        Content { url, bytes, content_type, policies: None }
     });
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
@@ -1477,6 +1492,7 @@ impl RealmArena {
             if flags & CONTEXT_READY != 0 {
                 nav.activation = None;
                 nav.created = None;
+                nav.creator = None;
                 nav.order = None;
             }
         }
@@ -1940,7 +1956,7 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         if let Some((bytes, content_type)) = response {
             let content_type = if content_type.is_empty() { "text/html".to_owned() } else { content_type };
             let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-            let content = Content { url: units(&url), bytes, content_type: units(&content_type), referrer: Vec::new(), policy: Vec::new(), csp: Vec::new() };
+            let content = Content { url: units(&url), bytes, content_type: units(&content_type), policies: None };
             crate::dom::realm(scope, cid).frame_navigation(container).contents[CONTENT_NAV] = Some(content);
         }
     }

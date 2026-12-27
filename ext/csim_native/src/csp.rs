@@ -1176,6 +1176,7 @@ impl RealmArena {
         if self.realm_document(realm) == Some(root) {
             // (…a `<base>` before it frozen under the list as it was)
             self.document_base_url(root);
+            self.keep_frame_sources(realm);
             self.csp.add_meta(&content);
         }
     }
