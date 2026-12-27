@@ -1070,4 +1070,31 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     end
     expect(got).to eq([['sprite.svg?ext', 'other']])   # the #local reference is same-document — no entry
   end
+
+  # Fetch's "fetch response handover": a cancelled request's response is a network error, whose timing is reported as any
+  # response's is (Chrome 159 and Firefox 162).
+  it "files a network error's entry of a request aborted, timed out or opened anew as its server takes its time" do
+    s = simulated_session(lambda {|env|
+      sleep 0.2 if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html>']]
+    })
+    s.visit 'http://www.example.com/'
+    {
+      'x.send(); setTimeout(() => x.abort(), 50)'                                                                      => 'xmlhttprequest',
+      'x.timeout = 50; x.send()'                                                                                       => 'xmlhttprequest',
+      "x.send(); setTimeout(() => x.open('GET', '/other'), 50)"                                                        => 'xmlhttprequest',
+      "const c = new AbortController(); fetch('/slow', {signal: c.signal}).catch(() => {}); setTimeout(() => c.abort(), 50)" => 'fetch'
+    }.each do |run, initiator|
+      got = s.evaluate_async_script(<<~JS)
+        const done = arguments[0], x = new XMLHttpRequest();
+        performance.clearResourceTimings();
+        x.open('GET', '/slow');
+        #{run};
+        setTimeout(() => done(performance.getEntriesByType('resource').map((e) => [
+          new URL(e.name).pathname, e.initiatorType, e.responseStatus, e.transferSize, e.duration >= 40 && e.duration < 150
+        ])), 400);
+      JS
+      expect([run, got]).to eq([run, [['/slow', initiator, 0, 0, true]]])
+    end
+  end
 end

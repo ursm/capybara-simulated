@@ -171,6 +171,65 @@ RSpec.describe 'update the image data' do
     expect(requests).to eq(['/b.png'])
   end
 
+  # …nor once it is fetched, near the viewport from the start or its `loading` turned eager (Chrome 159 and Firefox 162).
+  it 'fires the load of the page without a lazy image that is being fetched' do
+    ['', "<script>lazy.loading = 'eager'</script>"].each do |script|
+      s = simulated_session(lambda {|env|
+        next [200, {'content-type' => 'text/html'}, [<<~HTML]] if env['PATH_INFO'] == '/'
+          <!DOCTYPE html><meta charset=utf-8><script>window.log = []; onload = () => log.push('page');</script>
+          <img src="/100.png"><img id=lazy loading=lazy src="/300.png" onload="log.push('lazy')">#{script}
+        HTML
+
+        sleep env['PATH_INFO'][/\d+/].to_i / 1000.0
+        [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+      })
+      s.visit '/'
+      poll_until { s.evaluate_script('log.length') == 2 }
+      expect(s.evaluate_script('log')).to eq(%w[page lazy]), script
+    end
+  end
+
+  # …but it loads at its time, before that of a page a slower frame holds (Chrome 159 and Firefox 162).
+  it 'loads a lazy image before the page whose load something slower delays' do
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, [<<~HTML]] if env['PATH_INFO'] == '/'
+        <!DOCTYPE html><meta charset=utf-8><script>window.log = []; onload = () => log.push('page');</script>
+        <img loading=lazy src="/100.png" onload="log.push('lazy')"><iframe src="/300" onload="log.push('frame')"></iframe>
+      HTML
+
+      sleep env['PATH_INFO'][/\d+/].to_i / 1000.0
+      next [200, {'content-type' => 'text/html'}, ['framed']] if env['PATH_INFO'] == '/300'
+
+      [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+    })
+    s.visit '/'
+    expect(s.evaluate_script('log')).to eq(%w[lazy frame page])
+  end
+
+  # …and one that takes longer than that holds up no visit: its server answers once the visit is over.
+  it 'does not wait for a lazy image that lands after the load' do
+    asked, over, answered = Queue.new, Queue.new, Queue.new
+    s = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/image'
+        asked << true
+        over.pop(timeout: 20)
+        answered << true
+        [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+      when '/frame'
+        sleep 0.1
+        [200, {'content-type' => 'text/html'}, ['framed']]
+      else
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><img loading=lazy src="/image"><iframe src="/frame"></iframe>']]
+      end
+    })
+    s.visit '/'
+    expect(asked.pop(timeout: 20)).to be true
+    expect(answered).to be_empty
+  ensure
+    over << true
+  end
+
   # HTML's lazy load margin is a SCROLL margin: an image just below a scroller's scrollport is near enough, one below an
   # `overflow: clip` box is clipped away, one far below the scrollport waits (Chrome and Firefox).
   it 'loads a lazy image near the scrollport of a scroller it is in' do

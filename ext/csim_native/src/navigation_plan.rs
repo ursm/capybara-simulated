@@ -1007,7 +1007,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         _ => None,
     };
     if let Some(container) = frame {
-        let own = crate::frame_navigation::plan_frame_submission(scope, cid, container, form, request, referrer, interactive);
+        let own = crate::frame_navigation::plan_frame_submission(scope, cid, container, form, request, referrer, interactive, action.starts_with("mailto:"));
         return rv.set_uint32(if own { FORM_PLANNED_OWN } else { FORM_PLANNED_TURN });
     }
     // (…a window's of this isolate — its own form's too — on that window's plan, which a later navigation of it replaces)

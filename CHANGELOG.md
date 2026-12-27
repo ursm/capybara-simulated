@@ -175,6 +175,10 @@
 - **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
 - A frame's `srcdoc`, `about:blank` or `blob:` document has the content security and referrer policy its page had as the
   frame's navigation began: not one of a `<meta>` that came after.
+- **`<iframe loading="lazy">` is loaded as it nears the viewport**, as in Chrome and Firefox: one far down the page makes no
+  request and is at `about:blank`, to `within_frame` too, until the page is scrolled near it (`scroll_to`, a click on it), its
+  `loading` is changed, or a link or a script navigates it. One in a closed `<details>`, or that is `display: none`, waits to be shown.
+- An `<iframe>` with a `srcdoc` is loaded again as its `srcdoc` is set, to the value it had too, and no more as its `src` changes.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
 ### Editing
@@ -449,6 +453,9 @@
   `history.state` (`null`) are the replaced entry's. A form that posts to it adds one, as in both browsers.
 - An `<iframe>` whose `javascript:` URLs are set one after another shows the first one's document, and the page's `load`
   waits for it. Removing the last frame the page's `load` waits for fires it before `remove()` returns.
+- The page's `load` waits for where a frame goes after a form it submitted made no document (a 204, one its `navigate` listener
+  canceled), and comes after the frame's own where that form is to a `mailto:` URL. Where the page waits for something else, such a
+  form's `beforeunload` is asked before that `load`. A frame another frame submits a form to is requested first all the same.
 - A navigation, or an `open(url, '_self')`, a page makes in its `pagehide` or `visibilitychange` as it goes on to another
   of its origin is followed.
 - A pop-up opened at no URL, or at `about:blank`, has a new `window` once it goes to a page: what the opener set on the
@@ -477,6 +484,7 @@
   their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
   frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
   `notRestoredReasons` is there.
+- An `XMLHttpRequest` or a `fetch()` aborted or timed out before its response has a Resource Timing entry, with no status.
 - **What a service worker takes of a request is in its timing**: `workerStart` as the request is offered to it, a
   navigation's `fetchStart` as the worker, activated, has its `fetch` event, and the response's times from the worker's answer —
   or the network's, once it let the request go. An answer of the worker's own has no `transferSize` and no `nextHopProtocol`, and
@@ -511,6 +519,8 @@
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
+  What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
+- A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.
@@ -596,7 +606,8 @@
 - A file saved from a `blob:` URL is saved though the page revokes the URL as soon as it has clicked the link.
 - A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
   `window_opened_by` finds none.
-- **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret.
+- **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret. That
+  of an `<iframe>` scrolls nothing.
 - **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
 - `blur()` of a field in a frame leaves the focus in the frame. Nothing in a frame that is not shown (`display: none`,
   `visibility: hidden`) takes the focus or is scrolled.

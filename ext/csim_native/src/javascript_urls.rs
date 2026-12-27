@@ -40,6 +40,7 @@ pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source:
     if container.is_some_and(|c| arena.hold_javascript(c, url)) {
         return Some(());
     }
+    arena.let_lazy_frame_go(cid);
     let navigation = begin_javascript_of(arena, cid);
     if let Some(state) = container.and_then(|_| arena.realm_state_mut(cid)) {
         state.javascript_due += 1;

@@ -41,6 +41,8 @@ struct Request {
     key: Option<Mode>,
     landed: Option<Landed>,
     filing: Option<Filing>,
+    // Whether lazy loading put it off: its document's load waits for nothing of it (HTML; Chrome 159 and Firefox 162).
+    lazy: bool,
     // The load gate its response's task is (its realm, its number), which an abort of it lets go of (`drop_gates`).
     gate: Option<(i32, u32)>,
 }
@@ -56,7 +58,7 @@ struct Filing {
 
 impl Request {
     fn new(id: u32, url: String, density: f64) -> Request {
-        Request { id, url, density, state: State::Unavailable, data: None, key: None, landed: None, filing: None, gate: None }
+        Request { id, url, density, state: State::Unavailable, data: None, key: None, landed: None, filing: None, lazy: false, gate: None }
     }
 }
 
@@ -134,8 +136,11 @@ impl ImageRequest {
         }
         self.pending.as_mut().filter(|p| p.id == id)
     }
+    fn request(&self, id: u32) -> Option<&Request> {
+        [Some(&self.current), self.pending.as_ref()].into_iter().flatten().find(|r| r.id == id)
+    }
     fn live(&self, id: u32) -> bool {
-        self.current.id == id || self.pending.as_ref().is_some_and(|p| p.id == id)
+        self.request(id).is_some()
     }
     // Whether an update of its data is under way: a request pending, or an instance awaiting its stable state.
     fn updating(&self) -> bool {
@@ -249,9 +254,10 @@ impl RealmArena {
         self.available_images.forget_realm(realm);
     }
     // Whether realm `realm`'s images delay its document's load event (HTML: an image's fetch in progress does): a live
-    // request the host is fetching on a thread of its own. (…its response's task, once it has one, is a load gate)
+    // request the host is fetching on a thread of its own, but one lazy loading put off. (…its response's task, once it has
+    // one, is a load gate)
     pub(crate) fn images_delay_load(&self, realm: i32) -> bool {
-        self.image_fetches.values().any(|f| f.realm == realm && self.get(f.node).is_some() && self.image_request_live(f.node, f.load))
+        self.image_fetches.values().any(|f| f.realm == realm && self.get(f.node).is_some() && self.image(f.node).and_then(|r| r.request(f.load)).is_some_and(|r| !r.lazy))
     }
     // Whether request `load` is `id`'s current or pending one (no later one aborted it).
     pub(crate) fn image_request_live(&self, id: NodeId, load: u32) -> bool {
@@ -285,7 +291,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "imageComplete", complete_op);
     crate::dom::register(scope, ns, "imageDecodes", decodes_op);
     crate::dom::register(scope, ns, "imageUrl", url);
-    crate::dom::register(scope, ns, "imageLazyPending", lazy_pending);
+    crate::dom::register(scope, ns, "lazyLoadsPending", lazy_pending);
     crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm);
     crate::dom::register(scope, ns, "imagesHoldLoad", hold_load);
     crate::dom::register(scope, ns, "imagesAwaitStable", await_stable);
@@ -605,14 +611,24 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     let arena = crate::dom::realm(scope, cid);
     if lazy(arena, id) {
         arena.lazy_images.push((id, load));
+        if let Some(request) = arena.image_mut(id).request_mut(load) {
+            request.lazy = true;
+        }
         arena.request_policies.remove(&id);
         return;
     }
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
-// Whether the element's `loading` is in the Lazy state (ASCII case-insensitively `lazy`; an `<img>`'s alone here).
+// Whether the element is an `<img>` whose `loading` is in the Lazy state.
 fn lazy(arena: &RealmArena, id: NodeId) -> bool {
-    arena.get(id).is_some_and(|n| n.is_html_named("img") && n.plain_attr("loading").is_some_and(|l| l.eq_ignore_ascii_case("lazy")))
+    arena.get(id).is_some_and(|n| n.is_html_named("img") && loads_lazily(n))
+}
+// …an `<img>`'s or an `<iframe>`'s `loading`: ASCII case-insensitively `lazy`.
+pub(crate) fn loads_lazily(n: &crate::dom::NodeData) -> bool {
+    n.plain_attr("loading").is_some_and(lazy_state)
+}
+pub(crate) fn lazy_state(loading: &str) -> bool {
+    loading.eq_ignore_ascii_case("lazy")
 }
 // The lazy load resumption steps of the element's request put off, if it has one: its fetch made — of the source it
 // selects now it is laid out, where its `sizes` is `auto` and so its own width (HTML), else the one it had.
@@ -630,49 +646,53 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
         }
     }
     let arena = crate::dom::realm(scope, cid);
-    let url = arena.image(id).and_then(|r| {
-        let request = if r.current.id == load { Some(&r.current) } else { r.pending.as_ref().filter(|p| p.id == load) };
-        request.map(|q| q.url.clone())
-    });
+    let url = arena.image(id).and_then(|r| r.request(load)).map(|r| r.url.clone());
     let (Some(url), Some(doc)) = (url, crate::dom::node_document(scope, id)) else { return };
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
-// The margin a lazy image's intersection with the viewport is taken with (HTML's "lazy load scroll margin", the user
-// agent's to choose): Chrome's on a fast connection.
+// The margin a lazy image's or frame's intersection with the viewport is taken with (HTML's "lazy load scroll margin", the
+// user agent's to choose): Chrome's on a fast connection.
 const LAZY_SCROLL_MARGIN: f64 = 1250.0;
 
 impl RealmArena {
-    // Whether an image of realm `of`'s document — or, None, of any document's, a frame's among them — has a fetch its lazy
-    // loading put off.
+    // Whether an image or a frame of realm `of`'s document — or, None, of any document's, a frame's among them — has a load
+    // its lazy loading put off.
     pub(crate) fn lazy_pending(&self, of: Option<i32>) -> bool {
-        self.lazy_images.iter().any(|&(el, _)| self.get(el).is_some_and(|n| of.is_none_or(|cid| n.realm == cid)))
+        let images = self.lazy_images.iter().map(|&(el, _)| el);
+        images.chain(self.frame_navigations.put_off()).any(|el| self.get(el).is_some_and(|n| of.is_none_or(|cid| n.realm == cid)))
     }
 }
-// __dom.imageLazyPending() -> whether one of the calling realm's document has (`lazy_pending`): what the rendering update
-// asks before it lays out to resume one (dom-nodes.js `resumeLazyImages`).
+// Those of `loads` in realm `cid`'s document the lazy load intersection observer loads now, its layout current: each that
+// intersects the viewport, it and every scrollport on the way up to it grown by `LAZY_SCROLL_MARGIN`.
+// (…the observer's root the top-level viewport: a frame's none while its container, or one of its ancestors' up the frame
+// tree, is that far from its document's viewport — Chrome and Firefox, rv `lazy2`)
+pub(crate) fn lazy_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, loads: Vec<NodeId>) -> Vec<NodeId> {
+    let margin = [Margin { value: LAZY_SCROLL_MARGIN, percent: false }; 4];
+    let kept = Default::default();
+    let mut due = loads;
+    let arena = crate::dom::realm(scope, cid);
+    due.retain(|&el| arena.get(el).is_some_and(|n| n.realm == cid));
+    due.retain(|&el| crate::intersection::observe_in_top_viewport(scope, el, &NO_MARGIN, &margin, &[0.0], &kept).is_some_and(|(seen, _)| seen.intersection.is_some()));
+    due
+}
+// __dom.lazyLoadsPending() -> whether one of the calling realm's document has (`lazy_pending`): what the rendering update
+// asks before it lays out to resume one (dom-nodes.js `resumeLazyLoads`).
 fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).lazy_pending(Some(cid)));
 }
 // __dom.imageLazyResume(host) — at the rendering update, its layout current: the lazy load intersection observer's steps
-// for the calling realm's lazy images — each that intersects the viewport, it and every scrollport on the way
-// up to it grown by `LAZY_SCROLL_MARGIN`, its fetch made
-// (`resume`); one gone, or whose request a later one aborted, forgotten.
+// for the calling realm's lazy images — each due now (`lazy_due`) its fetch made (`resume`); one gone, or whose request a
+// later one aborted, forgotten.
 fn lazy_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
     let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let mut lazy = std::mem::take(&mut arena.lazy_images);
     lazy.retain(|&(el, load)| arena.get(el).is_some() && arena.image(el).is_some_and(|r| r.live(load)));
+    let waiting = lazy.iter().map(|&(el, _)| el).collect();
     arena.lazy_images = lazy;
-    let margin = [Margin { value: LAZY_SCROLL_MARGIN, percent: false }; 4];
-    // (…the observer's root the top-level viewport: a frame's images none while its container, or one of its ancestors'
-    // up the frame tree, is that far from its document's viewport — Chrome and Firefox, rv `lazy2`)
-    let arena = crate::dom::realm(scope, cid);
-    let mut due: Vec<NodeId> = arena.lazy_images.iter().map(|&(el, _)| el).filter(|&el| arena.get(el).is_some_and(|n| n.realm == cid)).collect();
-    let kept = Default::default();
-    due.retain(|&el| crate::intersection::observe_in_top_viewport(scope, el, &NO_MARGIN, &margin, &[0.0], &kept).is_some_and(|(seen, _)| seen.intersection.is_some()));
-    for el in due {
+    for el in lazy_due(scope, cid, waiting) {
         resume(scope, cid, el, host);
     }
 }
@@ -785,15 +805,16 @@ pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u3
 // An element task of the image `id`'s for request `load` queued `due` ms from now (HTML "queue an element task on the DOM
 // manipulation task source"), its document's load waiting for it (a load gate, whose due a visit steps the event loop to:
 // frame_navigation.rs `loadDueIn`).
-// …its gate's number (none for a cancelled one's, a plain task: its document's abort delays the load by none of its
-// fetches).
+// …its gate's number (none for a plain task: a lazily loaded one's, and a cancelled one's, its document's abort delaying the load
+// by none of its fetches).
 fn queue_task(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u32, task: Task, due: f64) -> Option<u32> {
     let el = crate::dom::node_value(scope, Some(id));
     let (n, t) = (v8::Integer::new_from_unsigned(scope, load).into(), v8::Integer::new_from_unsigned(scope, task as u32).into());
     let data = v8::Array::new_with_elements(scope, &[el, n, t]);
     let step = v8::Function::builder(run_task).data(data.into()).build(scope)?;
-    if task == Task::Cancelled {
-        crate::timers::queue_task(scope, step);
+    let lazy = crate::dom::dom(scope).arena.image(id).and_then(|r| r.request(load)).is_some_and(|r| r.lazy);
+    if lazy || task == Task::Cancelled {
+        crate::timers::queue_task_in(scope, step, due);
         return None;
     }
     let due = v8::Number::new(scope, due.max(0.0)).into();

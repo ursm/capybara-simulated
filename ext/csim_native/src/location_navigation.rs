@@ -289,6 +289,7 @@ fn fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, handling: Han
     if !fire(scope, cid, Firing { kind, url: &new, same_document: true, initiator, download: None })? {
         return Some(true);
     }
+    realm(scope, cid).let_lazy_frame_go(cid);
     crate::session_history::navigate_to_fragment(realm(scope, cid), cid, &new, push);
     let (old, new) = (v8::String::new(scope, &old)?.into(), v8::String::new(scope, &new)?.into());
     let kind = v8::String::new(scope, kind)?.into();

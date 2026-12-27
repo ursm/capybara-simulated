@@ -1282,12 +1282,13 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
 
 // Whether realm `realm` has asked for a rendering update: an animation frame callback, an observation, the focus fixup or a
 // scroll event owed at it (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`, scroll_events.rs), a CSS image owed its fetch
-// there (rendered.rs `CssImages::owed`), or an autofocus candidate a flush is owed for.
+// there (rendered.rs `CssImages::owed`), an autofocus candidate a flush is owed for, or a frame lazy loading put off and no update
+// has looked at.
 fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
     let own = arena.realm_state(realm).is_some_and(|st| {
         !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.timers.canvases_owed.is_empty() || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
     });
-    own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm)
+    own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm) || arena.lazy_frames_unseen(realm)
 }
 
 // __dom.nextTimerDelay() -> the time, on its clock, to the next work the calling realm's event loop has due — 0 for a

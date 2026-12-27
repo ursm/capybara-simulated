@@ -144,9 +144,35 @@ impl RealmArena {
         self.get(id).is_some_and(|n| n.is_html_named("fieldset"))
     }
 
+    // Whether `id` is in the skipped contents of an element up its flat tree.
+    fn in_skipped_contents(&self, id: NodeId, kept: &Clips) -> bool {
+        let mut passed = Vec::new();
+        let mut at = id;
+        let skipped = loop {
+            let Some(around) = crate::geometry::flat_parent(self, at) else { break false };
+            if let Some(skipped) = kept.skipped_in(around) {
+                break skipped;
+            }
+            passed.push(around);
+            let plain = self.get(around).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.traits & crate::layout::TRAIT_SKIPS == 0);
+            if !plain && crate::rendered::skips(self, around) {
+                break true;
+            }
+            at = around;
+        };
+        for around in passed {
+            kept.keep_skipped_in(around, skipped);
+        }
+        skipped
+    }
+
     // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox), and
-    // a point for one in a `<defs>` or the like, which intersects as any box does (both).
-    fn intersection_bounds(&self, target: NodeId) -> Option<[f64; 4]> {
+    // a point for one in a `<defs>` or the like, which intersects as any box does (both) — and none in skipped contents, a closed
+    // `<details>`'s or a `content-visibility: hidden` box's (css-contain-2 §4: "as if it was not rendered", both).
+    fn intersection_bounds(&self, target: NodeId, kept: &Clips) -> Option<[f64; 4]> {
+        if self.in_skipped_contents(target, kept) {
+            return None;
+        }
         match crate::svg_geometry::outer_svg(self, target) {
             Some(_) => crate::svg_geometry::rect_in_viewport(self, target, true).or_else(|| crate::svg_geometry::unseen_rect(self, target)),
             None => crate::geometry::rendered_box(self, target),
@@ -157,7 +183,7 @@ impl RealmArena {
     // scrollport on the way grown by `scroll`, and whether it is under that root.
     fn clipped_up(&self, from: NodeId, mut rect: Option<[f64; 4]>, root: Option<NodeId>, scroll: &[Margin; 4], kept: &Clips) -> (Option<[f64; 4]>, bool) {
         let mut reached_root = root.is_none();
-        if rect.is_none() {
+        if rect.is_none() || self.in_skipped_contents(from, kept) {
             return (None, reached_root);
         }
         // (…what clips an SVG element inside its outer `<svg>`)
@@ -197,7 +223,7 @@ impl RealmArena {
     // One target's observation against `root_rect` (`root_intersection_rect`) of `root`, in its own document, its
     // thresholds ascending, the scrollports between them grown by `scroll`.
     pub(crate) fn observe_intersection(&self, target: NodeId, root: Option<NodeId>, root_rect: Option<[f64; 4]>, scroll: &[Margin; 4], thresholds: &[f64], kept: &Clips) -> Observation {
-        let bounds = self.intersection_bounds(target);
+        let bounds = self.intersection_bounds(target, kept);
         match self.clipped_up(target, bounds, root, scroll, kept) {
             (rect, true) => Observation::of(bounds, rect.zip(root_rect).and_then(|(r, root)| intersect(r, root)), thresholds),
             // (…a target not under its root is skipped: no box, no intersection — the spec's zeros, Chrome's)
@@ -257,7 +283,7 @@ impl FrameMap {
 pub(crate) fn observe_in_top_viewport(scope: &mut v8::PinScope<'_, '_>, target: NodeId, margin: &[Margin; 4], scroll: &[Margin; 4], thresholds: &[f64], kept: &Clips) -> Option<(Observation, [f64; 4])> {
     let mut realm = crate::dom::dom(scope).arena.get(target)?.realm;
     let (bounds, mut rect) = crate::rendered::measured_in(scope, realm, kept, |arena| {
-        let bounds = arena.intersection_bounds(target);
+        let bounds = arena.intersection_bounds(target, kept);
         (bounds, arena.clipped_up(target, bounds, None, scroll, kept).0)
     });
     let mut frames = Vec::new();

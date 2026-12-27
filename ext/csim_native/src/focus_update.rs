@@ -750,7 +750,8 @@ fn focus_method_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         }
         owe_fixup_of(scope, Some(area));
     }
-    if scrolls {
+    // (…a frame, whose document has the focus, not scrolled to: Chrome 159 and Firefox 162)
+    if scrolls && !crate::dom::realm(scope, realm).get(el).is_some_and(|n| n.is_frame()) {
         crate::scroll_into_view::scroll_focused(scope, realm, el);
     }
 }

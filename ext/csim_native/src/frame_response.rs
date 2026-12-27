@@ -440,9 +440,8 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         None => now(scope, host)?,
     };
     let arena = realm(scope, cid);
-    let node = arena.get(container);
     let dest = crate::frame_navigation::destination(arena, container);
-    let policy = node.map_or("", crate::url_ops::referrer_policy_attribute);
+    let policy = arena.frame_referrer_policy(container);
     let sandbox = arena.frame_target(container).sandbox;
     let activated = arena.frame_navigation_activated(container);
     let active = arena.frame_realm(container);
