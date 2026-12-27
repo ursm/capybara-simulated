@@ -2085,9 +2085,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         // (…its scripting flag the context's node document's: off for one with no browsing context — a DOMParser's, a
         // `createHTMLDocument` one's — or one sandboxed against scripts, a `<noscript>`'s content then markup: HTML "parse
         // HTML from a string", "scripting is disabled")
-        let scripting = context_doc.is_some_and(|d| {
-            arena.document_states.has_browsing_context(d) && !arena.get(d).is_some_and(|n| arena.scripts_sandboxed(n.realm))
-        });
+        let scripting = context_doc.is_some_and(|d| arena.scripting_enabled(d));
         let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
         let declarative = args.get(4).boolean_value(scope);
         let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form.is_some().then_some(2), opts);

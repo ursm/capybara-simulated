@@ -201,6 +201,37 @@ RSpec.describe 'Sandboxing' do
     expect(got).to eq([1, 1, 0])
   end
 
+  # …and written back as the text it is where scripting is enabled for its node document, escaped where it is not: a
+  # DOMParser's, a template's contents, an SVG element of the name (Chrome 159 and Firefox 162 alike, as all below).
+  it "writes a noscript's text as it is where its document has scripting enabled" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><noscript id=n><b>x</b> & <</noscript>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~'JS')
+      (() => {
+        const markup = '<noscript><b>&amp;</b></noscript>';
+        const inert = new DOMParser().parseFromString('', 'text/html');
+        inert.body.append(Object.assign(inert.createElement('noscript'), { textContent: '<&' }));
+        const template = document.createElement('template');
+        template.innerHTML = markup;
+        template.content.firstChild.textContent = '<&';
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'noscript'), { textContent: '<&' }));
+        const before = inert.body.innerHTML, adopted = document.adoptNode(inert.body.firstChild).outerHTML;
+        return [n.innerHTML, n.outerHTML, n.getHTML(), before, adopted, template.innerHTML, svg.innerHTML, new XMLSerializer().serializeToString(n.firstChild)];
+      })()
+    JS
+    expect(got).to eq([
+      '<b>x</b> & <',
+      '<noscript id="n"><b>x</b> & <</noscript>',
+      '<b>x</b> & <',
+      '<noscript>&lt;&amp;</noscript>',
+      '<noscript><&</noscript>',
+      '<noscript>&lt;&amp;</noscript>',
+      '<noscript>&lt;&amp;</noscript>',
+      '&lt;b&gt;x&lt;/b&gt; &amp; &lt;'
+    ])
+  end
+
   # `allow-top-navigation-by-user-activation` lets a sandboxed document navigate its top-level traversable only with its
   # window's transient activation (HTML "allowed by sandboxing to navigate"): a script of its at load is refused — its
   # `open()` of the top by name null (Chrome, measured: `_top`'s) — a click is not.

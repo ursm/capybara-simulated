@@ -14,7 +14,7 @@ pub(crate) const VOID: [&str; 18] = [
     "param", "source", "track", "wbr",
 ];
 // The HTML elements whose text is written as it is — the parser reads their content as raw text, so escaping it would
-// not round-trip. (Not `noscript`: this driver parses with scripting disabled, so its content is elements.)
+// not round-trip — and where scripting is enabled for the node, `<noscript>`.
 const RAW_TEXT: [&str; 7] = ["style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext"];
 
 struct Writer<'a> {
@@ -46,18 +46,19 @@ impl Writer<'_> {
     }
 
     // The work still to do, last first — a walk with its own stack, so a tree of any depth serializes (and none
-    // overflows the native one): a node to write (its parent's text raw, or not), or markup to append.
+    // overflows the native one): a node to write (its parent's text raw, or not; scripting enabled for it, or not), or
+    // markup to append.
     fn run(&mut self, mut stack: Vec<Task>) {
         while let Some(task) = stack.pop() {
             match task {
                 Task::Markup(units) => self.out.extend_from_slice(&units),
-                Task::Node(id, raw) => {
+                Task::Node(id, raw, scripting) => {
                     let Some(n) = self.arena.get(id) else { continue };
                     match n.kind {
                         NodeKind::Element => {
                             if let Some(name) = self.start_tag(n) {
                                 stack.push(Task::Markup(format!("</{name}>").encode_utf16().collect()));
-                                self.children(id, &mut stack);
+                                self.children(id, scripting, &mut stack);
                             }
                         }
                         NodeKind::Text if raw => self.out.extend_from_slice(&n.data),
@@ -89,17 +90,19 @@ impl Writer<'_> {
 
     // Queue the children of `id` (a `<template>`'s: its contents) — and, before them, a host's shadow root where one
     // is asked for.
-    fn children(&self, id: NodeId, stack: &mut Vec<Task>) {
+    fn children(&self, id: NodeId, scripting: bool, stack: &mut Vec<Task>) {
         let Some(n) = self.arena.get(id) else { return };
-        let parent = if n.kind == NodeKind::Element && n.is_html_named("template") { n.template_content } else { Some(id) };
-        let raw = n.kind == NodeKind::Element && n.ns == ns!(html) && RAW_TEXT.contains(&&*n.local_name);
+        // (…a template's contents in a document of no browsing context)
+        let template = n.kind == NodeKind::Element && n.is_html_named("template");
+        let (parent, scripting_in) = if template { (n.template_content, false) } else { (Some(id), scripting) };
+        let raw = n.kind == NodeKind::Element && n.ns == ns!(html) && (RAW_TEXT.contains(&&*n.local_name) || (scripting && &*n.local_name == "noscript"));
         if let Some(parent) = parent.and_then(|p| self.arena.get(p)) {
-            stack.extend(parent.children.iter().rev().map(|&c| Task::Node(c, raw)));
+            stack.extend(parent.children.iter().rev().map(|&c| Task::Node(c, raw, scripting_in)));
         }
         if let Some((_, open)) = self.shadows.iter().find(|(host, _)| *host == id) {
             if let Some(root) = n.shadow_root {
                 stack.push(Task::Markup("</template>".encode_utf16().collect()));
-                self.children(root, stack);
+                self.children(root, scripting, stack);
                 stack.push(Task::Markup(open.clone()));
             }
         }
@@ -144,7 +147,7 @@ impl Writer<'_> {
 }
 
 enum Task {
-    Node(NodeId, bool),
+    Node(NodeId, bool, bool),
     Markup(Vec<u16>),
 }
 
@@ -163,13 +166,14 @@ fn attribute_name(n: &NodeData, key: &str) -> String {
     }
 }
 
-// `id`'s children serialized — or, `outer`, `id` itself — with the shadow roots `shadows` names.
-pub(crate) fn html(arena: &RealmArena, id: NodeId, outer: bool, shadows: &[(NodeId, Vec<u16>)]) -> Vec<u16> {
+// `id`'s children serialized — or, `outer`, `id` itself — `scripting` enabled for it or not (`RealmArena::scripting_enabled`
+// of its node document), with the shadow roots `shadows` names.
+pub(crate) fn html(arena: &RealmArena, id: NodeId, outer: bool, scripting: bool, shadows: &[(NodeId, Vec<u16>)]) -> Vec<u16> {
     let mut w = Writer { arena, shadows, base: None, out: Vec::new() };
     let mut stack = Vec::new();
     match arena.get(id) {
-        Some(n) if outer && n.kind == NodeKind::Element => stack.push(Task::Node(id, false)),
-        Some(_) if !outer => w.children(id, &mut stack),
+        Some(n) if outer && n.kind == NodeKind::Element => stack.push(Task::Node(id, false, scripting)),
+        Some(_) if !outer => w.children(id, scripting, &mut stack),
         _ => {}
     }
     w.run(stack);
@@ -178,14 +182,14 @@ pub(crate) fn html(arena: &RealmArena, id: NodeId, outer: bool, shadows: &[(Node
 
 // …a node's children written inside the elements `holders`, innermost first — their start tags, attributes and all, around
 // what they are not asked to hold of their own.
-pub(crate) fn html_in(arena: &RealmArena, id: NodeId, holders: &[NodeId], base: Option<ada_url::Url>) -> Vec<u16> {
+pub(crate) fn html_in(arena: &RealmArena, id: NodeId, holders: &[NodeId], scripting: bool, base: Option<ada_url::Url>) -> Vec<u16> {
     let mut w = Writer { arena, shadows: &[], base, out: Vec::new() };
     let mut ends = Vec::new();
     for n in holders.iter().rev().filter_map(|&h| arena.get(h)) {
         ends.extend(w.start_tag(n));
     }
     let mut stack = Vec::new();
-    w.children(id, &mut stack);
+    w.children(id, scripting, &mut stack);
     w.run(stack);
     for name in ends.iter().rev() {
         w.push(&format!("</{name}>"));
@@ -667,7 +671,9 @@ fn serialize_html(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         }
     }
     let shadows = if serializable || !roots.is_empty() { serializable_shadows(scope, cid, id, serializable, &roots) } else { Vec::new() };
-    let out = html(crate::dom::realm(scope, cid), id, outer, &shadows);
+    let doc = crate::dom::node_document(scope, id);
+    let arena = crate::dom::realm(scope, cid);
+    let out = html(arena, id, outer, doc.is_some_and(|d| arena.scripting_enabled(d)), &shadows);
     let out = crate::dom::utf16_value(scope, &out);
     rv.set(out);
 }

@@ -108,6 +108,11 @@ impl RealmArena {
     pub(crate) fn scripts_sandboxed(&self, realm: i32) -> bool {
         self.sandboxed(realm, crate::sandbox::SCRIPTS)
     }
+    // Whether scripting is enabled for the nodes of the document `doc`: it has a browsing context, and is not sandboxed
+    // against scripts.
+    pub(crate) fn scripting_enabled(&self, doc: NodeId) -> bool {
+        self.document_states.has_browsing_context(doc) && !self.get(doc).is_some_and(|n| self.scripts_sandboxed(n.realm))
+    }
     // HTML "prepare the script element" — for one no parser is preparing (its children changed, it was connected, its
     // `src` set), and for the parser's import maps — as far as the element decides it: an "already started" one, one with
     // neither a `src` nor child text, one not connected, and one whose type runs as nothing here (a data block,
