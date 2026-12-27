@@ -175,6 +175,9 @@
 - **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
 - A frame's `srcdoc`, `about:blank` or `blob:` document has the content security and referrer policy its page had as the
   frame's navigation began: not one of a `<meta>` that came after.
+- **`<iframe loading="lazy">` is loaded as it nears the viewport**, as in Chrome and Firefox: one far down the page makes no
+  request and is at `about:blank`, to `within_frame` too, until the page is scrolled near it (`scroll_to`, a click on it), its
+  `loading` is changed, or a link or a script navigates it. One in a closed `<details>`, or that is `display: none`, waits to be shown.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
 ### Editing
@@ -512,6 +515,7 @@
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
+- A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.

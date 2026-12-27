@@ -566,16 +566,19 @@ fn load_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // loading, which its load waits for, where it is not completely loaded (`DOC_LOAD_FLUSH`: HTML leaves open which CSS
 // fetches delay the load event, csswg-drafts#1088 — Chrome 156 and Firefox 159 both hold the load for a CSS background
 // image, measured 2026-11-01); then its load gates run (`runGate(id)` each: load_gates.rs `flush`) and its load due or
-// not (`load_due_now`) — none where it fired already, or something delays it still (fired once nothing does), its
-// parent's asked about it (`DOC_LOAD_ASK_PARENT`) where a navigation aborted it; else its readiness `complete` (`DOC_LOAD_READY` where that changed it), its load at its window (`DOC_LOAD_FIRE`: from here until its
-// page shows a `document.open()` in a handler mutes the load of what is written, `Lifecycle::mute_load`, the place of
-// its parent's load, which it delays, kept for it — ahead of what its handlers and its container's queue, as the
-// browsers that fire the parent's load in this task have it: timers.rs `Timers::load_place`), `pageshow` as its page
-// shows (`DOC_LOAD_SHOW`), "completely finish loading" (`DOC_LOAD_FINISH`: the bindings begin the declarative refresh
-// that waited for it, `docFinishLoading`), its FontFaceSet pending on the environment no more (`DOC_LOAD_FONTS`), its
-// navigation timing entry queued where one is observed (`DOC_LOAD_ENTRY`), and its parent's load asked about again — or,
-// a document opened as its window's `load` was being fired, no `load` of its own: its readiness complete, its parent's
-// asked about. Over with `DOC_LOAD_OVER`, its load fired by none of it, or `DOC_LOAD_FIRED`.
+// not (`load_due_now`) — asked again, where something delayed it, once a frame lazy loading put off that no rendering
+// update has looked at was looked at (`DOC_LOAD_LOOK`), as by the one a browser runs meanwhile: one near the viewport
+// delays it from here on — none where it fired already, or something delays it still (fired once nothing does), its
+// parent's asked about it (`DOC_LOAD_ASK_PARENT`) where a navigation aborted it; else its readiness `complete`
+// (`DOC_LOAD_READY` where that changed it), its load at its window (`DOC_LOAD_FIRE`: from here until its page shows a
+// `document.open()` in a handler mutes the load of what is written, `Lifecycle::mute_load`, the place of its parent's
+// load, which it delays, kept for it — ahead of what its handlers and its container's queue, as the browsers that fire
+// the parent's load in this task have it: timers.rs `Timers::load_place`), `pageshow` as its page shows
+// (`DOC_LOAD_SHOW`), "completely finish loading" (`DOC_LOAD_FINISH`: the bindings begin the declarative refresh that
+// waited for it, `docFinishLoading`), its FontFaceSet pending on the environment no more (`DOC_LOAD_FONTS`), its
+// navigation timing entry queued where one is observed (`DOC_LOAD_ENTRY`), and its parent's load asked about again —
+// or, a document opened as its window's `load` was being fired, no `load` of its own: its readiness complete, its
+// parent's asked about. Over with `DOC_LOAD_OVER`, its load fired by none of it, or `DOC_LOAD_FIRED`.
 const DOC_LOAD_OVER: u32 = 0;
 const DOC_LOAD_FIRED: u32 = 1;
 const DOC_LOAD_CONTENT_LOADED: u32 = 2;
@@ -587,6 +590,7 @@ const DOC_LOAD_SHOW: u32 = 7;
 const DOC_LOAD_FINISH: u32 = 8;
 const DOC_LOAD_FONTS: u32 = 9;
 const DOC_LOAD_ENTRY: u32 = 10;
+const DOC_LOAD_LOOK: u32 = 11;
 // …at the phases it names.
 const PHASE_BEGIN: u32 = 0;
 const PHASE_FLUSH: u32 = 1;
@@ -600,6 +604,7 @@ const PHASE_ENTRY: u32 = 8;
 const PHASE_PARENT: u32 = 9;
 const PHASE_OVER: u32 = 10;
 const PHASE_FIRED: u32 = 11;
+const PHASE_LOOKED: u32 = 12;
 fn load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let phase = args.get(0).uint32_value(scope).unwrap_or(PHASE_OVER);
     let cid = realm_id(scope);
@@ -609,9 +614,10 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set_uint32(match phase {
         PHASE_BEGIN => step(DOC_LOAD_CONTENT_LOADED, PHASE_FLUSH),
         PHASE_FLUSH if !lifecycle_of(scope, doc).completely_loaded => step(DOC_LOAD_FLUSH, PHASE_DUE),
-        PHASE_FLUSH | PHASE_DUE => match load_due_now(scope, cid, doc, args.get(1)) {
+        PHASE_FLUSH | PHASE_DUE | PHASE_LOOKED => match load_due_now(scope, cid, doc, args.get(1), phase == PHASE_LOOKED) {
             Due::Not => step(DOC_LOAD_OVER, PHASE_OVER),
             Due::Aborted => step(DOC_LOAD_ASK_PARENT, PHASE_OVER),
+            Due::Look => step(DOC_LOAD_LOOK, PHASE_LOOKED),
             Due::Fire { ready_changed, muted } => {
                 let next = if muted { PHASE_MUTED } else { PHASE_FIRE };
                 if ready_changed { step(DOC_LOAD_READY, next) } else { load_phase(scope, cid, doc, next) }
@@ -651,14 +657,16 @@ fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u3
 }
 // Whether the load of realm `cid`'s document `doc` is due as its load task runs (HTML "the end" steps 8-9): not where it
 // fired already, or something delays it still (its images, its frames: `load_delayed_here`); `Aborted` where a navigation
-// aborted it as it parsed — its load delays its parent's no more; else, its load gates run (`run_gate` each), fired from
-// here, nothing delaying it, its readiness `complete` (step 9.1).
+// aborted it as it parsed — its load delays its parent's no more; `Look` where something delayed it and its lazy frames are
+// to be looked at first (not `looked` yet); else, its load gates run (`run_gate` each), fired from here, nothing delaying it,
+// its readiness `complete` (step 9.1).
 enum Due {
     Not,
     Aborted,
+    Look,
     Fire { ready_changed: bool, muted: bool },
 }
-fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gate: v8::Local<'_, v8::Value>) -> Due {
+fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gate: v8::Local<'_, v8::Value>, looked: bool) -> Due {
     let lc = lifecycle_of(scope, doc);
     if lc.load_fired {
         return Due::Not;
@@ -676,6 +684,7 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
         hold_load(crate::dom::realm(scope, cid), cid);
         return Due::Not;
     }
+    let delayed = crate::dom::realm(scope, cid).realm_state(cid).is_some_and(|s| s.load_delay != 0 || s.load_gates.pending());
     if let Ok(run) = v8::Local::<v8::Function>::try_from(run_gate) {
         crate::load_gates::flush(scope, cid, run);
     }
@@ -700,6 +709,9 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     if navigates || arena.load_delayed_here(cid) {
         hold_load(arena, cid);
         return Due::Not;
+    }
+    if delayed && !looked && arena.lazy_frames_unseen(cid) {
+        return Due::Look;
     }
     set_load_delay(scope, cid, 0);
     let lc = lifecycle_of(scope, doc);

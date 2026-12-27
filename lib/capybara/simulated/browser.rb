@@ -8696,7 +8696,7 @@ module Capybara
             @image_fetch_results[id] = slot
             next id
           end
-          slot = {began: began.to_f, slept: 0.0, done: false, result: nil}
+          slot = {began: began.to_f, started: Process.clock_gettime(Process::CLOCK_MONOTONIC), slept: 0.0, done: false, result: nil}
           @image_fetch_flights[flight] = slot
           @image_fetch_results[id] = slot
           spawn_app_request_thread do
@@ -12730,6 +12730,7 @@ module Capybara
 
           step = due.ceil.clamp(0, VISIT_LOAD_BUDGET_MS - waited)
           stalled = step.zero? ? stalled + 1 : 0
+          await_images_within step if image_fetches_pending?
           @runtime.run_loop_step(step, SETTLE_MAX_ITER_TASKS, yield_on_gen: false)
           waited += step
         end
@@ -12741,6 +12742,19 @@ module Capybara
       # none of one begun after the load, which a browser's driver does not wait for either.
       private def await_load_images(deadline)
         while image_fetches_pending? && @runtime.call('loadWaitsOnImages') == true && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          await_image_fetch(deadline)
+        end
+      end
+
+      # …and one the load waits for none of, a lazy one, for as long as it may land in the next `ms` of the clock: until its
+      # thread has been at work for the time from its beginning to then.
+      private def await_images_within(ms)
+        at = @runtime.realm_direct_call(0, 'eventLoopNow').to_f + ms
+        while image_fetches_pending?
+          deliver_image_fetches
+          deadline = @image_fetch_results.each_value.map {|slot| slot[:started] + ((at - slot[:began]) / 1000.0) }.max
+          break if deadline.nil? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
           await_image_fetch(deadline)
         end
       end
