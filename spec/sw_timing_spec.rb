@@ -273,9 +273,14 @@ RSpec.describe "a request's timing with a service worker", :app_answers_every_ho
           const began = w.performance.now(), over = new Promise((r) => { element.onload = () => r('load'); element.onerror = () => r('error'); });
           d.head.append(element);
           const event = await over;
-          const {worker, redirects, at} = await entry(w, url);
-          return [event, w.performance.now() - began > at[3] * 100 - 10, worker, redirects, at.slice(2)];
+          const elapsed = w.performance.now() - began, {worker, redirects, at} = await entry(w, url);
+          const [{duration}] = w.performance.getEntriesByName(new URL(url, location.href).href, 'resource');
+          return [event, elapsed > duration - 1, worker, redirects, at.slice(2)];
         };
+        // (…the script time of the worker's first event is on the page's clock with its answer, and none on the event loop's,
+        // which its next timer falls due on: that event over, and the loop's clock past it, before any is timed)
+        await w.fetch('/s/hit.svg?made=first');
+        await wait(100);
         for (const [kind, [name, extension, attributes, source]] of Object.entries(#{kinds.to_json})) {
           seen[kind] = [
             await through(kind, name, extension, attributes, source, `/s/hit.${extension}?made=${kind}`),
