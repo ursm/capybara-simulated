@@ -671,6 +671,17 @@ RSpec.describe 'View transitions' do
     expect(valid).to eq(['*', ' a ', 'a.b', '.a.b', ' .a '])
   end
 
+  # (…level 2 has `*` stand for any type)
+  it 'has no `*` for a type' do
+    expect(session.evaluate_script(<<~JS)).to eq([true, false, 'SyntaxError'])
+      (() => {
+        const supported = ['a, b', '*'].map((types) => CSS.supports(`selector(:active-view-transition-type(${types}))`));
+        try { document.querySelector(':active-view-transition-type(*)'); } catch (e) { return [...supported, e.name]; }
+        return supported;
+      })()
+    JS
+  end
+
   it 'has `@view-transition` in the CSSOM' do
     expect(session.evaluate_script(<<~JS)).to eq([['@view-transition { navigation: auto; types: a b; }', 'auto', %w[a b]], ['@view-transition { }', '', []]])
       (() => {
