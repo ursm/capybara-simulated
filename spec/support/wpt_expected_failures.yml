@@ -3859,8 +3859,6 @@ css/css-typed-om/the-stylepropertymap/properties/font-presentation.html:
 - 'Can set ''font-presentation'' to var() references:  var(--A)'
 css/css-typed-om/the-stylepropertymap/properties/font-variant-alternates.html:
 - 'Can set ''font-variant-alternates'' to the ''historical-forms'' keyword: historical-forms'
-css/css-typed-om/the-stylepropertymap/properties/font.html:
-- "'font' does not support 'caption'"
 css/css-typed-om/the-stylepropertymap/properties/grid-start-end.html:
 - 'Setting ''grid-column-end'' to a number: calc(2 + 3) throws TypeError'
 - 'Setting ''grid-column-start'' to a number: calc(2 + 3) throws TypeError'

@@ -290,6 +290,8 @@
   would have been in a block container, as in Chrome (Firefox leaves it at the start).
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
   numbers with a space between them (`12 34`) too.
+- **The system fonts of the `font` shorthand** (`font: caption`, `menu`, `status-bar` and the rest), each `16px Arial`, as Chrome's are
+  with no desktop to ask. A canvas's `font` takes them for the same.
 - A `matrix()` or a `matrix3d()` under `zoom` is moved as far as the zoom has it, and a `zoom` between an element and the parent it
   inherits a length from is counted, as in Chrome. `computedStyleMap()` tells lengths unzoomed, as `getComputedStyle` does.
 - `polygon(round 10px, …)` rounds the corners of a `clip-path` or an `offset-path`, as in Chrome, and an `offset-path` takes a fill rule
