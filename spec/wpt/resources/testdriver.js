@@ -225,7 +225,13 @@
         state[a.pointer] = { type: a.pointerType || 'mouse', x: 0, y: 0, target: null, down: false };
       }
     }
-    for (var j = 0; j < actions.length; j++) performAction(state, actions[j]);
+    for (var j = 0; j < actions.length; j++) {
+      // (…a pause of the page's time, its tasks run meanwhile)
+      if (actions[j].kind === 'pause' && actions[j].duration > 0) await new Promise(function (resolve) { setTimeout(resolve, actions[j].duration); });
+      else performAction(state, actions[j]);
+      // (…a touch's events each a task of their own)
+      if (actions[j].pointerType === 'touch') await new Promise(function (resolve) { setTimeout(resolve, 0); });
+    }
     return settled();
   }
 

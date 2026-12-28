@@ -101,6 +101,12 @@ WICG_REPORTS = lambda {|what|
 }
 DOCUMENT_POLICY_REPORTS = WICG_REPORTS.call("Document Policy's `document-policy-violation` (wicg.github.io/document-policy)")
 DEPRECATION_REPORTS     = WICG_REPORTS.call('`deprecation` (wicg.github.io/deprecation-reporting)')
+VIEW_TRANSITIONS_CHROME = lambda {|what|
+  "Unratified: #{what} of CSS View Transitions 2, an Editor's Draft still moving, which Chrome 159 ships and Firefox 162 " \
+    'does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): of level 2 the driver has what both ' \
+    'ship, the types, the classes and the cross-document transitions; re-audit when a second engine ships it.'
+}
+ELEMENT_TRANSITIONS = VIEW_TRANSITIONS_CHROME.call('the element-scoped transitions (`Element.startViewTransition()`)')
 PROPOSAL_OUT = {
   'reporting/crashReport-test.html' =>
     'Unratified: `window.crashReport`, the Crash Reporting proposal\'s (wicg.github.io/crash-reporting), which only ' \
@@ -120,6 +126,10 @@ PROPOSAL_OUT = {
     "Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor's Draft whose syntax is still moving (the " \
     '`display: grid-lanes` form replaced `grid-template-*: masonry` in 2025). Out of scope per CLAUDE.md rule 1 ' \
     '("Unratified specs default OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.',
+  'css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html' => ELEMENT_TRANSITIONS,
+  'css/css-view-transitions/scoped/' => ELEMENT_TRANSITIONS,
+  'css/css-view-transitions/nested/' => VIEW_TRANSITIONS_CHROME.call('the nested groups (`view-transition-group`, `::view-transition-group-children()`)'),
+  'css/css-view-transitions/view-transition-waituntil-finished-promise.html' => VIEW_TRANSITIONS_CHROME.call('`ViewTransition.waitUntil()`'),
   'intersection-observer/v2/' =>
     "Unratified: IntersectionObserver v2 (`trackVisibility` / `delay` / `isVisible`, occlusion), an Editor's Draft " \
     'from 2019 that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"); ' \
@@ -142,11 +152,15 @@ MEDIA_TRACKS_REASON =
   'are there in neither Chrome 159 nor Firefox 162 (measured 2026-12-27). Ruled out of scope by the user (CLAUDE.md ' \
   'rule 1, 2026-12-27); re-audit when an engine ships it.'
 MEDIA_TRACKS = /\b(?:AudioTrack|VideoTrack|audioTracks|videoTracks|DataCue)|-inband\.html\b/
+ELEMENT_TRANSITION_MEMBERS_REASON = VIEW_TRANSITIONS_CHROME.call('the element-scoped transitions\' members and `waitUntil()`')
+ELEMENT_TRANSITION_MEMBERS = /\bwaitUntil\(|"?\btransitionRoot\b|\AElement interface: /
 def unshipped_reason(rel, name = '')
   if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
     MASK_BORDER_REASON
   elsif rel.start_with?('html/') && "#{rel} #{name}".match?(MEDIA_TRACKS)
     MEDIA_TRACKS_REASON
+  elsif rel == 'css/css-view-transitions/idlharness.html' && name.match?(ELEMENT_TRANSITION_MEMBERS)
+    ELEMENT_TRANSITION_MEMBERS_REASON
   end
 end
 

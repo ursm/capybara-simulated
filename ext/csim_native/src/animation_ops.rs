@@ -62,7 +62,7 @@ pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) 
     let mut delay = None;
     style_op(scope, realm, |scope| {
         let d = dom(scope);
-        if d.arena.realm_state(realm).is_none() {
+        if d.arena.realm_state(realm).is_none() || d.arena.rendering_suppressed(realm) {
             return;
         }
         let now = d.arena.timeline_time(realm);
@@ -823,7 +823,7 @@ fn anim_effect_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     with_engine(scope, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let Some(e) = engine.web_animations.effects.get(&id) else { return };
-        let pseudo = e.pseudo_element.clone().or_else(|| e.target.as_ref()?.pseudo.as_ref().and_then(crate::style::pseudo_name).map(str::to_owned));
+        let pseudo = e.pseudo_element.clone().or_else(|| e.target.as_ref()?.pseudo.as_ref().and_then(crate::style::pseudo_name));
         let composite = match e.composite {
             CompositeOperation::Replace => "replace",
             CompositeOperation::Add => "add",
@@ -857,9 +857,9 @@ fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // declaration count, (property, value)…]: an effect's keyframes as `getKeyframes()` reports them — a script's as it
 // wrote them, a CSS animation's from its `@keyframes` rule.
 fn anim_keyframes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
-        let frames = engine.keyframes_text(id);
+        let frames = engine.keyframes_text(arena, id);
         let mut items: Vec<v8::Local<v8::Value>> = vec![v8::Number::new(scope, frames.len() as f64).into()];
         for (offset, computed, easing, composite, declarations) in frames {
             items.push(offset.map_or_else(|| v8::null(scope).into(), |o| v8::Number::new(scope, o).into()));

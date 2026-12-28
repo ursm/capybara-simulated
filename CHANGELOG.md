@@ -40,6 +40,16 @@
 - **`navigator.storage`**: `estimate()` counts what the origin's IndexedDB databases, caches and `localStorage` hold, against a
   quota of 10 GiB; `persist()` and `persisted()` answer `false`, as a headless Chrome does.
 
+### View transitions
+
+- **`document.startViewTransition()`**, its promises, `types`, `skipTransition()` and `document.activeViewTransition`;
+  `view-transition-name` and `view-transition-class`, the `::view-transition` pseudo-elements with their styles and
+  animations, `:active-view-transition` and `:active-view-transition-type()`. A transition runs on the page's clock: the
+  driver waits for one as for any short animation, so what a test looks for after it is the page as it ends up, and a click
+  that lands on a longer one is retried until it is over, as a click under any other overlay.
+- **`@view-transition { navigation: auto }`**: transitions from a page to the next of its origin, with the `viewTransition` of
+  `pageswap` and `pagereveal`. A test's own `visit` and a reload begin none, as in the browsers.
+
 ### Content Security Policy
 
 - **A page's Content Security Policy is enforced**, its headers' and its `<meta>`'s: scripts, `eval` and event handler
@@ -473,6 +483,7 @@
 
 ### Page APIs
 
+- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, as in Chrome and Firefox.
 - **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
   a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,

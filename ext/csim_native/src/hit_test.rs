@@ -109,9 +109,9 @@ struct Chain {
 // One question about the page's painting: the boxes in tree order (`order`, each box's place, the flex and grid items
 // of a container in their order-modified order) and the chains asked so far.
 pub(crate) struct Painting<'a> {
-    arena: &'a RealmArena,
+    pub(crate) arena: &'a RealmArena,
     // The realm's style engine, where it has one: what an element's animations and its `::backdrop` are asked of.
-    engine: Option<&'a StyleEngine>,
+    pub(crate) engine: Option<&'a StyleEngine>,
     stacking_animated: Vec<String>,
     order: FxHashMap<NodeId, f64>,
     preorder: Vec<NodeId>,
@@ -694,6 +694,14 @@ impl<'a> Painting<'a> {
         idx
     }
 
+    // The boxes `keep` takes, but one in what a box skips, in the order they are painted: the root first.
+    pub(crate) fn in_paint_order(&mut self, keep: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
+        let kept: Vec<NodeId> = self.preorder.iter().zip(&self.skipped).filter(|&(&id, &skipped)| !skipped && keep(id)).map(|(&id, _)| id).collect();
+        let (root, rest): (Vec<_>, Vec<_>) = kept.into_iter().partition(|&id| Some(id) == self.arena.layout_root);
+        let layers: Vec<Layer> = rest.iter().map(|&id| Layer::Box(id)).collect();
+        root.into_iter().chain(self.sort(&layers).into_iter().map(|i| rest[i])).collect()
+    }
+
     // Every element a hit at the viewport point `(x, y)` lands on — laid out, not clipped away there, not
     // `pointer-events: none` or `visibility: hidden`, a box of it around the point — topmost first, a generated box
     // answering as its element; `all` false keeps the topmost alone. The root last, for the canvas it paints: the area
@@ -715,32 +723,40 @@ impl<'a> Painting<'a> {
     fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
         self.seen_at(Some([x, y]));
+        let [w, h] = self.arena.viewport;
+        let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
+        // (…the root alone while a view transition has the page's rendering suppressed: CSS View Transitions 1 §6.3, Chrome —
+        // but under a modal dialog, which makes the root inert, the dialog as ever: Chrome and Firefox)
+        if self.arena.rendering_suppressed(self.arena.cur) && !self.arena.is_inert(root) {
+            return if in_viewport { vec![root] } else { Vec::new() };
+        }
         // (…every one where a shape may be over the topmost box, in a `<foreignObject>` of its `<svg>`)
         let (topmost, all) = (!all, all || self.arena.foreign_laid);
         let mut found: Vec<(Layer, Key)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
         // (…of an SVG document, its root's)
         let svg_root = self.arena.get(root).is_some_and(crate::svg_geometry::is_viewport).then_some(root);
-        if let Some(body) = self.body(root).or(svg_root) {
-            let at = self.preorder.iter().position(|&n| n == body);
-            if let Some(at) = at {
-                for k in at..self.ends[at] {
-                    let id = self.preorder[k];
-                    if self.skipped[k] || !self.hits(id, x, y, &mut clipped) {
-                        continue;
-                    }
-                    let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
-                    let key = self.key(layer);
-                    self.offer(&mut found, layer, key, all);
+        // (…and a view transition's tree, over the page: what it shows of it, an element captured and all that is in one, is not
+        // hit where it stands: Chrome, and the "skip painting" of css-view-transitions-1)
+        let transition = self.arena.get(root).and_then(|n| n.pseudo_box(crate::dom::VIEW_TRANSITION));
+        let captured: Vec<std::ops::Range<usize>> = self.arena.shown_in_transition().filter_map(|id| self.subtree(id)).collect();
+        let shown_in_it = |k: usize| captured.iter().any(|c| c.contains(&k));
+        for of in [self.body(root).or(svg_root), transition].into_iter().flatten() {
+            for k in self.subtree(of).unwrap_or_default() {
+                let id = self.preorder[k];
+                if self.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
+                    continue;
                 }
+                let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
+                let key = self.key(layer);
+                self.offer(&mut found, layer, key, all);
             }
         }
-        let [w, h] = self.arena.viewport;
-        let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
         // (…and each top layer element's `::backdrop`, over the whole viewport — the UA sheet's `inset: 0`; a
         // backdrop's own sizes are not modelled — answering as its element, where that has a box and is not inert)
         for e in self.backdrops() {
-            if in_viewport && !self.arena.is_inert(e) && self.backdrop(e).hit {
+            let shown_there = self.subtree(e).is_some_and(|within| shown_in_it(within.start));
+            if in_viewport && !shown_there && !self.arena.is_inert(e) && self.backdrop(e).hit {
                 let key = self.key(Layer::Backdrop(e));
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
@@ -787,10 +803,15 @@ impl<'a> Painting<'a> {
         // sequence is not the root element, append the root element to sequence", and `elementFromPoint`'s "return the
         // root element" where nothing is hit — CSSOM View §5; of an undisplayed root, Firefox. Chrome's elementFromPoint
         // answers null there, and its elementsFromPoint `html`)
-        if in_viewport && !out.contains(&root) && (all || out.is_empty()) {
+        if in_viewport && out.last() != Some(&root) && (all || out.is_empty()) {
             out.push(root);
         }
         out
+    }
+    // The places in `preorder` of box `id` and what is under it.
+    fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
+        let at = self.preorder.iter().position(|&n| n == id)?;
+        Some(at..self.ends[at])
     }
     // The elements in the top layer that have a box, whose `::backdrop` is a layer of the page, bottom first.
     pub(crate) fn backdrops(&self) -> Vec<NodeId> {
@@ -911,7 +932,7 @@ impl<'a> Painting<'a> {
         self.arena.get(id).is_some_and(|n| match n.rendering_tag() {
             // (…a `multiple` one of a single row too, which HTML §15.5.16 lets be one)
             "select" => self.arena.select_display_size(id) == 1,
-            tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object" | crate::content_images::TAG)
+            tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object" | crate::content_images::TAG | crate::view_transitions::TAG)
         })
     }
     // Whether `id` takes no hit for how a transform turns it: what one leaves unshown (geometry.rs `unshown`), but a layer of
@@ -1271,7 +1292,8 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         let arena = crate::dom::realm(scope, cid);
         for hit in hits {
             let el = crate::event_path::retarget_node(arena, hit, root);
-            if !out.contains(&el) {
+            // (…but the root, which a view transition's tree has twice)
+            if !out.contains(&el) || Some(el) == arena.layout_root {
                 out.push(el);
             }
         }
@@ -1336,7 +1358,8 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // smaller is ignored because the coarse layout produces spurious overlaps Chrome's geometry doesn't have — a
 // neighbouring button's icon straying over the target's centre, a toggle switch's slider fully covering its
 // intentionally tiny hidden checkbox — and the strict WebDriver check turned each into a failure of a click a real
-// browser performs fine (measured on Discourse: 131 false interceptions, 105 of them one cloak).
+// browser performs fine (measured on Discourse: 131 false interceptions, 105 of them one cloak). …and while a view transition
+// has the page's rendering suppressed or its tree over the page, the root, which is what is hit of either.
 fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
@@ -1351,6 +1374,9 @@ fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         hit.or_else(|| arena.parent_of(target).or_else(|| arena.get(target)?.host))
     } else {
         hit.filter(|&other| {
+            if other != target && Some(other) == arena.layout_root && arena.covered_by_transition() {
+                return true;
+            }
             if other == target
                 || crate::geometry::flat_inclusive_ancestor(arena, target, other)
                 || crate::geometry::flat_inclusive_ancestor(arena, other, target)

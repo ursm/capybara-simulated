@@ -903,9 +903,9 @@ pub(crate) fn contents_is_none(arena: &RealmArena, id: NodeId) -> bool {
 // The elements that generate no content whatever they declare (`NO_GENERATED_CONTENT`): the replaced ones, the
 // controls, and the breaks — and a `<progress>` / `<meter>`, which the walk lays out as a leaf of its own size, so no
 // box it could generate is ever there (Chrome draws none either).
-const NO_GENERATED_CONTENT: [&str; 17] = [
+const NO_GENERATED_CONTENT: [&str; 18] = [
     "img", "input", "textarea", "select", "iframe", "video", "audio", "canvas", "object", "embed", "svg", "br", "wbr", "frame",
-    "progress", "meter", crate::content_images::TAG,
+    "progress", "meter", crate::content_images::TAG, crate::view_transitions::TAG,
 ];
 
 impl<'a> Generated<'a> {
@@ -2373,7 +2373,7 @@ pub(crate) const WS_BREAK_SPACES: u8 = 5;
 // elements.
 const OWN_CONTEXT_TAGS: &[&str] = &[
     "button", "input", "select", "textarea", "fieldset", "meter", "progress", "marquee", "img", "canvas", "video", "audio",
-    "object", "embed", "iframe", "frame", "svg", crate::content_images::TAG,
+    "object", "embed", "iframe", "frame", "svg", crate::content_images::TAG, crate::view_transitions::TAG,
 ];
 // Whether an element has an INTRINSIC size — a replaced element or a control, sized from data or UA rules — which is
 // what makes a box replaced: by its tag, but an `<object>` showing its fallback content is no replaced element at all.
@@ -2383,7 +2383,7 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
         "img" | "input" => fallback_text(arena, id, node).is_none() && !plain_toggle(arena, id, node),
         tag => matches!(
             tag,
-            "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg" | crate::content_images::TAG
+            "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg" | crate::content_images::TAG | crate::view_transitions::TAG
         ),
     }
 }
@@ -4065,6 +4065,8 @@ impl<'a> Walk<'a> {
                 Some([w, h]) => Intrinsic { ratio: true, ..sized(w, h) },
                 None => self.arena.content_image(id, |image| crate::paint::content_size(self.arena, image)).map_or(sized(0.0, 0.0), Intrinsic::of),
             },
+            // (…a view transition's image that of the box it was captured of)
+            crate::view_transitions::TAG => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
             "iframe" => sized(300.0, 150.0),
             // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
             "frame" => sized(0.0, 0.0),
@@ -5774,7 +5776,8 @@ impl<'a> Walk<'a> {
     // insets for the layout to resolve against that block's padding box. Its record index.
     fn out_of_flow(&mut self, id: NodeId, parent: i32) -> Result<i32, &'static str> {
         let style = self.style(id)?;
-        let fixed = style.get_box().clone_position() == Position::Fixed;
+        // (…a view transition's tree by the snapshot containing block, the viewport, which no scroll moves)
+        let fixed = style.get_box().clone_position() == Position::Fixed || self.arena.has_state(id, crate::dom::STATE_VIEW_TRANSITION);
         let cb = self.containing_block(id, fixed)?;
         let area_start = match cb {
             Some(cb) => self.grid_area(cb, &style)?,

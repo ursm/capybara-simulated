@@ -149,6 +149,7 @@ pub(crate) fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Op
             let letters = arena.first_letters.borrow();
             letters.iter().filter(|(_, letter)| letter.block == id).map(|(&at, _)| at).find(|&at| crate::geometry::has_box(arena, at))
         }
+        Some(name) if name.starts_with("view-transition") => arena.transition_box(id, &crate::style::pseudo_named(name)),
         Some(_) => arena.get(id)?.pseudo_box(generated_index(pseudo)?).filter(|&b| arena.get(b).is_some()),
     }
 }

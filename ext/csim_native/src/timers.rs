@@ -498,12 +498,19 @@ impl RealmArena {
         (due || owed).then_some(clock)
     }
     // Whether a rendering update is owed by any document of the event loop's: an animation frame callback requested, the
-    // focus fixup owed, a canvas's bitmap to be shown elsewhere, a fullscreen event, or a scroll event pending ("run the scroll steps").
+    // focus fixup owed, a canvas's bitmap to be shown elsewhere, a fullscreen event, a view transition's step, or a scroll event
+    // pending ("run the scroll steps") — of one whose rendering is not suppressed.
     fn renders_owed(&self) -> bool {
         let mut owed = false;
         self.each_event_loop_realm(|r| {
-            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed || !s.timers.canvases_owed.is_empty() || !s.fullscreen_events.is_empty())
-                || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc));
+            owed |= !self.rendering_suppressed(r)
+                && (self.realm_state(r).is_some_and(|s| {
+                    !s.timers.frames.is_empty()
+                        || s.timers.focus_fixup_owed
+                        || !s.timers.canvases_owed.is_empty()
+                        || !s.fullscreen_events.is_empty()
+                        || s.view_transition.as_ref().is_some_and(|t| t.owes_frame)
+                }) || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc)));
         });
         owed
     }
@@ -1282,11 +1289,14 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
 
 // Whether realm `realm` has asked for a rendering update: an animation frame callback, an observation, the focus fixup or a
 // scroll event owed at it (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`, scroll_events.rs), a CSS image owed its fetch
-// there (rendered.rs `CssImages::owed`), an autofocus candidate a flush is owed for, or a frame lazy loading put off and no update
-// has looked at.
+// there (rendered.rs `CssImages::owed`), an autofocus candidate a flush is owed for, a frame lazy loading put off and no update
+// has looked at, or a view transition its capture or its end — none while one has its document's rendering suppressed.
 fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
+    if arena.rendering_suppressed(realm) {
+        return false;
+    }
     let own = arena.realm_state(realm).is_some_and(|st| {
-        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.timers.canvases_owed.is_empty() || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
+        st.view_transition.as_ref().is_some_and(|t| t.owes_frame) || !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.timers.canvases_owed.is_empty() || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
     });
     own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm) || arena.lazy_frames_unseen(realm)
 }
@@ -1622,8 +1632,9 @@ const RENDER_END: u8 = 14;
 const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before the rest of it
 const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the animations'
 const RENDER_CANVASES: u8 = 17; // what an OffscreenCanvas drew pushed to the `<canvas>` that shows it
+const RENDER_VIEW_TRANSITION: u8 = 18; // "perform pending transition operations"
 const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
-const RENDER_ORDER: [u8; 16] = [
+const RENDER_ORDER: [u8; 17] = [
     RENDER_REVEAL,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
@@ -1645,6 +1656,7 @@ const RENDER_ORDER: [u8; 16] = [
     RENDER_RESIZE_OBSERVERS,
     // (…before the intersection observations, which see the layout its listeners leave)
     RENDER_FOCUS_FIXUP,
+    RENDER_VIEW_TRANSITION,
     RENDER_INTERSECTION,
     RENDER_MUTATIONS,
 ];
@@ -1690,6 +1702,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
     match step {
         // (…none where a frame is running already: an update begun under one of its callbacks)
         RENDER_FRAMES => arena.realm_state(realm).is_some_and(|s| !s.timers.frames.is_empty() && s.timers.running.is_empty()),
+        RENDER_VIEW_TRANSITION => arena.realm_state(realm).is_some_and(|s| s.view_transition.is_some()),
         RENDER_FULLSCREEN => arena.owes_fullscreen_events(realm),
         RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
@@ -1737,7 +1750,9 @@ fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackAr
 // flushes make what a task makes (css.rs `fresh`), and a frame it inserts is one of them.
 fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     if dom(scope).arena.event_loop.renders.last().is_some_and(|u| !u.stepping) {
-        let realms = dom(scope).arena.agent_realms();
+        // (…but one whose "rendering is suppressed for view transitions")
+        let mut realms = dom(scope).arena.agent_realms();
+        realms.retain(|&realm| !dom(scope).arena.rendering_suppressed(realm));
         set_in_update(scope, &realms, true);
         if let Some(update) = dom(scope).arena.event_loop.renders.last_mut() {
             update.realms = realms;

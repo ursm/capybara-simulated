@@ -17,6 +17,8 @@ pub(super) struct Record {
     pub(super) pruned: bool,
     states: FxHashMap<u32, Arc<[u8]>>,
     activations: FxHashMap<u32, Activation>,
+    // …and what the document each navigable left captured of itself for the view transition of the one it came to.
+    inbound: FxHashMap<u32, crate::view_transitions::Inbound>,
 }
 // A NavigationActivation: its navigation type, the entry left and the one come to, as they were — and whether the redirects
 // its document was made by crossed origins, which the document left is told nothing of (`pageswap`).
@@ -29,6 +31,7 @@ struct Activation {
 impl Record {
     pub(super) fn activated(&mut self, nav: u32, kind: &'static str, from: Option<Entry>, to: Option<Entry>) {
         self.states.remove(&nav);
+        self.inbound.remove(&nav);
         self.activations.insert(nav, Activation { kind, from, to, crossed: false });
     }
     pub(super) fn crossed(&mut self, nav: u32) {
@@ -195,6 +198,28 @@ pub(crate) fn left(arena: &mut RealmArena, walk: u32) {
 }
 fn leaving(arena: &RealmArena, cid: i32) -> bool {
     arena.navigation_api.leaving.is_some_and(|(_, realm)| realm == cid)
+}
+// CSS View Transitions 2 "check if a navigation can trigger a cross-document view transition", of the one realm `cid`'s document
+// is being left by: to a document of its origin, by no redirect of another, and neither a reload nor the user's `visit` — whose
+// entry no document's origin is the initiator of.
+pub(crate) fn can_transition(arena: &RealmArena, cid: i32) -> bool {
+    let Some((t, nav, _, origin)) = navigable_here(arena, cid).filter(|_| leaving(arena, cid)) else { return false };
+    let t = lock(&t);
+    t.api.activations.get(&nav).is_some_and(|a| match &a.to {
+        Some(to) if !a.crossed && same_origin(to, &origin) => a.kind == "traverse" || a.kind != "reload" && to.data.text("origin").is_some(),
+        _ => false,
+    })
+}
+// …and what it captured, handed on to the next document of realm `cid`'s navigable, which takes it.
+pub(crate) fn hand_transition(arena: &RealmArena, cid: i32, captured: crate::view_transitions::Inbound) {
+    if let Some((t, nav)) = traversable_and_navigable(arena, cid) {
+        lock(&t).api.inbound.insert(nav, captured);
+    }
+}
+pub(crate) fn take_transition(arena: &RealmArena, cid: i32) -> Option<crate::view_transitions::Inbound> {
+    let (t, nav) = traversable_and_navigable(arena, cid)?;
+    let captured = lock(&t).api.inbound.remove(&nav);
+    captured
 }
 // The document of realm `cid`'s frame replaced by the one a `javascript:` URL's string makes, its entry another in the place of
 // the one it was (`SessionHistory::commit_javascript_document`, a top-level one's): its key the same, its ID a new one.

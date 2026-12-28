@@ -123,7 +123,7 @@ const INTERFACES = [
     omit: {
       'css-nav': 'spatial navigation is not implemented',
       'css-pseudo': 'pseudo(): CSSPseudoElement is not implemented',
-      'css-view-transitions': 'startViewTransition / activeViewTransition: View Transitions are not implemented',
+      'css-view-transitions': 'startViewTransition / activeViewTransition: element-scoped transitions, which Chrome alone has',
       'element-timing': 'elementTiming: Element Timing is not implemented',
       pointerlock: 'requestPointerLock: Pointer Lock is not implemented',
       Region: 'regionOverset / getRegionFlowRanges: CSS Regions are not implemented',
@@ -137,7 +137,6 @@ const INTERFACES = [
     omit: {
       ...NO_TOUCH,
       'css-regions': 'namedFlows: CSS Regions are not implemented',
-      'css-view-transitions': 'startViewTransition / activeViewTransition: View Transitions are not implemented',
       GeometryUtils: 'getBoxQuads / convert*FromNode (cssom-view) are not implemented',
       'font-metrics-api': 'measureElement / measureText: the Font Metrics API is not implemented',
       'permissions-policy': 'permissionsPolicy: Permissions Policy is not implemented',
@@ -592,8 +591,8 @@ const INTERFACES = [
   ['html', 'PopStateEvent', { event: {} }],
   ['html', 'HashChangeEvent', { event: {} }],
   ['html', 'PageTransitionEvent', { event: {} }],
-  ['html', 'PageRevealEvent', { event: { steps: ['viewTransition'] } }],
-  ['html', 'PageSwapEvent', { event: { steps: ['viewTransition'] }, asAsked: 'navigationAPI' }],
+  ['html', 'PageRevealEvent', { event: {} }],
+  ['html', 'PageSwapEvent', { event: {}, asAsked: 'navigationAPI' }],
   ['html', 'Navigation', { shell: true, platform: 0, asAsked: 'navigationAPI' }],
   ['html', 'NavigationHistoryEntry', { shell: true, platform: 1, asAsked: 'navigationAPI' }],
   ['html', 'NavigationTransition', { asAsked: 'navigationAPI' }],
@@ -857,6 +856,15 @@ const INTERFACES = [
   ['css-properties-values-api', 'CSSPropertyRule', { shell: true, platform: 4 }],
   ['css-nesting', 'CSSNestedDeclarations', { shell: true, platform: 4 }],
   ['css-anchor-position', 'CSSPositionTryRule', { shell: true, platform: 4 }],
+  ['css-view-transitions', 'CSSViewTransitionRule', { shell: true, platform: 4 }],
+  ['css-view-transitions', 'ViewTransition', {
+    shell: true, platform: 2, slots: ['updateCallbackDone', 'ready', 'finished', 'types'],
+    omitMembers: {
+      transitionRoot: 'element-scoped transitions, which Chrome alone has',
+      waitUntil: "Chrome's alone"
+    }
+  }],
+  ['css-view-transitions', 'ViewTransitionTypeSet', { shell: true, platform: 2 }],
   ['dom', 'MutationObserver', { shell: true }],
   ['cssom-view', 'MediaQueryList', { shell: true, platform: 1, slots: ['media'] }],
   ['geolocation', 'Geolocation'],
@@ -1504,11 +1512,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
 // no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
-// VideoFrame, a media element's audio and video tracks, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
-// Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
+// VideoFrame, a media element's audio and video tracks, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox) and
+// Media Source Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone).
 const ABSENT_INTERFACES = new Set([
   'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
-  'InputDeviceCapabilities', 'MediaSource', 'ViewTransition', 'AudioTrack', 'VideoTrack'
+  'InputDeviceCapabilities', 'MediaSource', 'AudioTrack', 'VideoTrack'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: two WICG
 // proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's `targetAddressSpace`.

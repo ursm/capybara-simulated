@@ -31016,21 +31016,6 @@ css/css-animations/CSSAnimation-effect.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 css/css-animations/KeyframeEffect-getKeyframes.tentative.html:
 - name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
-    a 0% keyframe and no 100% keyframe
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
-    a 100% keyframe and no 0% keyframe
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
-    a partially complete 100% keyframe (because the !important rule is ignored)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
     multiple keyframes for the same time and with different but equivalent easing
     functions
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -31057,11 +31042,6 @@ css/css-animations/KeyframeEffect-getKeyframes.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
-    no 0% or 100% keyframe but with a 50% keyframe
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: KeyframeEffect.getKeyframes() returns expected frames for overlapping keyframes
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -31082,27 +31062,7 @@ css/css-animations/KeyframeEffect-getKeyframes.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    background-size properties and missing keyframes
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    filter properties and missing keyframes
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    implicit values and a non-default timingfunction specified for 0% and 100%
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
     only custom property in a keyframe
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    text-shadow properties and missing keyframes
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -40295,11 +40255,6 @@ css/css-grid/parsing/grid-template-rows-repeat-intrinsic-valid.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: e.style['grid-template-rows'] = "repeat(auto-fit, min-content 100px min-content)"
     should set the property value
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-logical/animation-003.tentative.html:
-- name: Logical properties are represented as physical properties in keyframes
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -53159,6 +53114,14 @@ css/css-masking/animations/mask-border-width-interpolation.html:
     alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both;
     measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26);
     re-audit when an engine ships it.'
+css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html:
+- name: "== css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change-ref.html
+    (never ready to capture)"
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
 css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html:
 - name: "== css/css-masking/clip-path/reference/green-100x100.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -57191,6 +57154,310 @@ css/css-typed-om/the-stylepropertymap/properties/position-visibility.html:
     of the new, which are what is serialized, where the test has the old ones, or
     the initial value `anchors-visible`. Chrome 159, Firefox 162 and the driver serialize
     the new names (measured 2026-12-26). Re-check when the test is updated.'
+css/css-view-transitions/idlharness.html:
+- name: 'Element interface: attribute activeViewTransition'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'Element interface: operation startViewTransition(optional (ViewTransitionUpdateCallback
+    or StartViewTransitionOptions))'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'ViewTransition interface: attribute transitionRoot'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'ViewTransition interface: calling waitUntil(Promise<any>) on document.startViewTransition()
+    with too few arguments must throw TypeError'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'ViewTransition interface: document.startViewTransition() must inherit property
+    "transitionRoot" with the proper type'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'ViewTransition interface: document.startViewTransition() must inherit property
+    "waitUntil(Promise<any>)" with the proper type'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: 'ViewTransition interface: operation waitUntil(Promise<any>)'
+  reason: 'Unratified: the element-scoped transitions'' members and `waitUntil()`
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/navigation/two-phase/preview-finished-before-swap.tentative.https.html:
+- name: 'View transitions: a preview transition runs until its end'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-view-transitions/navigation/two-phase/preview-navigation-query.tentative.https.html:
+- name: 'View transitions: a preview transition runs until its end'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-view-transitions/navigation/two-phase/swap-continues-when-skipping-preview.tentative.https.html:
+- name: 'View transitions: aborting a preview triggers pageswap'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-view-transitions/nested/group-children-animations.html:
+- name: CSS Animations and Web Animations on view transition pseudos
+  reason: 'Unratified: the nested groups (`view-transition-group`, `::view-transition-group-children()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/parsing/view-transition-group-valid.tentative.html:
+- name: e.style['view-transition-group'] = "a-1" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "abc" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "contain" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "custom-ident" should set the property
+    value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "nearest" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "none" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: e.style['view-transition-group'] = "normal" should set the property value
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-view-transitions/scoped/auto-name-on-descendant.html:
+- name: Scoped view transition with name auto on the scoped element
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/auto-name.html:
+- name: Scoped view transition with name auto on the scoped element
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/callback-order.tentative.html:
+- name: View transition DOM callbacks triggered in creation order.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-view-transitions/scoped/capture.html:
+- name: Capture with concurrent scoped view-transitions
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: View-transition pseudo elements created for correct element
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/collision.html:
+- name: collision
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/display-inline-block.html:
+- name: Scoped view transition on an inline-block element
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/display-none-during-transition.html:
+- name: Display none during a view transition skips the transition.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/document-element-start-view-transition.html:
+- name: Synchronously starting a view transition on document skips the previously
+    active view transition on document.documentElement.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: Synchronously starting a view transition on document.documentElement skips
+    the previously active document view transition.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/element-active-view-transition.html:
+- name: document.activeViewTransition returns the active transition
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/fill-forwards.html:
+- name: View transition animations do not persist once the transition is finished
+    even if animation-fill-mode is forwards
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/hit-test-vt-overlay.html:
+- name: hit-test-vt-overlay
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/hit-testing.html:
+- name: A view-transition participant is not a valid target for hit testing
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/missing-view-transition-name.html:
+- name: Scoped view transition excludes animations for root element
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/negative-playback-rate.html:
+- name: View transition duration affected by playback rate
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/run_in_parallel.html:
+- name: Concurrent transition keeps running after transition canceled
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: Concurrent transition keeps running after transition finished
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: Concurrent transition keeps running after transition skipped
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/scope-during-transition-1.html:
+- name: 'Auto-reset of "view-transition-scope: all" does not clobber an explicitly
+    set value'
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: view-transition-scope updated to all during transition and reset after aborting
+    the transition
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+- name: view-transition-scope updated to all during transition and reset after finishing
+    the transition
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/start-view-transition.html:
+- name: start-view-transition
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/view-transition-scope-added-during-callback.html:
+- name: Setting view-transition-scope to auto blocks propagation of name discovery.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/view-transition-scope-display-contents.html:
+- name: Setting view-transition-scope to auto blocks propagation of name discovery.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/scoped/view-transition-scope-name-discovery.html:
+- name: Setting view-transition-scope to auto blocks propagation of name discovery.
+  reason: 'Unratified: the element-scoped transitions (`Element.startViewTransition()`)
+    of CSS View Transitions 2, an Editor''s Draft still moving, which Chrome 159 ships
+    and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT"): of level 2 the driver has what both ship, the types, the classes
+    and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-view-transitions/view-transition-waituntil-finished-promise.html:
+- name: View transition finished promise is delayed by a rejecting waitUntil promise
+  reason: 'Unratified: `ViewTransition.waitUntil()` of CSS View Transitions 2, an
+    Editor''s Draft still moving, which Chrome 159 ships and Firefox 162 does not.
+    Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): of level 2
+    the driver has what both ship, the types, the classes and the cross-document transitions;
+    re-audit when a second engine ships it.'
+- name: View transition finished promise is delayed by multiple waitUntil calls
+  reason: 'Unratified: `ViewTransition.waitUntil()` of CSS View Transitions 2, an
+    Editor''s Draft still moving, which Chrome 159 ships and Firefox 162 does not.
+    Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): of level 2
+    the driver has what both ship, the types, the classes and the cross-document transitions;
+    re-audit when a second engine ships it.'
+- name: View transition finished promise is delayed by waitUntil
+  reason: 'Unratified: `ViewTransition.waitUntil()` of CSS View Transitions 2, an
+    Editor''s Draft still moving, which Chrome 159 ships and Firefox 162 does not.
+    Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): of level 2
+    the driver has what both ship, the types, the classes and the cross-document transitions;
+    re-audit when a second engine ships it.'
+- name: "[harness] ERROR"
+  reason: 'Unratified: `ViewTransition.waitUntil()` of CSS View Transitions 2, an
+    Editor''s Draft still moving, which Chrome 159 ships and Firefox 162 does not.
+    Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): of level 2
+    the driver has what both ship, the types, the classes and the cross-document transitions;
+    re-audit when a second engine ships it.'
 css/cssom/adoptedstylesheets-adopt-link.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

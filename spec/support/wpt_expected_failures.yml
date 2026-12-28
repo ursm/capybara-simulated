@@ -2728,8 +2728,6 @@ css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg:
 - "== css/css-masking/clip-path-svg-content/reference/mask-nested-clip-path-001-ref.svg"
 css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html:
 - "== css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil-ref.html"
-css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html:
-- "== css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change-ref.html"
 css/css-masking/clip-path/animations/clip-path-transition-allow-discrete-shape.html:
 - "== css/css-masking/clip-path/animations/clip-path-transition-ref.html"
 css/css-masking/clip-path/clip-path-borderBox-1c.html:
@@ -3534,8 +3532,6 @@ css/css-shadow/part/multiple-scopes.html:
 - selector with ::part(original name) does not match from inner scope that exports
   the part
 css/css-shadow/part/pseudo-classes-after-part.html:
-- '"::part(mypart):active-view-transition" should be a valid selector'
-- '"::part(mypart):active-view-transition-type(mytype)" should be a valid selector'
 - '"::part(mypart):future" should be a valid selector'
 - '"::part(mypart):in-range" should be a valid selector'
 - '"::part(mypart):lang(en)" should be a valid selector'
@@ -3550,11 +3546,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - '"::part(mypart)::search-text" should be a valid selector'
 - '"::part(mypart)::spelling-error" should be a valid selector'
 - '"::part(mypart)::target-text" should be a valid selector'
-- '"::part(mypart)::view-transition" should be a valid selector'
-- '"::part(mypart)::view-transition-group(*)" should be a valid selector'
-- '"::part(mypart)::view-transition-image-pair(*)" should be a valid selector'
-- '"::part(mypart)::view-transition-new(*)" should be a valid selector'
-- '"::part(mypart)::view-transition-old(*)" should be a valid selector'
 - computed style for ::part()::grammar-error
 - computed style for ::part()::highlight(myhighlight)
 - computed style for ::part()::search-text
@@ -4385,6 +4376,44 @@ css/css-typed-om/the-stylepropertymap/properties/widows.html:
 css/css-typed-om/the-stylepropertymap/properties/word-wrap.html:
 - "'word-wrap' does not support 'break-word break-spaces'"
 - 'Can set ''word-wrap'' to the ''break-spaces'' keyword: break-spaces'
+# `view-transition-name: auto`, which neither Chrome 159 nor Firefox 162 has.
+css/css-view-transitions/auto-name-get-animations.html:
+- Generated view-transition-names should be prefixed with -ua- in script
+css/css-view-transitions/input-targets-root-while-render-blocked.html:
+- Input in render-blocked subframe targets subframe root
+# Rendering is not held for a `blocking=render` script, here and in skip-outbound-vt-before-reveal.html.
+css/css-view-transitions/navigation/hide-before-reveal.html:
+- 'View transitions: pagereveal event provides viewTransition'
+# `window.resizeTo()` of a pop-up does nothing here, as in the two window-resize files; a resize of the driver's does skip a
+# transition (spec/view_transitions_spec.rb).
+css/css-view-transitions/navigation/mismatched-snapshot-containing-block-size-skips.html:
+- |2
+
+    View transitions: mismatched snapshot containing block size skips transition.
+- "[harness] TIMEOUT"
+css/css-view-transitions/navigation/old_vt_promises_bfcache.html:
+- VT object created on the old Document is skipped before persisting in BFCache
+css/css-view-transitions/navigation/skip-outbound-vt-before-reveal.html:
+- when navigating away before revealing, never start a view transition
+# No window is minimized here.
+css/css-view-transitions/transition-in-hidden-page.html:
+- A view transition should be immediately skipped if started when document is hidden
+- A view transition should be skipped when a document becomes hidden while animating
+- A view transition should be skipped when a document becomes hidden while processing
+  update callback
+# The rejection of `ready` is handled where the callback rejected: "Mark as handled transition's ready promise" (CSS View
+# Transitions 1 §7.4), as Firefox 162 has it, where Chrome 159 reports it too.
+css/css-view-transitions/unhandled-rejection.html:
+- If the promise returned by updateCallback rejects, the transition is skipped.
+- Reference error in callback triggers rejection of view-transition promises
+- "[harness] TIMEOUT"
+css/css-view-transitions/window-resize-aborts-transition-before-ready.html:
+- |2
+
+  View transitions: Resizing viewport before animating rejects the ready promise.
+css/css-view-transitions/window-resize-aborts-transition.html:
+- 'View transitions: Resizing viewport skips the transition'
+- "[harness] TIMEOUT"
 css/cssom/CSSStyleSheet-template-adoption.html:
 - adoptedStyleSheets won't be cleared when adopting into/from <template>s
 css/cssom/css-style-attr-decl-block.html:
@@ -4426,11 +4455,6 @@ css/cssom/getComputedStyle-pseudo.html:
 - 'Unknown pseudo-element with a known identifier: grammar-error'
 - 'Unknown pseudo-element with a known identifier: highlight(name)'
 - 'Unknown pseudo-element with a known identifier: spelling-error'
-- 'Unknown pseudo-element with a known identifier: view-transition'
-- 'Unknown pseudo-element with a known identifier: view-transition-group(name)'
-- 'Unknown pseudo-element with a known identifier: view-transition-image-pair(name)'
-- 'Unknown pseudo-element with a known identifier: view-transition-new(name)'
-- 'Unknown pseudo-element with a known identifier: view-transition-old(name)'
 css/cssom/getComputedStyle-resolved-min-size-auto.html:
 - Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
   with id="block-with-degenerate-aspect-ratio"

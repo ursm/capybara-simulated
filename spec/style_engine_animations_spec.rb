@@ -619,6 +619,99 @@ RSpec.describe 'style engine animations', engine_global: true do
     expect(read).to eq(%w[auto auto])
   end
 
+  # A property a keyframe at 0% or 100% leaves out has the element's own computed value there, in a keyframe that says so
+  # where the rule's is of another easing (css-animations-2 §4.2) — as it is when asked, and an important declaration none.
+  it 'fills in the keyframes at 0% and 100%' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes middle { 50% { left: 5px } }
+        @keyframes part { from { left: 1px; animation-timing-function: linear } to { left: 2px !important; top: 9px } }
+      </style>
+      <div id="a" style="animation: middle 100s; left: 3px"></div><div id="b" style="animation: part 100s; left: 1em; font-size: 20px"></div>
+    HTML
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const [a, b] = ['a', 'b'].map((id) => document.getElementById(id));
+        const frames = (el) => el.getAnimations()[0].effect.getKeyframes().map((k) => [k.offset, k.easing, k.composite, k.left, k.top].join(' ').trim());
+        const before = frames(a);
+        a.style.left = '4px';
+        return [before, frames(a)[0], frames(b)];
+      })()
+    JS
+    expect(read).to eq([
+      ['0 ease replace 3px', '0.5 ease auto 5px', '1 ease replace 3px'],
+      '0 ease replace 4px',
+      ['0 linear auto 1px', '0 ease replace  auto', '1 ease auto 20px 9px']
+    ])
+  end
+
+  # …each a physical property's, in the element's writing mode, and what cannot be animated none's.
+  it 'reports the physical properties of a keyframe' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes k {
+          0% { margin-inline-start: 3px }
+          50% { margin-left: 8px; margin-inline-start: 9px; transition-delay: 1s }
+          100% { inline-size: 5px }
+        }
+        div { animation: k 100s; margin: 0 6px 0 7px; width: 88px }
+      </style>
+      <div id="a"></div><div id="b" dir="rtl"></div>
+    HTML
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const frames = (effect) => effect.getKeyframes().map(({offset, easing, composite, computedOffset, ...set}) => [offset, set]);
+        const effects = ['a', 'b'].map((id) => document.getElementById(id).getAnimations()[0].effect);
+        return effects.map(frames);
+      })()
+    JS
+    expect(read).to eq([
+      [[0, {'marginLeft' => '3px', 'width' => '88px'}], [0.5, {'marginLeft' => '9px'}], [1, {'width' => '5px', 'marginLeft' => '7px'}]],
+      [
+        [0, {'marginRight' => '3px', 'marginLeft' => '7px', 'width' => '88px'}],
+        [0.5, {'marginLeft' => '8px', 'marginRight' => '9px'}],
+        [1, {'width' => '5px', 'marginRight' => '6px', 'marginLeft' => '7px'}]
+      ]
+    ])
+  end
+
+  # (…Chrome's; Firefox has the last values the element had, for either)
+  it 'fills in keyframes with no values for an element taken from the document, and none for no target' do
+    s = page('<style>@keyframes k { 50% { width: 5px } }</style><div id="a" style="animation: k 100s; width: 33px"></div>')
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const { effect } = document.getElementById('a').getAnimations()[0];
+        const frames = () => effect.getKeyframes().map(({ offset, width }) => [offset, width ?? null]);
+        const shown = frames();
+        effect.target.remove();
+        const removed = frames();
+        effect.target = null;
+        return [shown, removed, frames()];
+      })()
+    JS
+    expect(read).to eq([[[0, '33px'], [0.5, '5px'], [1, '33px']], [[0, nil], [0.5, '5px'], [1, nil]], [[0.5, '5px']]])
+  end
+
+  it 'rejects the finished promises of an element taken from the document target by target, in animation-name order' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes k { to { left: 5px } }
+        @keyframes m { to { top: 5px } }
+        #a, #a::before { content: 'x'; animation: k 100s, m 100s }
+      </style>
+      <div id="a"></div>
+    HTML
+    read = s.evaluate_async_script(<<~JS)
+      const log = [], a = document.getElementById('a');
+      a.getAnimations({subtree: true}).forEach((animation) => {
+        animation.finished.catch(() => log.push((animation.effect.pseudoElement ?? '') + animation.animationName));
+      });
+      a.remove();
+      requestAnimationFrame(() => requestAnimationFrame(() => arguments[0](log)));
+    JS
+    expect(read).to eq(%w[k m ::beforek ::beforem])
+  end
+
   # Events are owed for where the phase moved from one frame to the next (css-animations-2 §4.2): a seek into the
   # active interval and back within one task owes none.
   it 'owes no events for a phase left and returned to between frames' do

@@ -8,11 +8,10 @@
 # members with: bundle exec ruby script/regen_idl_gaps.rb
 #
 # Remaining entries are dominated by: layout-engine geometry (getBoxQuads,
-# convert*FromNode), fullscreen / pointer-lock / view-transitions,
+# convert*FromNode), fullscreen / pointer-lock,
 # device / streaming / privacy-sandbox navigator APIs (all OUT OF SCOPE), plus
 # in-scope-but-deferred work such as the Entries API and Document write-stream.
 Document:
-  - activeViewTransition
   - ariaNotify
   - convertPointFromNode
   - convertQuadFromNode
@@ -34,7 +33,6 @@ Document:
   - permissionsPolicy
   - pictureInPictureEnabled
   - prerendering
-  - startViewTransition
   - wasDiscarded
 Element:
   - activeViewTransition

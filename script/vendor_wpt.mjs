@@ -341,6 +341,9 @@ const TREES = [
                                        // throughout, no layout.
   'storage',                           // The Storage Standard's StorageManager: `navigator.storage.estimate()`,
                                        // `persist()` and `persisted()`, in windows and workers. No layout.
+  'css/css-view-transitions',          // HARNESS-ONLY (below): `document.startViewTransition()` and the cross-document
+                                       // transitions — the promises and their order, the pseudo-elements and their styles,
+                                       // the types, what is captured, which Turbo and app code start where they exist.
   'css/geometry',                      // DOMMatrix / DOMPoint / DOMRect / DOMQuad — the geometry interfaces
                                        // canvas transforms, Path2D.addPath and app code build on, and the
                                        // CSS transform list `new DOMMatrix(string)` parses.
@@ -413,7 +416,7 @@ const TEST_FILES = ['editing/event.html'];
 // renders through `render_page`, which has none of the harness drain's step caps or force-timeout
 // ladder, so a document that spins inside one event-loop frame hangs the gate. A tree listed here
 // is still a normal entry in TREES: it is scanned for tests exactly like any other.
-const HARNESS_ONLY_TREES = ['css/css-flexbox', 'css/css-grid', 'css/css-box', 'css/CSS2'];
+const HARNESS_ONLY_TREES = ['css/css-flexbox', 'css/css-grid', 'css/css-box', 'css/css-view-transitions', 'css/CSS2'];
 // …of which these keep no `support/` either: css/CSS2's 1490 support files (6 MB of images and fonts in
 // thirty directories) serve its reftests alone — its 66 harness tests include nothing but /css/support/*.
 const HARNESS_ONLY_WITHOUT_SUPPORT = ['css/CSS2'];
