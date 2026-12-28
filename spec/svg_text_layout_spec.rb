@@ -125,9 +125,9 @@ RSpec.describe 'SVG text layout' do
       [%(<text id="t" x="30" y="20" style="writing-mode: vertical-rl" text-anchor="middle" dx="5">abc</text>), [[35, 3.88], [35, 15], [35, 26.12]], 32.25, [90, 90, 90]],
     'has an ideograph upright in a vertical line' =>
       [%(<text id="t" style="writing-mode: vertical-rl">あa</text>), [[0, 0], [0, 20]], 31.12, [0, 90]],
-    # (…Firefox; an upright letter of Chrome's is as tall as its line, 22)
+    # (…each as tall as its line: Chrome's 22, Firefox's 22.5)
     'has every letter upright where its `text-orientation` says so' =>
-      [%(<text id="t" style="writing-mode: vertical-rl; text-orientation: upright">ab</text>), [[0, 0], [0, 20]], 40, [0, 0]],
+      [%(<text id="t" style="writing-mode: vertical-rl; text-orientation: upright">ab</text>), [[0, 0], [0, 22.35]], 44.7, [0, 0]],
     # (…Chrome; Firefox starts it at the end)
     'goes up a sideways line' =>
       [%(<text id="t" y="100" style="writing-mode: sideways-lr">ab</text>), [[0, 100], [0, 88.88]], 22.25, [-90, -90]]

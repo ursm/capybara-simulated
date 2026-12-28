@@ -446,7 +446,7 @@ fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> S
         let taken = match next {
             '\u{FE0E}' | '\u{FE0F}' => out.is_empty() || out.contains('\u{200D}'),
             '\u{1F3FB}'..='\u{1F3FF}' => joins,
-            '\u{20E3}' => out == "\u{FE0F}" && !joins,
+            '\u{20E3}' => out == "\u{FE0F}" && matches!(c, '#' | '*' | '0'..='9'),
             '\u{200D}' => joins && rest.clone().nth(1).is_some_and(pictograph),
             _ => out.ends_with('\u{200D}'),
         };

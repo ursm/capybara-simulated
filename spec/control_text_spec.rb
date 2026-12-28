@@ -71,6 +71,14 @@ RSpec.describe "a control's text" do
     expect(ends.(session)).to eq([82, 100])
   end
 
+  # (Chrome's; Firefox's arrow has 4px more)
+  it "keeps a drop-down's text off its arrow, at the end of its line" do
+    select = ->(style) { screenshot(page(%(<select style="position: absolute; left: 0; top: 0; width: 100px; font: 20px Arial; #{style}"><option>ab</select>))).ink_columns(5, 18).select {|x| x.between?(2, 83) }.minmax }
+    expect(select.('text-align: right')).to eq([62, 81])
+    expect(select.('text-align-last: right')).to eq([62, 81])
+    expect(select.('direction: rtl; text-align: right').last).to be > 70
+  end
+
   # The heights without marks are Chrome's. With them, Firefox's of the file inputs are both 40, and 38.5 of the date; Chrome's 49, 43
   # and 49, which leave the marks over the line of a control their room twice.
   it "draws the emphasis marks of a file input's button and its text, and of a date" do

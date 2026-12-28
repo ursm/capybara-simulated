@@ -23,6 +23,7 @@
   the text was cut off at the box's edge.
 - An image or an inline-block that leaves the ellipsis no room is hidden by it, the lines of a vertical block have one, so has a line
   whose padding alone goes past its box, and `text-overflow` takes two values, one for each side.
+- The option a drop-down shows with `text-align: right` is beside its arrow, not under it.
 
 ### Layout
 

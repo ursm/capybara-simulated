@@ -2512,8 +2512,9 @@ fn is_toggle(node: &crate::dom::NodeData) -> bool {
 pub(crate) fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     node.is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None
 }
-// The room a drop-down's arrow takes beside its widest option.
+// The room a drop-down's arrow takes beside its widest option, and at the end of the line of the one it shows.
 const SELECT_ARROW: f64 = 20.0;
+pub(crate) const DROP_DOWN_ARROW: f64 = 16.0;
 // …a textarea's scroll bar.
 const SCROLL_BAR: f64 = 15.0;
 // …and a number field's spinner beside its digits.
@@ -4383,7 +4384,7 @@ impl<'a> Walk<'a> {
         let marked = font.marks != crate::emphasis::NO_ROOM && self.node(id).rendering_tag() != "textarea" && self.arena.shown_text(id).is_some_and(|(text, placeholder)| !placeholder && !text.is_empty());
         let marks = match marked {
             true if labelled_input(self.node(id)) => font.marks,
-            true => font.marks.in_field(),
+            true => font.marks.unbounded(),
             false => crate::emphasis::NO_ROOM,
         };
         let [lh, asc] = marks.line(font.lh, font.asc);
@@ -4830,7 +4831,7 @@ impl<'a> Walk<'a> {
         };
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
-        let spinner = self.spinner_room(id, style);
+        let beside = if drop_down { DROP_DOWN_ARROW * f64::from(style.effective_zoom.value()) } else { self.spinner_room(id, style) };
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
@@ -4844,7 +4845,7 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
-        r.spinner = spinner;
+        r.beside = beside;
         r.cuts_lines = cuts_lines(style);
         r.keeps_line = if caret_line { KEEPS_CARET_LINE } else { KEEPS_NO_LINE };
         self.commit(idx, &strut, g);
@@ -6893,6 +6894,10 @@ impl<'a> Walk<'a> {
         if let Some(first) = first.filter(|first| !same_type(first, owner)) {
             font.first = Some(self.font_info(first, block)?.as_first());
         }
+        if !std::ptr::eq(owner, block) {
+            font.marks = font.marks.unbounded();
+            font.first = font.first.map(|first| FirstFont { marks: first.marks.unbounded(), ..first });
+        }
         Ok(font.centred(central))
     }
     // The style of the box `id` on the first line `g` gathers, `[its own, its parent's]`: none where no `::first-line`
@@ -7449,7 +7454,7 @@ pub(crate) fn fresh_record() -> Input {
         control_line_h: 0.0,
         control_line_asc: 0.0,
         text_overflows: false,
-        spinner: 0.0,
+        beside: 0.0,
         cuts_lines: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
@@ -8209,7 +8214,11 @@ fn plaintext(style: &ComputedValues) -> bool {
 pub(crate) fn unicode_bidi(style: &ComputedValues) -> u8 {
     use style::computed_values::unicode_bidi::T as UnicodeBidi;
     if style.writing_mode.is_upright() {
-        return if isolates(style) { crate::bidi::BIDI_ISOLATE_OVERRIDE } else { crate::bidi::BIDI_OVERRIDE };
+        return match isolates(style) {
+            _ if plaintext(style) => crate::bidi::BIDI_PLAINTEXT_OVERRIDE,
+            true => crate::bidi::BIDI_ISOLATE_OVERRIDE,
+            false => crate::bidi::BIDI_OVERRIDE,
+        };
     }
     match style.get_text().unicode_bidi {
         UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,

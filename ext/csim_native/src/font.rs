@@ -939,14 +939,19 @@ fn ends_pictograph(prev: i64) -> bool {
     let cp = prev.unsigned_abs() as u32;
     matches!(cp, 0xFE0F | 0x1F3FB..=0x1F3FF) || crate::unicode::is_extended_pictographic(cp)
 }
+fn is_keycap_base(prev: i64) -> bool {
+    matches!(prev, 0x23 | 0x2A | 0x30..=0x39)
+}
 fn flag(cp: u32, prev: i64) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
 }
 // What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
-// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph.
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph, or an emoji
+// variation selector after nothing that has such a presentation.
 fn after(cp: u32, prev: i64) -> i64 {
     match () {
         _ if flag(cp, prev) || cp == 0x200D && !ends_pictograph(prev) => -1,
+        _ if cp == 0xFE0F && !ends_pictograph(prev) && !is_keycap_base(prev) => -1,
         _ if joined(cp, prev) => -i64::from(cp),
         _ => i64::from(cp),
     }

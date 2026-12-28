@@ -25,8 +25,6 @@ const ACCENT: [u8; 3] = [0, 117, 255];
 // How thick the bar of a range, a progress bar or a meter is, and how wide a range's thumb, in px.
 const BAR: f64 = 8.0;
 const THUMB: f64 = 16.0;
-// The room a drop-down's arrow takes at the end of its line.
-const ARROW: f64 = 16.0;
 // The side of a checkbox and a radio button as their figures below are.
 const TICK_BOX: f64 = 13.0;
 
@@ -112,7 +110,7 @@ pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
         }
         _ => {
             widget(arena, el, &s).filter(|w| w.kind == Kind::DropDown)?;
-            ARROW * f64::from(s.effective_zoom.value())
+            crate::walk::DROP_DOWN_ARROW * f64::from(s.effective_zoom.value())
         }
     };
     let [x, y, w, h] = crate::geometry::laid_out_box(arena, el)?;

@@ -114,6 +114,7 @@ RSpec.describe 'native layout ruby' do
     'start'                      => 'あ<ruby style="ruby-align: start">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: start">漢字<rt>かんじかんじか</rt></ruby>い',
     'center'                     => 'あ<ruby style="ruby-align: center">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: center">漢字<rt>かんじかんじか</rt></ruby>い',
     'space-between'              => 'あ<ruby style="ruby-align: space-between">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: space-between">漢字<rt>ab</rt></ruby>い',
+    'clusters whole'             => '<ruby style="ruby-align: space-between">か&#x3099;👨‍👩‍👧漢<rt>かんじかんじかんじ</rt></ruby>い',
     'the annotation\'s own'      => 'あ<ruby>漢字漢字<rt style="ruby-align: start">かん</rt></ruby>い'
   )
 
@@ -218,6 +219,7 @@ RSpec.describe 'native layout ruby' do
     'a ruby on the lines of its block',
     'a ::first-line in a larger font'       => '<style>div::first-line { font-size: 30px }</style><div>あ<ruby>漢字<rt>かん</rt></ruby>い<br>次<ruby>漢<rt>か</rt></ruby></div>',
     'the same one after its first line'     => '<style>div::first-line { font-size: 30px }</style><div style="width: 200px"><ruby>漢字<rt>かん</rt></ruby>いうえおかきくけこ<ruby>漢字<rt>かん</rt></ruby></div>',
+    'one in another after its first line'   => '<style>div::first-line { font-size: 40px }</style><div style="line-height: 1">あ<br><ruby>い<ruby>漢<rt>か</rt></ruby><rt>x</rt></ruby>う</div>',
     'units of one segment on several lines' => '<div style="line-height: 1; width: 50px"><ruby><rb style="font-size: 40px">漢</rb><rb>字</rb><rb>々</rb><rt>か</rt><rt>じ</rt><rt>く</rt></ruby></div>',
     'bases over an annotation container'    => '<div style="width: 30px"><ruby><rb>漢</rb><rb>字</rb><rtc><rt>か</rt><rt>じ</rt></rtc></ruby></div>',
     'a smaller base'                        => '<div style="line-height: 1"><ruby><rb style="font-size: 10px">漢</rb><rt>か</rt></ruby></div>',

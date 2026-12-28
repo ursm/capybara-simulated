@@ -59,6 +59,32 @@ pub(super) enum GapKind {
 }
 // How far within its character a gap is, less than any place on a line is from another.
 const WITHIN: f64 = 1.0 / 256.0;
+impl LineGap {
+    // Whether it is before what starts at `x`: one before a character at the very place it starts at too (a ruby's first, whose box
+    // starts past it),
+    pub(super) fn is_before(&self, x: f64) -> bool {
+        self.x < x || matches!(self.kind, GapKind::Before(_)) && self.x < x + WITHIN / 2.0
+    }
+    // …and whether it is before the end `x` of something, which such a one is not.
+    pub(super) fn is_within(&self, x: f64) -> bool {
+        self.x < x && !(matches!(self.kind, GapKind::Before(_)) && self.x > x - WITHIN / 2.0)
+    }
+    // Whether it is in the text `start..end`, from `x`, `w` wide, of a run one of whose words it is in.
+    fn is_in(&self, start: usize, end: usize, x: f64, w: f64) -> bool {
+        match self.kind {
+            GapKind::Space => self.x >= x && self.x < x + w,
+            GapKind::Before(at) => (start..end).contains(&at),
+            GapKind::After(at) => start < at && at <= end,
+        }
+    }
+}
+// Which of `gaps` the piece of text `start..end`, from `x`, `w` wide, has, of those `among` that its word has.
+pub(super) fn gaps_of(gaps: &[LineGap], among: [usize; 2], start: usize, end: usize, x: f64, w: f64) -> &[LineGap] {
+    let of_word = &gaps[among[0].min(gaps.len())..among[1].min(gaps.len())];
+    let from = of_word.iter().position(|gap| gap.is_in(start, end, x, w)).unwrap_or(of_word.len());
+    let count = of_word[from..].iter().take_while(|gap| gap.is_in(start, end, x, w)).count();
+    &of_word[from..from + count]
+}
 
 // The gaps of the line being laid out, in the order of its content. None of one nothing justifies, which pays nothing for them.
 #[derive(Default)]
@@ -70,9 +96,11 @@ pub(super) struct LineGaps {
     held: Vec<LineGap>,
     // Whether what the line ends in is a character with no room after it, or a box, beside which one that spreads has room before it too.
     plain: bool,
-    // How many of them come before the piece of text about to go down,
-    pub(super) before: usize,
-    // …and before the last thing on the line that is no space.
+    // Whether anything but white space is on it.
+    filled: bool,
+    // Which of them the piece of text about to go down has: how many come before it, and how many before what follows it.
+    pub(super) piece: [usize; 2],
+    // …and how many come before the last thing on the line that is no space.
     pub(super) solid: usize,
 }
 impl LineGaps {
@@ -85,13 +113,15 @@ impl LineGaps {
     pub(super) fn len(&self) -> usize {
         self.placed.len()
     }
+    // (…none on a line of preserved white space alone: Chrome and Firefox)
     pub(super) fn first(&self, count: usize) -> Vec<LineGap> {
+        let count = if self.filled { count } else { 0 };
         self.placed[..count.min(self.placed.len())].to_vec()
     }
     pub(super) fn clear(&mut self) {
         self.placed.clear();
         self.held.clear();
-        (self.plain, self.before, self.solid) = (false, 0, 0);
+        (self.plain, self.filled, self.piece, self.solid) = (false, false, [0; 2], 0);
     }
     // Something is on the line after those held: they are gaps.
     pub(super) fn settle(&mut self) {
@@ -99,11 +129,15 @@ impl LineGaps {
             self.placed.append(&mut self.held);
         }
     }
-    // A space goes down at `x`, and with it the room after the character it follows: a gap no sooner than the space is one.
-    pub(super) fn space(&mut self, x: f64, justify: Justify) {
+    // …and a space the room after the character it follows, which is a gap no sooner than the space is one.
+    fn settle_character(&mut self) {
         if matches!(self.held.last(), Some(LineGap { kind: GapKind::After(_), .. })) {
             self.settle();
         }
+    }
+    // A space goes down at `x`.
+    pub(super) fn space(&mut self, x: f64, justify: Justify) {
+        self.settle_character();
         if self.takes_space(justify) {
             if justify == Justify::Characters && self.plain {
                 self.placed.push(LineGap { x, kind: GapKind::Space });
@@ -133,18 +167,28 @@ impl LineGaps {
         if !self.on {
             return Some(());
         }
-        self.before = self.placed.len() + self.held.len();
+        self.filled = true;
+        let before = self.placed.len() + self.held.len();
         let word = &text[start..end];
         // (…from where the pen was last asked for, which is never behind)
         let (mut read, mut pen) = (0, at);
         self.text(word, start, run.justify, |to| {
             pen += measure_at(run, &word[std::mem::replace(&mut read, to)..to], pen)?;
             Some(pen)
-        })
+        })?;
+        self.piece = [before, self.placed.len() + self.held.len()];
+        Some(())
+    }
+    // The space of a `break-spaces` text goes down at `x`, a piece of text of its own.
+    pub(super) fn space_piece(&mut self, x: f64, justify: Justify) {
+        let before = self.placed.len();
+        self.space(x, justify);
+        self.piece = [before, self.placed.len()];
     }
     // The box of a ruby goes down from `at` to `to`, its base's text `base` with gaps in it as if it were on the line itself (Chrome and
     // Firefox), or a box with none: how many are before it, and in it.
     pub(super) fn ruby(&mut self, base: Option<&[u16]>, justify: Justify, at: f64, to: f64) -> Option<[usize; 2]> {
+        self.filled = true;
         let Some(base) = base.filter(|_| self.on) else {
             self.atomic();
             return Some([self.placed.len(), 0]);
@@ -157,11 +201,11 @@ impl LineGaps {
                 self.space(to - 2.0 * WITHIN, justify);
             } else {
                 let start = from;
-                self.text(word, 0, justify, |k| Some(if start + k == 0 { at - 2.0 * WITHIN } else { to - 2.0 * WITHIN }))?;
+                self.text(word, 0, justify, |k| Some(if start + k == 0 { at - WITHIN } else { to - 2.0 * WITHIN }))?;
             }
             from += word.len();
         }
-        let own = before + self.placed[before..].iter().filter(|gap| gap.x < at).count();
+        let own = before + self.placed[before..].iter().filter(|gap| gap.is_before(at)).count();
         Some([own, self.placed.len() - own])
     }
     // The gaps of the text `word`, `start` into its run's, whose first `k` characters the pen is past at `pen(k)`: its no-break
@@ -178,6 +222,7 @@ impl LineGaps {
             let next = cluster_end(word, k, word.len(), true);
             let c = code_point(word, k, next);
             if c == 0xA0 {
+                self.settle_character();
                 self.hold_space(pen(k)?, justify);
             } else if crate::font::zero_width(c) {
                 self.settle();

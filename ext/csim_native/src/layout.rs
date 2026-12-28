@@ -606,8 +606,8 @@ pub(crate) struct Input {
     // field's placeholder, which the field clips and never scrolls to (Chrome: an `<input>`'s scrollWidth is its
     // clientWidth whatever placeholder it shows; a `<textarea>`'s grows with one).
     pub(crate) text_overflows: bool,
-    // …and the room beside that line at its end, a number field's spinner's.
-    pub(crate) spinner: f64,
+    // …and the room beside that line at its end, a number field's spinner's or a drop-down's arrow's.
+    pub(crate) beside: f64,
     // Whether what goes past the end of a line of it is cut there (`text-overflow`): the painter is told of its lines (`CutLine`).
     pub(crate) cuts_lines: bool,
     // Its content's size — and of a `<textarea>` its text sizes, no replaced box, the least that is: its caret's.
@@ -775,7 +775,7 @@ impl InlineBox {
 pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, spinner, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -931,7 +931,7 @@ impl Input {
             && control_line_h.bit_eq(&o.control_line_h)
             && control_line_asc.bit_eq(&o.control_line_asc)
             && text_overflows.bit_eq(&o.text_overflows)
-            && spinner.bit_eq(&o.spinner)
+            && beside.bit_eq(&o.beside)
             && cuts_lines.bit_eq(&o.cuts_lines)
             && intrinsic_w.bit_eq(&o.intrinsic_w)
             && intrinsic_h.bit_eq(&o.intrinsic_h)
@@ -2532,7 +2532,7 @@ fn move_marks(i: usize, away: [f64; 2]) {
 #[allow(clippy::too_many_arguments)]
 fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run], run_texts: &[RunText], boxes: &mut [Box], failed: &Cell<bool>) {
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
-    let content_w = (n.content_w(w) - n.spinner).max(0.0);
+    let content_w = (n.content_w(w) - n.beside).max(0.0);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
     let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], first_rubies: &[], marker: n.marker_line, cuts: n.cuts_lines };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
@@ -2546,8 +2546,8 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
         (1, Some(baseline), Some((line_top, base))) => baseline - line_top - base,
         _ => n.bt + n.pt,
     };
-    // (…the spinner past the text's end, however far that is)
-    let [before, after] = if n.from_right() { [n.spinner, 0.0] } else { [0.0, n.spinner] };
+    // (…that room past the text's end, however far that is)
+    let [before, after] = if n.from_right() { [n.beside, 0.0] } else { [0.0, n.beside] };
     let left = n.bl + n.pl + before;
     store_texts(i, pieces_in(&ll.texts, rs, left, top));
     if n.text_overflows {
@@ -2901,7 +2901,7 @@ fn line_layout(
     style: LineStyle,
 ) -> Option<LineLayout> {
     let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, first_rubies, marker, cuts} = style;
-    let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
+    let plaintext = crate::bidi::is_plaintext(unicode_bidi);
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
     // block's `direction`: Chrome and Firefox), set again at every forced break (`break_line!`). Its lines start, align
@@ -3194,7 +3194,7 @@ fn line_layout(
             }
             let (rx, ry) = inner.map_or((0.0, 0.0), |fi| (frags[fi].ib.rel_x, frags[fi].ib.rel_y));
             // (…a hyphen after every gap the line has)
-            let gaps = if start == end { line_gaps.len() } else { line_gaps.before };
+            let gaps = if start == end { [line_gaps.len(); 2] } else { line_gaps.piece };
             // (…the white space before it is beside it)
             let last = last_piece.replace((ri, false));
             let after = line_pieces.last().filter(|p| recording && p.run == ri).map_or(at, |p| if p.white { p.x } else { p.x + p.w });
@@ -3204,7 +3204,7 @@ fn line_layout(
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push(LinePiece { run: ri, start, end, x: at, after, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps_before: gaps, white: false });
+                        line_pieces.push(LinePiece { run: ri, start, end, x: at, after, w, rel: [rx, ry], levels: [0; 3], item: 0, follows: line_has_content, hung, gaps, white: false });
                     }
                 }
                 Some(levels) => {
@@ -3214,7 +3214,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&now[ri], &now_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, after: x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps_before: gaps, white: false });
+                            line_pieces.push(LinePiece { run: ri, start: s, end: e, x, after: x, w: sw, rel: [rx, ry], levels: [level, before, after], item: line_segs.len(), follows: line_has_content || k > 0, hung, gaps, white: false });
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -3241,7 +3241,7 @@ fn line_layout(
                         Some(last) => (last.end, last.w) = (end, to - last.x),
                         None => {
                             let rel = open.last().map_or([0.0; 2], |o| [frags[o.frag].ib.rel_x, frags[o.frag].ib.rel_y]);
-                            line_pieces.push(LinePiece { run: ri, start, end, x: at, after: at, w: to - at, rel, levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps_before: 0, white: true });
+                            line_pieces.push(LinePiece { run: ri, start, end, x: at, after: at, w: to - at, rel, levels: [0; 3], item: line_segs.len().saturating_sub(1), follows: line_has_content, hung, gaps: [0, usize::MAX], white: true });
                         }
                     }
                 }
@@ -3618,8 +3618,11 @@ fn line_layout(
             // after a space the line has not placed yet (`pending_w`), so its gap count is not the one taken
             // when it was recorded. It keeps the coordinate rule: the gaps before its x. (KNOWN GAP: where that
             // rule is wrong — a marker whose x a margin or offset carried across a gap — see the campaign note.)
-            let spread_at = |x: f64| gaps.iter().filter(|g| g.x < x).count() as f64 * extra;
+            let spread_at = |x: f64| gaps.iter().filter(|g| g.is_before(x)).count() as f64 * extra;
+            // (…and before where something ends)
+            let spread_in = |x: f64| gaps.iter().filter(|g| g.is_within(x)).count() as f64 * extra;
             let shift_at = |x: f64| if extra > 0.0 { lead + spread_at(x) } else { dx };
+            let shift_to = |x: f64| if extra > 0.0 { lead + spread_in(x) } else { dx };
             // On a line that reorders, every position goes through its VISUAL order first (bidi.rs `LineOrder`) — read in the
             // line's justified extent, as the spread is a question about logical order — and then moves by the lead, and by the
             // alignment where nothing was justified. In an rtl paragraph that turns the whole line round: the pen ran from its
@@ -3627,7 +3630,7 @@ fn line_layout(
             let justified = |x: f64| if extra > 0.0 { x + spread_at(x) } else { x };
             let n_items = line_segs.len();
             let order = bidi.as_ref().map(|_| {
-                let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: justified(p.to), ..p }).collect();
+                let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: p.to + spread_in(p.to), ..p }).collect();
                 let origin = band_l!(total);
                 crate::bidi::LineOrder::new(&items, boxes, &clones, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
@@ -3690,15 +3693,8 @@ fn line_layout(
                     line_pieces.push(LinePiece { start: last.end, w: 0.0, ..last });
                 }
             }
-            for LinePiece { run: ri, start, end, x, after: white_from, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before, white } in line_pieces.drain(..) {
-                // (…consecutive, as they are in the order of the text)
-                let inside: &[LineGap] = if extra > 0.0 {
-                    let of_it = |g: &LineGap| g.x >= x && g.x < x + w;
-                    let from = gaps.iter().skip(gaps_before).position(of_it).map_or(gaps.len(), |at| gaps_before + at);
-                    &gaps[from..from + gaps[from..].iter().take_while(|g| of_it(g)).count()]
-                } else {
-                    &[]
-                };
+            for LinePiece { run: ri, start, end, x, after: white_from, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps: among, white } in line_pieces.drain(..) {
+                let inside = if extra > 0.0 { justify::gaps_of(&gaps, among, start, end, x, w) } else { &[] };
                 let this_line = texts.len() > line_rows;
                 let wrapped = if $wrap { 1.0 } else { 0.0 };
                 // (…white space alone may stand after what hangs, where a word never does, wherever a negative margin took it)
@@ -3710,7 +3706,7 @@ fn line_layout(
                     }
                     Some(o) => o.place(item) + base,
                     None if white => closed_up(x) + shift_at(closed_up(x)),
-                    None => x + shift_box(gaps_before),
+                    None => x + shift_box(among[0]),
                 };
                 let space_after = x + w < hang_end - 0.01;
                 let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|g| g.kind == GapKind::Space && g.x >= x + w - 0.01));
@@ -3792,7 +3788,7 @@ fn line_layout(
                             Some(o) => {
                                 let right = l.max_right.max(l.hang_right);
                                 if right.is_finite() {
-                                    let reach = [justified(l.min_x), justified(right)];
+                                    let reach = [justified(l.min_x), right + spread_in(right)];
                                     l.pieces = o.interval(fi, from.min(n_items), to.min(n_items), reach).into_iter().map(|[a, b]| [a + base, b + base]).collect();
                                 }
                                 l.min_x = l.pieces.first().map_or_else(|| o.point(justified(l.min_x)) + base, |p| p[0]);
@@ -3804,10 +3800,10 @@ fn line_layout(
                             None => {
                                 l.min_x += shift_at(l.min_x);
                                 if l.max_right.is_finite() {
-                                    l.max_right += shift_at(l.max_right);
+                                    l.max_right += shift_to(l.max_right);
                                 }
                                 if l.hang_right.is_finite() {
-                                    l.hang_right += shift_at(l.hang_right);
+                                    l.hang_right += shift_to(l.hang_right);
                                 }
                             }
                         }
@@ -4607,8 +4603,7 @@ fn line_layout(
                                                 if hang_pre == 0.0 {
                                                     pre_gap = Some(line_gaps.len());
                                                 }
-                                                line_gaps.before = line_gaps.len();
-                                                line_gaps.space(band_l!(total) + line_x, run.justify);
+                                                line_gaps.space_piece(band_l!(total) + line_x, run.justify);
                                             }
                                         }
                                         let (at, to) = advance!(adv);
@@ -5389,7 +5384,7 @@ fn line_layout(
         // (…its font box, from how far over the line's baseline to how tall in all, on line `no` — `over` towards the side
         // its lines start at)
         let own_box = |no: usize| {
-            let [own_h, own_asc] = ib.own_first.filter(|_| no == 0).unwrap_or([ib.own_h, ib.own_asc]);
+            let [own_h, own_asc] = ib.own_first.filter(|_| styles_line(no)).unwrap_or([ib.own_h, ib.own_asc]);
             let over = if over_is_end { own_h - own_asc } else { own_asc };
             [over + ib.top, own_h + ib.top + ib.bottom]
         };
@@ -5759,7 +5754,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
 // space of its run before it on the line from `after` (told where the line reorders nothing) — `white` for white space
 // alone (`note_white!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
 // and those either side, `item` which of the line's reordered stretches it is, `follows` whether anything on the line is
-// before it, `hung` the vertical alignment it has and `gaps_before` how many of the line's justification gaps come before it.
+// before it, `hung` the vertical alignment it has and `gaps` which of the line's justification gaps its word has (`LineGaps::piece`).
 struct LinePiece {
     run: usize,
     start: usize,
@@ -5772,7 +5767,7 @@ struct LinePiece {
     item: usize,
     follows: bool,
     hung: usize,
-    gaps_before: usize,
+    gaps: [usize; 2],
     white: bool,
 }
 // An out-of-flow marker waiting on an inline's unplaced opening edge (`line_layout`): its record, the relative offset of
@@ -6243,6 +6238,7 @@ pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -
         return p;
     }
     let mut joined = first;
+    let mut last = first;
     let mut after_zwj = false;
     // (…a flag's two letters, UAX #14 LB30a, UAX #29 GB12)
     if p < end && [first, code_point(text, p, end)].iter().all(|c| (0x1F1E6..=0x1F1FF).contains(c)) {
@@ -6258,13 +6254,34 @@ pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -
             after_zwj = false;
         } else if c == 0x200D {
             after_zwj = true;
-        } else if !(attaches(c) || grapheme && matches!(c, 0x0E33 | 0x0EB3) && (0x0E00..=0x0EFF).contains(&first)) {
+        } else if !(attaches(c) || is_one_syllable(last, c) || grapheme && matches!(c, 0x0E33 | 0x0EB3) && (0x0E00..=0x0EFF).contains(&first)) {
             // (…a Thai or a Lao AM, whose mark goes on the letter before it, in a grapheme cluster: GB9a)
             break;
         }
+        last = c;
         p += len(c);
     }
     p
+}
+// Whether the conjoining jamo `next` is in the syllable of the jamo or the syllable `last` (UAX #29 GB6-GB8, UAX #14 LB26).
+fn is_one_syllable(last: u32, next: u32) -> bool {
+    let of = |cp: u32| match cp {
+        0x1100..=0x115F | 0xA960..=0xA97C => 'L',
+        0x1160..=0x11A7 | 0xD7B0..=0xD7C6 => 'V',
+        0x11A8..=0x11FF | 0xD7CB..=0xD7FB => 'T',
+        // (…a precomposed one, of a leading consonant and a vowel, or with a trailing one too)
+        0xAC00..=0xD7A3 if (cp - 0xAC00) % 28 == 0 => 'V',
+        0xAC00..=0xD7A3 => 'T',
+        _ => ' ',
+    };
+    match of(next) {
+        // (…a precomposed one after a leading consonant alone)
+        _ if (0xAC00..=0xD7A3).contains(&next) => of(last) == 'L',
+        'L' => of(last) == 'L',
+        'V' => matches!(of(last), 'L' | 'V'),
+        'T' => matches!(of(last), 'V' | 'T'),
+        _ => false,
+    }
 }
 // Whether `cp` attaches to the character before it, never a break unit of its own (UAX #14 LB9, UAX #29 GB9): a
 // combining mark, a variation selector, an emoji modifier, a tag character.
@@ -13988,7 +14005,7 @@ mod tests {
             control_line_h: 0.0,
             control_line_asc: 0.0,
             text_overflows: false,
-            spinner: 0.0,
+            beside: 0.0,
             cuts_lines: false,
             intrinsic_w: 0.0,
             intrinsic_h: 0.0,

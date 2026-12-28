@@ -19,23 +19,24 @@ pub(crate) struct Marks {
 pub(crate) struct Room {
     pub(crate) over: f64,
     pub(crate) under: f64,
-    // …and how tall that is with the other side of its em box: marks over a text take the line no further than that, whatever the
-    // font's own line has under it.
+    // …and how tall that is with the other side of its em box: marks over a block's own text take the line no further than that,
+    // whatever the font's own line has under it.
     whole: f64,
 }
 // …of a text of none.
 pub(crate) const NO_ROOM: Room = Room { over: f64::NEG_INFINITY, under: f64::NEG_INFINITY, whole: f64::INFINITY };
 impl Room {
-    // The height and the ascent of a line of text, of those of its own and this room over and under its baseline. (Chrome and Firefox
-    // have a line of 50px CJK, 58 over the baseline and 14 under it, 75 tall with marks over it, the em box and half of it; under
-    // it, Chrome's 89, and Firefox's as tall as over it.)
+    // The height and the ascent of a line of text, of those of its own and this room over and under its baseline. (Firefox has a
+    // line of 50px CJK, 58 over the baseline and 14 under it, 75 tall with marks over a block's own text, the em box and half of
+    // it, and 86 over an inline box's; Chrome 83 over either on a block's first line, and 75 on a later one. Under it, Chrome's
+    // 89, and Firefox's as tall as over it.)
     pub(crate) fn line(self, lh: f64, asc: f64) -> [f64; 2] {
         let desc = lh - asc;
         let raised = asc.max(self.over.min(self.whole - desc));
         [raised + desc.max(self.under), raised]
     }
-    // It in a text field, whose line is as tall as the marks and the font's own take (Chrome).
-    pub(crate) fn in_field(self) -> Room {
+    // It where the line is as tall as the marks and the font's own take: of an inline box's text, and in a text field (Chrome).
+    pub(crate) fn unbounded(self) -> Room {
         Room { whole: f64::INFINITY, ..self }
     }
     // How tall the marks themselves are, over a text of `size` px and under it.

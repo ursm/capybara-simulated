@@ -49,7 +49,7 @@ RSpec.describe 'native layout justification' do
     'with an indent'                => last.('center', 'aaa bb', 'text-indent: 20px'),
     'beside a float'                => last.('right', '<i style="float: right; width: 30px"></i>aaa'),
     'of a vertical block'           => last.('right', 'aaa bbb ccc', 'writing-mode: vertical-rl; height: 90px'),
-    'justified, of a vertical one'  => justified.('aaa bbb ccc', 'writing-mode: vertical-rl; height: 90px'),
+    'justified, of a vertical one'  => justified.('aaa <b>bbb</b>', 'writing-mode: vertical-rl; height: 90px'),
     'of columns'                    => last.('right', 'aaa bbb ccc ddd eee fff', 'width: 200px; columns: 2; column-gap: 10px'),
     'of a button'                   => '<button style="width: 120px; padding: 0; border: 0; font: inherit; text-align-last: right">abc</button>',
     'of a cell'                     => '<table style="width: 200px; text-align-last: right" cellspacing="0" cellpadding="0"><tr><td>aaa<td>bb</table>',
@@ -71,11 +71,14 @@ RSpec.describe 'native layout justification' do
     'at no-break ones'            => justified.('aa&nbsp;bb <b>cc</b>'),
     'beside boxes'                => justified.('aa<i></i>b <i></i><i></i> <b>c</b>'),
     'beside ideographs'           => justified.('<b>漢</b><b>字</b><b>か</b>'),
-    'in Japanese'                 => '<div lang="ja" style="text-align: justify">漢字かな漢字<b>か</b>な漢字</div>',
+    'in Japanese'                 => '<div lang="ja" style="text-align: justify; width: 130px">漢字<b>か</b>な漢字かな漢字</div>',
     'beside other letters'        => justified.('<b>ab</b><b>漢</b><b>cd</b>'),
     'beside a space'              => justified.('<b>漢</b> <b>字</b> ab'),
     'none beside hangul'          => justified.('<b>한</b><b>국</b> 어'),
     'at an ideographic space'     => justified.('<b>a</b>　<b>b</b>'),
+    'at a no-break space at the end' => justified.('<b>漢</b><b>字</b>&nbsp;'),
+    'before a ruby'               => justified.('漢<b>def</b><ruby>漢<rt>か</rt></ruby>', 'width: 300px'),
+    'before one, right to left'   => justified.('漢<b>אב</b><ruby>漢<rt>か</rt></ruby>', 'width: 300px; direction: rtl'),
     'beside symbols'              => justified.('<b>a</b><b>⚓</b><b>b</b>')
   )
 
@@ -89,23 +92,48 @@ RSpec.describe 'native layout justification' do
     'inter-character, of Arabic'  => justified.('<b>a</b> <b>ﻡ</b> <b>b</b>', 'text-justify: inter-character'),
     'inter-character, of accents' => justified.('<b>e&#x301;</b><b>x</b><b>a</b>', 'text-justify: inter-character'),
     'inter-character, reversed'   => '<div dir="rtl" style="text-align-last: justify; text-justify: inter-character"><b>של</b> <b>אב</b> <b>cd</b></div>',
+    'inter-character, of jamo'    => justified.('<b>&#x1112;&#x1161;&#x11AB;</b><b>a</b>', 'text-justify: inter-character'),
     'none in a part'              => justified.('<b>a</b><span style="text-justify: none">b c</span><b>d</b>', 'text-justify: inter-character'),
     'characters in a part'        => justified.('a b<span style="text-justify: inter-character">c<b>d</b></span>e', 'text-justify: inter-word')
   )
 
+  # Each character's place and width, of the text nodes of `line`.
+  def places(line)
+    session = simulated_session(page(line))
+    session.visit '/'
+    session.evaluate_script(<<~JS)
+      (() => {
+        const texts = document.createTreeWalker(document.querySelector('div'), NodeFilter.SHOW_TEXT);
+        const places = [];
+        while (texts.nextNode()) {
+          for (let at = 0; at < texts.currentNode.length; at++) {
+            const range = document.createRange();
+            range.setStart(texts.currentNode, at);
+            range.setEnd(texts.currentNode, at + 1);
+            const { x, width } = range.getBoundingClientRect();
+            places.push([x, width].map(Math.round));
+          }
+        }
+        return places;
+      })()
+    JS
+  end
+
+  # (Chrome's; the last letters where Firefox has them too.)
+  it 'has a gap in the text it is in, wherever a margin takes what is after it' do
+    line = '<div style="width: 300px; text-align-last: justify; text-justify: %s">%s</div>'
+    expect(places(format(line, 'auto', 'aa <b style="font-weight: normal; margin-left: -30px">漢字</b> bb')).first(2)).to eq([[0, 11], [11, 11]])
+    expect(places(format(line, 'inter-character', 'ab&nbsp;'))).to match([[0, 147], [147, 147], [294, 6]])
+  end
+
+  # (Chrome and Firefox)
+  it 'has none on a line of preserved white space alone' do
+    expect(places('<div style="width: 200px; text-align-last: justify; white-space: break-spaces"> </div>')).to eq([[0, 6]])
+  end
+
   # (Each character's place and width; Chrome's, within a pixel, whose spaces go on after the room of the character before them.)
   it "has each character's room after it" do
-    session = simulated_session(page('<div style="width: 200px; font-family: Noto Sans CJK JP; text-align-last: justify; text-justify: inter-character">aaa bbb cc</div>'))
-    session.visit '/'
-    places = session.evaluate_script(<<~JS)
-      [...document.querySelector('div').firstChild.data].map((_, at) => {
-        const range = document.createRange();
-        range.setStart(document.querySelector('div').firstChild, at);
-        range.setEnd(document.querySelector('div').firstChild, at + 1);
-        const { x, width } = range.getBoundingClientRect();
-        return [x, width].map(Math.round);
-      })
-    JS
-    expect(places).to eq([[0, 22], [22, 22], [45, 22], [67, 16], [83, 23], [106, 23], [130, 23], [153, 16], [169, 21], [190, 10]])
+    line = '<div style="width: 200px; font-family: Noto Sans CJK JP; text-align-last: justify; text-justify: inter-character">aaa bbb cc</div>'
+    expect(places(line)).to eq([[0, 22], [22, 22], [45, 22], [67, 16], [83, 23], [106, 23], [130, 23], [153, 16], [169, 21], [190, 10]])
   end
 end
