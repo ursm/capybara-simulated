@@ -2,7 +2,7 @@ name: Release
 
 # Platform gems — the native extension (csim_native: V8, the native DOM, layout) precompiled, so `gem install` needs no
 # Rust toolchain — for x86_64-linux, aarch64-linux and arm64-darwin, each carrying a build per Ruby ABI the gemspec
-# supports (3.3, 3.4, 4.0: lib/capybara/simulated/<x.y>/, which v8_runtime.rb picks), and the source gem as the
+# supports (3.3, 3.4, 4.0, 4.1: lib/capybara/simulated/<x.y>/, which v8_runtime.rb picks), and the source gem as the
 # fallback for every other platform (and Ruby), which compiles the extension at install. Intel macOS is one of those:
 # Apple ends it with macOS 27, GitHub its runners in 2027, and Homebrew already builds it no bottles. Built as
 # rusty_racer's are, by cibuildgem: NATIVELY on a runner of each platform, as the v8 crate links a prebuilt V8 of the
@@ -17,6 +17,8 @@ on:
 
 env:
   CIBUILDGEM: 1
+  # The Rubies the extension is compiled for. cibuildgem has a list of its own, whose latest (0.4.1) has no Ruby 4.1.
+  RUBY_CC_VERSION: '4.1.0:4.0.0:3.4.6:3.3.8'
 
 jobs:
   # Fail fast, before the build matrix, on a tag that is not the version the gems would carry: cibuildgem packages
@@ -43,9 +45,9 @@ jobs:
   compile:
     name: Compile + package (${{ matrix.os }})
     needs: verify_tag
-    # Three ABIs' builds of the extension. cibuildgem builds through a plain Rake::ExtensionTask of its own — the
+    # Four ABIs' builds of the extension. cibuildgem builds through a plain Rake::ExtensionTask of its own — the
     # Rakefile's RbSys one, which would set it, never runs — so each Ruby's Makefile would keep a cargo target of its
-    # own under tmp/: one shared target directory reuses the dependencies across the three (rb-sys rebuilds what
+    # own under tmp/: one shared target directory reuses the dependencies across them (rb-sys rebuilds what
     # depends on the Ruby it builds for), and rust-cache carries it across runs.
     timeout-minutes: 90
     env:
@@ -93,7 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest]
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: ruby/setup-ruby@v1

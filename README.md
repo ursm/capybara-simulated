@@ -49,8 +49,8 @@ JavaScript runs on V8, via [rusty_racer](https://github.com/ursm/rusty_racer) �
 ### Native extension
 
 That extension (`csim_native` — the V8 engine, the native DOM and the layout) is Rust. **Platform gems** ship it
-precompiled for **x86_64-linux** and **aarch64-linux** (glibc 2.35 or newer) and **arm64-darwin**, on Ruby 3.3, 3.4
-and 4.0: there `bundle install` compiles nothing.
+precompiled for **x86_64-linux** and **aarch64-linux** (glibc 2.35 or newer) and **arm64-darwin**, on Ruby 3.3, 3.4,
+4.0 and 4.1: there `bundle install` compiles nothing.
 
 Anywhere else — another platform (Intel macOS, musl, Windows), or a Ruby the platform gems carry no build for — Bundler installs the
 source gem, which compiles the extension during `bundle install`. That machine needs:

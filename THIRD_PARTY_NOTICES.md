@@ -155,7 +155,7 @@ the stylo style engine and its crates, from the modified fork named.
 | litemap | 0.8.3 | Unicode-3.0 | crates.io |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | crates.io |
 | log | 0.4.34 | MIT OR Apache-2.0 | crates.io |
-| magnus | 0.8.2 | MIT | crates.io |
+| magnus | 0.8.3 | MIT | crates.io |
 | markup5ever | 0.40.1 | MIT OR Apache-2.0 | https://github.com/ursm/html5ever (d6706ec59de3) |
 | matroska-demuxer | 0.8.1 | Zlib OR MIT OR Apache-2.0 | crates.io |
 | memchr | 2.8.3 | Unlicense OR MIT | crates.io |
@@ -17902,7 +17902,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### magnus 0.8.2
+### magnus 0.8.3
 
 ~~~~text
 MIT License
