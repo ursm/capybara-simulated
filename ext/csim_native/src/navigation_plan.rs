@@ -119,7 +119,6 @@ struct Download {
     filename: String,
     policy: String,
     blob: Option<v8::Global<v8::Value>>,
-    planned: u64,
 }
 // A reload: whether the document had transient activation as it began, and — one of a document at a `blob:` URL — the
 // blob it was made of, taken then (a window's, whose document no session history entry of the host keeps).
@@ -170,6 +169,9 @@ pub(crate) struct NavigationPlan {
     download: std::collections::VecDeque<Download>,
     // (…its own: a location navigation, a reload, a frame's submission to it, a traversal of its session history)
     own: Own,
+    // Whether the traversal planned ends a navigation of the document that it was not asked of yet — a hyperlink's, a refresh's —
+    // and is to be before the traversal asks it in its turn (`traversalEnds`). (…a form's is `submission` still)
+    unasked: bool,
     // What the plan was as the host began running the tasks due before a navigation of the document — kept apart while
     // they run (`flushBegin`) — and what they planned, kept once they ran (`flushEnd`): for the host to put back where
     // the navigation commits no document after all (`flushRestore`).
@@ -288,10 +290,9 @@ impl Own {
 }
 
 impl NavigationPlan {
-    // A `download` hyperlink's resource at `url` to be saved as `filename`, in the order it was planned among the rest
-    // (`Download`).
+    // A `download` hyperlink's resource at `url` to be saved as `filename` (`Download`).
     pub(crate) fn plan_download(&mut self, url: String, filename: String, policy: String, blob: Option<v8::Global<v8::Value>>) {
-        self.download.push_back(Download { url, filename, policy, blob, planned: next_planned() });
+        self.download.push_back(Download { url, filename, policy, blob });
     }
     // What was planned let go, a navigation planned after it — which begins the navigable's ongoing navigation, as the
     // caller has the traversable record (session_history.rs `begin_navigation_of`).
@@ -306,6 +307,7 @@ impl NavigationPlan {
     fn let_go(&mut self) {
         self.navigation = None;
         self.submission = None;
+        self.unasked = false;
         self.own = Own { frame_traversal: self.own.frame_traversal.take(), ..Own::default() };
     }
     // A traversal of the document's window that makes its document again planned (`Traversal`): the navigation planned
@@ -329,8 +331,13 @@ impl NavigationPlan {
     pub(crate) fn before_load(&self, cid: i32) -> bool {
         self.navigation.is_some() || self.submission.is_some() || self.own.reload.is_some() || self.own.submission.as_ref().is_some_and(|s| s.realm == cid)
     }
+    // (…its document asked whether it may be unloaded for that one all the same, as HTML "navigate" has each navigation ask: Chrome
+    // 159 and Firefox 162)
     pub(crate) fn plan_traversal(&mut self, traversal: Traversal) {
+        let unasked = self.unasked || self.navigation.is_some() || self.own.location.as_ref().is_some_and(|l| !l.prompted && l.document.is_none());
+        let submission = self.submission.take();
         self.supersede();
+        (self.unasked, self.submission) = (unasked, submission);
         self.own.traversal = Some(traversal);
         self.own.planned = next_planned();
     }
@@ -353,12 +360,13 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeSubmission", take_submission);
     register(scope, ns, "plannedSubmission", planned_submission);
     register(scope, ns, "takeDownload", take_download);
-    register(scope, ns, "takeClickIntent", take_click_intent);
+    register(scope, ns, "clickPlanned", click_planned);
     register(scope, ns, "takeLocation", take_location);
     register(scope, ns, "hiddenNavigationBegun", hidden_navigation_begun);
     register(scope, ns, "planAfterHiding", plan_after_hiding);
     register(scope, ns, "takeReload", take_reload);
     register(scope, ns, "takeTraversal", take_traversal);
+    register(scope, ns, "traversalEnds", traversal_ends);
     register(scope, ns, "takeWindowNavigations", take_window_navigations);
     register(scope, ns, "windowsPlanned", windows_planned);
     register(scope, ns, "planFormSubmission", plan_form_submission);
@@ -411,7 +419,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let blob = crate::blob_urls::navigation_blob(scope, &url);
     let arena = realm(scope, cid);
     // (…told its `navigation`, but by a navigable traversing, which HTML "navigate" ignores it of)
-    if let Some(chosen) = chosen.filter(|&chosen| !crate::session_history::traversing_of(arena, chosen)) {
+    if let Some(chosen) = chosen.filter(|&chosen| !traversal_begun(arena, chosen)) {
         let kind = if replace { "replace" } else { "push" };
         if fire(scope, chosen, Firing { kind, url: &url, same_document: false, initiator: cid, download: None }) != Some(true) {
             return;
@@ -422,6 +430,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let activated = arena.transiently_activated(cid);
     // (…none of a navigable traversing: HTML "navigate" ignores it)
     if page && arena.navigation_plan.traversal_planned() {
+        arena.navigation_plan.unasked = true;
         return;
     }
     let ongoing = if page {
@@ -513,40 +522,31 @@ fn take_download(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackAr
     }
 }
 fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 5]> {
-    let own = realm_id(scope);
-    let arena = &crate::dom::dom(scope).arena;
-    let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
-    let mut found = None;
-    for cid in std::iter::once(own).chain(others) {
-        if let Some(download) = realm(scope, cid).navigation_plan.download.pop_front() {
-            found = Some((cid, download));
-            break;
-        }
-    }
-    let (cid, Download { url, filename, policy, blob, .. }) = found?;
+    let cid = first_download_of(scope)?;
+    let Download { url, filename, policy, blob, .. } = realm(scope, cid).navigation_plan.download.pop_front()?;
     let blob = blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, filename, policy) = (v8::String::new(scope, &url)?, v8::String::new(scope, &filename)?, v8::String::new(scope, &policy)?);
     Some([url.into(), filename.into(), v8::Integer::new(scope, cid).into(), policy.into(), blob])
 }
+// …the realm whose document planned the next one.
+fn first_download_of(scope: &mut v8::PinScope<'_, '_>) -> Option<i32> {
+    let own = realm_id(scope);
+    let arena = &crate::dom::dom(scope).arena;
+    let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
+    std::iter::once(own).chain(others).find(|&cid| !realm(scope, cid).navigation_plan.download.is_empty())
+}
 
-// __dom.takeClickIntent() -> what a click's release left for the host to make, the first of: the submission planned
-// (`[CLICK_SUBMIT]`, which the host takes as it makes it: `takeSubmission`), the navigation (`[CLICK_NAVIGATE, …]` as
-// `takeNavigation` answers it), a download (`[CLICK_DOWNLOAD, …]` as `takeDownload` does) — a navigation taking a download
-// planned with it — or null for none.
+// __dom.clickPlanned() -> what a click's release left planned for the host to take: a submission (`CLICK_SUBMIT`), a
+// hyperlink's navigation or a download (`CLICK_FOLLOW`), or null for neither.
 const CLICK_SUBMIT: u32 = 0;
-const CLICK_NAVIGATE: u32 = 1;
-const CLICK_DOWNLOAD: u32 = 2;
-fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+const CLICK_FOLLOW: u32 = 1;
+fn click_planned(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     if plan(scope).submission.is_some() {
-        let kind = v8::Integer::new_from_unsigned(scope, CLICK_SUBMIT).into();
-        return rv.set(v8::Array::new_with_elements(scope, &[kind]).into());
+        rv.set_uint32(CLICK_SUBMIT);
+    } else if plan(scope).navigation.is_some() || first_download_of(scope).is_some() {
+        rv.set_uint32(CLICK_FOLLOW);
     }
-    let navigation = navigation_taken(scope);
-    let download = download_taken(scope);
-    let Some((kind, values)) = navigation.map(|n| (CLICK_NAVIGATE, n.to_vec())).or(download.map(|d| (CLICK_DOWNLOAD, d.to_vec()))) else { return };
-    let kind = v8::Integer::new_from_unsigned(scope, kind).into();
-    rv.set(v8::Array::new_with_elements(scope, &[vec![kind], values].concat()).into());
 }
 
 // The navigation of the page realm `source`'s document begins as the page hides — in its `pagehide`, its
@@ -609,6 +609,7 @@ pub(crate) fn plan_location(
 ) {
     let arena = realm(scope, cid);
     if arena.navigation_plan.traversal_planned() {
+        arena.navigation_plan.unasked |= !prompted;
         return;
     }
     let arena = arena.enter(cid);
@@ -854,6 +855,21 @@ fn take_traversal(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
         None => rv.set_null(),
     }
 }
+// Whether realm `cid`'s navigable is being traversed, which ignores a navigation of it — not one whose traversal the host has yet
+// to take: its document is told of one begun meanwhile, and asked (`plan_traversal`).
+pub(crate) fn traversal_begun(arena: &crate::dom::RealmArena, cid: i32) -> bool {
+    crate::session_history::traversing_of(arena, cid) && !arena.realm_state(cid).is_some_and(|st| st.navigation_plan.traversal_planned())
+}
+// __dom.traversalEnds(takes) -> whether the traversal planned ends a navigation of the calling realm's document it is yet to be told
+// or asked of (`plan_traversal`) — `takes`, which is let go of.
+fn traversal_ends(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let plan = plan(scope);
+    let ends = plan.traversal_planned() && (plan.submission.is_some() || plan.unasked);
+    if ends && args.get(0).is_true() {
+        (plan.submission, plan.unasked) = (None, false);
+    }
+    rv.set_bool(ends);
+}
 // Whether the traversal moving a frame top-level realm `top`'s document planned is due for the host: once the event loop's
 // navigation turn has run since a task planned it, as the host's navigations of frames are, behind the tasks due before it
 // (frame_navigation.rs `Plans::through`) — at once where the host applied it itself.
@@ -1023,12 +1039,11 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     // (…the page's own plan, what a click returns to the driver: `takeSubmission`)
     if arena.is_page(cid) {
         let top = realm(scope, cid);
-        // (…none while a traversal of it is planned: HTML "navigate" ignores it)
-        if top.navigation_plan.traversal_planned() {
-            return;
+        // (…to be told and asked of alone while a traversal of it is planned: `plan_traversal`)
+        if !top.navigation_plan.traversal_planned() {
+            top.navigation_plan.supersede();
+            begin_navigation_of(top, cid, None);
         }
-        top.navigation_plan.supersede();
-        begin_navigation_of(top, cid, None);
         top.navigation_plan.submission = Some(Submission(request, next_planned()));
         return;
     }
@@ -1316,7 +1331,6 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     use TakeKind as K;
     let mask = args.get(0).uint32_value(scope).unwrap_or(0);
     let through = args.get(1).number_value(scope).filter(|t| *t > 0.0).map_or(u64::MAX, |t| t as u64);
-    let own = realm_id(scope);
     let mut best: Option<(u64, TakeKind)> = None;
     let mut consider = |kind: TakeKind, at: Option<u64>| {
         if let Some(at) = at.filter(|&at| mask & (1 << kind as u8) != 0 && at <= through) {
@@ -1332,7 +1346,6 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let routed = arena.routed_submissions.first_planned().filter(|&at| frames.due(at));
     let framed = frames.first_submission().filter(|&at| frames.due(at));
     consider(K::FrameSubmission, routed.into_iter().chain(framed).min());
-    let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
     let windows = arena.stepped_windows();
     // (…a window's behind a frame's planned before it that the navigation turn has yet to make due: the one queue's
     // order, `/f /w /g` for a frame's, a window's and a frame's `location` set in one task — where a turn that ran at this
@@ -1340,14 +1353,15 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let awaited = frames.first_awaited();
     let window_at = windows.into_iter().filter_map(|w| window_planned_at(scope, w)).min().filter(|&at| awaited.is_none_or(|frame| at < frame));
     consider(K::Window, window_at);
-    let download = std::iter::once(own).chain(others).filter_map(|cid| realm(scope, cid).navigation_plan.download.front().map(|d| d.planned)).min();
-    consider(K::Download, download);
+    // (…a download ahead of them all: it is under way as it is planned, and no navigation planned with it ends it — nor may
+    // one take the document that asked for it from under it)
+    consider(K::Download, first_download_of(scope).map(|_| 0));
     let plan = plan(scope);
     let own = &plan.own;
     consider(K::Location, own.location.as_ref().map(|_| own.planned));
     consider(K::Reload, own.reload.as_ref().map(|_| own.planned));
     consider(K::FrameToPage, own.submission.as_ref().map(|_| own.planned));
-    consider(K::Submission, plan.submission.as_ref().map(|s| s.1));
+    consider(K::Submission, plan.submission.as_ref().filter(|_| !plan.traversal_planned()).map(|s| s.1));
     consider(K::Navigation, plan.navigation.as_ref().map(|n| n.planned));
     rv.set_int32(best.map_or(-1, |b| i32::from(b.1 as u8)));
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Navigation
+
+- Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.
+- A form submitted or a link followed after `history.back()` has its `navigate` event and its `beforeunload`, as the traversal has.
+- A page that reloads itself on every load no longer ends a visit in a `SystemStackError`.
+- An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
+  sets next.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content

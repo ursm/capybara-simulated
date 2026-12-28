@@ -97,4 +97,44 @@ RSpec.describe 'a navigation a page plans as it loads' do
     expect(session.current_path).to eq('/')
     expect(session.evaluate_script('frames[0].location.pathname')).to eq('/done')
   end
+
+  # A page that reloads itself in each document it makes ends no visit and no call of the test's: each goes on past a few of
+  # its reloads (Chrome 159 and Firefox 162 reload for as long as they are let, 2026-12-28).
+  {
+    'as it parses'            => '<script>location.reload()</script>',
+    'in its DOMContentLoaded' => '<script>addEventListener("DOMContentLoaded", () => location.reload())</script>',
+    'in its load'             => '<script>addEventListener("load", () => location.reload())</script>'
+  }.each do |name, body|
+    it "goes on with a page that reloads without end #{name}" do
+      requests = 0
+      session  = simulated_session(lambda {|_env|
+        requests += 1
+        [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8>#{body}<p>page"]]
+      })
+      session.visit '/'
+      expect(session).to have_css('p', text: 'page')
+      expect(session.current_path).to eq('/')
+      expect(requests).to be > 1
+    end
+  end
+
+  # …and with the downloads begun beside it, none of them lost: Firefox 162's, where Chrome 159 keeps some (2026-12-28).
+  {
+    'after a link'           => "document.querySelector('#x').click(); d1.click()",
+    'by a click of its work' => "document.querySelector('#x').onclick = () => { setTimeout(() => { d1.click(); d2.click() }, 0) }"
+  }.each do |name, js|
+    it "makes the downloads begun #{name}" do
+      requests = []
+      session  = simulated_session(lambda {|env|
+        requests << env['PATH_INFO']
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body><a id=x href=/x>x</a><a id=d1 href=/d1 download>1</a><a id=d2 href=/d2 download>2</a>']]
+      })
+      session.visit '/'
+      session.execute_script("setTimeout(() => { #{js} }, 0)")
+      session.has_no_css?('absent')
+      session.find('#x').click if js.include?('onclick')
+      expect(session).to have_current_path('/x')
+      expect(requests.drop(1)).to match_array(js.scan(/d\d(?=\.)/).map {|id| "/#{id}" } + ['/x'])
+    end
+  end
 end

@@ -70,6 +70,10 @@ struct FrameNavigation {
     // …and whether its container's document's window had transient activation then (`begin`): HTML's source snapshot
     // params', the navigation's request's user-activation (Fetch's `Sec-Fetch-User`).
     activated: bool,
+    // …and the Referer its container's document sends for it, as that document and its `referrerpolicy` were then
+    // (referrer.rs `navigation_referrer`): a `<meta>`, a `pushState()` or an attribute set since, its request not made yet,
+    // is none of it (`frame_referrer`).
+    referrer: Option<(String, String)>,
     // …and the policy container of the document that began it, as it did — a host navigation's initiator's (a sibling
     // frame's script, a link targeting it: `HostNavigation::Navigate`); none for one its container's document began, whose
     // own it is, unless a `<meta>` changed that one since (`keep_frame_sources`) — taken by the document it makes
@@ -598,10 +602,10 @@ fn lazy_frame_resumes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let Some(PutOff { url, referrer_policy, initial, .. }) = arena.let_lazy_go(container) else { return };
     let begun = arena.frame_realm(container).is_some();
     let srcdoc = arena.get(container).and_then(srcdoc).map(str::to_owned);
+    arena.frame_navigation(container).resumed = Some((url.clone(), referrer_policy));
     begin(arena, container);
     let nav = arena.frame_navigation(container);
     nav.flags &= !SRC_REFUSED;
-    nav.resumed = Some((url.clone(), referrer_policy));
     if initial {
         nav.src = Some(url.map(|url| url.encode_utf16().collect()));
         nav.srcdoc = Some(srcdoc);
@@ -635,6 +639,20 @@ impl RealmArena {
             Some(&(_, policy)) => policy,
             None => self.get(container).map_or("", crate::url_ops::referrer_policy_attribute),
         }
+    }
+    // The Referer of the container's navigation under way: as it began (`FrameNavigation::referrer`), else as its document
+    // sends one now.
+    pub(crate) fn frame_referrer(&mut self, container: NodeId) -> (String, String) {
+        match self.frame_navigations.0.get(&container).and_then(|nav| nav.referrer.clone()) {
+            Some(referrer) => referrer,
+            None => self.frame_referrer_now(container),
+        }
+    }
+    fn frame_referrer_now(&mut self, container: NodeId) -> (String, String) {
+        let (entered, policy) = (self.cur(), self.frame_referrer_policy(container));
+        let referrer = crate::referrer::navigation_referrer(self, self.get(container).map_or(0, |n| n.realm), policy);
+        self.enter(entered);
+        referrer
     }
 }
 
@@ -715,9 +733,12 @@ fn src_leads_nowhere(arena: &mut crate::dom::RealmArena, container: NodeId) -> b
 fn begin(arena: &mut crate::dom::RealmArena, container: NodeId) {
     let target = arena.target_snapshot(container);
     let activated = arena.get(container).is_some_and(|n| arena.transiently_activated(n.realm));
+    // (…an `<object>`'s or an `<embed>`'s made in a task of its own, by its document as it is then: HTML, and Chrome)
+    let referrer = (!arena.get(container).is_some_and(|n| n.is_plugin())).then(|| arena.frame_referrer_now(container));
     let nav = arena.frame_navigation(container);
     nav.target = Some(target);
     nav.activated = activated;
+    nav.referrer = referrer;
     nav.source = None;
 }
 // The frame `container` its document's parser inserted, its attributes being processed (`processFrameSrc`): where it stands in
@@ -832,6 +853,7 @@ fn release_frame_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let arena = &mut crate::dom::dom(scope).arena;
     if let Some(nav) = arena.live_container(realm).and_then(|c| arena.frame_navigations.0.get_mut(&c)) {
         nav.target = None;
+        nav.referrer = None;
         nav.source = None;
     }
 }
@@ -1516,6 +1538,7 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     match begun {
         Some(sandbox) => {
             nav.target.get_or_insert(now).sandbox = sandbox;
+            nav.referrer = None;
             nav.activated = false;
         }
         None => {
@@ -1995,11 +2018,10 @@ impl RealmArena {
         let src = String::from_utf16_lossy(nav.src.as_ref()?.as_ref()?);
         let (target, activated) = (nav.target.clone().unwrap_or_default(), nav.activated);
         let initiator = self.get(container)?.realm;
-        let policy = self.frame_referrer_policy(container);
+        let referrer = self.frame_referrer(container);
         let doc = self.realm_document(initiator)?;
         let entered = self.cur();
         let url = self.enter(initiator).parse_document_url(doc, &src).map(|url| url.href().to_owned());
-        let referrer = crate::referrer::navigation_referrer(self, initiator, policy);
         let container = crate::referrer::policy_container(self, initiator);
         self.enter(entered);
         Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true })
