@@ -114,6 +114,8 @@ pub(crate) struct Timers {
 // response is in (`BEHIND`): a navigation's, an inserted script's fetch's.
 // (…code 4, `SPECULATIVE`, a response alike — a fetch the parser began as it scanned ahead of what it parsed: script_fetch.rs
 // — whose turn is the parse's, queued as it began: `timer_add`)
+// (…code 6, `UNFETCHED`, a response alike, of a navigation that fetches nothing — a `srcdoc`'s — ahead of those a network
+// gives: `UNFETCHED_TURN`)
 // (…code 5, `LOAD`, no source apart but a place: the task of a document's load that a frame's load let go, in the place
 // kept for it as that load began to fire — `Timers::load_place`)
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,16 +126,17 @@ enum Source {
 }
 const TURN: i32 = 1;
 const NETWORK: i32 = 2;
-const RESPONSE: i32 = 3;
+pub(crate) const RESPONSE: i32 = 3;
 const SPECULATIVE: i32 = 4;
 const LOAD: i32 = 5;
+pub(crate) const UNFETCHED: i32 = 6;
 const SPECULATIVE_PLACES: u64 = 4096;
 impl Source {
     fn of(code: i32) -> Option<Source> {
         match code {
             TURN => Some(Source::Turn),
             NETWORK => Some(Source::Network),
-            RESPONSE | SPECULATIVE => Some(Source::Response),
+            RESPONSE | SPECULATIVE | UNFETCHED => Some(Source::Response),
             _ => None,
         }
     }
@@ -272,9 +275,12 @@ impl Ord for Due {
 // same instant, as real time would have let the response in by then: an `await new Promise(r => setTimeout(r))` loop polling
 // for the frame's next document nests in no timer and moves the clock no further, here (`step_past_behind`). Each task's
 // own wait, whatever other navigations came and went — a frame's `src` has two: its document asked, then its commit.
+// Of those behind, a document that no network gives (`UNFETCHED_TURN`) comes first: a frame made at a `srcdoc` loads ahead of
+// one made at a URL before it (Chrome 159, Firefox 162).
 pub(crate) const AHEAD: u8 = 0;
 const IN_TURN: u8 = 1;
-const BEHIND: u8 = 2;
+const UNFETCHED_TURN: u8 = 2;
+const BEHIND: u8 = 3;
 const BEHIND_WAITS: u64 = 64;
 
 impl Timers {
@@ -418,7 +424,7 @@ impl RealmArena {
         let mut count = 0;
         for realm in self.event_loop_realms() {
             if let Some(t) = self.timers_of(realm) {
-                let queued = |&&(_, turn, seq, _): &&(Due, u8, u64, i64)| seq <= mark && !(in_turn && turn == BEHIND);
+                let queued = |&&(_, turn, seq, _): &&(Due, u8, u64, i64)| seq <= mark && !(in_turn && turn > IN_TURN);
                 count += t.order.iter().take_while(|&&(Due(due), ..)| due <= clock).filter(queued).count() as u32;
             }
         }
@@ -444,7 +450,7 @@ impl RealmArena {
         self.timers_of(cid).map_or(0.0, |t| t.idle_remaining(now, ran, next, renders))
     }
     fn next_queued_by(&mut self, (mark, clock): (u64, f64), in_turn: bool) -> bool {
-        self.agent_first().is_some_and(|((Due(due), turn, seq, _), _)| due <= clock && seq <= mark && !(in_turn && turn == BEHIND))
+        self.agent_first().is_some_and(|((Due(due), turn, seq, _), _)| due <= clock && seq <= mark && !(in_turn && turn > IN_TURN))
     }
     // The realms whose tasks the event loop runs: the agent's (navigables.rs `agent_realms_unordered`), and those whose
     // contexts a task of their own disposed during the step under way, which run on to its end (`Timers::in_task`).
@@ -564,7 +570,7 @@ impl RealmArena {
         let mut ahead: Option<((Due, u8, u64, i64), i32)> = None;
         self.each_event_loop_realm(|realm| {
             let Some((h, place)) = head(realm) else { return };
-            if first.is_none_or(|(f, at, _)| (h.0, h.1 == BEHIND, place) < (f.0, f.1 == BEHIND, at)) {
+            if first.is_none_or(|(f, at, _)| (h.0, h.1.max(IN_TURN), place) < (f.0, f.1.max(IN_TURN), at)) {
                 first = Some((h, place, realm));
             }
             if h.1 == AHEAD && ahead.is_none_or(|(f, _)| (h.0, h.2) < (f.0, f.2)) {
@@ -597,7 +603,7 @@ impl RealmArena {
             if run - *from < BEHIND_WAITS {
                 return true;
             }
-            timers.order.remove(&(Due(timer.due), BEHIND, timer.seq, *behind));
+            timers.order.remove(&(Due(timer.due), timer.turn, timer.seq, *behind));
             timers.order.insert((Due(timer.due), IN_TURN, timer.seq, *behind));
             timer.turn = IN_TURN;
             false
@@ -1141,7 +1147,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let code = if task { args.get(6).int32_value(scope).unwrap_or(0) } else { 0 };
     let source = Source::of(code);
     let turn = match source {
-        Some(Source::Response) => BEHIND,
+        Some(Source::Response) => if code == UNFETCHED { UNFETCHED_TURN } else { BEHIND },
         _ if task && args.get(5).is_true() => AHEAD,
         _ => IN_TURN,
     };
@@ -1177,7 +1183,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         arena.event_loop.changed();
         let timers = &mut arena.enter(cid).timers;
         let nesting = if task { 0 } else { nesting + 1 };
-        let behind = turn == BEHIND;
+        let behind = turn > IN_TURN;
         timers.add(key, Timer { due, turn, seq, handler, args: list, period, nesting, not_early });
         if let Some(source) = source {
             timers.sources.insert(key, source);

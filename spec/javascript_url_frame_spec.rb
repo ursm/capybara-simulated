@@ -81,6 +81,90 @@ RSpec.describe 'a javascript: URL' do
     )
   end
 
+  # …and the frame's own document's, where one navigates it as it loads: its `load`, and its container's, follow the script —
+  # or never come where its string makes another document, whose `load` is the container's one. Chrome 159, Firefox 162
+  # (2026-12-28).
+  it "holds the load of the frame's document, which a string result never fires" do
+    pages = {
+      '/' => <<~HTML,
+        <!DOCTYPE html><meta charset="utf-8">
+        <script>window.L = []; addEventListener('load', () => L.push('top load'))</script>
+        <iframe src="FRAME" onload="L.push('container load')"></iframe>
+      HTML
+      '/frame' => <<~HTML
+        <!DOCTYPE html><meta charset="utf-8"><script>
+          const L = parent.L;
+          addEventListener('load', () => L.push('load'));
+          const go = () => { location.href = URL_TO_RUN; L.push('set'); };
+          PLACE
+        </script>
+      HTML
+    }
+    app = lambda {|env|
+      place, url = env['QUERY_STRING'].split('&').map(&:to_sym)
+      place      = {
+        parse: 'go();',
+        dcl:   "addEventListener('DOMContentLoaded', go);",
+        timer: "setTimeout(() => L.push('timer'), 0); addEventListener('DOMContentLoaded', go);"
+      }[place]
+      url        = {void: %q{"javascript:L.push('run'); void 0"}, string: %q{"javascript:L.push('run'); 'made'"}}[url]
+      body       = pages.fetch(env['PATH_INFO']).sub('FRAME', "/frame?#{env['QUERY_STRING']}").sub('URL_TO_RUN', url.to_s).sub('PLACE', place.to_s)
+      [200, {'content-type' => 'text/html'}, [body]]
+    }
+    s   = simulated_session(app)
+    log = %w[parse dcl timer].product(%w[void string]).to_h {|asked|
+      s.visit "/?#{asked.join('&')}"
+      poll_until { s.evaluate_script(%q{L.includes('top load')}) }
+      [asked.join(' '), s.evaluate_script('L')]
+    }
+    loads = ['container load', 'top load']
+    expect(log).to eq(
+      'parse void'   => ['set', 'run', 'load', *loads],
+      'parse string' => ['set', 'run', *loads],
+      'dcl void'     => ['set', 'run', 'load', *loads],
+      'dcl string'   => ['set', 'run', *loads],
+      'timer void'   => ['set', 'timer', 'run', 'load', *loads],
+      'timer string' => ['set', 'timer', 'run', *loads]
+    )
+  end
+
+  # Of frames inserted in one task, whatever their order: those made at a `javascript:` URL run it first, on a task queued as
+  # they were inserted, then those of a `srcdoc` load, then those a network gives — and a zero timer set after them comes after
+  # the scripts and ahead of the documents. Chrome 159, Firefox 162 (2026-12-28).
+  it 'runs ahead of the documents of the frames inserted with it, a srcdoc’s ahead of a fetched one’s' do
+    s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><script>parent.L?.push("src")</script>']] })
+    make = <<~JS
+      window.L = [];
+      const make = (name, value) => {
+        const frame = document.createElement('iframe');
+        frame[name] = value;
+        document.body.append(frame);
+      };
+      const src        = () => make('src', '/frame');
+      const srcdoc     = () => make('srcdoc', '<script>parent.L.push("srcdoc")<\/script>');
+      const javascript = () => make('src', 'javascript:parent.L.push("javascript"), void 0');
+      const timer      = () => setTimeout(() => L.push('timer'), 0);
+    JS
+    ran = ->(*order) {
+      s.visit '/'
+      s.execute_script("#{make}; #{order.map {|name| "#{name}();" }.join}")
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      s.evaluate_script('L')
+    }
+    expect(ran.call('src', 'srcdoc', 'javascript')).to eq(%w[javascript srcdoc src])
+    expect(ran.call('src', 'javascript')).to eq(%w[javascript src])
+    expect(ran.call('javascript', 'srcdoc', 'src')).to eq(%w[javascript srcdoc src])
+    expect(ran.call('src', 'srcdoc', 'javascript', 'timer')).to eq(%w[javascript timer srcdoc src])
+    expect(ran.call('timer', 'javascript')).to eq(%w[timer javascript])
+    # (…and as the page's `load` waits for them)
+    frames = '<iframe src="/frame"></iframe><iframe srcdoc="<script>parent.L.push(`srcdoc`)</script>"></iframe>' \
+             '<iframe src="javascript:parent.L.push(`javascript`), void 0"></iframe>'
+    page   = '<!DOCTYPE html><meta charset="utf-8"><script>window.L = []; onload = () => L.push("load")</script>'
+    s      = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/' ? page + frames : '<script>parent.L.push("src")</script>']] })
+    s.visit '/'
+    expect(s.evaluate_script('L')).to eq(%w[javascript srcdoc src load])
+  end
+
   # …and a new frame given several in one task goes to the first whose result is a string, which is its document as the
   # next would run: Chrome 159, Firefox 162 (2026-12-25).
   it "keeps a new frame's first string result of several" do

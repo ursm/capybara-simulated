@@ -54,6 +54,10 @@
 - A page that reloads itself on every load no longer ends a visit in a `SystemStackError`.
 - An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
   sets next.
+- A form sends the Referer of when the task that submitted it ended, whatever referrer policy a later one sets.
+- Each link followed in one task asks the page's `beforeunload`, though the next replaces it.
+- A `javascript:` URL a frame navigates itself to as it loads runs ahead of its `load`, which a string result never fires; and of
+  frames inserted together, those of a `javascript:` URL come first, then those of a `srcdoc`.
 
 ### Network
 
