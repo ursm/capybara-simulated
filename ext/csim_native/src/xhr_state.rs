@@ -48,6 +48,9 @@ struct XhrState {
     // XHR's own "upload listener flag": the upload object had event listeners as send() was called — the request's
     // use-CORS-preflight flag.
     upload_listened: bool,
+    // The referrer and the referrer policy its request is made with, its client's as send() was called, though its fetch
+    // starts a task later (fetch_request.rs `client_referrer`).
+    referrer: (String, String),
     upload_complete: bool,
     upload_sent: bool,
     upload_total: f64,
@@ -226,7 +229,9 @@ fn state<'h>(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
 // The request the XHR `value` holds the state of sends (`Request::of_xhr`), or None for anything that is no XHR's state.
 pub(crate) fn request_of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<crate::request_state::Request> {
     let s = state(scope, value)?.borrow();
-    Some(crate::request_state::Request::of_xhr(String::from_utf16_lossy(&s.method), String::from_utf16_lossy(&s.url), s.with_credentials, s.upload_listened))
+    let (referrer, referrer_policy) = s.referrer.clone();
+    let request = crate::request_state::Request::of_xhr(String::from_utf16_lossy(&s.method), String::from_utf16_lossy(&s.url), s.with_credentials, s.upload_listened);
+    Some(crate::request_state::Request { referrer, referrer_policy, ..request })
 }
 
 // `__dom.XhrBase`: the constructor of the isolate's template, made once per isolate.
@@ -539,6 +544,7 @@ fn send_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     }
     s.send = true;
     s.upload_listened = args.get(1).is_true();
+    s.referrer = crate::fetch_request::client_referrer(scope);
     rv.set_double(f64::from(s.generation));
 }
 

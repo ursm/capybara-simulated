@@ -301,6 +301,7 @@ module Capybara
         @context_gen                  = 0
         # A document booted whose load-time navigations no driver action's end has taken yet (`take_load_navigations`).
         @load_navigations_due         = false
+        @taking_load_navigations      = false
         @find_cache_dirty             = true
         @find_cache_kind              = nil
         @find_cache_arg               = nil
@@ -339,7 +340,6 @@ module Capybara
         # (…and the clock as a matcher last looked at the page or slept: `retry_wait?`)
         @clock_at_look                = nil
         @ticking                      = false
-        @draining_click_work          = false
         @event_loop_running           = false
         @cors_preflight_cache         = Native.cors_preflight_cache_new
         # Per-test action trace. `@trace` is the live recorder; `reset!`
@@ -482,6 +482,7 @@ module Capybara
         @image_fetch_seq     = 0
         @image_fetch_results = {}
         @image_fetch_flights = {}
+        @image_fetch_latest  = {}
         @image_fetch_lock    = Mutex.new
         @image_fetch_done    = ConditionVariable.new
         # Scripts' fetches (`script_fetch_start`): each one's slot, by number, until its realm takes it.
@@ -645,16 +646,25 @@ module Capybara
       # load ran; a link's or a form's to a new window is opened here as any of its plans is.)
       # A page whose `load` handler navigates gets another document, which owes another load — legitimate, and finite in
       # every real page. This caps the chain.
+      # (…a page's own reload taken here an action within the driver's, whose document's navigations this goes on to: a page
+      # that reloads itself as it loads, without end, nests no deeper)
       WINDOW_LOAD_CHAIN_MAX = 8
       def take_load_navigations
-        WINDOW_LOAD_CHAIN_MAX.times do
-          break unless @load_navigations_due
+        return if @taking_load_navigations
 
-          @load_navigations_due = false
-          # (…a traversal the turn made due ahead of the navigations it made due with it, then what it made due, in order)
-          run_navigation_turn
-          consume_planned_traversal
-          take_planned
+        begin
+          @taking_load_navigations = true
+          WINDOW_LOAD_CHAIN_MAX.times do
+            break unless @load_navigations_due
+
+            @load_navigations_due = false
+            # (…a traversal the turn made due ahead of the navigations it made due with it, then what it made due, in order)
+            run_navigation_turn
+            consume_planned_traversal
+            take_planned
+          end
+        ensure
+          @taking_load_navigations = false
         end
       end
 
@@ -1511,11 +1521,10 @@ module Capybara
         case action['kind']
         when 'intercepted', 'not_interactable', 'stale'
           raise_if_refused action, handle
-        when 'navigate'
-          # What the page planned is the page's own navigation — a frame's own link navigates within it, and a link
-          # whose target chose a new window had it made as it was followed, each routed by its realm
-          # (dom-nodes.js `anchorActivateNavigate`, navigables.rs `linkRoute`).
-          follow_pending_hyperlink(action)
+        when 'follow'
+          # (…a frame's own link navigates within it, and a link whose target chose a new window had it made as it was
+          # followed, each routed by its realm: dom-nodes.js `anchorActivateNavigate`, navigables.rs `linkRoute`)
+          drain_task_intents
         when 'submit'
           # Drain any work the click handler queued before the form
           # submission. Mastodon's logout flow: submit-button click
@@ -1535,8 +1544,6 @@ module Capybara
           # (navigation_plan.rs `supersede`) — a reload, a traversal, a hyperlink's, whatever it planned taken, in the order
           # it was planned — and one that landed meanwhile took the page's plan with its document)
           drain_pending_navigation
-        when 'download'
-          save_download(action)
         end
       end
 
@@ -2148,7 +2155,27 @@ module Capybara
         pending = @runtime.call('takePendingNavigation')
         return unless pending.is_a?(Hash) && pending['url']
         # (…the main document's plan: its hyperlink's href resolved against it, whichever frame `within_frame` entered)
-        in_top_context { follow_pending_hyperlink(pending) }
+        in_top_context do
+          followed = drain_work_of(pending)
+          follow_hyperlink(followed) if followed
+        end
+      end
+      # The work the handlers of the click that planned the navigation `pending` queued — an analytics flush timer's POST — run
+      # before it, a download they planned begun: the navigation to make then. None where a task of that work began another,
+      # which ended this one (HTML "set the ongoing navigation"; Chrome 159 ends `setTimeout(() => location = '/a');
+      # link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes a document of both), or planned a
+      # reload or a traversal — but where it followed a link in its turn, that one's, no more work run: an interval that clicks
+      # a link and outlasts its own delay has the next click due at every step, each ending the navigation before (Chrome gets
+      # to the link's page, Firefox never does).
+      private def drain_work_of(pending)
+        tick_real_time(drain: false)
+        consume_pending_download
+        if @session_history.page_navigation_ongoing?(pending['ongoing'].to_i)
+          pending if own_planned.nobits?(Native::OWN_RELOAD)
+        else
+          consume_planned_traversal
+          @runtime.call('takePendingNavigation')
+        end
       end
       # A hyperlink's new window (HTML "follow the hyperlink" with a target that names none): named by its target but
       # for `_blank` — a second link of the name navigates the window the first opened — with the opener `opener` says
@@ -2177,20 +2204,10 @@ module Capybara
         @runtime.realm_direct_call(realm.to_i, 'newWindow', url.to_s, name.to_s, opener == true)
       end
 
-      # …followed: its URL the one the engine parsed as it was planned, against its document's base URL then
-      # (dom-nodes.js `anchorActivateNavigate`) — the page navigated, by the page's document, with the blob a `blob:` one
-      # was clicked with (a revoke by a handler of the click no matter), the work the click's handlers queued drained
-      # first (`tick_real_time`: an analytics flush timer's POST) — none where a task of it began another navigation, which
-      # ended this one, whether or not its document is there by now (HTML "set the ongoing navigation"; Chrome 159 ends
-      # `setTimeout(() => location = '/a'); link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes
-      # a document of both). (…of one a task of that work followed, none: an interval that clicks a link and outlasts its own
-      # delay has the next click due at every step, each ending the navigation before — Chrome gets to the link's page,
-      # Firefox never does.)
-      def follow_pending_hyperlink(pending)
-        ongoing = pending['ongoing'].to_i
-        drain_click_work
-        return unless @session_history.page_navigation_ongoing?(ongoing)
-
+      # The page navigated as the hyperlink's navigation `pending` says, by the page's document: its URL the one the engine
+      # parsed as it was planned, against its document's base URL then (dom-nodes.js `anchorActivateNavigate`), with the blob a
+      # `blob:` one was clicked with (a revoke by a handler of the click no matter).
+      private def follow_hyperlink(pending)
         navigate_top_from(
           @current_realm_id.to_i,
           pending['referrer'],
@@ -2202,17 +2219,6 @@ module Capybara
         )
       end
 
-      private def drain_click_work
-        return if @draining_click_work
-
-        begin
-          @draining_click_work = true
-          tick_real_time
-        ensure
-          @draining_click_work = false
-        end
-      end
-
       # `<a download>` clicked synthetically (file-saver's saveAs ships
       # a freshly-created anchor through `dispatchEvent(MouseEvent
       # 'click')`). The click's default action plans `{url, filename}` as a
@@ -2221,8 +2227,9 @@ module Capybara
       # before Capybara's `wait_for_download` polls. (…every one planned, by the page's document or a frame's or a window's
       # of this isolate: navigation_plan.rs `takeDownload`)
       def consume_pending_download
-        pending = @runtime.call('takePendingDownload')
-        save_download(pending) if pending.is_a?(Hash) && pending['url']
+        while (pending = @runtime.call('takePendingDownload')).is_a?(Hash) && pending['url']
+          save_download(pending)
+        end
       end
       # …and the downloads this session saved, in order: each its URL and the file it was saved to
       # (`save_downloaded_response`).
@@ -2493,6 +2500,11 @@ module Capybara
       def consume_planned_traversal
         return unless @session_history.traversal_planned?
 
+        # (…a form's submission or a link's navigation it ends told and asked of first, as each navigation is)
+        if @runtime.call('traversalEnds', false)
+          tell_planned_submission
+          prompt_page_to_unload if @runtime.call('traversalEnds', true)
+        end
         while (planned = @runtime.call('takeTraversal'))
           kind, *plan = planned
           invalidate_find_cache
@@ -3085,14 +3097,13 @@ module Capybara
       # (`grace` false: the page's work under way alone — what a modal waits on, which only a script raises: `modal_wait?`)
       def polling?(grace: true)
         # Background-thread work (workers, EventSource, MessageBus long-poll) keeps the settle loop alive even when settle_gen
-        # is otherwise idle — and an image fetch in flight that a document's load waits for, any document's of this isolate:
-        # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
+        # is otherwise idle — and an image's fetch in flight, but one of a page left, whose `load` or `error` may be what
+        # brings what a wait is for, and which a document's load may wait on.
         # (…a worker's work under way, not a message posted to one that may never answer: a worker that only listens kept every
         # failing matcher waiting out its wait)
         # (…a service worker's another window hosts among it, whose answer this window's page may wait on)
         return true if worker_drive_pending? || sw_host_work_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? ||
-                       window_tasks_takeable? || websocket_pending?
-        return true if image_fetches_pending? && @runtime.call('imagesHoldLoad') == true
+                       window_tasks_takeable? || websocket_pending? || image_fetches_awaited?
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`
         # arrived after the wait had given up, because nothing on THIS page was pending. Under the same idle gate, so a
@@ -3184,7 +3195,8 @@ module Capybara
       # and by `Playwright::Page#wait_for_timeout` to step a
       # precise virtual duration — on an idle page too: the time a test sleeps passes for its `Date` (agent_clock.rs), which
       # reads no wall clock beside the virtual one (a `click(delay: 2)`'s mouseup two seconds after its mousedown).
-      # (…`drain` false for a tick inside a fetch under way, whose caller takes what its tasks planned as it comes to it)
+      # (…`drain` false for a tick inside a fetch under way, or a navigation being taken, whose caller takes what its tasks
+      # planned as it comes to it)
       def tick_real_time(step_ms: nil, drain: true)
         # (…a command's, whatever it goes on to do: what a matcher's sleep owed is the matcher's alone — `retry_wait?`)
         @retry_sleep = nil
@@ -3285,9 +3297,8 @@ module Capybara
       # leaves something, as a browser follows a chain of redirecting documents at once, up to PLAN_PASSES_PER_POLL — a
       # `<meta>` refresh of 0, again and again, goes on at the next poll rather than without end. Every read a Capybara
       # wait re-calls comes here, by `tick_real_time` or directly: none sees a navigation stand still that a browser makes.
-      # (…but the drain of a click's work, whose own poll takes what it leaves: `drain_click_work`)
       def take_plans_left
-        return if !@plans_left || @draining_click_work
+        return unless @plans_left
 
         PLAN_PASSES_PER_POLL.times do
           break unless @plans_left && !@ticking
@@ -3862,6 +3873,7 @@ module Capybara
         @image_fetch_lock.synchronize do
           @image_fetch_results.clear
           @image_fetch_flights.clear
+          @image_fetch_latest.clear
         end
         @script_fetches.clear
         # (…and the module fetches its graphs noted and no realm filed — a frame's `import()` whose page went before its
@@ -5600,7 +5612,12 @@ module Capybara
           binary:          binary
         )
         sw_chain_answer(chain, -> { follower.virtual_clock }, ->(request) { sw_hop_from_network(request, follower) }) {|wire|
-          sw_direct_reply(handle.to_i, wire, -handle.to_i, follower:)
+          asked = follower.virtual_clock
+          reply = sw_direct_reply(handle.to_i, wire, -handle.to_i, follower:)
+          # (…the window on by what the worker's scripts took over it too, as over any answer waited for in place: sw-client.js
+          # `interceptFetchSync` — an image's, a script's and a sheet's alike: Chrome 159, and Firefox 162's loads, 2026-12-28)
+          follower.clock_at_least asked + time_taken(reply)
+          reply
         }
       end
 
@@ -6003,11 +6020,13 @@ module Capybara
         end
         id
       end
-      # …its answer come (`r`, rack_fetch's, nil a network error), its reservation let go: a worker's into its inbox, a
-      # realm's for the window's next drain — none of a request let go meanwhile (a reset's, a page's document gone).
+      # …its answer come (`r`, rack_fetch's, nil a network error): a worker's into its inbox, a realm's for the window's
+      # next drain — none of a request let go meanwhile (a reset's, a page's document gone). Its reservation is let go as its
+      # client takes the answer, on its own event loop, not here on the request's thread: a script that begins two fetches
+      # in one task finds the first one's bytes in flight still, however soon the app answered it.
       private def keepalive_answered(id, r)
         @keepalive_lock.synchronize do
-          group = Native.keepalive_release(id) or return
+          group = Native.keepalive_answered(id) or return
           if group.negative?
             ask_worker(-group, {kind: 'keepalive', id: id, response: r})
           else
@@ -6026,7 +6045,8 @@ module Capybara
         group.positive? ? @runtime.frame_realm_present?(group) : @workers.key?(-group)
       end
       # …and the answers come, each to its realm on a task of its own (fetch.js `deliverKeepalive`) — one of a frame still
-      # loading kept until its document is there to take it, one of a realm gone dropped: how many delivered.
+      # loading kept until its document is there to take it, one of a realm gone, or let go meanwhile, dropped: how many
+      # delivered.
       def deliver_keepalives
         return 0 if @keepalive_done.empty?
 
@@ -6034,6 +6054,8 @@ module Capybara
         later, done = done.partition {|_, realm, _| !realm.zero? && !@runtime.frame_realm_alive?(realm) && @runtime.frame_realm_present?(realm) }
         @keepalive_lock.synchronize { @keepalive_done.unshift(*later) } unless later.empty?
         done.each do |id, realm, r|
+          next unless Native.keepalive_release(id)
+
           @runtime.realm_call(realm, 'deliverKeepalive', id, r) if realm.zero? || @runtime.frame_realm_alive?(realm)
         end
         done.size
@@ -6073,6 +6095,8 @@ module Capybara
 
         resp == '{}' ? %({"took":#{took}}) : %({"took":#{took},#{resp[1..]})
       end
+      # …and that time, read back.
+      private def time_taken(reply) = reply.to_s[/\A\{"took":([\d.e+-]+)/, 1].to_f
       # (…`spent` the time the worker spent on it from when it was due to take it, which the client's clock is on by from
       # its ask when the answer reaches it; `took` the time from its event's dispatch, which a client waiting in place is
       # on by: sw-client.js)
@@ -8692,36 +8716,105 @@ module Capybara
       # request identity among the documents: a frame's image joins its page's, landing as far after the flight's
       # beginning as its server took (its own, where it joined late: its landing never before its begin). A document's own
       # images of one URL are the engine's to join (image_requests.rs `join`): what it asks for again here is a new request.
+      # Two of one URL and different identities — a frame's referred by another document, a CORS one beside a no-cors one —
+      # are made one after the other, as a browser's HTTP cache has the second wait for what the first stores: a cacheable
+      # image is one request to the server (Chrome 159 and Firefox 162, 2026-12-28), landing no sooner than the first — whose
+      # time is behind another's own too. One nothing waits for any more, aborted or its page left, is waited for by none:
+      # an aborted fetch is over, as Firefox has it, where Chrome's no-cors image joins it.
       def image_fetch_start(url, plan, realm, began)
         key = resolve_against_current(url.to_s)
         return 0 unless key.is_a?(String)
 
         cors, credentials, client = planned_request(plan, realm)
-        flight = [key, cors, credentials, client]
+        flight  = [key, cors, credentials, client]
+        earlier = @image_fetch_lock.synchronize { @image_fetch_latest[key] }
+        earlier = nil unless earlier && image_fetch_awaited?(earlier)
         @image_fetch_lock.synchronize do
           id = (@image_fetch_seq += 1)
           if (slot = @image_fetch_flights[flight]) && slot[:realm] != realm
             @image_fetch_results[id] = slot
             next id
           end
-          slot = {realm: realm, began: began.to_f, started: Process.clock_gettime(Process::CLOCK_MONOTONIC), slept: 0.0, done: false, result: nil}
+          slot = {
+            realm:    realm,
+            key:      key,
+            earlier:  earlier,
+            began:    began.to_f,
+            started:  Process.clock_gettime(Process::CLOCK_MONOTONIC),
+            slept:    0.0,
+            given_up: nil,
+            done:     false,
+            result:   nil
+          }
           @image_fetch_flights[flight] = slot
+          @image_fetch_latest[key]     = slot
           @image_fetch_results[id] = slot
           spawn_app_request_thread do
             Thread.current.thread_variable_set(:csim_server_slept, slot)
+            waited = earlier ? @image_fetch_lock.synchronize { image_fetch_turn(slot) } - slot[:began] : 0
+            next if slot[:given_up]
+
             slot[:result] = image_fetch_result(key, cors, credentials, client)
+            slot[:slept] += waited if waited.positive?
           rescue StandardError
             slot[:result] = nil
           ensure
             # (…`ensure`: a kill or an escaping error must not strand the slot unfinished, holding a visit's wait)
             @image_fetch_lock.synchronize do
-              @image_fetch_flights.delete(flight) if @image_fetch_flights[flight].equal?(slot)
+              image_fetch_unlisted slot
               slot[:done] = true
+              # (…what it waited for let go of, but where one waiting for it, given up, is to wait for that)
+              slot[:earlier] = nil unless slot[:given_up]
               @image_fetch_done.broadcast
             end
           end
           id
         end
+      end
+      # Wait for the fetch of the URL ahead of `slot`'s — past one given up, for the one ahead of that — or `slot` given up:
+      # when it was over, on the event loop's clock. (Under the lock.)
+      private def image_fetch_turn(slot)
+        earlier = slot[:earlier]
+        over    = 0.0
+        while earlier && !slot[:given_up]
+          if earlier[:given_up]
+            over    = [over, earlier[:given_up]].max
+            earlier = earlier[:earlier]
+          elsif earlier[:done]
+            return [over, earlier[:began] + earlier[:slept]].max
+          else
+            @image_fetch_done.wait(@image_fetch_lock)
+          end
+        end
+        over
+      end
+      # `slot` no flight another document joins, nor the one the next of its URL waits for — which is the one ahead of it
+      # still under way, if any. (Under the lock.)
+      private def image_fetch_unlisted(slot)
+        @image_fetch_flights.delete_if {|_, its| its.equal?(slot) }
+        return unless @image_fetch_latest[slot[:key]].equal?(slot)
+
+        earlier = slot[:earlier]
+        earlier = earlier[:earlier] while earlier && earlier[:given_up]
+        if earlier && !earlier[:done]
+          @image_fetch_latest[slot[:key]] = earlier
+        else
+          @image_fetch_latest.delete(slot[:key])
+        end
+      end
+      # Image fetch `id` aborted at `now`, on the event loop's clock: its result no one's, and, where no other document joined
+      # it, it is over for those waiting for it — its request not made, where it was waiting itself (image_requests.rs
+      # `abort_fetch`).
+      def image_fetch_abort(id, now)
+        @image_fetch_lock.synchronize do
+          slot = @image_fetch_results.delete(id)
+          next if slot.nil? || slot[:done] || @image_fetch_results.any? {|_, its| its.equal?(slot) }
+
+          slot[:given_up] = now.to_f
+          image_fetch_unlisted slot
+          @image_fetch_done.broadcast
+        end
+        nil
       end
       # The thread-side body: everything but the transfer stash (engine-affine, made at delivery on the main thread).
       private def image_fetch_result(key, cors, credentials, client)
@@ -8730,11 +8823,17 @@ module Capybara
         return {'unsupported' => true} if entry == :unsupported
         return undecodable_image_result unless entry
 
-        {entry: entry, meta: Thread.current[:csim_image_meta]}
+        stored = @http_cache.lookup(key)
+        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: stored.nil? || stored.varies? ? 0.0 : stored.fresh_until}
       end
       # Whether an image fetch's result is still to be taken: its thread at work, or done and not yet delivered.
       def image_fetches_pending?
         !@image_fetch_results.empty?
+      end
+      # …and whether anything waits for one still, or for that of `slot` alone: no image aborted since, nor of a page left.
+      def image_fetches_awaited? = @image_fetch_results.any? {|id, _| @runtime.call('imageFetchAwaited', id) }
+      private def image_fetch_awaited?(slot)
+        @image_fetch_results.any? {|id, its| its.equal?(slot) && @runtime.call('imageFetchAwaited', id) }
       end
       # Hand each finished image fetch to the realm that began it (`imageFetchRealm`): `{…record, slept, began}`, its bitmap
       # stashed for transfer now — an id no realm has (its page went) dropped, its bitmap reclaimed. The number delivered.
@@ -8797,7 +8896,7 @@ module Capybara
         return nil if r.nil?
         return r unless r.is_a?(Hash) && r.key?(:entry)
 
-        image_payload(r[:entry], r[:meta])
+        image_payload(r[:entry], r[:meta]).merge('freshUntil' => r[:fresh_until])
       end
 
       # A response that arrived but is no image: the element is broken, the resource was still
@@ -10180,7 +10279,8 @@ module Capybara
               rt.call('swClientNavigateResult', msg[:nav_id], msg[:url], msg[:client], msg[:error])
             elsif msg.is_a?(Hash) && msg[:kind] == 'keepalive'
               # A keepalive request of this worker's answered (`keepalive_answered`): its fetch's promise settled on a task
-              # of its own (fetch.js `deliverKeepalive`).
+              # of its own (fetch.js `deliverKeepalive`), its bytes in flight no more.
+              Native.keepalive_release msg[:id]
               rt.call('deliverKeepalive', msg[:id], msg[:response])
             elsif msg.is_a?(Hash) && msg[:kind] == 'sw_client_settled'
               # A reserved client execution ready, or discarded: the `clients.get` of it this worker waits on settled
@@ -10297,6 +10397,8 @@ module Capybara
         # registry's worker shares — and its holds let go: a release a successor parked at Try Activate waits for, its
         # wakeup posted below)
         @worker_host.worker_ended(handle)
+        # (…its keepalive requests go on, answering no one)
+        Native.keepalive_retire_worker @keepalive_session, handle
         # A service worker exiting with a lifecycle event still to come or OPEN — a raise on this
         # thread, `self.close()` during a parked install waitUntil, a terminate — can
         # never settle it itself, and the client timeline parked on its marker
@@ -12188,7 +12290,7 @@ module Capybara
       TURN_PLANS = %i[consume_pending_frame_nav consume_pending_frame_reload consume_pending_frame_submit consume_pending_window_nav].sum {|k| 1 << PLAN_TAKES.index(k) }
 
       # POST-after-POST resubmits with the original body; GET-after-GET
-       # is just a re-GET. Replay the current history entry.
+      # is just a re-GET. Replay the current history entry.
       # (…`user_activated` whether the page had transient activation as the reload began: the driver's own reload asks it now;
       # `through_ui` whether it is the driver's own — a user interface element's — not the page's `location.reload()`)
       def refresh(user_activated: source_activated?(0), through_ui: true)

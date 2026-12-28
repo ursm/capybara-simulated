@@ -11,6 +11,7 @@ use style::values::computed::Image as CssImage;
 use crate::canvas::{Blending, Blurred, Gradient, Image, Paint, Past, Rgb, Stop};
 use crate::dom::{NaturalSize, RealmArena};
 use crate::image_decode::{Bitmap, Decoded};
+use crate::image_requests::Mode;
 use crate::svg_image::Vector;
 
 // Each URL's.
@@ -18,15 +19,31 @@ use crate::svg_image::Vector;
 pub(crate) struct Pictures(HashMap<String, Picture>);
 struct Picture {
     bytes: Vec<u8>,
+    // …the CORS mode they came under, and whether they taint a canvas: what an image element asking under it shows too. None
+    // for those that are CSS's alone.
+    shared: Option<(Mode, bool)>,
     // …decoded: None before a screenshot showed it, and for bytes that are no image a none inside.
     decoded: Option<Option<Arc<Bitmap>>>,
     // …and made smaller, `[w, h]` pixels: the last asked for.
     shrunk: Option<([u32; 2], Arc<Bitmap>)>,
 }
 impl Pictures {
-    // `url` obtained `bytes`.
-    pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>) {
-        self.0.insert(url, Picture { bytes, decoded: None, shrunk: None });
+    // `url` obtained `bytes`, which `shared` says an image element may show.
+    pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>, shared: Option<(Mode, bool)>) {
+        self.0.insert(url, Picture { bytes, shared, decoded: None, shrunk: None });
+    }
+    // …or it is `bitmap`, which an image element of the document has.
+    pub(crate) fn had(&mut self, url: String, bitmap: Bitmap) {
+        self.0.insert(url, Picture { bytes: Vec::new(), shared: None, decoded: Some(Some(Arc::new(bitmap.in_srgb()))), shrunk: None });
+    }
+    // The image `url` obtained under the CORS mode `mode`, decoded for an image element, and whether it is tainted.
+    pub(crate) fn shared(&self, url: &str, mode: Mode) -> Option<(Bitmap, bool)> {
+        let picture = self.0.get(url)?;
+        let (_, tainted) = picture.shared.filter(|&(under, _)| under == mode)?;
+        match crate::image_decode::decode(&picture.bytes, None) {
+            Decoded::Bitmap(bitmap) => Some((bitmap, tainted)),
+            Decoded::Broken => None,
+        }
     }
     // Whether it obtained anything.
     pub(crate) fn has(&self, url: &str) -> bool {
@@ -35,7 +52,7 @@ impl Pictures {
     fn held(&mut self, url: &str) -> Option<&mut Picture> {
         if !self.0.contains_key(url) {
             let (_, bytes) = url.starts_with("data:").then(|| crate::data_url::process(url)).flatten()?;
-            self.obtained(url.to_owned(), bytes);
+            self.obtained(url.to_owned(), bytes, None);
         }
         self.0.get_mut(url)
     }

@@ -191,6 +191,20 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     expect(got[1].round(1)).to be_between(2000, 2500)
   end
 
+  # …an element's as a fetch()'s: a script's and a style sheet's loaded at once, the page's thread waiting for them (Chrome
+  # 159 and Firefox 162: each after the 300 ms, 2026-12-28).
+  {
+    'an image'      => "Object.assign(new Image(), {src: '/d.txt?spin=300'})",
+    'a script'      => "document.head.appendChild(Object.assign(document.createElement('script'), {src: '/d.txt?spin=300'}))",
+    'a style sheet' => "document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/d.txt?spin=300'}))"
+  }.each do |name, js|
+    it "lands #{name} at the worker's time" do
+      s = controlled_session
+      s.execute_script("window.got = null; const t0 = performance.now(); const el = #{js}; el.onload = el.onerror = () => { got = performance.now() - t0 }")
+      expect(poll_until(timeout: 20) { s.evaluate_script('got') }).to be_between(299, 700)
+    end
+  end
+
   # …once: the time the page waited for it with its clock held is that same time, which it does not add again — a 0 ms
   # timer set after the answer read 1001 in some runs and 0 in others (Chrome: 1).
   it 'lands a spinning answer once, the same every run' do

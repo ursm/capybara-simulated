@@ -82,8 +82,8 @@ pub(crate) struct Asked {
     _holds: Option<v8::Global<v8::Value>>,
     abort: v8::Global<v8::Function>,
 }
-// …when it started and that time, as an image's landing keeps them.
-pub(crate) type Start = (f64, Option<WorkerLeg>);
+// …when it started, that time and the plan it was made with, as an image's landing keeps them.
+pub(crate) type Start = (f64, Option<WorkerLeg>, u32);
 impl Request {
     // (…which the realm `cid`'s discarding, or its document's going, lets go of: it is answered by no one then — one of
     // no document's only the realm's)
@@ -323,14 +323,22 @@ fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // …one of them, referred by the sheet that declared it — `referrer` its location, None its document's (CSS Values 4 "fetch
 // a style resource": no-cors, credentials `include`, under that sheet's referrer policy where its response set one —
 // Referrer Policy §7). Its answer is a controlling service worker's first, whose network error is no image and whose
-// fall-through goes to the network. What it obtained is kept as it came: only a screenshot decodes it.
+// fall-through goes to the network. What it obtained is kept as it came: only a screenshot decodes it, or an image element
+// that asks for the URL after. One an image element of the document has, or has coming, is that one: no request, no entry
+// (Chrome 159 and Firefox 162, whatever its response's caching says, 2026-12-28).
 fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host: v8::Local<'_, v8::Function>, kind: u32, initiator: &'static str, url: String, referrer: Option<String>) -> Result<(), Terminated> {
+    use crate::subresource_judge::{judge, Consumer, J_IMAGE, SRC_NETWORK, V_CROSS_ORIGIN};
+    let mode = crate::image_requests::css_mode(kind);
+    if crate::image_requests::share_with_css(scope, cid, mode, &url) {
+        return Ok(());
+    }
     let started = now(scope, host)?;
     let plan = plan_in(realm(scope, cid), kind, None, Some(doc), referrer.as_deref());
     let r = Request { cid, kind, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started, leg: Cell::default() };
     if blocked(scope, host, &r)? {
         return Ok(());
     }
+    let mut shared = None;
     let body = if let Some(preload) = preloaded(scope, host, &r)? {
         preload.as_ref().map(|response| response.body().to_vec())
     } else {
@@ -342,14 +350,18 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
                 body
             }
             // (…a `blob:` URL's its entry's in the blob URL store)
-            None => match network_body(scope, host, &r)?.0 {
-                None if crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_BLOB => scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
-                body => body,
+            None => match network_body(scope, host, &r)? {
+                (None, ..) if crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_BLOB => scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
+                (body, facts, _) => {
+                    let consumer = Consumer { kind: J_IMAGE, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(plan).0, quirks: false };
+                    shared = Some((mode, judge(&consumer, SRC_NETWORK, &facts) & V_CROSS_ORIGIN != 0));
+                    body
+                }
             },
         }
     };
     if let Some(body) = body.filter(|b| !b.is_empty()) {
-        realm(scope, cid).css_image_obtained(r.url, body);
+        realm(scope, cid).css_image_obtained(r.url, |pictures, url| pictures.obtained(url, body, shared));
     }
     Ok(())
 }
@@ -1241,7 +1253,7 @@ fn script_kind<'s>(scope: &mut v8::PinScope<'s, '_>, parser: bool, blocking: boo
     if blocking { v8::Integer::new_from_unsigned(scope, H_SCRIPT_BLOCKING).into() } else { v8::Boolean::new(scope, parser).into() }
 }
 // Whether a service worker controls the calling realm's document.
-fn controlled(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>) -> Result<bool, Terminated> {
+pub(crate) fn controlled(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>) -> Result<bool, Terminated> {
     let handle = call(scope, host, H_CONTROLLER, &[])?;
     Ok(handle.is_some_and(|h| v8::Local::new(scope, h).int32_value(scope).unwrap_or(0) != 0))
 }
@@ -1460,9 +1472,8 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
         crate::image_requests::land_decoded(scope, r.load, decoded, verdict & V_CROSS_ORIGIN != 0);
         return;
     }
-    let Ok(ctrl) = call(scope, host, H_CONTROLLER, &[]) else { return };
-    let ctrl = ctrl.and_then(|c| v8::Local::new(scope, c).uint32_value(scope)).unwrap_or(0);
-    if ctrl == 0 || crate::fetch_rules::fetch_route(&r.url, crate::fetch_rules::FETCH_CONTROLLED, "") != crate::fetch_rules::ROUTE_SERVICE_WORKER {
+    let Ok(controlled) = controlled(scope, host) else { return };
+    if !controlled || crate::fetch_rules::fetch_route(&r.url, crate::fetch_rules::FETCH_CONTROLLED, "") != crate::fetch_rules::ROUTE_SERVICE_WORKER {
         let _ = image_from_network(scope, host, &r);
         return;
     }
@@ -1488,7 +1499,7 @@ fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
         crate::image_requests::land_decoded(scope, coming, decoded, false);
         return Ok(());
     }
-    let start = (r.started, r.leg.get());
+    let start = (r.started, r.leg.get(), plan);
     fn request<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, plan: u32, cid: i32) -> [v8::Local<'s, v8::Value>; 3] {
         [text(scope, url), v8::Integer::new_from_unsigned(scope, plan).into(), v8::Integer::new(scope, cid).into()]
     }
@@ -1511,7 +1522,7 @@ fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
 // at all the engine's (resource_timing.rs, J_IMAGE); the response's facts the host kept — its Server-Timing, its content
 // encoding, whether its cache served it — else, a response it kept none of, its size alone; a broken load a network
 // error, a response that arrived but decoded to no image one that did arrive.
-pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, (started, leg): Start, result: Option<v8::Local<'_, v8::Object>>) -> Result<(), Terminated> {
+pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, (started, leg, plan): Start, result: Option<v8::Local<'_, v8::Object>>) -> Result<(), Terminated> {
     let flag = |scope: &mut v8::PinScope<'_, '_>, k: &str| result.and_then(|r| member(scope, r, k)).is_some_and(|v| v.boolean_value(scope));
     let fetched = result.is_some() && !flag(scope, "unsupported");
     let entry = v8::Object::new(scope);
@@ -1522,6 +1533,8 @@ pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v
     let (name, kind) = (text(scope, url), v8::Integer::new_from_unsigned(scope, crate::subresource_judge::J_IMAGE).into());
     set(scope, "name", name);
     set(scope, "kind", kind);
+    let plan = v8::Integer::new_from_unsigned(scope, plan).into();
+    set(scope, "plan", plan);
     let nid = v8::Number::new(scope, el.to_f64()).into();
     set(scope, "nid", nid);
     let broken = fetched && flag(scope, "broken");

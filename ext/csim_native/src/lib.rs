@@ -381,6 +381,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("data_url", magnus::function!(data_url::process_for_ruby, 1))?;
     native.const_set("MAX_FRAME_DEPTH", navigables::MAX_FRAME_DEPTH)?;
     // (…and what the page's plan holds, as `ownPlanned` answers it: navigation_plan.rs `OWN_*`)
+    native.const_set("OWN_RELOAD", navigation_plan::OWN_RELOAD)?;
     native.const_set("OWN_TRAVERSAL", navigation_plan::OWN_TRAVERSAL)?;
     native.const_set("OWN_FRAMES_PLANNED", navigation_plan::OWN_FRAMES_PLANNED)?;
     native.define_module_function("blob_url_key", magnus::function!(blob_urls::entry_key_for_ruby, 1))?;
@@ -443,9 +444,11 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // …its keepalive requests' bytes in flight, each fetch group's (keepalive.rs)…
     native.define_module_function("keepalive_session_new", magnus::function!(keepalive::session_new_for_ruby, 0))?;
     native.define_module_function("keepalive_reserve", magnus::function!(keepalive::reserve, 3))?;
+    native.define_module_function("keepalive_answered", magnus::function!(keepalive::answered, 1))?;
     native.define_module_function("keepalive_release", magnus::function!(keepalive::release, 1))?;
     native.define_module_function("keepalive_groups", magnus::function!(keepalive::groups, 1))?;
     native.define_module_function("keepalive_retire_page", magnus::function!(keepalive::retire_page, 1))?;
+    native.define_module_function("keepalive_retire_worker", magnus::function!(keepalive::retire_worker, 2))?;
     native.define_module_function("keepalive_clear", magnus::function!(keepalive::clear, 1))?;
     native.define_module_function("structured_exports_held", magnus::function!(clone::exports_held_for_ruby, 1))?;
     native.define_module_function("structured_drop", magnus::function!(clone::drop_wire_for_ruby, 2))?;

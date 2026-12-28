@@ -35,4 +35,21 @@ RSpec.describe 'the time a Referer is taken' do
       expect(referers.fetch('/x')).to eq(referer)
     end
   end
+
+  # …and a frame's as its navigation begins, an XMLHttpRequest's as it is sent: a policy the same task sets after is none of
+  # theirs (both, 2026-12-28).
+  {
+    "document.body.append(Object.assign(document.createElement('iframe'), {src: '/x'})); #{policy}"            => '/page',
+    "document.body.insertAdjacentHTML('beforeend', '<iframe src=/x></iframe>'); #{policy}"                    => '/page',
+    "#{policy}; document.body.append(Object.assign(document.createElement('iframe'), {src: '/x'}))"            => nil,
+    "const x = new XMLHttpRequest(); x.open('GET', '/x'); x.send(); #{policy}"                                => '/page',
+    "#{policy}; const x = new XMLHttpRequest(); x.open('GET', '/x'); x.send()"                                => nil
+  }.each do |run, referer|
+    it "sends #{referer.inspect} for #{run.sub(policy, '(policy)')}" do
+      session.visit '/page'
+      session.execute_script(run)
+      session.evaluate_async_script('setTimeout(arguments[0], 200)')
+      expect(referers.fetch('/x')).to eq(referer)
+    end
+  end
 end

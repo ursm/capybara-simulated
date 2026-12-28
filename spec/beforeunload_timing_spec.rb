@@ -178,4 +178,21 @@ RSpec.describe 'the time of beforeunload' do
     expect(log).to include('navigate:replace')
     expect(log).not_to include('navigate:reload')
   end
+
+  # A traversal under way ends no navigation begun after it before that has asked: the document hears of both, and is asked
+  # by each, but for one a `navigate` listener cancels — Firefox and the text; Chrome asks for that one too (2026-12-28).
+  {
+    'a form'   => 'f.submit()',
+    'a link'   => 'a.click()',
+    'location' => "location.href = '/x'"
+  }.each do |name, js|
+    it "asks for a traversal and for #{name} after it" do
+      session.visit('/p')
+      session.visit('/start')
+      session.execute_script("localStorage.log = ''; setTimeout(() => { history.back(); #{js} }, 0)")
+      session.has_no_css?('absent')
+      expect(log.count('bu')).to eq(2)
+      expect(log).to include('navigate:push', 'navigate:traverse')
+    end
+  end
 end

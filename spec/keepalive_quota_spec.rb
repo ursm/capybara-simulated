@@ -53,6 +53,28 @@ RSpec.describe 'the keepalive quota' do
     expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[TypeError network d sw TypeError network])
   end
 
+  # …whatever thread the app answers on: the first request's bytes are in flight until its client takes its answer, a task
+  # of its own, though it came while the script that made it ran on.
+  busy = <<~JS
+    const send = (n) => fetch('/sink', {method: 'POST', body: 'x'.repeat(n), keepalive: true}).then((r) => r.text(), (e) => e.name);
+    const first = send(60000), until = Date.now() + 400;
+    while (Date.now() < until);
+    const all = Promise.all([first, send(60000)]).then(async (got) => [...got, await send(60000)]);
+  JS
+  it "keeps an answered request's bytes until its answer is taken" do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script("window.got = null; #{busy} all.then((g) => { got = g })")
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[network TypeError network])
+  end
+
+  it "keeps a worker's too" do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script("window.got = null; new Worker(URL.createObjectURL(new Blob([`const fetch = (u, o) => self.fetch(new URL(u, '${location.origin}'), o); ${#{busy.to_json}} all.then((g) => postMessage(g))`]))).onmessage = (e) => { got = e.data }")
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[network TypeError network])
+  end
+
   it "gives a frame of the next page a quota of its own, whatever the last page's frame still has in flight" do
     release = Queue.new
     app     = lambda {|env|

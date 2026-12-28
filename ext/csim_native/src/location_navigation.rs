@@ -232,7 +232,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     let carried = if framed { carry_blob(scope, cid, &begun.url, initiator)? } else { None };
     // (…its `navigation` told, and its document asked, but by a navigable traversing, which ignores it — or, the traversal
     // coming to nothing, takes it then: the host asks as it does)
-    let traversing = crate::session_history::traversing_of(realm(scope, cid), cid);
+    let traversing = crate::navigation_plan::traversal_begun(realm(scope, cid), cid);
     let prompted = begun.asks && !traversing;
     let goes_on = (traversing || fire(scope, cid, Firing { kind, url: &begun.url, same_document: false, initiator, download: None })?)
         && (!prompted || may_unload(scope, cid)?);
