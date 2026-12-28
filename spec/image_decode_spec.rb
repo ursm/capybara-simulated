@@ -283,7 +283,8 @@ RSpec.describe 'image decode' do
         const shadowed = host.firstChild.shadowRoot.firstChild;
         const parsed = await Promise.all([...holder.children, ...fragment.children, shadowed].map(loaded));
         // (…an image adopted into a frame, the frame removed, then cloned: its node document is not fully active, so it
-        // waits — and a later load in this document is the barrier it would have fired by)
+        // asks for nothing, `complete` as it is (Chrome 159 and Firefox 162, 2026-12-28) — and a later load in this document is
+        // the barrier it would have fired by)
         const frame = document.querySelector('iframe');
         const image = new Image();
         image.src = '/green.png?c';
@@ -299,7 +300,7 @@ RSpec.describe 'image decode' do
         done([parsed, copied, copy.complete]);
       })();
     JS
-    expect(got).to eq([%w[load error load load], 'none', false])
+    expect(got).to eq([%w[load error load load], 'none', true])
   end
 
   it 'loads an image an XML fragment parse made under a prefix' do

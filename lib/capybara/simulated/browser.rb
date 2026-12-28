@@ -3041,15 +3041,21 @@ module Capybara
       # (`session.evaluate_script('arguments[0].click()', some_node)`).
       # the marshaller can't pass a Ruby Node, so wrap as a sentinel
       # the JS side recognises and rehydrates via the handle registry.
-      def marshal_args(args)
-        args.map {|a|
-          case a
-          when Capybara::Simulated::Node then {'__elementHandle' => a.handle_id}
-          when Array                       then marshal_args(a)
-          when Hash                        then a.transform_values {|v| marshal_args([v]).first }
-          else a
-          end
-        }
+      # (…none nested past what the marshaller hands over whole, or that holds itself: it would cut the rest off untold)
+      def marshal_args(args) = args.map {|a| marshal_arg(a, 0) }
+
+      DEEPEST_ARGUMENT = 250
+      private_constant :DEEPEST_ARGUMENT
+
+      private def marshal_arg(value, depth)
+        case value
+        when Capybara::Simulated::Node then {'__elementHandle' => value.handle_id}
+        when Array, Hash
+          raise ArgumentError, "a script's argument is nested more than #{DEEPEST_ARGUMENT} levels deep" if depth == DEEPEST_ARGUMENT
+
+          value.is_a?(Array) ? value.map {|v| marshal_arg(v, depth + 1) } : value.transform_values {|v| marshal_arg(v, depth + 1) }
+        else value
+        end
       end
 
       def current_path
@@ -8683,8 +8689,9 @@ module Capybara
       # number its result is kept under until its realm takes it (`deliver_image_fetches`), or 0 for a URL that resolves
       # to none. Its server's sleeps counted in the thread's slot (`SleepHook`), its result landing that far after `began`
       # — the event loop's clock as it began, the first of its flight's — however soon the thread is done. One flight per
-      # request identity: an avatar column's images make one request and one decode, each joiner landing as far after
-      # the flight's beginning as its server took (its own, where it joined late: its landing never before its begin).
+      # request identity among the documents: a frame's image joins its page's, landing as far after the flight's
+      # beginning as its server took (its own, where it joined late: its landing never before its begin). A document's own
+      # images of one URL are the engine's to join (image_requests.rs `join`): what it asks for again here is a new request.
       def image_fetch_start(url, plan, realm, began)
         key = resolve_against_current(url.to_s)
         return 0 unless key.is_a?(String)
@@ -8693,11 +8700,11 @@ module Capybara
         flight = [key, cors, credentials, client]
         @image_fetch_lock.synchronize do
           id = (@image_fetch_seq += 1)
-          if (slot = @image_fetch_flights[flight])
+          if (slot = @image_fetch_flights[flight]) && slot[:realm] != realm
             @image_fetch_results[id] = slot
             next id
           end
-          slot = {began: began.to_f, started: Process.clock_gettime(Process::CLOCK_MONOTONIC), slept: 0.0, done: false, result: nil}
+          slot = {realm: realm, began: began.to_f, started: Process.clock_gettime(Process::CLOCK_MONOTONIC), slept: 0.0, done: false, result: nil}
           @image_fetch_flights[flight] = slot
           @image_fetch_results[id] = slot
           spawn_app_request_thread do

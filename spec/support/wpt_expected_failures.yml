@@ -8048,15 +8048,6 @@ html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_ori
 html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation-hidden-document.html:
 - "[harness] TIMEOUT"
 - pageswap on navigation from script
-html/browsers/browsing-the-web/history-traversal/srcdoc/consecutive-srcdoc.html:
-- "[harness] TIMEOUT"
-- changing srcdoc does a replace navigation since the URL is still about:srcdoc
-- changing srcdoc to about:srcdoc#yo then another srcdoc does two push navigations
-  and we can navigate back
-html/browsers/browsing-the-web/history-traversal/srcdoc/srcdoc-history-entries.html:
-- "[harness] TIMEOUT"
-- 'srcdoc history entries: the container window navigates'
-- 'srcdoc history entries: the iframe itself navigates'
 html/browsers/browsing-the-web/history-traversal/window-name-after-cross-origin-main-frame-navigation.sub.html:
 - window.name should equal "" after a cross-origin main frame navigation
 html/browsers/browsing-the-web/navigating-across-documents/009.html:
@@ -8147,6 +8138,10 @@ html/browsers/origin/cross-origin-objects/cross-origin-due-to-document-domain-on
 html/browsers/origin/cross-origin-objects/cross-origin-objects-on-new-window.html:
 - Cross-origin object identity preserved across document.domain
 html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
+- A and B jointly observe the same identity for cross-origin Window and Location (cross-origin)
+- A and B jointly observe the same identity for cross-origin Window and Location (cross-site)
+- A and B jointly observe the same identity for cross-origin Window and Location (same-origin
+  + document.domain)
 - LegacyLenientThis behavior (cross-origin)
 - LegacyLenientThis behavior (cross-site)
 - LegacyLenientThis behavior (same-origin + document.domain)
@@ -8156,18 +8151,6 @@ html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
 - Only certain properties are usable as cross-origin this objects (cross-origin)
 - Only certain properties are usable as cross-origin this objects (cross-site)
 - Only certain properties are usable as cross-origin this objects (same-origin + document.domain)
-- Same-origin observers get different accessors for cross-origin Location (cross-origin)
-- Same-origin observers get different accessors for cross-origin Location (cross-site)
-- Same-origin observers get different accessors for cross-origin Location (same-origin
-  + document.domain)
-- Same-origin observers get different accessors for cross-origin Window (cross-origin)
-- Same-origin observers get different accessors for cross-origin Window (cross-site)
-- Same-origin observers get different accessors for cross-origin Window (same-origin
-  + document.domain)
-- Same-origin observers get different functions for cross-origin objects (cross-origin)
-- Same-origin observers get different functions for cross-origin objects (cross-site)
-- Same-origin observers get different functions for cross-origin objects (same-origin
-  + document.domain)
 - "[[DefineOwnProperty]] Should throw for cross-origin objects (cross-origin)"
 - "[[DefineOwnProperty]] Should throw for cross-origin objects (cross-site)"
 - "[[DefineOwnProperty]] Should throw for cross-origin objects (same-origin + document.domain)"
@@ -8287,12 +8270,6 @@ html/browsers/windows/embedded-opener-remove-frame.html:
 - opener of discarded nested browsing context
 html/browsers/windows/embedded-opener.html:
 - opener and embedded documents; using window.open()
-html/browsers/windows/nested-browsing-contexts/window-parent-null.html:
-- "`window.parent` null when parent browsing context container removed"
-html/browsers/windows/nested-browsing-contexts/window-parent.html:
-- "`window.parent` for multiple nested browsing contexts"
-html/browsers/windows/nested-browsing-contexts/window-top-null.html:
-- "`window.top`null when any ancestor browsing context container removed"
 html/browsers/windows/nested-browsing-contexts/window-top.html:
 - One nested iframe
 - Two nested iframes

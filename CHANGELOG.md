@@ -489,6 +489,11 @@
 
 - `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, and the value a `var()`
   comes to in place of it, as in Chrome and Firefox.
+- **A window kept in a property of another is the window itself**: `opener.popup === window` in the pop-up, and
+  `frame.contentWindow === window` of the element a frame finds in its parent's document, as in browsers.
+- **Two blocks of a `@keyframes` rule at one offset are one keyframe**, as in Chrome and Firefox: `50% { left: 10px } 50% { left:
+  100px }` animates to 100px, where it went to 10px and jumped, and `getKeyframes()` reports the one. It applies a style set
+  just before too.
 - **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
   a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
@@ -549,6 +554,12 @@
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
   One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
+- **Many images of one URL are one request** and one Resource Timing entry, as in Chrome and Firefox, where the response says
+  `no-store` or a service worker answers it too. An image whose `crossorigin` changes while it is being fetched, or that goes
+  into another document, is asked for again; an image put off (`loading="lazy"`) has no `currentSrc`, and takes a picture the
+  page has loaded since with no request.
+- `complete` is true at once of an `<img srcset>` or one in a `<picture>` that `innerHTML` makes with a `src` the page has loaded,
+  and of an image in a `<template>` or a `DOMParser` document.
 - **An `<img>` moved into or out of a `<picture>` shows the source it has there.** A lazy image that has loaded once loads a new
   `src` at once wherever it is, and one put off loads the source that fits the window as it comes into view.
 - An image in a frame loads where its response arrives while the frame's parser waits for a script, and the page's `load` with it.
@@ -616,6 +627,7 @@
   `evaluate_script('var a = 1; a + 1')` is a syntax error, where it answered 2. Give it
   `(() => { var a = 1; return a + 1 })()`, or use `execute_script` where no answer is wanted. Of `foo(); bar()` only `foo()`
   runs, as there.
+- A script's answer nested more than 250 levels deep raises, and so does an argument, where the rest was cut off untold.
 - **A script's answer is WebDriver's**, as Selenium has it from Chrome and Firefox: nil for `NaN` and the infinities, `{}` for
   a function, a Symbol, a BigInt and a Map, an Integer for a whole number, an array for a `classList` or `files`, and a
   reference to its handle for a window (`evaluate_script('open("/x")')` raised). Where the two part it is what WebDriver's

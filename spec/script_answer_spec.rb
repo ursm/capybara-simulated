@@ -56,6 +56,21 @@ RSpec.describe 'the answer of a script' do
     expect(session.evaluate_script('(() => { const o = {a: 1}; return [o, o]; })()')).to eq([{'a' => 1}, {'a' => 1}])
   end
 
+  # …whole or not at all: Selenium's raises from 100 levels, its Ruby client's limit, in Chrome and in Firefox — here from
+  # 251, what the engine hands over, which cut the rest off untold. The arguments of a script likewise.
+  it 'raises for a value nested too deep, as a script given one does' do
+    nested = ->(levels) { "(() => { let a = 1; for (let i = 0; i < #{levels}; i++) a = i % 2 ? [a] : {a}; return a; })()" }
+    given  = ->(levels) { levels.times.inject(1) {|a, i| i.odd? ? [a] : {'a' => a} } }
+    expect(session.evaluate_script(nested.(250))).to eq(given.(250))
+    [251, 5000].each do |levels|
+      expect { session.evaluate_script(nested.(levels)) }.to raise_error(RustyRacer::RuntimeError, /nested more than 250 levels/)
+      expect { session.evaluate_async_script("arguments[0](#{nested.(levels)})") }.to raise_error(RustyRacer::RuntimeError, /nested more than 250 levels/)
+    end
+    count = '((a, n = 0) => { for (; typeof a === "object"; n++) a = a[0] ?? a.a; return n; })(arguments[0])'
+    expect(session.evaluate_script(count, given.(250))).to eq(250)
+    expect { session.evaluate_script('1', given.(251)) }.to raise_error(ArgumentError, /nested more than 250 levels/)
+  end
+
   it 'is a reference to a window, by its handle' do
     window, frame = 'window-fcc6-11e5-b4f8-330a88ab9d7f', 'frame-075b-4da1-b6ba-e579c2d3230a'
     expect(session.evaluate_script('window')).to eq(window => session.current_window.handle)

@@ -767,4 +767,241 @@ RSpec.describe 'update the image data' do
     JS
     expect(s).to have_css('#loaded', wait: 3)
   end
+
+  # What a request under way, and one many images wait for, come to: Chrome 159 and Firefox 162 both, 2026-12-28, where the
+  # figures are not said to be one's.
+  describe 'of requests under way' do
+    def coming_session(small, requests, page: '')
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        requests << path if path.end_with?('.png')
+        case path
+        when '/sw.js'
+          js = 'self.asked = 0; onactivate = (e) => e.waitUntil(clients.claim()); oninstall = () => skipWaiting();' \
+               "onfetch = (e) => { if (e.request.url.endsWith('/asked')) e.respondWith(new Response(String(asked)));" \
+               "else if (e.request.url.endsWith('.png')) { asked++; if (!e.request.url.includes('let')) e.respondWith((async () => { if (e.request.url.includes('slow')) await new Promise((r) => setTimeout(r, 200)); return fetch(e.request); })()); } };"
+          [200, {'content-type' => 'text/javascript'}, [js]]
+        when '/gone.png' then sleep 0.1; [404, {'content-type' => 'text/plain', 'cache-control' => 'no-store'}, ['']]
+        when '/kept.png' then [200, {'content-type' => 'image/png', 'cache-control' => 'max-age=60'}, [small]]
+        when /png/
+          sleep 0.15
+          [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+        else [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body><script>window.log = []; const read = (i) => [i.complete, i.naturalWidth, i.currentSrc.split('/').pop()].join();</script>#{page}"]]
+        end
+      }
+      simulated_session(app).tap {|s| s.visit '/' }
+    end
+
+    # HTML's step 9 leaves a request of the same URL alone; where the URL is the current request's, and that one is still
+    # coming, it has it restart too.
+    it 'asks again where the CORS mode changes meanwhile, and not where it is spelled otherwise' do
+      ask = lambda {|from, to|
+        requests = []
+        s = coming_session(small, requests)
+        s.execute_script(<<~JS, from, to)
+          const i = new Image(), [from, to] = arguments;
+          i.crossOrigin = from;
+          i.onload = () => log.push(read(i));
+          i.src = '/c.png';
+          setTimeout(() => { i.crossOrigin = to; log.push(read(i)); }, 20);
+        JS
+        poll_page(s, 'log.length >= 2')
+        [requests.length, s.evaluate_script('log')]
+      }
+      expect(ask.(nil, 'anonymous')).to eq([2, ['false,0,c.png', 'true,1,c.png']])
+      expect(ask.('anonymous', nil)).to eq([2, ['false,0,c.png', 'true,1,c.png']])
+      expect(ask.('anonymous', 'use-credentials')).to eq([2, ['false,0,c.png', 'true,1,c.png']])
+      expect(ask.('', 'anonymous')).to eq([1, ['false,0,c.png', 'true,1,c.png']])
+    end
+
+    # …one pending behind an image that shows, too, where HTML makes no other request for the URL it is for.
+    it 'asks again for a request pending behind an image that shows' do
+      requests = []
+      s = coming_session(small, requests)
+      s.execute_script(<<~'JS')
+        const i = new Image();
+        i.src = '/kept.png';
+        i.onload = () => {
+          i.onload = () => log.push(read(i));
+          i.src = '/c.png';
+          setTimeout(() => { i.crossOrigin = 'anonymous'; }, 20);
+        };
+      JS
+      poll_page(s, 'log.length > 0')
+      expect([requests.count('/c.png'), s.evaluate_script('log')]).to eq([2, ['true,1,c.png']])
+    end
+
+    it 'makes one request, and one timing entry, for the images of one URL and CORS mode, whatever its response says of caching' do
+      requests = []
+      s = coming_session(small, requests)
+      s.execute_script(<<~'JS')
+        const image = (name, set) => { const i = set(new Image()); i.onload = () => log.push(name); i.onerror = () => log.push(name + ' error'); };
+        const of = (src, more = {}) => (i) => Object.assign(i, more, { src });
+        image('first', of('/c.png'));
+        image('second', of('/c.png', { referrerPolicy: 'no-referrer' }));
+        image('broken', of('/gone.png'));
+        image('broken too', of('/gone.png'));
+        image('cors', of('/gone.png', { crossOrigin: 'anonymous' }));
+        setTimeout(() => image('later', of('/c.png')), 50);
+      JS
+      poll_page(s, 'log.length >= 6')
+      expect(s.evaluate_script('log')).to contain_exactly('first', 'second', 'broken error', 'broken too error', 'cors error', 'later')
+      expect(requests).to contain_exactly('/c.png', '/gone.png', '/gone.png')
+      expect(s.evaluate_script("performance.getEntriesByType('resource').map((e) => e.name.split('/').pop())")).to contain_exactly('c.png', 'gone.png', 'gone.png')
+      # (…a broken one's asked for again by a later image)
+      s.execute_script("window.log = []; const i = new Image(); i.onerror = () => log.push('anew'); i.src = '/gone.png'")
+      poll_page(s, 'log.length > 0')
+      expect(requests.count('/gone.png')).to eq(3)
+    end
+
+    it 'goes on with a request for the image that joined it, where the one that made it asks no more' do
+      requests = []
+      s = coming_session(small, requests)
+      s.execute_script(<<~'JS')
+        const [a, b] = [new Image(), new Image()];
+        for (const [name, i] of Object.entries({ a, b })) { i.onload = () => log.push(name); i.onerror = () => log.push(name + ' error'); i.src = '/c.png'; }
+        setTimeout(() => { a.src = ''; }, 20);
+      JS
+      poll_page(s, 'log.length >= 2')
+      expect([s.evaluate_script('log'), requests.length]).to eq([['a error', 'b'], 1])
+    end
+
+    it "holds the page's load for an image that joins a lazy one's request" do
+      requests = []
+      s = coming_session(small, requests, page: <<~'HTML')
+        <img id="lazy" loading="lazy">
+        <script>
+          onload = () => log.push('page');
+          lazy.onload = () => log.push('lazy');
+          lazy.src = '/c.png';
+          const eager = new Image();
+          eager.onload = () => log.push('eager');
+          eager.src = '/c.png';
+        </script>
+      HTML
+      poll_page(s, 'log.length >= 3')
+      expect([s.evaluate_script('log').last, requests.length]).to eq(['page', 1])
+    end
+
+    # …its Resource Timing entry too, given up once its response is here and its task still to run (Chrome 159 and Firefox 162,
+    # 2026-12-28).
+    it 'files the entry of a request though the image that made it asks no more' do
+      requests = []
+      s = coming_session(small, requests)
+      s.execute_script(<<~JS)
+        const [a, b] = [new Image(), new Image()];
+        for (const i of [a, b]) i.src = '/c.png';
+        b.onload = () => log.push(read(b));
+        setTimeout(() => { a.src = ''; }, 75);
+      JS
+      poll_page(s, 'log.length > 0')
+      expect([requests, s.evaluate_script("[log, performance.getEntriesByType('resource').map((e) => e.name.split('/').pop())]")]).to eq(
+        [['/c.png'], [['true,1,c.png'], ['c.png']]]
+      )
+    end
+
+    # `stop()` cancels one a service worker is asked for as one the host fetches: broken, its decodes rejected (Chrome 159 and
+    # Firefox 162, 2026-12-28, but for the `error` Chrome alone fires), and asked for again as the same `src` is set.
+    it 'gives up the images a service worker is asked for as the document stops loading' do
+      requests = []
+      s = coming_session(small, requests)
+      s.evaluate_async_script(<<~JS)
+        const done = arguments[0];
+        navigator.serviceWorker.oncontrollerchange = () => done();
+        navigator.serviceWorker.register('/sw.js');
+      JS
+      s.execute_script(<<~JS)
+        window.images = [new Image(), new Image()];
+        for (const i of images) i.src = '/slow.png';
+        images[1].decode().catch((e) => log.push(e.name));
+        setTimeout(() => {
+          stop();
+          setTimeout(() => {
+            log.push(images.map((i) => i.complete).join());
+            images[0].onload = () => log.push(read(images[0]));
+            images[0].src = '/slow.png';
+          }, 50);
+        }, 20);
+      JS
+      poll_page(s, 'log.length > 2')
+      expect(s.evaluate_script('log')).to eq(['EncodingError', 'true,true', 'true,1,slow.png'])
+    end
+
+    it 'asks a service worker once for the images of one URL' do
+      %w[/c.png /let.png].each do |path|
+        requests = []
+        s = coming_session(small, requests)
+        s.execute_script(<<~JS, path)
+          const [path] = arguments;
+          navigator.serviceWorker.oncontrollerchange = () => {
+            const [a, b, c] = [new Image(), new Image(), new Image()];
+            const landed = () => { if (log.push('load') === 2) fetch('/asked').then((r) => r.text()).then((asked) => { window.asked = asked; }); };
+            for (const i of [a, b, c]) { i.onload = landed; i.src = path; }
+            Promise.resolve().then(() => { a.src = ''; });
+          };
+          navigator.serviceWorker.register('/sw.js');
+        JS
+        poll_page(s, 'window.asked')
+        expect([path, s.evaluate_script('asked'), requests.length]).to eq([path, '1', 1])
+      end
+    end
+
+    it 'loads an image taken into another document from there, whatever becomes of its frame' do
+      requests = []
+      s = coming_session(small, requests, page: '<iframe id="f"></iframe>')
+      s.execute_script(<<~'JS')
+        const i = f.contentDocument.createElement('img');
+        i.onload = () => log.push(read(i));
+        i.src = '/c.png';
+        setTimeout(() => { document.body.append(i); f.remove(); }, 20);
+      JS
+      poll_page(s, 'log.length > 0')
+      expect([s.evaluate_script('log'), requests.length]).to eq([['true,1,c.png'], 2])
+    end
+  end
+
+  # An image put off has no `currentSrc`, and one its document has loaded since is there as it is no longer lazy, with no
+  # request (Chrome 159 and Firefox 162, 2026-12-28).
+  it 'has a lazy image put off show no source, and take one loaded since' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      window.log = [];
+      window.read = (i) => [i.complete, i.naturalWidth, i.currentSrc.split('/').pop()].join();
+      document.body.innerHTML = '<div style="height: 9000px"></div><img id="i" loading="lazy" src="/b.png">';
+      window.other = new Image();
+    JS
+    poll_page(s, 'true')
+    expect(s.evaluate_script('[read(i), requestAnimationFrame.length]')).to eq(['false,0,', 1])
+    s.execute_script("other.onload = () => { i.onload = () => log.push('load'); i.loading = 'eager'; log.push(read(i)); }; other.src = '/b.png'")
+    poll_page(s, 'log.length >= 2')
+    expect([s.evaluate_script('log'), requests]).to eq([['true,1,b.png', 'load'], ['/b.png']])
+  end
+
+  # `complete` as an image is made: one in a `<picture>` or with a `srcset`, whose selected source is its own `src`, and its
+  # document has it; and one that never asked, in a document with no browsing context (Chrome 159 and Firefox 162, 2026-12-28).
+  # Of a source of the `<picture>`'s or the `srcset`'s own the two part — complete in Chrome — and HTML awaits a microtask.
+  it 'is complete at once with an image its document has, and where it loads nothing' do
+    s = image_session(png, small)
+    s.execute_script("window.log = []; const i = new Image(); i.onload = () => log.push('load'); i.src = '/b.png'")
+    poll_until { s.evaluate_script('log.length') == 1 }
+    expect(s.evaluate_script(<<~'JS')).to eq(['true 1', 'true 1', 'true 1', 'false 0', 'false 0'])
+      ['<img src="/b.png">', '<picture><source media="(max-width: 1px)" srcset="/a.png"><img src="/b.png"></picture>', '<img src="/b.png" srcset="/b.png 1x">',
+       '<picture><source srcset="/b.png"><img src="/a.png"></picture>', '<img srcset="/b.png 1x">'].map((html) => {
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        const img = div.querySelector('img');
+        return img.complete + ' ' + img.naturalWidth;
+      })
+    JS
+    expect(s.evaluate_script(<<~'JS')).to eq([true, true, true])
+      (() => {
+        const template = document.createElement('template');
+        template.innerHTML = '<img src="/a.png">';
+        const inert = document.implementation.createHTMLDocument('').createElement('img');
+        inert.src = '/a.png';
+        return [template.content.firstChild, new DOMParser().parseFromString('<img srcset="/a.png 1x">', 'text/html').images[0], inert].map((i) => i.complete);
+      })()
+    JS
+  end
 end

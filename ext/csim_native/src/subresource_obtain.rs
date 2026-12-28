@@ -64,7 +64,8 @@ pub(crate) struct Request {
     integrity: String,
     // (…a preload's, its destination and its link's plan of it: `LinkPreload::id`, 0 for one of no plan)
     preload: Option<(&'static str, u32)>,
-    // (…an image's, the load of its element's it is for: image_requests.rs, 0 for none)
+    // (…a media element's or a track's, the load of its element's it is for; an image's, the number of the image coming,
+    // which one or several elements wait for: image_requests.rs `Coming`; 0 for none)
     load: u32,
     // (…what a service worker's `fetch` event that is to answer it keeps: `Asked`)
     asked: Option<Asked>,
@@ -102,11 +103,11 @@ impl RealmArena {
         use crate::subresource_judge::{J_AUDIO, J_IMAGE};
         self.obtains.values().any(|r| {
             r.cid == cid
-                && r.el.filter(|&el| self.get(el).is_some()).is_some_and(|el| match r.kind {
-                    J_IMAGE => self.image_request_live(el, r.load),
-                    J_AUDIO => crate::media::is_current(self, el, r.load),
+                && match r.kind {
+                    J_IMAGE => self.image_awaited(r.load),
+                    J_AUDIO => r.el.is_some_and(|el| self.get(el).is_some() && crate::media::is_current(self, el, r.load)),
                     _ => false,
-                })
+                }
         })
     }
 }
@@ -485,13 +486,13 @@ fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>,
     Ok(None)
 }
 
-// The request of the image `el`'s request `load` (realm `cid`'s) aborted, as "update the image data" aborts it (HTML
+// The request of the image coming numbered `coming` (realm `cid`'s) aborted, as "update the image data" aborts it (HTML
 // "abort the image request": "abort any instance of the fetching algorithm") — a service worker's `fetch` event that is
 // to answer it told, its request's signal aborted (Service Workers "Create Fetch Event and Dispatch"), and what it answers
 // dropped.
-pub(crate) fn abort_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, load: u32) {
+pub(crate) fn abort_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, coming: u32) {
     let obtains = &mut realm(scope, cid).obtains;
-    let Some(token) = obtains.iter().find(|(_, r)| r.kind == crate::subresource_judge::J_IMAGE && r.el == Some(el) && r.load == load).map(|(t, _)| *t) else { return };
+    let Some(token) = obtains.iter().find(|(_, r)| r.kind == crate::subresource_judge::J_IMAGE && r.load == coming).map(|(t, _)| *t) else { return };
     let Some(abort) = obtains.remove(&token).and_then(|r| r.asked).map(|a| a.abort) else { return };
     let abort = v8::Local::new(scope, abort);
     let recv = v8::undefined(scope).into();
@@ -1428,7 +1429,8 @@ fn header_of(scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Obj
 }
 
 // "Update the image data"'s fetch of request `load` of the image element `el` (of document `doc`, realm `cid`'s) for
-// `url` (image_requests.rs `stable_state`): the preload of it first (Fetch "fetch": "consume a preloaded resource", no
+// `url` (image_requests.rs `stable_state`): one its document has coming for another image already joined (image_requests.rs
+// `join`), no request made; else the preload of it first (Fetch "fetch": "consume a preloaded resource", no
 // worker, no network and no entry of its own) — its response judged (`judge`, J_IMAGE by its request's mode: an opaque
 // one a cors request may not use) and decoded here — else a controlling service worker's `fetch` event (destination
 // `image`), the request pending until it answers (`image_answered`); else the network's (`image_from_network`). What it
@@ -1439,49 +1441,51 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     let plan = plan_in(arena, J_IMAGE, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
     let Ok(started) = now(scope, host) else { return };
-    let r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: "img", started, leg: Cell::default() };
-    match blocked(scope, host, &r) {
-        Ok(false) => {}
-        Ok(true) => {
-            crate::image_requests::land_decoded(scope, el, load, None, false);
-            return;
-        }
-        Err(Terminated) => return,
+    let network = crate::fetch_rules::fetch_route(&url, 0, "") == crate::fetch_rules::ROUTE_NETWORK;
+    let mut r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: "img", started, leg: Cell::default() };
+    let Ok(blocked) = blocked(scope, host, &r) else { return };
+    if !blocked && network && crate::image_requests::join(scope, cid, el, load, &r.url) {
+        return;
+    }
+    r.load = crate::image_requests::begin_coming(scope, cid, el, load, &r.url, network && !blocked);
+    if blocked {
+        crate::image_requests::land_decoded(scope, r.load, None, false);
+        return;
     }
     let Ok(preloaded) = preloaded(scope, host, &r) else { return };
     if let Some(resp) = preloaded {
         let consumer = Consumer { kind: J_IMAGE, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(plan).0, quirks: false };
         let verdict = resp.as_ref().map_or(0, |r| judge(&consumer, SRC_NETWORK, &r.facts()));
         let decoded = resp.filter(|_| verdict & V_OK != 0).and_then(|r| decode_image(r.body()));
-        crate::image_requests::land_decoded(scope, el, load, decoded, verdict & V_CROSS_ORIGIN != 0);
+        crate::image_requests::land_decoded(scope, r.load, decoded, verdict & V_CROSS_ORIGIN != 0);
         return;
     }
     let Ok(ctrl) = call(scope, host, H_CONTROLLER, &[]) else { return };
     let ctrl = ctrl.and_then(|c| v8::Local::new(scope, c).uint32_value(scope)).unwrap_or(0);
     if ctrl == 0 || crate::fetch_rules::fetch_route(&r.url, crate::fetch_rules::FETCH_CONTROLLED, "") != crate::fetch_rules::ROUTE_SERVICE_WORKER {
-        let _ = image_from_network(scope, host, &r, el);
+        let _ = image_from_network(scope, host, &r);
         return;
     }
     // (…none answered at once: the network's)
     if let Ok(Some(r)) = dispatch(scope, host, r) {
-        let _ = image_from_network(scope, host, &r, el);
+        let _ = image_from_network(scope, host, &r);
     }
 }
-// The network's answer to the image `el`'s request `r`: a `blob:` one its blob, read
+// The network's answer to the image request `r`: a `blob:` one its blob, read
 // from this VM's blob URL store (the host has none of its bytes) — one revoked since the source was set is gone
 // (Chrome: `error`); an http(s) one fetched and decoded on a thread of the host's own (`H_IMAGE_START`) — a page's images
 // all at once, beside its script, as a browser fetches them — handed back as it is done (image_requests.rs
 // `imageFetchLand`), landing as far after it began as its server took; else — a data: one, decoded host-side, or one no
 // thread would start for — at once (`H_LOAD_IMAGE`), the same way (`land_fetched`).
-fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, el: NodeId) -> Result<(), Terminated> {
-    let (cid, url, load, plan) = (r.cid, r.url.as_str(), r.load, r.plan);
+fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
+    let (cid, url, coming, plan) = (r.cid, r.url.as_str(), r.load, r.plan);
     if crate::fetch_rules::fetch_route(url, 0, "") == crate::fetch_rules::ROUTE_BLOB {
         let u = text(scope, url);
         let blob = call(scope, host, H_BLOB, &[u])?;
         let blob = blob.map(|b| v8::Local::new(scope, b)).and_then(|b| v8::Local::<v8::Object>::try_from(b).ok());
         let bytes = blob.and_then(|b| member(scope, b, "bytes")).and_then(|b| view_bytes(scope, b));
         let decoded = bytes.as_deref().and_then(decode_image);
-        crate::image_requests::land_decoded(scope, el, load, decoded, false);
+        crate::image_requests::land_decoded(scope, coming, decoded, false);
         return Ok(());
     }
     let start = (r.started, r.leg.get());
@@ -1494,14 +1498,14 @@ fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
         args.push(v8::Number::new(scope, began).into());
         let id = call(scope, host, H_IMAGE_START, &args)?.and_then(|id| v8::Local::new(scope, id).uint32_value(scope)).unwrap_or(0);
         if id > 0 {
-            crate::image_requests::begin_host_fetch(scope, cid, id, el, load, url, start);
+            crate::image_requests::begin_host_fetch(scope, cid, id, coming, url, start);
             return Ok(());
         }
     }
     let args = request(scope, url, plan, cid);
     let result = call(scope, host, H_LOAD_IMAGE, &args)?.map(|r| v8::Local::new(scope, r));
     let result = result.and_then(|r| v8::Local::<v8::Object>::try_from(r).ok());
-    crate::image_requests::land_fetched(scope, host, el, load, url, start, result)
+    crate::image_requests::land_fetched(scope, host, coming, url, start, result)
 }
 // …and its entry filed (performance.js `recordResourceTiming`): its initiator, its no-cors-ness and whether it is filed
 // at all the engine's (resource_timing.rs, J_IMAGE); the response's facts the host kept — its Server-Timing, its content
@@ -1558,12 +1562,11 @@ fn decode_image(bytes: &[u8]) -> Option<crate::image_decode::Bitmap> {
 // error's one of its times), its body decoded — an opaque one's `render` — and landed.
 fn image_answered(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answer: Option<v8::Local<'_, v8::Object>>, redirected: bool, render: Option<Vec<u8>>) -> Result<(), Terminated> {
     use crate::subresource_judge::{facts_of, judge, Consumer, J_IMAGE, SRC_SW_EVENT, V_CROSS_ORIGIN, V_OK};
-    let Some(el) = r.el else { return Ok(()) };
-    if !realm(scope, r.cid).image_request_live(el, r.load) {
+    if !realm(scope, r.cid).image_awaited(r.load) {
         return Ok(());
     }
     let Some(answer) = answer else {
-        return image_from_network(scope, host, r, el);
+        return image_from_network(scope, host, r);
     };
     let mut facts = facts_of(scope, Some(answer), J_IMAGE, SRC_SW_EVENT);
     facts.redirected = redirected;
@@ -1580,7 +1583,7 @@ fn image_answered(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
     };
     file(scope, host, r, Answered::Worker(v8::Global::new(scope, v8::Local::<v8::Value>::from(answered))))?;
     let decoded = bytes.as_deref().and_then(decode_image);
-    crate::image_requests::land_decoded(scope, el, r.load, decoded, verdict & V_CROSS_ORIGIN != 0);
+    crate::image_requests::land_decoded(scope, r.load, decoded, verdict & V_CROSS_ORIGIN != 0);
     Ok(())
 }
 

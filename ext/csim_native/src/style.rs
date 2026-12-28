@@ -37,7 +37,7 @@ use style::parser::ParserContext;
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
-    CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, LonghandId,
+    CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, Importance, LonghandId,
     OwnedPropertyDeclarationId, PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
     ShorthandId, SourcePropertyDeclaration, StyleBuilder,
 };
@@ -3169,7 +3169,7 @@ impl StyleEngine {
             let target = task.target();
             if task.tasks.contains(UpdateAnimationsTasks::CSS_ANIMATIONS) {
                 let styles = self.css_animation_styles(arena, &target);
-                self.web_animations.update_css_animations(&target, styles);
+                self.web_animations.update_css_animations(&target, styles, &self.lock.read());
             }
             if task.tasks.contains(UpdateAnimationsTasks::CSS_TRANSITIONS) {
                 let running = self.web_animations.transitioning_properties(&target);
@@ -3205,7 +3205,7 @@ impl StyleEngine {
             .collect();
         for target in targets {
             let styles = self.css_animation_styles(arena, &target);
-            self.web_animations.update_css_animations(&target, styles);
+            self.web_animations.update_css_animations(&target, styles, &self.lock.read());
         }
     }
     // …those of an owner no longer rendered gone, and the CSS animations of one whose style names none, by the styles as
@@ -3283,6 +3283,7 @@ impl StyleEngine {
                         })
                         .chain(dynamic)
                         .collect();
+                    let keyframes = self.grouped_keyframes(keyframes, style.writing_mode, &guard);
                     let timing = waapi::EffectTiming {
                         delay: to_milliseconds(ui.animation_delay_mod(i).seconds()),
                         duration: to_milliseconds(ui.animation_duration_mod(i).seconds()),
@@ -3312,6 +3313,50 @@ impl StyleEngine {
                 })
                 .collect()
         })
+    }
+
+    // The blocks `frames` of a `@keyframes` rule, by offset, as the keyframes they make (css-animations-2 §4.2): those of one
+    // offset, easing and composite are one, the later block's value of a property the one it has, and none of a property any
+    // later keyframe of the offset has — so that the values up to it lead to the one from it on. It comes where the last of
+    // its blocks does, and one that declares `animation-composition: replace` is apart from one that declares none, whose
+    // draft has it come with its first block and goes by the computed composite alone (Chrome 159 and Firefox 162,
+    // 2026-12-28). One block alone keeps what a later one sets (the draft, and Chrome; Firefox takes it out).
+    fn grouped_keyframes(&self, frames: Vec<waapi::Keyframe>, writing_mode: WritingMode, guard: &SharedRwLockReadGuard) -> Vec<waapi::Keyframe> {
+        if frames.windows(2).all(|pair| pair[0].offset != pair[1].offset) {
+            return frames;
+        }
+        // (…from the last on, each with the declarations it takes from the blocks before it once there is one)
+        let mut grouped: Vec<(waapi::Keyframe, Option<Vec<PropertyDeclaration>>)> = Vec::with_capacity(frames.len());
+        let declarations = |frame: &waapi::Keyframe| {
+            let mut declared: Vec<PropertyDeclaration> = Vec::new();
+            for declaration in keyframe_declarations(frame.block.read_with(guard), writing_mode) {
+                declared.retain(|d| d.id() != declaration.id());
+                declared.push(declaration);
+            }
+            declared
+        };
+        for frame in frames.into_iter().rev() {
+            let here = grouped.iter().rposition(|(f, _)| f.offset != frame.offset).map_or(0, |last| last + 1);
+            let Some(group) = (here..grouped.len()).find(|&i| grouped[i].0.easing == frame.easing && grouped[i].0.composite == frame.composite) else {
+                grouped.push((frame, None));
+                continue;
+            };
+            for (later, declared) in &mut grouped[here..] {
+                declared.get_or_insert_with(|| declarations(later));
+            }
+            let set = |d: &PropertyDeclaration| grouped[here..].iter().any(|(_, declared)| declared.iter().flatten().any(|other| other.id() == d.id()));
+            let taken: Vec<PropertyDeclaration> = declarations(&frame).into_iter().filter(|d| !set(d)).collect();
+            grouped[group].1.get_or_insert_default().extend(taken);
+        }
+        let made = |(frame, declared): (waapi::Keyframe, Option<Vec<PropertyDeclaration>>)| {
+            let Some(declared) = declared else { return frame };
+            let mut block = PropertyDeclarationBlock::new();
+            for declaration in declared {
+                block.push(declaration, Importance::Normal);
+            }
+            waapi::Keyframe { block: Arc::new(self.lock.wrap(block)), ..frame }
+        };
+        grouped.into_iter().rev().map(made).collect()
     }
 
     // The document's pending animation events (web-animations §4.2 "update animations and send events", steps 4-5),

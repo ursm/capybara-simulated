@@ -6,6 +6,7 @@
 
 use bitflags::bitflags;
 use style::servo_arc::Arc;
+use style::shared_lock::SharedRwLockReadGuard;
 use style::values::computed::easing::ComputedTimingFunction;
 
 use crate::animations::{AnimationId, Animations, CompositeOperation, EffectTiming, Keyframe, PlayState, Target};
@@ -76,14 +77,14 @@ impl Animations {
     // The CSS animations `owner`'s style now lists (css-animations-2 §3; Gecko's `BuildAnimations`): each takes over
     // the one by its name it ran before — matched from the end of both lists — and a new one is made where there is
     // none; one the style no longer lists is canceled and let go.
-    pub(crate) fn update_css_animations(&mut self, owner: &Target, styles: Vec<CssAnimationStyle>) {
+    pub(crate) fn update_css_animations(&mut self, owner: &Target, styles: Vec<CssAnimationStyle>, guard: &SharedRwLockReadGuard) {
         let mut old = self.css_animations_of(owner);
         for (position, style) in styles.into_iter().enumerate().rev() {
             let same_name = old.iter().rposition(|&id| self.css_animation(id).is_some_and(|a| a.name == style.name));
             match same_name {
                 Some(at) => {
                     let id = old.remove(at);
-                    self.restyle_css_animation(id, style, position);
+                    self.restyle_css_animation(id, style, position, guard);
                 },
                 None => {
                     self.new_css_animation(owner, style, position);
@@ -115,7 +116,7 @@ impl Animations {
     // A CSS animation its owner's new style still lists: what the style says of it where a script has not said
     // otherwise (Gecko's `UpdateOldAnimationPropertiesWithNew`), and a change of its play state followed — unless it
     // is idle, which a change of `animation-play-state` does not restart.
-    fn restyle_css_animation(&mut self, id: AnimationId, style: CssAnimationStyle, position: usize) {
+    fn restyle_css_animation(&mut self, id: AnimationId, style: CssAnimationStyle, position: usize, guard: &SharedRwLockReadGuard) {
         let css = self.css_animation_mut(id).unwrap();
         css.position = position;
         let overridden = css.overridden;
@@ -142,7 +143,7 @@ impl Animations {
             // on an animated element — computes them again anyway, and a change is the JS side's to hear of.)
             let implicit_easing = Some(style.implicit_easing);
             if !overridden.contains(Overrides::KEYFRAMES)
-                && (!same_keyframes(&e.keyframes, &style.keyframes) || e.implicit_easing != implicit_easing)
+                && (!same_keyframes(&e.keyframes, &style.keyframes, guard) || e.implicit_easing != implicit_easing)
             {
                 e.keyframes = style.keyframes;
                 e.implicit_easing = implicit_easing;
@@ -193,11 +194,12 @@ impl Animations {
     }
 }
 
-// Whether two keyframe lists are the same: the same blocks (a `@keyframes` rule's, not merely equal ones) at the same
-// offsets, easing and compositing alike.
-fn same_keyframes(a: &[Keyframe], b: &[Keyframe]) -> bool {
+// Whether two keyframe lists are the same: the same blocks — a `@keyframes` rule's, or ones made alike of several of its
+// (style.rs `grouped_keyframes`) — at the same offsets, easing and compositing alike.
+fn same_keyframes(a: &[Keyframe], b: &[Keyframe], guard: &SharedRwLockReadGuard) -> bool {
+    let same_block = |x: &Keyframe, y: &Keyframe| Arc::ptr_eq(&x.block, &y.block) || x.block.read_with(guard) == y.block.read_with(guard);
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| {
-            x.offset == y.offset && x.easing == y.easing && x.composite == y.composite && Arc::ptr_eq(&x.block, &y.block)
+            x.offset == y.offset && x.easing == y.easing && x.composite == y.composite && same_block(x, y)
         })
 }

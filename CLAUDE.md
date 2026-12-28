@@ -219,7 +219,13 @@ still let same-origin code read the old Window's: realm 0's number and global
 are the next document's, so the proxy answers as a discarded browsing context's
 (`closed`, no `parent` / `top` / `opener`, `postMessage`, `close()` and its
 Location's navigations doing nothing) and reaches nothing of it
-(`realmHooks.evictWindowProxy`'s successor, platform-globals.js); and a window
+(`realmHooks.evictWindowProxy`'s successor, platform-globals.js); and a WindowProxy is its
+realm's own, where HTML has one of each browsing context: a window read from or written to a window's
+property, or a container's `contentWindow`, is the reader's (`opener.popup === window`), but one a
+function is given or returns, or an array or a closure holds, is that of the realm it comes from
+(`parent.windows[0] === window` is false, `cross-origin-objects.html`'s "jointly observe the same
+identity"): one for all takes V8's global proxies, rusty_racer's to give (`frameWindowProxyFor`,
+platform-globals.js); and a window
 `window.open` made in its opener's isolate — but one opened at about:blank or at
 no URL — or a frame, whose initial about:blank was read while its `src`'s
 navigation was under way — keeps its Window when its initial
@@ -668,7 +674,13 @@ Firefox 162, but for those that give a date:
 - Of images (`image_update_spec.rb`; 2026-12-28): an `<img>` with no `src` attribute fires no `error` where its `<picture>` or `srcset`
   selects no source; `moveBefore()` of an `<img>` or a `<source>` into, out of or within a `<picture>` selects again, where HTML's
   moving steps have a move out alone; a lazy image that has loaded once loads a new `src` at once wherever it is, where HTML puts off
-  each load; and one put off selects again among its sources as it is resumed, which HTML has for `sizes=auto` alone.
+  each load; and one put off selects again among its sources as it is resumed, which HTML has for `sizes=auto` alone, and until then
+  has no `currentSrc`. A change of its `crossorigin`'s state, or an adoption, asks again for an image still coming, where HTML leaves a
+  pending request of the same URL alone; one a document not fully active never asked for is `complete`; and the images of one URL and
+  CORS mode under way are one request and one timing entry, `no-store` or not.
+- In css-animations-2 §4.2 (`style_engine_animations_spec.rb`; 2026-12-28): a keyframe made of several blocks comes where the last of
+  them does, not the first, and takes no property a later keyframe of its offset has; and one that declares
+  `animation-composition: replace` is apart from one that declares none.
 - In CSS View Transitions (`view_transitions_spec.rb`; 2026-12-28): `:active-view-transition-type(*)` is a syntax error; and the
   rejection of a transition's `finished` promise, its update callback having failed, is reported as unhandled, where the text marks
   it handled.

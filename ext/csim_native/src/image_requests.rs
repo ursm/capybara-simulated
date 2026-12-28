@@ -29,18 +29,19 @@ enum State {
 // An image request (HTML): its number — what a response for it, and its task, find it by — its current URL ('' for none),
 // the pixel density of its source (a `2x` candidate's 2: what its natural size is divided by), its state, its image data,
 // the CORS mode the list of available images keeps that data under with its URL once it is complete (none for a `blob:`
-// URL's, whose bytes are its store's), and what its response came to, held for the task that applies it — with the Resource Timing entry
-// its host fetch files then, as it ends (`Filing`).
+// URL's, whose bytes are its store's), and what its response came to, held for the task that applies it.
 #[derive(Clone)]
 struct Request {
     id: u32,
     url: String,
+    // The realm whose document it was made in, and its CORS mode: one still to come is made again where its element is in
+    // another document since, or its `crossorigin` in another state (`ImageRequest::again`).
+    asked: (i32, Mode),
     density: f64,
     state: State,
     data: Option<Data>,
     key: Option<Mode>,
     landed: Option<Landed>,
-    filing: Option<Filing>,
     // Whether lazy loading put it off: its document's load waits for nothing of it (HTML; Chrome 159 and Firefox 162).
     lazy: bool,
     // The load gate its response's task is (its realm, its number), which an abort of it lets go of (`drop_gates`).
@@ -58,7 +59,7 @@ struct Filing {
 
 impl Request {
     fn new(id: u32, url: String, density: f64) -> Request {
-        Request { id, url, density, state: State::Unavailable, data: None, key: None, landed: None, filing: None, lazy: false, gate: None }
+        Request { id, url, asked: (0, NO_CORS), density, state: State::Unavailable, data: None, key: None, landed: None, lazy: false, gate: None }
     }
 }
 
@@ -114,7 +115,8 @@ impl Pixels {
 // An image element's requests: its current one, its pending one, the last instance of "update the image data" begun and
 // the last whose stable state came, the number of the last request made, and whether it has loaded lazily — a load put
 // off resumed, or a source taken from the list of available images — and so none later is put off, until it has no source
-// (Chrome 159 and Firefox 162, where HTML puts off each; Firefox loads one that had none at once too, HTML's text kept there).
+// (Chrome 159 and Firefox 162, where HTML puts off each; Firefox loads one that had none at once too, HTML's text kept
+// there) — and whether the update awaiting its stable state asks again for what is coming (`outdates`).
 #[derive(Clone)]
 pub(crate) struct ImageRequest {
     current: Request,
@@ -123,11 +125,12 @@ pub(crate) struct ImageRequest {
     stable: u32,
     made: u32,
     resumed: bool,
+    again: bool,
 }
 
 impl Default for ImageRequest {
     fn default() -> ImageRequest {
-        ImageRequest { current: Request::new(0, String::new(), 1.0), pending: None, update: 0, stable: 0, made: 0, resumed: false }
+        ImageRequest { current: Request::new(0, String::new(), 1.0), pending: None, update: 0, stable: 0, made: 0, resumed: false, again: false }
     }
 }
 
@@ -148,6 +151,14 @@ impl ImageRequest {
     // Whether an update of its data is under way: a request pending, or an instance awaiting its stable state.
     fn updating(&self) -> bool {
         self.pending.is_some() || self.stable != self.update
+    }
+    // Whether a request of its still to come was made for another document than realm `now.0`'s, or under another CORS mode
+    // than `now.1`: its element adopted since, or its `crossorigin` changed — which asks for the source again, though it is
+    // the one coming and the state changes back before the stable state (Chrome 159 and Firefox 162, HTML making none for a
+    // pending request of the same URL).
+    fn outdates(&self, now: (i32, Mode)) -> bool {
+        let coming = |r: &Request| r.state == State::Unavailable && !r.url.is_empty() && r.asked != now;
+        coming(&self.current) || self.pending.as_ref().is_some_and(coming)
     }
     // A new request for `url` at `density`.
     fn make(&mut self, url: String, density: f64) -> Request {
@@ -192,15 +203,76 @@ impl AvailableImages {
     }
 }
 
-// An image's fetch the host makes on a thread of its own (subresource_obtain.rs `image_from_network`): the realm that
-// began it — whose document's load it delays, and which takes its result — the element, held (an element whose image is
-// being fetched is kept from being collected), the request it is for, its URL and when it began on the page's clock (its
-// Resource Timing entry's start), until the host hands the result back (`imageFetchLand`).
-pub(crate) struct HostFetch {
+// An image coming: what is being obtained — a service worker asked for it, the host fetching it, or its response's task
+// still to run — for the requests `loads`, the elements' of realm `realm`'s document that asked for its URL under the same
+// CORS mode meanwhile (`join`): many images of one URL are one request, whatever its response's caching says and their own
+// referrer policies, and one Resource Timing entry (Chrome 159 and Firefox 162, 2026-12-28). Its URL none where no other
+// joins it: one that comes from no network. `landed` what it came to, and when its task is due on the event loop's clock.
+// `filing` the entry its host fetch files then, as the first of those tasks runs.
+struct Coming {
     realm: i32,
+    mode: Mode,
+    url: Option<String>,
+    loads: Vec<Load>,
+    landed: Option<(Landed, f64)>,
+    filing: Option<Filing>,
+}
+// A request of an element's: the element, held (one whose image is coming is kept from being collected), and its number.
+struct Load {
     node: NodeId,
     _held: v8::Global<v8::Value>,
-    load: u32,
+    id: u32,
+}
+impl Load {
+    fn new(scope: &mut v8::PinScope<'_, '_>, node: NodeId, id: u32) -> Load {
+        let element = crate::dom::node_value(scope, Some(node));
+        Load { node, _held: v8::Global::new(scope, element), id }
+    }
+}
+// Every image coming, by number, and the one another request for a URL joins.
+#[derive(Default)]
+pub(crate) struct ComingImages {
+    made: u32,
+    all: rustc_hash::FxHashMap<u32, Coming>,
+    by_url: std::collections::HashMap<(i32, Mode), std::collections::HashMap<String, u32>>,
+}
+impl ComingImages {
+    fn at(&self, realm: i32, mode: Mode, url: &str) -> Option<u32> {
+        self.by_url.get(&(realm, mode))?.get(url).copied()
+    }
+    // …where it has landed, its tasks still to run.
+    fn landed_at(&mut self, realm: i32, mode: Mode, url: &str) -> Option<(u32, &mut Coming)> {
+        let id = self.at(realm, mode, url)?;
+        self.all.get_mut(&id).filter(|c| c.landed.is_some()).map(|c| (id, c))
+    }
+    fn add(&mut self, coming: Coming) -> u32 {
+        self.made += 1;
+        if let Some(url) = &coming.url {
+            self.by_url.entry((coming.realm, coming.mode)).or_default().insert(url.clone(), self.made);
+        }
+        self.all.insert(self.made, coming);
+        self.made
+    }
+    fn remove(&mut self, id: u32) {
+        let Some(Coming { realm, mode, url: Some(url), .. }) = self.all.remove(&id) else { return };
+        // (…unless one begun since, none waiting for this one any more, took its place)
+        if let Some(images) = self.by_url.get_mut(&(realm, mode)).filter(|images| images.get(&url) == Some(&id)) {
+            images.remove(&url);
+        }
+    }
+    fn forget_realm(&mut self, realm: i32) {
+        self.all.retain(|_, c| c.realm != realm);
+        self.by_url.retain(|&(r, _), _| r != realm);
+    }
+}
+
+// An image's fetch the host makes on a thread of its own (subresource_obtain.rs `image_from_network`): the realm that
+// began it — whose document's load it delays, and which takes its result — the image coming it obtains (`Coming`), its URL
+// and when it began on the page's clock (its Resource Timing entry's start), until the host hands the result back
+// (`imageFetchLand`).
+pub(crate) struct HostFetch {
+    realm: i32,
+    coming: u32,
     src: String,
     start: Start,
 }
@@ -255,12 +327,27 @@ impl RealmArena {
     pub(crate) fn forget_image_fetches_of(&mut self, realm: i32) {
         self.image_fetches.retain(|_, f| f.realm != realm);
         self.available_images.forget_realm(realm);
+        self.coming_images.forget_realm(realm);
     }
     // Whether realm `realm`'s images delay its document's load event (HTML: an image's fetch in progress does): a live
     // request the host is fetching on a thread of its own, but one lazy loading put off. (…its response's task, once it has
     // one, is a load gate)
     pub(crate) fn images_delay_load(&self, realm: i32) -> bool {
-        self.image_fetches.values().any(|f| f.realm == realm && self.get(f.node).is_some() && self.image(f.node).and_then(|r| r.request(f.load)).is_some_and(|r| !r.lazy))
+        let eager = |&(node, load): &(NodeId, u32)| self.image(node).and_then(|r| r.request(load)).is_some_and(|r| !r.lazy);
+        self.image_fetches.values().any(|f| f.realm == realm && self.waiting_for(f.coming).any(|l| eager(&l)))
+    }
+    // The requests the image coming numbered `coming` is for still: of an element there is, aborted by no later one.
+    fn waiting_for(&self, coming: u32) -> impl Iterator<Item = (NodeId, u32)> + '_ {
+        let loads = self.coming_images.all.get(&coming).map_or(&[][..], |c| &c.loads);
+        loads.iter().map(|l| (l.node, l.id)).filter(|&(node, load)| self.get(node).is_some() && self.image_request_live(node, load))
+    }
+    pub(crate) fn image_awaited(&self, coming: u32) -> bool {
+        self.waiting_for(coming).next().is_some()
+    }
+    // …and the one request `load` of `id`'s, for `url`, is among those of.
+    fn coming_of(&self, id: NodeId, load: &Request) -> Option<u32> {
+        let coming = self.coming_images.at(load.asked.0, load.asked.1, &load.url)?;
+        self.coming_images.all.get(&coming)?.loads.iter().any(|l| l.node == id && l.id == load.id).then_some(coming)
     }
     // Whether request `load` is `id`'s current or pending one (no later one aborted it).
     pub(crate) fn image_request_live(&self, id: NodeId, load: u32) -> bool {
@@ -435,17 +522,22 @@ fn select_as_told(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Opt
 const STABLE: u32 = 1;
 const PARSED: u32 = 2;
 const RESUMED: u32 = 4;
+const MADE: u32 = 8;
 
 // __dom.imageUpdate(el, flags, host) — HTML "update the image data" for the image element `el` of the calling realm's
 // document, a fully active one (any other loads nothing: a DOMParser's, `createHTMLDocument`'s, template contents', one
 // navigated away from — Chrome: a DOMParser document's image has no size, whatever sets its source), `flags` `STABLE`
 // where its stable state has come, `PARSED` for the parser's and `RESUMED` for no update, but the fetch lazy loading put off
-// made now (HTML: its `loading` turned eager), `host` the steps its request is made by (subresource-host.js):
+// made now (HTML: its `loading` turned eager), `MADE` for an element just made with its attributes, by a fragment's parse or
+// a clone, `host` the steps its request is made by (subresource-host.js):
 //   - an `<img>` that names no source of its own and uses no `srcset` or `<picture>` drops what it has at once — its
 //     requests aborted, the current one broken with no URL: Chrome and Firefox read `complete` and a 0 `naturalWidth`
 //     right after `src` is emptied or removed (csim-bench img13 `i5`);
 //   - a source of its own in the list of available images is taken at once: the current request completely available
-//     with that entry's data, its URL set and its `load` fired as an element task (`take_available`);
+//     with that entry's data, its URL set and its `load` fired as an element task (`take_available`) — an `<img>`'s just made
+//     (`MADE`) in a `<picture>` or with a `srcset` too, where that is the source it selects: `complete` right after an
+//     `innerHTML` or a `cloneNode()`, where HTML awaits the stable state (Chrome 159 and Firefox 162, 2026-12-28; the two part
+//     on a `<source>`'s, and on an element made before its source was set);
 //   - else the stable state is awaited (a microtask), where only the last instance begun takes effect (`stable_state`).
 fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
@@ -471,6 +563,14 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return;
     }
     let Some(kind) = arena.get(id).and_then(kind_of) else { return };
+    let now = (cid, cors_mode(arena, id));
+    if let Some(r) = arena.images.get_mut(&id).filter(|r| r.outdates(now)) {
+        r.again = true;
+    }
+    if flags & MADE != 0 && take_own_available(scope, cid, id, doc) {
+        return;
+    }
+    let arena = crate::dom::realm(scope, cid);
     let source = own_source(arena, id, kind);
     let url = source.as_deref().filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, s));
     if kind == Kind::Img && source.as_deref().is_none_or(str::is_empty) && !uses_srcset_or_picture(arena, id) {
@@ -502,6 +602,26 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let data = v8::Array::new_with_elements(scope, &[el, n, host, realm, place]);
     let Some(step) = v8::Function::builder(run_stable_state).data(data.into()).build(scope) else { return };
     crate::dom::call_host_step(scope, "queueMicrotask", &[step.into()]);
+}
+// …the `src` of the `<img>` `id` in document `doc`, which uses a `srcset` or a `<picture>`, taken from the list of available
+// images where it is there and is the source it selects: whether it was.
+fn take_own_available(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, doc: NodeId) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if !uses_srcset_or_picture(arena, id) {
+        return false;
+    }
+    let mode = cors_mode(arena, id);
+    let href = |arena: &mut RealmArena, source: &str| arena.parse_document_url(doc, source).map(|u| u.href().to_owned());
+    let src = arena.get(id).and_then(|n| n.plain_attr("src")).filter(|s| !s.is_empty()).map(str::to_owned);
+    let Some(url) = src.and_then(|src| href(arena, &src)).filter(|url| arena.available_images.get(cid, mode, url).is_some()) else { return false };
+    let Some((selected, density)) = select_source(scope, cid, id) else { return false };
+    let arena = crate::dom::realm(scope, cid);
+    if href(arena, &selected).as_ref() != Some(&url) {
+        return false;
+    }
+    let Some(data) = arena.available_images.get(cid, mode, &url).cloned() else { return false };
+    take_available(scope, cid, id, url, density, mode, data);
+    true
 }
 // (…the microtask: the stable state come)
 fn run_stable_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -554,9 +674,16 @@ fn replace_current(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, reque
 // a service worker's `fetch` event that is to answer one told (subresource_obtain.rs `abort_image_request`).
 fn abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, aborted: Option<Request>) {
     if let Some(r) = aborted {
-        crate::subresource_obtain::abort_image_request(scope, cid, id, r.id);
+        drop_awaited(scope, cid, id, &r);
         let_go(scope, cid, id, &r);
     }
+}
+// …what `dropped` of `id`'s waited for obtained no more, where no other image's request waits for it.
+fn drop_awaited(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, dropped: &Request) {
+    let arena = crate::dom::realm(scope, cid);
+    let Some(coming) = arena.coming_of(id, dropped).filter(|&coming| !arena.image_awaited(coming)) else { return };
+    arena.coming_images.remove(coming);
+    crate::subresource_obtain::abort_image_request(scope, cid, coming);
 }
 // …the load gate of `dropped`'s response let go of: a fetch aborted, or come to nothing, delays its document's load no
 // more, which is asked about again — and the fetch lazy loading put off, made no more.
@@ -564,13 +691,24 @@ fn let_go(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, dropped: &Requ
     let arena = crate::dom::realm(scope, cid);
     arena.lazy_images.retain(|&put_off| put_off != (id, dropped.id));
     // (…that of the document it was made in, which the element may have left since)
-    let fetching = arena.image_fetches.values().find(|f| f.node == id && f.load == dropped.id).map(|f| f.realm);
+    let fetching = (!dropped.url.is_empty()).then_some(dropped.asked.0);
     if let Some((realm, gate)) = dropped.gate {
         crate::load_gates::drop_gate(scope, realm, gate);
     }
     if dropped.gate.is_some() || dropped.state == State::Unavailable && !dropped.url.is_empty() {
         ask_load(scope, dropped.gate.map(|(realm, _)| realm).or(fetching).unwrap_or(cid));
     }
+}
+// …what is coming of the image `id` aborted: its pending request, or a current one with nothing obtained yet.
+fn drop_coming(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    let r = crate::dom::realm(scope, cid).image_mut(id);
+    let coming = if r.current.state == State::Unavailable {
+        let none = r.make(String::new(), 1.0);
+        Some(std::mem::replace(&mut r.current, none))
+    } else {
+        r.pending.take()
+    };
+    abort(scope, cid, id, coming);
 }
 // …realm `cid`'s document's load asked about again, on a task (bridge.entry.js `realmHooks.loadBlockerSettled`).
 fn ask_load(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
@@ -617,9 +755,16 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     if arena.image(id).is_none_or(|r| r.update != update) || arena.get(id).is_none() {
         return;
     }
-    arena.image_mut(id).stable = update;
+    let r = arena.image_mut(id);
+    r.stable = update;
+    let again = std::mem::take(&mut r.again);
     let Some(doc) = crate::dom::node_document(scope, id) else { return };
     if !crate::dom::realm(scope, cid).document_fully_active(doc) {
+        // (…what its document was fetching for it dropped, where it was adopted with an update awaited; one with none goes on
+        // to land, as in Firefox 162, where Chrome 159 drops it too)
+        if again {
+            drop_coming(scope, cid, id);
+        }
         return;
     }
     let selected = select_source(scope, cid, id);
@@ -644,12 +789,14 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     };
     let key = list_key(arena, id, &url);
     let available = key.and_then(|mode| Some((mode, arena.available_images.get(cid, mode, &url)?.clone())));
+    let asked = (cid, cors_mode(arena, id));
     let r = arena.image_mut(id);
     // (…nor one the current request is coming from still — as HTML has it for one partially available, a resource here
     // being nothing until it is whole: a parsed image re-appended fetches it once)
+    // …where it is not outdated (`outdates`)
     let coming = r.current.state == State::Unavailable && r.current.url == url && r.pending.is_none();
     let same = if coming { Some(&mut r.current) } else { r.pending.as_mut().filter(|p| p.url == url) };
-    if let Some(request) = same {
+    if let Some(request) = same.filter(|_| !again) {
         request.density = density;
         // (…one a lazy image put off, now in a document whose scripts don't run: its fetch made now)
         if !lazy(arena, id, doc) {
@@ -663,6 +810,7 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     }
     let mut request = r.make(url.clone(), density);
     request.key = key;
+    request.asked = asked;
     let load = request.id;
     if r.current.state == State::Complete {
         let old = r.pending.replace(request);
@@ -721,8 +869,15 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
         }
     }
     let arena = crate::dom::realm(scope, cid);
-    let url = arena.image(id).and_then(|r| r.request(load)).map(|r| r.url.clone());
-    let (Some(url), Some(doc)) = (url, crate::dom::node_document(scope, id)) else { return };
+    let Some((url, density, key)) = arena.image(id).and_then(|r| r.request(load)).map(|r| (r.url.clone(), r.density, r.key)) else { return };
+    // (…one the list of available images has since taken from it, as another update would: nothing fetched again, and
+    // `complete` as `loading` turns eager — Chrome 159 and Firefox 162, where HTML's steps go on to the fetch)
+    let available = key.and_then(|mode| Some((mode, arena.available_images.get(cid, mode, &url)?.clone())));
+    if let Some((mode, data)) = available {
+        take_available(scope, cid, id, url, density, mode, data);
+        return;
+    }
+    let Some(doc) = crate::dom::node_document(scope, id) else { return };
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
 // The margin a lazy image's or frame's intersection with the viewport is taken with (HTML's "lazy load scroll margin", the
@@ -805,16 +960,30 @@ fn land(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u32, landed: Landed,
     }
     true
 }
-// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, its task queued now.
-pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool) -> bool {
-    if !crate::dom::dom(scope).arena.image_request_live(id, load) {
-        return false;
+// The image coming numbered `coming` landed for every request waiting for it, each its element task queued `due` ms from
+// now — and, until they run, for those that join it.
+fn land_coming(scope: &mut v8::PinScope<'_, '_>, coming: u32, landed: Landed, due: f64) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let waiting: Vec<(NodeId, u32)> = arena.waiting_for(coming).collect();
+    let at = arena.event_loop.now() + due;
+    match arena.coming_images.all.get_mut(&coming).filter(|c| c.url.is_some() && !waiting.is_empty()) {
+        Some(c) => c.landed = Some((landed.clone(), at)),
+        None => arena.coming_images.remove(coming),
+    }
+    for (node, load) in waiting {
+        land(scope, node, load, landed.clone(), due);
+    }
+}
+// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, now.
+pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool) {
+    if !crate::dom::dom(scope).arena.image_awaited(coming) {
+        return;
     }
     let landed = match decoded {
         None => Landed::Broken,
         Some(b) => Landed::Image(data_of(scope, b, tainted)),
     };
-    land(scope, id, load, landed, 0.0)
+    land_coming(scope, coming, landed, 0.0);
 }
 fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tainted: bool) -> Data {
     let bitmap = if b.rgba.is_empty() {
@@ -837,17 +1006,14 @@ pub(crate) fn show_plugin_image(scope: &mut v8::PinScope<'_, '_>, id: NodeId, im
     let request = crate::dom::dom(scope).arena.image_mut(id);
     (request.current.state, request.current.data) = (State::Complete, Some(data));
 }
-// …with the host decoder's record `r` (a host load's): `{width, height, pixels[, pixelsP3, colorSpace], natural,
+// What the host decoder's record `r` (a host load's) came to: `{width, height, pixels[, pixelsP3, colorSpace], natural,
 // orientation, tainted}` for an image, `{svg, …}` for an SVG one, its document, `{noPixels, …}` for one with none — no area (an SVG whose width or height is 0), or
 // data corrupt past the header that gave its size — and null, `{broken}` (no image in what was fetched) or `{unsupported}`
-// (a scheme the host fetches nothing of: Chrome's `error`) for none; its task queued `due` ms from now.
-pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u32, r: Option<v8::Local<'_, v8::Object>>, due: f64) -> bool {
+// (a scheme the host fetches nothing of: Chrome's `error`) for none.
+fn landed_of(scope: &mut v8::PinScope<'_, '_>, r: Option<v8::Local<'_, v8::Object>>) -> Landed {
     use crate::dom::member;
     fn field<'s>(scope: &mut v8::PinScope<'s, '_>, r: Option<v8::Local<'_, v8::Object>>, k: &str) -> Option<v8::Local<'s, v8::Value>> {
         r.and_then(|r| member(scope, r, k))
-    }
-    if !crate::dom::dom(scope).arena.image_request_live(id, load) {
-        return false;
     }
     // (…a flag by its truthiness, as the record's producers' JS reads it)
     let flag = |scope: &mut v8::PinScope<'_, '_>, k: &str| field(scope, r, k).is_some_and(|v| v.boolean_value(scope));
@@ -856,7 +1022,7 @@ pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u3
     let no_pixels = flag(scope, "noPixels");
     let svg = field(scope, r, "svg").filter(|v| v.is_string()).map(|v| v.to_rust_string_lossy(scope));
     let image = r.is_some() && !flag(scope, "broken") && !flag(scope, "unsupported") && (no_pixels || pixels.is_some() || svg.is_some());
-    let landed = if image {
+    if image {
         let display_p3 = field(scope, r, "colorSpace").is_some_and(|v| v.to_rust_string_lossy(scope) == "display-p3");
         let p3 = field(scope, r, "pixelsP3");
         let bitmap = pixels
@@ -873,8 +1039,7 @@ pub(crate) fn land_record(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u3
         Landed::Image(Data { size, orientation: number(scope, "orientation") as u8, tainted: flag(scope, "tainted"), natural, bitmap, vector })
     } else {
         Landed::Broken
-    };
-    land(scope, id, load, landed, due)
+    }
 }
 
 // An element task of the image `id`'s for request `load` queued `due` ms from now (HTML "queue an element task on the DOM
@@ -922,7 +1087,9 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
                 r.current = r.pending.take().expect("a pending request found above");
             }
             let Some(landed) = r.current.landed.take() else { return };
-            if let Some(f) = r.current.filing.take() {
+            let (asked, url) = (r.current.key.map(|mode| (r.current.asked.0, mode)), r.current.url.clone());
+            // (…by the first of its requests whose task runs: an earlier one may have been given up since)
+            if let Some(f) = asked.and_then(|(realm, mode)| arena.coming_images.landed_at(realm, mode, &url)?.1.filing.take()) {
                 let (host, record) = (v8::Local::new(scope, &f.host), f.record.map(|r| v8::Local::new(scope, r)));
                 if crate::subresource_obtain::file_image(scope, host, id, &f.src, f.start, record).is_err() {
                     return;
@@ -941,10 +1108,16 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
                 }
             };
             r.current.data = data.clone();
-            if let (Some(mode), Some(data)) = (r.current.key, data.clone()) {
+            if let Some(mode) = r.current.key {
                 let url = r.current.url.clone();
                 let realm = arena.get(id).map_or(0, |n| n.realm);
-                arena.available_images.add(realm, mode, url, data);
+                // (…coming no more: in the list now, or broken, which another request asks for again)
+                if let Some((coming, _)) = arena.coming_images.landed_at(realm, mode, &url) {
+                    arena.coming_images.remove(coming);
+                }
+                if let Some(data) = data.clone() {
+                    arena.available_images.add(realm, mode, url, data);
+                }
             }
             arena.show(id, data.as_ref());
             data.is_some()
@@ -965,7 +1138,7 @@ fn settle_decodes(scope: &mut v8::PinScope<'_, '_>, el: v8::Local<'_, v8::Value>
 
 // __dom.imageFetchesStop() -> how many requests of the calling realm's document's images its abort cancelled (HTML "abort
 // a document": "cancel any instance of the fetch algorithm in the context of document, discarding any tasks queued for
-// them") — each the host is fetching, or whose response's task is still to run — its response landing into nothing,
+// them") — each the host is fetching, or a service worker is asked for, or whose response's task is still to run — its response landing into nothing,
 // delaying the load no more, broken on an element task with no event, as Firefox has it, where Chrome fires `error`. An
 // instance whose stable state has not come has made no request yet: it goes on to its `load` or its `error` as it would —
 // Chrome and Firefox, with a real image, for an `src` set, a node inserted or a `document.write` in the same task as the
@@ -973,8 +1146,14 @@ fn settle_decodes(scope: &mut v8::PinScope<'_, '_>, el: v8::Local<'_, v8::Value>
 fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
-    let mut stopped: Vec<(NodeId, u32)> = arena.image_fetches.values().filter(|f| f.realm == cid).map(|f| (f.node, f.load)).collect();
+    let coming: Vec<u32> = arena.coming_images.all.iter().filter(|(_, c)| c.realm == cid && c.landed.is_none()).map(|(&id, _)| id).collect();
+    let mut stopped: Vec<(NodeId, u32)> = coming.iter().flat_map(|&id| arena.waiting_for(id)).collect();
     arena.image_fetches.retain(|_, f| f.realm != cid);
+    arena.coming_images.forget_realm(cid);
+    for id in coming {
+        crate::subresource_obtain::abort_image_request(scope, cid, id);
+    }
+    let arena = &mut crate::dom::dom(scope).arena;
     let ours: Vec<NodeId> = arena.images.keys().copied().filter(|&id| arena.get(id).is_some_and(|n| n.realm == cid)).collect();
     for id in ours {
         let Some(r) = arena.images.get_mut(&id) else { continue };
@@ -1003,11 +1182,21 @@ impl crate::dom::RealmArena {
 }
 // __dom.imageComplete(img) -> `image_complete`, or the image it shows is the one an update awaited selects again (moved into a
 // `<picture>`, say): HTML's `complete` asks about no update, and Chrome 159 has it so; Firefox 162 only for one `innerHTML`
-// makes.
+// makes. True too of one never asked for in a document not fully active, which loads none — a DOMParser's, template
+// contents', a removed frame's — where HTML's initial request is unavailable (Chrome 159 and Firefox 162, 2026-12-28).
 fn complete_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return rv.set_bool(false) };
-    let complete = crate::dom::dom(scope).arena.image_complete(id) || selects_the_shown_again(scope, id);
+    let complete = crate::dom::dom(scope).arena.image_complete(id) || selects_the_shown_again(scope, id) || never_loaded(scope, id);
     rv.set_bool(complete);
+}
+fn never_loaded(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {
+    let asked = |r: &ImageRequest| r.pending.is_some() || r.current.state != State::Unavailable || !r.current.url.is_empty();
+    if crate::dom::dom(scope).arena.image(id).is_some_and(asked) {
+        return false;
+    }
+    let doc = crate::dom::node_document(scope, id);
+    let arena = &crate::dom::dom(scope).arena;
+    !doc.is_some_and(|doc| arena.document_fully_active(doc))
 }
 fn selects_the_shown_again(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {
     let arena = &crate::dom::dom(scope).arena;
@@ -1110,19 +1299,29 @@ pub(crate) fn source_pixels<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) ->
     };
     Some((b.srgb.view(scope), p3, b.display_p3))
 }
-// __dom.imageUrl(img) -> the current request's current URL ('' for none): what `currentSrc` reads.
+// __dom.imageUrl(img) -> the current request's current URL — '' for none, and for one lazy loading puts off, which HTML
+// gives its URL as the update selects it (Chrome 159 and Firefox 162, 2026-12-28): what `currentSrc` reads.
 fn url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = element(scope, args.get(0)).and_then(|id| crate::dom::dom(scope).arena.image(id)).map(|r| r.current.url.clone()).unwrap_or_default();
+    let id = element(scope, args.get(0));
+    let arena = &crate::dom::dom(scope).arena;
+    let shown = id.and_then(|id| Some((id, &arena.image(id)?.current)));
+    let url = shown.filter(|(id, r)| !r.lazy || !arena.lazy_images.contains(&(*id, r.id))).map(|(_, r)| r.url.clone()).unwrap_or_default();
     rv.set(v8::String::new(scope, &url).map_or_else(|| v8::undefined(scope).into(), Into::into));
 }
 
-// Request `load` of the image `el`'s for `src`, begun at `start` on the page's clock, answered by the host with the record
-// `r` (subresource_obtain.rs `image_from_network`, `imageFetchLand`): landed (`land_record`) as far after it began as its
+// The image coming numbered `coming`, of `src`, begun at `start` on the page's clock, answered by the host with the record
+// `r` (subresource_obtain.rs `image_from_network`, `imageFetchLand`): landed (`land_coming`) as far after it began as its
 // server took — its sleeps (`slept`, which the host counts as a script fetch's: Browser#image_fetch_start), virtual ms on
-// the event loop's clock from `began` (its flight's, for one that joined another's: none of it before now) — a load gate
-// whose due a visit steps to, its entry filed as it lands (`file_image`; at once for one due now).
-pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, load: u32, src: &str, start: Start, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
-    let clock = crate::dom::dom(scope).arena.event_loop.now();
+// the event loop's clock from `began` (its flight's, for one that joined another document's: none of it before now) — a load
+// gate whose due a visit steps to, its entry filed as it lands (`file_image`; at once for one due now). Nothing lands of one no
+// request waits for any more.
+pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, coming: u32, src: &str, start: Start, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let Some((el, _)) = arena.waiting_for(coming).next() else {
+        arena.coming_images.remove(coming);
+        return Ok(());
+    };
+    let clock = arena.event_loop.now();
     let began = r.and_then(|o| crate::dom::member(scope, o, "began")).and_then(|v| v.number_value(scope)).unwrap_or(clock);
     let slept = r.and_then(|o| crate::dom::member(scope, o, "slept")).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()).unwrap_or(0.0);
     let due = (began + slept - clock).max(0.0);
@@ -1130,44 +1329,59 @@ pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
         crate::subresource_obtain::file_image(scope, host, el, src, start, r)?;
     } else {
         let (host, record) = (v8::Global::new(scope, host), r.map(|r| v8::Global::new(scope, r)));
-        if let Some(request) = crate::dom::dom(scope).arena.images.get_mut(&el).and_then(|i| i.request_mut(load)) {
-            request.filing = Some(Filing { host, record, src: src.to_owned(), start });
+        if let Some(c) = crate::dom::dom(scope).arena.coming_images.all.get_mut(&coming) {
+            c.filing = Some(Filing { host, record, src: src.to_owned(), start });
         }
     }
-    land_record(scope, el, load, r, due);
+    let landed = landed_of(scope, r);
+    land_coming(scope, coming, landed, due);
     Ok(())
 }
 
-// The host fetches request `load` of the image `node`'s — of realm `realm`'s making — on a thread of its own, as host
+// Request `load` of the image `node`'s, of realm `realm`'s document, for `url`: an image coming, numbered — which another
+// request for the URL joins where it comes from the network (`network`).
+pub(crate) fn begin_coming(scope: &mut v8::PinScope<'_, '_>, realm: i32, node: NodeId, load: u32, url: &str, network: bool) -> u32 {
+    let loads = vec![Load::new(scope, node, load)];
+    let arena = &mut crate::dom::dom(scope).arena;
+    let mode = cors_mode(arena, node);
+    arena.coming_images.add(Coming { realm, mode, url: network.then(|| url.to_owned()), loads, landed: None, filing: None })
+}
+// Whether request `load` of the image `node`'s for `url` joins one its document, realm `realm`'s, has coming, which another
+// image waits for still: landing with it, or as what it came to does.
+pub(crate) fn join(scope: &mut v8::PinScope<'_, '_>, realm: i32, node: NodeId, load: u32, url: &str) -> bool {
+    let arena = &crate::dom::dom(scope).arena;
+    let Some(coming) = arena.coming_images.at(realm, cors_mode(arena, node), url).filter(|&coming| arena.image_awaited(coming)) else { return false };
+    let joined = Load::new(scope, node, load);
+    let arena = &mut crate::dom::dom(scope).arena;
+    let now = arena.event_loop.now();
+    let Some(c) = arena.coming_images.all.get_mut(&coming) else { return false };
+    c.loads.push(joined);
+    if let Some((landed, due)) = c.landed.clone() {
+        land(scope, node, load, landed, (due - now).max(0.0));
+    }
+    true
+}
+
+// The host fetches the image coming numbered `coming` — of realm `realm`'s making — on a thread of its own, as host
 // request `id`, `src` begun at `start` on the page's clock (`HostFetch`), its result handed back to the realm that began
 // it (`imageFetchLand`).
-pub(crate) fn begin_host_fetch(scope: &mut v8::PinScope<'_, '_>, realm: i32, id: u32, node: NodeId, load: u32, src: &str, start: Start) {
-    let element = crate::dom::node_value(scope, Some(node));
-    let _held = v8::Global::new(scope, element);
-    crate::dom::dom(scope).arena.image_fetches.insert(id, HostFetch { realm, node, _held, load, src: src.to_owned(), start });
+pub(crate) fn begin_host_fetch(scope: &mut v8::PinScope<'_, '_>, realm: i32, id: u32, coming: u32, src: &str, start: Start) {
+    crate::dom::dom(scope).arena.image_fetches.insert(id, HostFetch { realm, coming, src: src.to_owned(), start });
 }
 // __dom.imageFetchLand(id, r, host) -> whether the host's request `id` was one the calling realm began (the host offers it
-// to each realm in turn): its record `r` landed (`land_fetched`). Nothing lands of one whose element is gone, nor of one a
-// later request aborted.
+// to each realm in turn): its record `r` landed (`land_fetched`).
 fn fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = crate::dom::realm_id(scope);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return rv.set_bool(false) };
     let arena = &mut crate::dom::dom(scope).arena;
-    let Some(f) = arena.image_fetches.get(&id) else { return rv.set_bool(false) };
-    if arena.get(f.node).is_none() {
-        arena.image_fetches.remove(&id);
+    if arena.image_fetches.get(&id).is_none_or(|f| f.realm != cid) {
         return rv.set_bool(false);
     }
-    if f.realm != cid {
-        return rv.set_bool(false);
-    }
-    let HostFetch { node, load, src, start, .. } = arena.image_fetches.remove(&id).expect("a fetch found above");
+    let HostFetch { coming, src, start, .. } = arena.image_fetches.remove(&id).expect("a fetch found above");
     rv.set_bool(true);
-    if arena.image_request_live(node, load) {
-        let r = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
-        let _ = land_fetched(scope, host, node, load, &src, start, r);
-    }
+    let r = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
+    let _ = land_fetched(scope, host, coming, &src, start, r);
 }
 // __dom.imagesHoldLoad() -> whether an image fetch the host is making holds the load of any document of the isolate's still
 // to fire: what keeps a wait polling for it — a frame's container's `load`, a pop-up's (browser.rb `polling?`).
@@ -1175,7 +1389,7 @@ fn hold_load(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
     let arena = &crate::dom::dom(scope).arena;
     rv.set_bool(arena.image_fetches.values().any(|f| {
         let unloaded = arena.realm_document(f.realm).is_some_and(|doc| !arena.document_states.lifecycle(doc).is_load_fired());
-        unloaded && arena.get(f.node).is_some() && arena.image_request_live(f.node, f.load)
+        unloaded && arena.image_awaited(f.coming)
     }));
 }
 // __dom.imagesAwaitStable() -> whether an image of the calling realm's document awaits the stable state that makes its

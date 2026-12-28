@@ -645,6 +645,53 @@ RSpec.describe 'style engine animations', engine_global: true do
     ])
   end
 
+  # The blocks of one offset, easing and composite are one keyframe (css-animations-2 §4.2), a later block's value of a
+  # property the one it has — or a later keyframe's of the offset, so that the animation leads to it. It comes where its last
+  # block does and goes by the composite as it is declared, where the draft has its first block's place and the computed
+  # composite (Chrome 159 and Firefox 162, 2026-12-28). Two easings' keep a value each (the draft, Chrome; not Firefox).
+  it 'makes one keyframe of the blocks of one offset, easing and composite' do
+    blocks = {
+      'apart'     => '50% { left: 10px; top: 5px } 0% { left: 0 } 50% { width: 2px; left: 100px } 100% { left: 0 }',
+      'selectors' => 'from, 50% { left: 0 } 0% { top: 1px } 50% { margin-left: 8px } 50% { margin-inline-start: 9px }',
+      'between'   => '0% { left: 0 } 50% { left: 10px } 50% { left: 100px; animation-timing-function: linear } 50% { width: 2px }',
+      'easings'   => '0% { left: 0 } 50% { left: 10px; animation-timing-function: linear } 50% { left: 100px }',
+      'same'      => '0% { left: 0 } 50% { left: 10px; animation-timing-function: ease } 50% { top: 1px }',
+      'composite' => '0% { left: 0 } 50% { left: 10px; animation-composition: replace } 50% { top: 1px }'
+    }
+    s = page(blocks.keys.map {|id| %(<div id="#{id}"></div>) }.join, <<~CSS)
+      #{blocks.map {|id, rule| "@keyframes #{id} { #{rule} } ##{id} { animation: #{id} 100s paused -25s }" }.join("\n")}
+      div { position: absolute; left: 0; top: 0; width: 0 }
+    CSS
+    read = s.evaluate_script(<<~JS, blocks.keys)
+      arguments[0].map((id) => {
+        const el = document.getElementById(id);
+        const frames = el.getAnimations()[0].effect.getKeyframes();
+        const told = frames.filter((k) => k.offset === 0.5).map(({offset, easing, composite, computedOffset, ...set}) => [easing, composite, set]);
+        return [told, Math.round(parseFloat(getComputedStyle(el).left))];
+      })
+    JS
+    expect(blocks.keys.zip(read).to_h).to eq(
+      'apart'     => [[['ease', 'auto', {'width' => '2px', 'left' => '100px', 'top' => '5px'}]], 80],
+      'selectors' => [[['ease', 'auto', {'marginLeft' => '9px', 'left' => '0px'}]], 0],
+      'between'   => [[['linear', 'auto', {'left' => '100px'}], ['ease', 'auto', {'width' => '2px'}]], 80],
+      'easings'   => [[['linear', 'auto', {'left' => '10px'}], ['ease', 'auto', {'left' => '100px'}]], 8],
+      'same'      => [[['ease', 'auto', {'top' => '1px', 'left' => '10px'}]], 8],
+      'composite' => [[['ease', 'replace', {'left' => '10px'}], ['ease', 'auto', {'top' => '1px'}]], 8]
+    )
+    # (…the same keyframes for a restyle that leaves them, new ones for a writing mode that changes them)
+    turned = s.evaluate_script(<<~JS)
+      (() => {
+        const el = document.getElementById('selectors'), [animation] = el.getAnimations();
+        el.style.color = 'red';
+        const same = el.getAnimations()[0] === animation;
+        el.style.direction = 'rtl';
+        const {marginLeft, marginRight} = animation.effect.getKeyframes().find((k) => k.offset === 0.5);
+        return [same, marginLeft, marginRight];
+      })()
+    JS
+    expect(turned).to eq([true, '8px', '9px'])
+  end
+
   # …a `var()` replaced by what it comes to on the element, a shorthand's in each of its longhands, and one of nothing by what
   # the property then is; a custom property's own left as it is (Chrome 159 and Firefox 162, 2026-12-28, but Chrome has no
   # custom property there).
