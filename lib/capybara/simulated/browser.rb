@@ -4148,7 +4148,10 @@ module Capybara
                               credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                               initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
           meta = result && Native.resource_timing_meta(result)
-          meta['body'] = document_payload(result['body_raw'] || result['opaque_render']) if meta && body
+          if meta && body
+            meta['body']       = document_payload(result['body_raw'] || result['opaque_render'])
+            meta['freshUntil'] = image_fresh_until(key)
+          end
           meta
         }
         # (…a track's landing as long after its fetch began as its server took)
@@ -8848,8 +8851,13 @@ module Capybara
         return {'unsupported' => true} if entry == :unsupported
         return undecodable_image_result unless entry
 
+        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: image_fresh_until(key)}
+      end
+      # Until when the HTTP cache keeps its response to `key` fresh for whatever document asks, in seconds since the epoch: 0 for
+      # one it has none of, or one that varies.
+      private def image_fresh_until(key)
         stored = @http_cache.lookup(key)
-        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: stored.nil? || stored.varies? ? 0.0 : stored.fresh_until}
+        stored.nil? || stored.varies? ? 0.0 : stored.fresh_until
       end
       # Whether an image fetch's result is still to be taken: its thread at work, or done and not yet delivered.
       def image_fetches_pending?

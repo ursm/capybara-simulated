@@ -1017,4 +1017,28 @@ RSpec.describe 'update the image data' do
       })()
     JS
   end
+
+  # An image whose request is refused with nothing asked of the network — by a policy, or as its URL has no scheme an image is
+  # fetched by, or no image in it — is broken by the end of the task that set it, ahead of its `error` (Chrome 159 and Firefox
+  # 162, 2026-12-28). One the network is asked for is not.
+  it 'is complete, and broken, as soon as its request is refused' do
+    s = image_session(png, small)
+    s.execute_script("document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: 'img-src data: blob: foo: http://127.0.0.1:1'}))")
+    ['/a.png', 'data:image/png,zzz', 'foo:x', 'blob:gone'].each do |src|
+      got = s.evaluate_async_script(<<~JS, src)
+        const [src, done] = arguments, i = new Image(), log = [];
+        const read = (at) => log.push(`${at} ${i.complete} ${i.naturalWidth}`);
+        i.onerror = () => { log.push('error'); done(log); };
+        i.src = src;
+        read('sync');
+        queueMicrotask(() => read('microtask'));
+      JS
+      expect([src, got]).to eq([src, ['sync false 0', 'microtask true 0', 'error']])
+    end
+    expect(s.evaluate_async_script(<<~JS)).to be(false)
+      const i = new Image();
+      i.src = 'http://127.0.0.1:1/x.png';
+      queueMicrotask(() => arguments[0](i.complete));
+    JS
+  end
 end

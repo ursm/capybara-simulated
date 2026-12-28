@@ -462,11 +462,12 @@ pub(crate) fn renew_origin(arena: &mut RealmArena, cid: i32) {
 }
 // __dom.forgetOrigins() — a session reset, its windows gone and its next one of a browsing context group of its own: no
 // group's historical agent cluster key map kept, and the count of domain moves none again — no WindowProxy of a realm
-// before it left to have memoized one (`domain_writes`).
+// before it left to have memoized one (`domain_writes`) — and none of its documents' images there for the next one's.
 fn forget_origins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let arena = &mut crate::dom::dom(scope).arena;
     arena.agent_cluster_keys.clear();
     arena.domain_writes.set(0);
+    arena.forget_shared_images();
 }
 
 // __dom.documentCommitOrder() -> the steps a commit replaces its navigable's document in (document_init.rs

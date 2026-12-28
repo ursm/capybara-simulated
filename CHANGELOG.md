@@ -65,12 +65,14 @@
   refused or not whatever the app's speed.
 - A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
+- A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 
 ### Images
 
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
-  one request to the app. An image another document of the page's origin has loaded is `complete` at once where it is cacheable,
-  and a copy of a loaded image in a document that loads none has no size.
+  one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
+  where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
+- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
 
