@@ -665,6 +665,10 @@ Firefox 162, but for those that give a date:
 - A lazily loaded frame whose navigation has begun holds its page's `load` as any frame does, where HTML's "current navigation was
   lazy loaded" has it hold nothing; and `focus()` of an `<iframe>` scrolls nothing, where HTML scrolls the target into view
   (`lazy_iframe_spec.rb`; 2026-12-28).
+- Of images (`image_update_spec.rb`; 2026-12-28): an `<img>` with no `src` attribute fires no `error` where its `<picture>` or `srcset`
+  selects no source; `moveBefore()` of an `<img>` or a `<source>` into, out of or within a `<picture>` selects again, where HTML's
+  moving steps have a move out alone; a lazy image that has loaded once loads a new `src` at once wherever it is, where HTML puts off
+  each load; and one put off selects again among its sources as it is resumed, which HTML has for `sizes=auto` alone.
 - In CSS View Transitions (`view_transitions_spec.rb`; 2026-12-28): `:active-view-transition-type(*)` is a syntax error; and the
   rejection of a transition's `finished` promise, its update callback having failed, is reported as unhandled, where the text marks
   it handled.

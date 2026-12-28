@@ -257,6 +257,9 @@ const TREES = [
   'html/semantics/embedded-content/the-object-element', // <object> and <embed>: what their resource's type makes of
   'html/semantics/embedded-content/the-embed-element',  // them (a document of their own, an image, fallback content),
                                        // and the events that says so by.
+  'html/semantics/embedded-content/the-iframe-element', // SELECTED files only (`SELECTED_FILES`): lazy loading —
+  'html/semantics/embedded-content/the-img-element',    // what of a page's frames and images waits to near the viewport,
+                                       // and what makes it begin before.
   'html/semantics/embedded-content/media-elements/track',      // a media element's text tracks: a <track>'s loading, its
   'html/semantics/embedded-content/media-elements/interfaces', // file's cues, which of them are current as the media
                                        // plays and seeks, their events, and the interfaces of it all.
@@ -506,6 +509,7 @@ const SUPPORT_FILES = [
   // surface, the one thing those files test, measured by nothing. Its parser is ALIASED_FILES' WebIDLParser.js.
   'resources/idlharness.js',
   'resources/blank.html',               // what the <object> / <embed> tests navigate theirs to; …
+  'html/semantics/embedded-content/resources/common.js',        // the lazy loading tests' promises
   'html/semantics/embedded-content/resources/should-load.html', // …and what they load, or are not to
   'html/semantics/embedded-content/resources/should-not-load.html',
   'html/semantics/embedded-content/resources/not-embeddable.html',
@@ -611,7 +615,8 @@ async function resolveSha(ref) {
 // matching tests (`matching/`, and the ones of `variations/` and the top level that hold a family's faces against a
 // weight, a slant or a stretch) with the fonts they load, and the keyword lists css/cssom's font-family-serialization
 // test reads from its `support/`. `css/css-shadow` (css-scoping's tests, renamed) is the rest of shadow-tree styling,
-// a backlog of its own: `::part()`'s tests and the `:host:has()` ones.
+// a backlog of its own: `::part()`'s tests and the `:host:has()` ones. Of the `<iframe>`'s and the `<img>`'s, the lazy
+// loading tests and what they load.
 const SELECTED_FILES = {
   'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path)
     || /^css\/selectors\/invalidation\/has-[^/]*$/.test(path)
@@ -627,6 +632,10 @@ const SELECTED_FILES = {
     || /^svg\/geometry\/svg-(baseval-in-display-none|length-convert-to-percentage-precision)\.html$/.test(path)
     || path === 'svg/painting/scripted/SVGMarkerElement-orientType-synchronization.html'
     || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
+  'html/semantics/embedded-content/the-iframe-element': (path) => /lazy/.test(path)
+    || /\/(resources\/(empty|subframe|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
+  'html/semantics/embedded-content/the-img-element': (path) => /lazy/.test(path)
+    || /\/(image\.png|resources\/(green\.png|image\.png|newwindow\.html|referrer-checker-img\.py)|support\/relevant-mutations\.js)$/.test(path),
   'css/css-pseudo': (path) => /^css\/css-pseudo\/(((reference|crashtests)\/)?(chrome-)?first-(letter|line)-|input-textarea-ref)[^/]*$/.test(path),
   'css/css-shadow': (path) => path.startsWith('css/css-shadow/part/') || /^css\/css-shadow\/host-has-[^/]*$/.test(path)
 };

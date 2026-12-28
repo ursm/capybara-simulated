@@ -27,13 +27,21 @@ RSpec.describe 'a lazily loaded iframe' do
 
   # The page with `frame`, `far` down the page, its `load` logged as `page` and the frame's as `c`; `run` once loaded.
   def visit_with(frame = 'src="/f"', far: 6000, run: nil)
-    pages['/'] = <<~HTML
-      <script>window.log = []; onload = () => { log.push('page'); }</script>
-      <body><div id="above" style="height: #{far}px"></div>
+    visit_page <<~HTML
+      <div id="above" style="height: #{far}px"></div>
       <iframe id="i" name="n" loading="lazy" #{frame} onload="log.push('c')"></iframe>
     HTML
-    session.visit '/'
     after(run) if run
+  end
+
+  def visit_page(body)
+    pages['/'] = "<script>window.log = []; onload = () => { log.push('page'); }</script><body>#{body}"
+    session.visit '/'
+  end
+
+  # What is logged since the page began, 400 ms after its load.
+  def after_a_while
+    session.evaluate_async_script('setTimeout(() => arguments[0](log), 400)')
   end
 
   # What is logged past the page's load, 400 ms after `run`.
@@ -59,8 +67,7 @@ RSpec.describe 'a lazily loaded iframe' do
 
   it 'comes after the load of a page that waits for nothing else, near the viewport too' do
     visit_with 'src="/slow"', far: 0
-    session.evaluate_async_script('setTimeout(arguments[0], 400)')
-    expect(session.evaluate_script('log')).to eq(%w[page slow c])
+    expect(after_a_while).to eq(%w[page slow c])
   end
 
   # (HTML has the page's load wait for no navigation that was lazy loaded)
@@ -129,6 +136,17 @@ RSpec.describe 'a lazily loaded iframe' do
     expect(requests).to eq(%w[/ /none])
   end
 
+  # (Chrome loads no more what `navigation.reload()` found put off, where `location.reload()` leaves it; HTML's reload of the
+  # initial about:blank, in either, is no navigation of the container's attributes: Firefox)
+  it 'is still to load once its initial document was reloaded' do
+    %w[location.reload() navigation.reload()].each do |reload|
+      visit_with
+      expect(after("i.contentWindow.#{reload}")).to eq([]), reload
+      expect(frame_url).to eq('about:blank')
+      expect(after('i.scrollIntoView()')).to eq(%w[f c]), reload
+    end
+  end
+
   it 'is loaded where it takes no room or is not visible, not where it has no box' do
     ['width: 0; height: 0; border: 0', 'visibility: hidden'].each do |style|
       visit_with "src=\"/f\" style=\"#{style}\"", far: 0
@@ -188,6 +206,29 @@ RSpec.describe 'a lazily loaded iframe' do
     expect(session.evaluate_script('log').grep_v('c')).to eq(%w[g slow page])
   end
 
+  # What is in flight is still to land as the browser renders, and so looks at how far the lazy frames are.
+  it 'is looked at while the frame the load waits for is in flight, whatever that one does as it loads' do
+    visit_with 'src="/slow"></iframe><iframe src="/g" onload="above.style.height = \'9000px\'"', far: 0
+    expect(session.evaluate_script('log').grep_v('c')).to eq(%w[g slow page])
+
+    visit_with 'src="/slow"></iframe><iframe src="/g" onload="document.open()"', far: 0
+    expect(requests.last(3)).to eq(%w[/ /g /slow])
+  end
+
+  it 'comes after the load of a page whose last frame inserts it as it loads, or is removed before that' do
+    lazy = '<iframe loading="lazy" src="/slow"></iframe>'
+    visit_page <<~HTML
+      <template id="t">#{lazy}</template><iframe src="/g" onload="document.body.append(t.content)"></iframe>
+    HTML
+    expect(after_a_while).to eq(%w[g page slow])
+
+    visit_page <<~HTML
+      #{lazy}<iframe id="g" src="/g"></iframe>
+      <script>document.addEventListener('DOMContentLoaded', () => { g.remove(); })</script>
+    HTML
+    expect(after_a_while).to eq(%w[page slow])
+  end
+
   it 'delays the load of the frame it is near the top of, beside another one' do
     pages['/w'] = <<~HTML
       <script>onload = () => { top.log.push('w'); }</script>
@@ -197,10 +238,13 @@ RSpec.describe 'a lazily loaded iframe' do
     expect(session.evaluate_script('log')).to eq(%w[g slow w c page])
   end
 
-  it 'is not scrolled to, nor loaded, as it is focused' do
-    visit_with
-    expect(after('i.focus()')).to eq([])
-    expect(session.evaluate_script("[scrollY, document.activeElement.id]")).to eq([0, 'i'])
+  it 'is not scrolled to, nor loaded, as it is focused, by a script or by Tab' do
+    [-> { session.execute_script("document.getElementById('i').focus()") }, -> { session.send_keys(:tab) }].each do |focus|
+      visit_with
+      focus.()
+      expect(after('')).to eq([])
+      expect(session.evaluate_script("[scrollY, document.activeElement.id]")).to eq([0, 'i'])
+    end
   end
 
   it 'is at its initial document to a test that enters it' do

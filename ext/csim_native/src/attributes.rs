@@ -325,7 +325,7 @@ const STEP_LINK_RESOURCE: u32 = 1 << 21; // a `<link>`'s resource may be another
 const STEP_PICTURE_SOURCE: u32 = 1 << 22; // …its candidates or what selects it: its images after it owed their data's update
 const STEP_PLUGIN: u32 = 1 << 23; // an `<embed>`'s `src` / `type`, an `<object>`'s `data` / `type`: its processing runs
 const STEP_USE: u32 = 1 << 24; // a `<use>`'s `href`, or its `xlink:href`: the document it references fetched
-const STEP_FRAME_LOADING: u32 = 1 << 25; // an `<iframe>`'s `loading` turned eager: the navigation lazy loading put off begins
+const STEP_LOADING: u32 = 1 << 25; // an `<iframe>`'s or an `<img>`'s `loading` turned eager: the load lazy loading put off begins
 
 // __dom.attrWrite(element, how, a, b, c, d) -> `[steps, key, oldValue, localName]` of the change made (`how`, above):
 // what the bindings do for it (`STEP_*`), the key of the attribute, the value it had (null for none) and its local
@@ -664,10 +664,11 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     let mut steps = 0;
     // (…of an HTML `<img>` or `<input>`, an SVG `<image>` or `<feImage>` — by its qualified name: its XLink `xlink:href` sources it too —
     // and an `<img>`'s `src` set to the value it had as well, HTML's relevant mutation that restarts its animation: its
-    // `load` fired again, Chrome and Firefox, csim-bench img13 `i4`)
+    // `load` fired again, Chrome and Firefox, csim-bench img13 `i4`; its `crossorigin` of another STATE)
     let svg = n.ns == web_atoms::ns!(svg);
+    let cors = |v: Option<&[u16]>| crate::image_requests::cors_state(v.map(String::from_utf16_lossy).as_deref());
     let image = match tag {
-        "img" if n.is_html() => key == "src" && value.is_some() || changed && matches!(key, "src" | "srcset" | "sizes" | "crossorigin" | "referrerpolicy" | "loading"),
+        "img" if n.is_html() => key == "src" && value.is_some() || changed && (matches!(key, "src" | "srcset" | "sizes" | "referrerpolicy") || key == "crossorigin" && cors(old) != cors(value)),
         "image" | "feImage" if svg => changed && matches!(qualified(key), "href" | "xlink:href" | "crossorigin"),
         "input" if n.is_html() => changed && matches!(key, "src" | "type" | "crossorigin"),
         _ => false,
@@ -723,7 +724,7 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     let iframe = html && tag == "iframe";
     let renavigates = if local == "srcdoc" { iframe } else { local == "src" && !(iframe && n.plain_attr("srcdoc").is_some()) };
     steps |= flag(frame && renavigates, STEP_FRAME_SRC);
-    steps |= flag(frame && local == "loading" && !value.is_some_and(|v| crate::image_requests::lazy_state(&String::from_utf16_lossy(v))), STEP_FRAME_LOADING);
+    steps |= flag((frame || html && tag == "img") && local == "loading" && !value.is_some_and(|v| crate::image_requests::lazy_state(&String::from_utf16_lossy(v))), STEP_LOADING);
     steps |= flag(local == "src" && (set || (html && tag == "track")), STEP_MEDIA_SRC);
     steps |= flag(html && tag == "video" && local == "poster", STEP_POSTER);
     // (…its resource's attribute set — to the value it had, too — changed or removed, or its `type` changed — an

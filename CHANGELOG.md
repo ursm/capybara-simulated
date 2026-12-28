@@ -543,6 +543,17 @@
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
+  One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
+- **An `<img>` moved into or out of a `<picture>` shows the source it has there.** A lazy image that has loaded once loads a new
+  `src` at once wherever it is, and one put off loads the source that fits the window as it comes into view.
+- An image in a frame loads where its response arrives while the frame's parser waits for a script, and the page's `load` with it.
+- The page's `load` fires where an image still being fetched loses its `src`, `srcset` or `<source>`, and an `img.decode()` resolves
+  where the same image, loaded already, is selected again meanwhile.
+- An `<img>` with no `src` fires no `error` where its `<picture>` or `srcset` gives it no source (`<source data-srcset>`), and one
+  whose `<picture>` or `srcset` selects an image already loaded shows it with one `load` and no request.
+- `moveBefore()` of an `<img>` or a `<source>` into, out of or within a `<picture>` has the source selected again.
+- A `srcset` candidate with a descriptor that is none (`1X`, `1x 2x`, `100h`) is left out, one with a density counts beside one
+  with a width, and of two of one density the first is taken.
 - **The message of an uncaught exception is Chrome's**: `window.onerror`, the `error` events of a window and a `Worker` and
   the console have `Uncaught boom` for a `throw 'boom'` and `Uncaught Error: x` for an Error, where they had the text alone.
   A `Worker`'s `error` event has `null` for its `error`.
@@ -637,7 +648,7 @@
 - A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
   `window_opened_by` finds none.
 - **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret. That
-  of an `<iframe>` scrolls nothing.
+  of an `<iframe>` scrolls nothing, nor does Tab onto one that lazy loading has put off.
 - **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
 - `blur()` of a field in a frame leaves the focus in the frame. Nothing in a frame that is not shown (`display: none`,
   `visibility: hidden`) takes the focus or is scrolled.

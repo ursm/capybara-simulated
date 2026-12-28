@@ -199,7 +199,7 @@ impl Styled {
             };
             let image = href.and_then(|href| holding(&href).or_else(|| held(&href).filter(|_| &*n.local_name == "image")));
             let Some(image) = image else { continue };
-            arena.set_natural_size(id, Some(image.bitmap.natural.over(density.unwrap_or(1.0))));
+            arena.set_natural_size(id, Some(image.bitmap.natural.over(density.filter(|&d| d > 0.0).unwrap_or(1.0))));
             shown.insert(id, image);
         }
         arena.sprites.held = Some(shown);

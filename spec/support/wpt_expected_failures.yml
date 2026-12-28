@@ -4825,11 +4825,6 @@ dom/nodes/moveBefore/preserve-render-blocking-script.html:
 - A moved script should keep its render-blocking state
 dom/nodes/moveBefore/preserve-render-blocking-style.html:
 - A moved script should keep its render-blocking state
-dom/nodes/moveBefore/relevant-mutations.html:
-- Moving <img> into a <picture> triggers a relevant mutation on the <img>, loading
-  <source>
-- Moving <source> out of <picture> triggers a relevant mutation on sibling <img>
-- "[harness] TIMEOUT"
 dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore anchor node moved up to expand selection and absorb nodes
 - moveBefore focus node moved up to shrink selection and exclude nodes; focus node

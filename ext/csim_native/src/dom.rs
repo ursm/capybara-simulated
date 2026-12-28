@@ -1203,8 +1203,8 @@ pub(crate) struct RealmArena {
     pub(crate) sheet_renewals: u32,
     // The `<style>` elements owed a `load` since their sheets were made (sheet_owners.rs `renew_sheet`).
     pub(crate) style_loads_owed: Vec<NodeId>,
-    // The `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s (image_requests.rs
-    // `owe_picture_images`).
+    // The `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s, or their move into or
+    // out of one (image_requests.rs `owe_picture_images`, `owe_images_of_change`).
     pub(crate) picture_images_owed: Vec<NodeId>,
     // …how many wrote a tree's edges — a node linked or unlinked, anywhere, by whichever realm's code: what the bindings'
     // collections of a parent's children key on (`edgeGen`)…
@@ -5156,6 +5156,8 @@ pub(crate) struct NaturalSize {
 // The density an infinite one — an image's of a source size of 0 — divides a natural size by: one that leaves it 0 to the
 // layout (`NaturalSize::own`), and its ratio, which both browsers go on sizing and fitting the image by.
 const DENSEST: f64 = 1e30;
+// …and the largest dimension a sparse one leaves an image, Chrome's (2³¹ - 1 64ths of a pixel), which keeps its ratio.
+const LARGEST: f64 = i32::MAX as f64 / 64.0;
 
 impl NaturalSize {
     // The length `v`, a natural dimension, is on its own: 0 where it is one of an image infinitely dense.
@@ -5169,7 +5171,9 @@ impl NaturalSize {
     // …of a source of the pixel density `density` (a `2x` candidate's 100x50 bitmap is 50x25: HTML's density-corrected natural
     // size, which lays the image out).
     pub(crate) fn over(self, density: f64) -> NaturalSize {
-        let of = |v: Option<f64>| v.map(|v| v / density.min(DENSEST));
+        let largest = self.width.unwrap_or(0.0).max(self.height.unwrap_or(0.0));
+        let density = density.clamp((largest / LARGEST).min(DENSEST), DENSEST);
+        let of = |v: Option<f64>| v.map(|v| v / density);
         NaturalSize { width: of(self.width), height: of(self.height), view_box: self.view_box }
     }
     // Its natural ratio, its width over its height: that of its dimensions, else its view box's — none for a gradient, or an SVG

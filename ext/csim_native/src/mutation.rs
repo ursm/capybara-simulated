@@ -435,11 +435,7 @@ fn change_children(
     }
     let arena = realm(scope, cid);
     let asks = arena.affects_selectedness(parent, added);
-    // (…a `<source>` inserted, and the sibling after one removed: where the images it is or was a previous sibling of begin)
-    let source = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("source"));
-    let inserted = added.iter().copied().find(|&n| source(n));
-    let after_removed = siblings.and_then(|(_, next)| next).filter(|_| removed.first().is_some_and(|&r| source(r)));
-    arena.owe_picture_images(parent, &[inserted, after_removed]);
+    arena.owe_images_of_change(parent, added, &removed, siblings.and_then(|(_, next)| next));
     let flags = (if connected { CHANGE_CONNECTED } else { 0 })
         | (if refused { CHANGE_REFUSED } else { 0 })
         | (if asks { CHANGE_ASKS_RESET } else { 0 })
@@ -590,6 +586,12 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
         return None;
     }
     let arena = realm(scope, cid);
+    // (…a move of an `<img>` or a `<source>`, into a `<picture>`, out of one or within it, as its removal and its insertion:
+    // Chrome 159 and Firefox 162, HTML's moving steps those of an `<img>` or a `<source>` moved out alone)
+    if let Some(old) = old {
+        arena.owe_images_of_change(old, &[], &[node], next);
+    }
+    arena.owe_images_of_change(parent, &[node], &[], None);
     arena.parser_form_owners_removed(node);
     let carried = |id: Option<NodeId>| id.is_some_and(|f| arena.shadow_including_ancestor(node, f));
     if old != Some(parent) && (carried(arena.focus) || carried(arena.hover) || carried(arena.active)) {

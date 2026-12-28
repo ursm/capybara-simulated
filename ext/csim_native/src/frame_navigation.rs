@@ -1873,6 +1873,9 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     arena.forget_lazy(container);
     arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED | ASKED | NAVIGATED_BLANK, false);
     arena.supersede_frame_nav(container);
+    if let Some(state) = arena.get(container).map(|n| n.realm).and_then(|realm| arena.realm_state_mut(realm)) {
+        state.load_gates.forget_frame(container);
+    }
     crate::session_history::begin_navigation_of(arena, cid, Some(container));
     arena.cancel_frame_navigation(container);
     let finalized = arena.navigation_finalized(container).unwrap_or(-1);
@@ -2001,11 +2004,11 @@ impl RealmArena {
         self.enter(entered);
         Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true })
     }
-    // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or one the host
-    // plans.
+    // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or are to once it
+    // nears the viewport, or one the host plans.
     pub(crate) fn frame_navigates(&self, cid: i32) -> bool {
         let Some(nav) = self.live_container(cid).and_then(|c| self.frame_navigations.0.get(&c)) else { return false };
-        nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED) != 0
+        nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED | PUT_OFF) != 0
     }
     // A navigation of the container's navigable to the `javascript:` URL `url`, where the one its attributes began to another
     // has its build to come still: its script held for that build, which runs them in the order they were navigated to until
