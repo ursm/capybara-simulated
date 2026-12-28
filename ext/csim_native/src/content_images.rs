@@ -109,11 +109,12 @@ impl RealmArena {
         };
         self.list_image_size(id).map(|[_, h]| h).or_else(content).unwrap_or(0.0)
     }
-    // The image `url` names obtained `bytes`: what waited for it to know its size laid out again.
-    pub(crate) fn css_image_obtained(&mut self, url: String, bytes: Vec<u8>) {
+    // The image `url` names obtained, as `keep` keeps it among the painter's: what waited for it to know its size laid out
+    // again.
+    pub(crate) fn css_image_obtained(&mut self, url: String, keep: impl FnOnce(&mut crate::paint::Pictures, String)) {
         let images = self.css_images.get_mut();
         let waiting = images.waiting.remove(&url).unwrap_or_default();
-        images.pictures.obtained(url, bytes);
+        keep(&mut images.pictures, url);
         for id in waiting {
             if self.get(id).is_some() {
                 self.note_restyled(id);

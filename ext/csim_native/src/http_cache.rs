@@ -912,6 +912,11 @@ impl Entry {
         let kept = self.0.kept();
         Ok(fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at))
     }
+    // #fresh_until -> when it is fresh no more, in seconds since the epoch: 0 for one every use revalidates.
+    fn fresh_until(&self) -> f64 {
+        let kept = self.0.kept();
+        kept.policy.max_age.filter(|_| !kept.policy.no_cache).map_or(0.0, |age| kept.stored_at + age)
+    }
     // #age -> how long ago it was stored, in seconds, its age as it came added (§4.2.3's `Age` field).
     fn age(&self) -> f64 {
         let kept = self.0.kept();
@@ -1150,6 +1155,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     entry.define_method("body", method!(Entry::body, 0))?;
     entry.define_method("headers", method!(Entry::headers, 0))?;
     entry.define_method("fresh?", method!(Entry::is_fresh, -1))?;
+    entry.define_method("fresh_until", method!(Entry::fresh_until, 0))?;
     entry.define_method("age", method!(Entry::age, 0))?;
     entry.define_method("no_cache?", method!(Entry::no_cache, 0))?;
     entry.define_method("revalidation_headers", method!(Entry::revalidation_headers, 0))?;

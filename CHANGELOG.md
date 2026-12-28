@@ -16,6 +16,14 @@
   refused or not whatever the app's speed.
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 
+### Images
+
+- **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
+  one request to the app. An image another document of the page's origin has loaded is `complete` at once where it is cacheable,
+  and a copy of a loaded image in a document that loads none has no size.
+- **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
+  it gave up after 0.1 s once the page had loaded.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content

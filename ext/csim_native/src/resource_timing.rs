@@ -407,8 +407,9 @@ fn planned_kind(kind: u32) -> bool {
     use crate::subresource_judge::{J_AUDIO, J_CLASSIC_SCRIPT, J_FONT, J_IMAGE, J_LINK, J_SHEET, J_VIDEO};
     matches!(kind & 0xff, J_IMAGE | J_VIDEO | J_AUDIO | J_CLASSIC_SCRIPT | crate::subresource_plan::J_MODULE_SCRIPT | J_LINK | J_SHEET | J_FONT | crate::subresource_plan::J_CSS_IMAGE | crate::subresource_plan::J_TIMED)
 }
-// Whether the page files the entry of `name` of `kind` now: an image's (but a failed load's, `failed`, each time), an
-// `@import`'s and a module script's once for the page, as its memory cache (its module map) serves them after
+// Whether the page files the entry of `name` of `kind` now: an image's (but a failed load's, `failed`, each time; a CORS
+// one's apart from a no-cors one's), an `@import`'s and a module script's once for the page, as its memory cache (its
+// module map) serves them after
 // (`RealmArena::timed_resources`, Chrome: cached-image-gets-single-entry) — a `<link>`'s sheet and a module preload's
 // the fetch an `@import` or a graph of the same URL is served by, where it loaded (`ok`, an ok status) in the same mode
 // (a no-cors sheet for a no-cors `@import`), which another fetches again, as a graph's failed module is — and a
@@ -419,7 +420,7 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
     use crate::subresource_judge::{J_IMAGE, J_LINK, J_SHEET};
     let served = |realm: &mut crate::dom::RealmArena, set: &'static str| !realm.timed_resources.contains(&(set, name.to_owned()));
     match kind & 0xff {
-        J_IMAGE => failed || realm.timed_resources.insert(("img", name.to_owned())),
+        J_IMAGE => failed || realm.timed_resources.insert((if no_cors { "img" } else { "cors img" }, name.to_owned())),
         // (…an `@import` the style engine asks for on every rebuild that feeds it, its fetch one for the page whatever came)
         J_SHEET if nid.is_none() => realm.timed_resources.insert(("css", name.to_owned())),
         crate::subresource_plan::J_MODULE_SCRIPT => served(realm, "script") && (!ok || realm.timed_resources.insert(("script", name.to_owned()))),

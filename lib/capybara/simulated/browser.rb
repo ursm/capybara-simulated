@@ -482,6 +482,7 @@ module Capybara
         @image_fetch_seq     = 0
         @image_fetch_results = {}
         @image_fetch_flights = {}
+        @image_fetch_latest  = {}
         @image_fetch_lock    = Mutex.new
         @image_fetch_done    = ConditionVariable.new
         # Scripts' fetches (`script_fetch_start`): each one's slot, by number, until its realm takes it.
@@ -3096,14 +3097,13 @@ module Capybara
       # (`grace` false: the page's work under way alone — what a modal waits on, which only a script raises: `modal_wait?`)
       def polling?(grace: true)
         # Background-thread work (workers, EventSource, MessageBus long-poll) keeps the settle loop alive even when settle_gen
-        # is otherwise idle — and an image fetch in flight that a document's load waits for, any document's of this isolate:
-        # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
+        # is otherwise idle — and an image's fetch in flight, but one of a page left, whose `load` or `error` may be what
+        # brings what a wait is for, and which a document's load may wait on.
         # (…a worker's work under way, not a message posted to one that may never answer: a worker that only listens kept every
         # failing matcher waiting out its wait)
         # (…a service worker's another window hosts among it, whose answer this window's page may wait on)
         return true if worker_drive_pending? || sw_host_work_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? ||
-                       window_tasks_takeable? || websocket_pending?
-        return true if image_fetches_pending? && @runtime.call('imagesHoldLoad') == true
+                       window_tasks_takeable? || websocket_pending? || image_fetches_awaited?
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`
         # arrived after the wait had given up, because nothing on THIS page was pending. Under the same idle gate, so a
@@ -3873,6 +3873,7 @@ module Capybara
         @image_fetch_lock.synchronize do
           @image_fetch_results.clear
           @image_fetch_flights.clear
+          @image_fetch_latest.clear
         end
         @script_fetches.clear
         # (…and the module fetches its graphs noted and no realm filed — a frame's `import()` whose page went before its
@@ -8715,36 +8716,105 @@ module Capybara
       # request identity among the documents: a frame's image joins its page's, landing as far after the flight's
       # beginning as its server took (its own, where it joined late: its landing never before its begin). A document's own
       # images of one URL are the engine's to join (image_requests.rs `join`): what it asks for again here is a new request.
+      # Two of one URL and different identities — a frame's referred by another document, a CORS one beside a no-cors one —
+      # are made one after the other, as a browser's HTTP cache has the second wait for what the first stores: a cacheable
+      # image is one request to the server (Chrome 159 and Firefox 162, 2026-12-28), landing no sooner than the first — whose
+      # time is behind another's own too. One nothing waits for any more, aborted or its page left, is waited for by none:
+      # an aborted fetch is over, as Firefox has it, where Chrome's no-cors image joins it.
       def image_fetch_start(url, plan, realm, began)
         key = resolve_against_current(url.to_s)
         return 0 unless key.is_a?(String)
 
         cors, credentials, client = planned_request(plan, realm)
-        flight = [key, cors, credentials, client]
+        flight  = [key, cors, credentials, client]
+        earlier = @image_fetch_lock.synchronize { @image_fetch_latest[key] }
+        earlier = nil unless earlier && image_fetch_awaited?(earlier)
         @image_fetch_lock.synchronize do
           id = (@image_fetch_seq += 1)
           if (slot = @image_fetch_flights[flight]) && slot[:realm] != realm
             @image_fetch_results[id] = slot
             next id
           end
-          slot = {realm: realm, began: began.to_f, started: Process.clock_gettime(Process::CLOCK_MONOTONIC), slept: 0.0, done: false, result: nil}
+          slot = {
+            realm:    realm,
+            key:      key,
+            earlier:  earlier,
+            began:    began.to_f,
+            started:  Process.clock_gettime(Process::CLOCK_MONOTONIC),
+            slept:    0.0,
+            given_up: nil,
+            done:     false,
+            result:   nil
+          }
           @image_fetch_flights[flight] = slot
+          @image_fetch_latest[key]     = slot
           @image_fetch_results[id] = slot
           spawn_app_request_thread do
             Thread.current.thread_variable_set(:csim_server_slept, slot)
+            waited = earlier ? @image_fetch_lock.synchronize { image_fetch_turn(slot) } - slot[:began] : 0
+            next if slot[:given_up]
+
             slot[:result] = image_fetch_result(key, cors, credentials, client)
+            slot[:slept] += waited if waited.positive?
           rescue StandardError
             slot[:result] = nil
           ensure
             # (…`ensure`: a kill or an escaping error must not strand the slot unfinished, holding a visit's wait)
             @image_fetch_lock.synchronize do
-              @image_fetch_flights.delete(flight) if @image_fetch_flights[flight].equal?(slot)
+              image_fetch_unlisted slot
               slot[:done] = true
+              # (…what it waited for let go of, but where one waiting for it, given up, is to wait for that)
+              slot[:earlier] = nil unless slot[:given_up]
               @image_fetch_done.broadcast
             end
           end
           id
         end
+      end
+      # Wait for the fetch of the URL ahead of `slot`'s — past one given up, for the one ahead of that — or `slot` given up:
+      # when it was over, on the event loop's clock. (Under the lock.)
+      private def image_fetch_turn(slot)
+        earlier = slot[:earlier]
+        over    = 0.0
+        while earlier && !slot[:given_up]
+          if earlier[:given_up]
+            over    = [over, earlier[:given_up]].max
+            earlier = earlier[:earlier]
+          elsif earlier[:done]
+            return [over, earlier[:began] + earlier[:slept]].max
+          else
+            @image_fetch_done.wait(@image_fetch_lock)
+          end
+        end
+        over
+      end
+      # `slot` no flight another document joins, nor the one the next of its URL waits for — which is the one ahead of it
+      # still under way, if any. (Under the lock.)
+      private def image_fetch_unlisted(slot)
+        @image_fetch_flights.delete_if {|_, its| its.equal?(slot) }
+        return unless @image_fetch_latest[slot[:key]].equal?(slot)
+
+        earlier = slot[:earlier]
+        earlier = earlier[:earlier] while earlier && earlier[:given_up]
+        if earlier && !earlier[:done]
+          @image_fetch_latest[slot[:key]] = earlier
+        else
+          @image_fetch_latest.delete(slot[:key])
+        end
+      end
+      # Image fetch `id` aborted at `now`, on the event loop's clock: its result no one's, and, where no other document joined
+      # it, it is over for those waiting for it — its request not made, where it was waiting itself (image_requests.rs
+      # `abort_fetch`).
+      def image_fetch_abort(id, now)
+        @image_fetch_lock.synchronize do
+          slot = @image_fetch_results.delete(id)
+          next if slot.nil? || slot[:done] || @image_fetch_results.any? {|_, its| its.equal?(slot) }
+
+          slot[:given_up] = now.to_f
+          image_fetch_unlisted slot
+          @image_fetch_done.broadcast
+        end
+        nil
       end
       # The thread-side body: everything but the transfer stash (engine-affine, made at delivery on the main thread).
       private def image_fetch_result(key, cors, credentials, client)
@@ -8753,11 +8823,17 @@ module Capybara
         return {'unsupported' => true} if entry == :unsupported
         return undecodable_image_result unless entry
 
-        {entry: entry, meta: Thread.current[:csim_image_meta]}
+        stored = @http_cache.lookup(key)
+        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: stored.nil? || stored.varies? ? 0.0 : stored.fresh_until}
       end
       # Whether an image fetch's result is still to be taken: its thread at work, or done and not yet delivered.
       def image_fetches_pending?
         !@image_fetch_results.empty?
+      end
+      # …and whether anything waits for one still, or for that of `slot` alone: no image aborted since, nor of a page left.
+      def image_fetches_awaited? = @image_fetch_results.any? {|id, _| @runtime.call('imageFetchAwaited', id) }
+      private def image_fetch_awaited?(slot)
+        @image_fetch_results.any? {|id, its| its.equal?(slot) && @runtime.call('imageFetchAwaited', id) }
       end
       # Hand each finished image fetch to the realm that began it (`imageFetchRealm`): `{…record, slept, began}`, its bitmap
       # stashed for transfer now — an id no realm has (its page went) dropped, its bitmap reclaimed. The number delivered.
@@ -8820,7 +8896,7 @@ module Capybara
         return nil if r.nil?
         return r unless r.is_a?(Hash) && r.key?(:entry)
 
-        image_payload(r[:entry], r[:meta])
+        image_payload(r[:entry], r[:meta]).merge('freshUntil' => r[:fresh_until])
       end
 
       # A response that arrived but is no image: the element is broken, the resource was still
