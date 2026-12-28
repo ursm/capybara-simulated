@@ -160,12 +160,15 @@ fn ruby_pieces(g: &TextView, room: &TextRow, at: usize, inputs: &[Input], row_at
     out
 }
 // The first lines a `::first-line` styles (`layout::Laid::first_lines`, in the records' order): the block of each the one whose
-// record has its run, or is around the anonymous one that has.
+// record has its run, or is around the anonymous one that has. (None of a base or an annotation of a ruby, on the line of that.)
 fn first_lines_of(rows: &[TextRow], inputs: &[Input]) -> Vec<FirstLine> {
     let mut rows = rows.iter().peekable();
     let mut out = Vec::new();
     for n in inputs.iter().filter(|n| n.first_line) {
         let Some(r) = rows.next_if(|r| (n.run_start..n.run_start + n.run_count).contains(&(r[0] as i32))) else { continue };
+        if inputs.get(n.parent as usize).is_some_and(|around| around.display == DISPLAY_RUBY) {
+            continue;
+        }
         out.extend(block_of(n, inputs).map(|block| FirstLine {
             block,
             rect: text_row_rect(r, [r[3], r[4], r[6], r[9]]),

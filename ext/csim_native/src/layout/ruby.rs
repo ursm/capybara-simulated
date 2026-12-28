@@ -5,8 +5,8 @@
 // (`spread`, `ruby-align`); and it makes the line taller by as much as its annotations need past the room the line's
 // `line-height` has (`settle`), the levels of a segment's units in line with one another.
 //
-// Not modelled: a break inside a base, which a `white-space` that wraps on both the base and its annotation allows; an
-// annotation that hangs over the text after it where that then goes to the next line.
+// Not modelled: a break inside a base, which §3.5 allows where the `white-space` of both the base and its annotation does (Chrome;
+// Firefox makes none).
 use super::*;
 use crate::unicode::is_spread;
 
@@ -16,13 +16,27 @@ pub(crate) struct Head {
     pub(crate) columns: usize,
     // …the segment it is of, a number no other segment of its lines has,
     pub(crate) segment: usize,
-    // …and the ruby container's font: its content box and how far that reaches over the baseline.
+    // …and the ruby container's type, on any line and on a first one that a `::first-line` styles.
+    pub(crate) types: [Type; 2],
+}
+const HEAD: usize = 2 + 2 * TYPE;
+// A font as a ruby's boxes take it: its content box, how far that reaches over the baseline, and its size.
+#[derive(Clone, Copy)]
+pub(crate) struct Type {
     pub(crate) content_asc: f64,
     pub(crate) content_h: f64,
-    // …and whether what a `::first-line` makes of its text is as large as what it is elsewhere (`on_first_line`).
-    pub(crate) same_on_first: bool,
+    pub(crate) size: f64,
 }
-const HEAD: usize = 5;
+const TYPE: usize = 3;
+impl Type {
+    pub(crate) const NONE: [Type; 2] = [Type { content_asc: 0.0, content_h: 0.0, size: 0.0 }; 2];
+    fn read(of: &[f64]) -> [Type; 2] {
+        [&of[..TYPE], &of[TYPE..]].map(|of| Type { content_asc: of[0], content_h: of[1], size: of[2] })
+    }
+}
+fn written(types: &[Type; 2]) -> impl Iterator<Item = f64> + '_ {
+    types.iter().flat_map(|of| [of.content_asc, of.content_h, of.size])
+}
 // …and what each of its children is, in their order.
 #[derive(Clone, Copy)]
 pub(crate) struct Part {
@@ -31,41 +45,43 @@ pub(crate) struct Part {
     pub(crate) level: i32,
     pub(crate) column: usize,
     pub(crate) span: usize,
-    // Its own font's, as `Head`'s, and its size.
-    pub(crate) content_asc: f64,
-    pub(crate) content_h: f64,
-    pub(crate) size: f64,
+    // Its own type, as `Head`'s.
+    pub(crate) types: [Type; 2],
     // Whether it goes over what is beside its base (`OVER_*`).
     pub(crate) overhang: u8,
     // How tall its emphasis marks are over it and under it, each beside the annotations there.
     pub(crate) marks: [f64; 2],
 }
-const PART: usize = 10;
+const PART: usize = 7 + 2 * TYPE;
 // A base or an annotation; the box of an annotation container, around the annotations of its level; and an annotation to the
-// right of its base (`ruby-position: inter-character`). And an annotation that is HIDDEN (§2.6), which takes no room.
+// right of its base (`ruby-position: inter-character`). And an annotation that is HIDDEN (§2.6), which takes no room; and one of white
+// space alone between two others, which makes no line taller.
 pub(crate) const PART_CONTENT: u8 = 0;
 pub(crate) const PART_CONTAINER: u8 = 1;
 pub(crate) const PART_BESIDE: u8 = 2;
 pub(crate) const PART_HIDDEN: u8 = 3;
+pub(crate) const PART_SPACE: u8 = 4;
 pub(crate) const OVER_TEXT: u8 = 0;
 pub(crate) const OVER_SPACES: u8 = 1;
 
 impl Head {
     pub(crate) fn write(&self, out: &mut Vec<f64>) {
-        out.extend([self.columns as f64, self.segment as f64, self.content_asc, self.content_h, f64::from(u8::from(self.same_on_first))]);
+        out.extend([self.columns as f64, self.segment as f64]);
+        out.extend(written(&self.types));
     }
     fn read(n: &Input, grids: &[f64]) -> Head {
         let at = n.grid_start as usize;
-        Head { columns: grids[at] as usize, segment: grids[at + 1] as usize, content_asc: grids[at + 2], content_h: grids[at + 3], same_on_first: grids[at + 4] != 0.0 }
+        Head { columns: grids[at] as usize, segment: grids[at + 1] as usize, types: Type::read(&grids[at + 2..at + HEAD]) }
     }
 }
 impl Part {
     pub(crate) fn write(&self, out: &mut Vec<f64>) {
-        out.extend([f64::from(self.kind), f64::from(self.level), self.column as f64, self.span as f64, self.content_asc, self.content_h, self.size, f64::from(self.overhang), self.marks[0], self.marks[1]]);
+        out.extend([f64::from(self.kind), f64::from(self.level), self.column as f64, self.span as f64, f64::from(self.overhang), self.marks[0], self.marks[1]]);
+        out.extend(written(&self.types));
     }
     fn read(n: &Input, grids: &[f64], child: usize) -> Part {
         let p = &grids[n.grid_start as usize + HEAD + child * PART..][..PART];
-        Part { kind: p[0] as u8, level: p[1] as i32, column: p[2] as usize, span: p[3] as usize, content_asc: p[4], content_h: p[5], size: p[6], overhang: p[7] as u8, marks: [p[8], p[9]] }
+        Part { kind: p[0] as u8, level: p[1] as i32, column: p[2] as usize, span: p[3] as usize, overhang: p[4] as u8, marks: [p[5], p[6]], types: Type::read(&p[7..]) }
     }
 }
 
@@ -95,6 +111,26 @@ pub(super) struct Pass<'a> {
     pub(super) children: &'a [Vec<usize>],
 }
 impl Pass<'_> {
+    // The type of a box of a unit, as its records are read now (`on_any_line`).
+    fn type_of(&self, c: usize, types: &[Type; 2]) -> Type {
+        types[usize::from(self.inputs[c].get().first_line)]
+    }
+    // Run `at` of part `c`, on its line.
+    fn run(&self, c: usize, at: usize) -> Run {
+        let n = self.inputs[c].get();
+        let figures = n.first_line_in(self.grids).get(FIRST_BOX..).and_then(|f| f.chunks_exact(FIRST_FIGURES).nth(at - n.run_start as usize));
+        figures.map_or(self.runs[at], |figures| self.runs[at].on_first_line(figures))
+    }
+    // What `asked` finds of `unit` on a line no `::first-line` styles, its boxes as they are there: as they were walked, they are
+    // a first line's.
+    fn on_any_line<T>(&self, unit: usize, asked: impl FnOnce() -> T) -> T {
+        let styled: Vec<usize> = self.children[unit].iter().copied().filter(|&c| self.inputs[c].get().first_line).collect();
+        let style = |first_line: bool| styled.iter().for_each(|&c| self.inputs[c].set(Input { first_line, ..self.inputs[c].get() }));
+        style(false);
+        let found = asked();
+        style(true);
+        found
+    }
     fn parts(&self, unit: usize) -> impl Iterator<Item = (usize, Part)> + '_ {
         let n = self.inputs[unit].get();
         self.children[unit].iter().enumerate().map(move |(k, &c)| (c, Part::read(&n, self.grids, k)))
@@ -115,7 +151,7 @@ impl Pass<'_> {
         let mut beside = vec![0.0; columns.len()];
         for (c, part) in self.parts(unit) {
             match part.kind {
-                PART_CONTENT if part.span == 1 => columns[part.column] = columns[part.column].max(self.width(c)?),
+                PART_CONTENT | PART_SPACE if part.span == 1 => columns[part.column] = columns[part.column].max(self.width(c)?),
                 PART_BESIDE => beside[part.column] += self.width(c)?,
                 _ => {}
             }
@@ -138,7 +174,7 @@ impl Pass<'_> {
         let Some((base, _)) = self.parts(unit).find(|(_, p)| p.level == 0 && p.column + 1 == columns.len()) else { return Some(0.0) };
         let Some(at) = self.runs_of(base).rev().find(|&at| self.runs[at].kind == RUN_TEXT) else { return Some(0.0) };
         // (…none where its spacing takes all of it)
-        let space = measure_word(&self.runs[at], &[0xA0])?.max(0.0);
+        let space = measure_word(&self.run(base, at), &[0xA0])?.max(0.0);
         let mut others = 0.0f64;
         for (c, part) in self.parts(unit).filter(|(_, p)| p.level != 0 && p.kind == PART_CONTENT && p.column + p.span == columns.len()) {
             let before: f64 = columns[part.column..columns.len() - 1].iter().sum();
@@ -238,7 +274,7 @@ pub(super) fn overhangs(pass: &Pass, runs: &[Run], run_texts: &[RunText], at: us
     let last = columns.len() - 1;
     let edges = |level: fn(i32) -> bool| pass.parts(unit).filter(move |(_, p)| p.kind == PART_CONTENT && level(p.level)).collect::<Vec<_>>();
     let (bases, annotations) = (edges(|level| level == 0), edges(|level| level != 0));
-    let Some(size) = annotations.iter().map(|(_, p)| p.size).reduce(f64::min) else { return Some([0.0; 2]) };
+    let Some(size) = annotations.iter().map(|(c, p)| pass.type_of(*c, &p.types).size).reduce(f64::min) else { return Some([0.0; 2]) };
     if annotations.is_empty() || pass.parts(unit).any(|(_, p)| p.kind == PART_BESIDE) {
         return Some([0.0; 2]);
     }
@@ -260,7 +296,7 @@ pub(super) fn overhangs(pass: &Pass, runs: &[Run], run_texts: &[RunText], at: us
         let room = pass.room(base, free)[if rtl { 1 - side } else { side }];
         // (…`spaces` as far as they go)
         let most = if spaces { f64::INFINITY } else { size / 2.0 };
-        out[side] = room.min(most).min(beside(runs, run_texts, at, side == 1, part.size, sides, spaces)?);
+        out[side] = room.min(most).min(beside(runs, run_texts, at, side == 1, pass.type_of(base, &part.types).size, sides, spaces)?);
     }
     Some(out)
 }
@@ -297,8 +333,21 @@ fn beside(runs: &[Run], run_texts: &[RunText], at: usize, after: bool, size: f64
         Some(glyph) => blank_of(*glyph, measure_word(&runs[k], std::slice::from_ref(glyph))?, runs[k].size, after),
         None => 0.0,
     };
-    // (…what no line breaks apart from the ruby, whatever else is before it or after it on its own)
-    let near = if spaces { near } else { unbroken(near, after) };
+    // (…what no line breaks apart from the ruby, whatever else is before it or after it on its own, and no tab stop: Chrome)
+    let tab = |u: &u16| preserved && *u == 0x09;
+    let near = match (spaces, after) {
+        (true, _) => near,
+        (_, true) => unbroken(&near[..near.iter().position(tab).unwrap_or(near.len())], true),
+        _ => unbroken(&near[near.iter().rposition(tab).map_or(0, |at| at + 1)..], false),
+    };
+    // (…the tab stops after it as wide as they come, those before it as they are in a text that starts its line)
+    if near.iter().any(tab) {
+        let wide = match after {
+            true => near.iter().filter(|u| tab(u)).count() as f64 * runs[k].tab_px + measure_word(&runs[k], &near.iter().copied().filter(|u| !tab(u)).collect::<Vec<_>>())?,
+            false => measure_at(&runs[k], text, 0.0)? - measure_at(&runs[k], &text[..text.len() - near.len()], 0.0)?,
+        };
+        return Some((wide + blank) / if shared { 2.0 } else { 1.0 });
+    }
     // (…white space that collapses as the one space it is)
     let near: Vec<u16> = match preserved {
         true => near.to_vec(),
@@ -325,9 +374,9 @@ fn unbroken(text: &[u16], start: bool) -> &[u16] {
     &text[from..]
 }
 // The spaces `text` starts in, or ends in, that `ruby-overhang: spaces` goes over (§4.4): white space, a no-break space and the
-// other space separators — one that collapses too (Chrome, which alone has the value, and its tests in WPT) — but no tab stop.
+// other space separators — one that collapses too (Chrome, which alone has the value, and its tests in WPT).
 fn spaces_of(text: &[u16], start: bool, preserved: bool) -> &[u16] {
-    let space = |&u: &u16| matches!(u, 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000) || !preserved && is_ws_u16(u);
+    let space = |&u: &u16| matches!(u, 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000) || preserved && u == 0x09 || !preserved && is_ws_u16(u);
     if start {
         &text[..text.iter().position(|u| !space(u)).unwrap_or(text.len())]
     } else {
@@ -347,15 +396,135 @@ fn blank_of(u: u16, advance: f64, size: f64, before: bool) -> f64 {
     }
 }
 
-// The parts of `unit` on a first line that a `::first-line` styles: in its colours and its decorations, but in no font of its
-// — which line a unit is on depends on how wide it is.
+// The parts of `unit` on a first line that a `::first-line` styles, drawn as it has them.
 pub(super) fn on_first_line(unit: usize, pass: &Pass, boxes: &mut [Box]) {
-    let same = Head::read(&pass.inputs[unit].get(), pass.grids).same_on_first;
-    for (part, _) in pass.parts(unit) {
+    for &part in &pass.children[unit] {
         boxes[part].on_first_line = true;
-        if same {
-            put_on_first_line(part);
+        put_on_first_line(part);
+    }
+}
+
+// The units on the lines of a block, by their runs, and those runs before a unit is measured, as its first line has them — where a
+// `::first-line` styles it — and as any other: which line each is on tells its style and what else its segment has there (`settle`).
+pub(super) struct Rubies<'a> {
+    ats: Vec<usize>,
+    runs: Vec<Run>,
+    texts: &'a [RunText],
+    styled: Option<(Vec<Run>, Vec<RunText>)>,
+    pass: Pass<'a>,
+    on_first: Vec<(usize, Run)>,
+}
+// Where a unit is: the top of its line, whether that is one a `::first-line` styles, and how much of its justified line's room its base has.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    line: f64,
+    first: bool,
+    room: f64,
+}
+impl<'a> Rubies<'a> {
+    // Those among `runs`, whose `texts` are beside them and what a `::first-line` makes of them in `first`.
+    pub(super) fn among(runs: &[Run], texts: &'a [RunText], first: &[f64], pass: Pass<'a>) -> Option<Rubies<'a>> {
+        let ats: Vec<usize> = (0..runs.len()).filter(|&at| runs[at].kind == RUN_ATOMIC && runs[at].font >= 0 && pass.inputs[runs[at].font as usize].get().display == DISPLAY_RUBY).collect();
+        if ats.is_empty() {
+            return None;
         }
+        let styled = (!first.is_empty()).then(|| super::on_first_line(runs, texts, first));
+        Some(Rubies { ats, runs: runs.to_vec(), texts, styled, pass, on_first: Vec::new() })
+    }
+    // As they are on a first line that a `::first-line` styles.
+    pub(super) fn on_first(&self) -> &[(usize, Run)] {
+        &self.on_first
+    }
+    // Each measured as if on one line, on its run in `runs`.
+    pub(super) fn start(&mut self, runs: &mut [Run], boxes: &mut [Box], failed: &Cell<bool>) {
+        let place = |first: bool| vec![Place { line: 0.0, first, room: 0.0 }; self.ats.len()];
+        let on_first = self.styled.as_ref().map(|_| self.fit(&place(true), boxes, failed));
+        let fit = self.fit(&place(false), boxes, failed);
+        for (&at, run) in self.ats.iter().zip(fit) {
+            runs[at] = run;
+        }
+        self.on_first = on_first.map_or_else(Vec::new, |fit| self.ats.iter().copied().zip(fit).collect());
+    }
+    // …and as the lines have placed them (`atomics`), where that is any other: whether one is of another height there than on its run.
+    pub(super) fn placed(&mut self, atomics: &[PlacedAtomic], runs: &mut [Run], boxes: &mut [Box], failed: &Cell<bool>) -> bool {
+        let of = |at: usize| atomics.iter().find(|a| a.run == at).map(|a| Place { line: a.line_top, first: a.on_first_line, room: a.room });
+        let Some(places) = self.ats.iter().map(|&at| of(at)).collect::<Option<Vec<Place>>>() else { return false };
+        if places.iter().all(|place| *place == Place { first: false, room: 0.0, ..places[0] }) {
+            return false;
+        }
+        let mut moved = false;
+        let fit = self.fit(&places, boxes, failed);
+        for (k, (fit, place)) in fit.into_iter().zip(places).enumerate() {
+            let at = self.ats[k];
+            let run = if place.first { &mut self.on_first[k].1 } else { &mut runs[at] };
+            moved |= (run.asc, run.line_height) != (fit.asc, fit.line_height);
+            (run.asc, run.line_height) = (fit.asc, fit.line_height);
+        }
+        moved
+    }
+    // The boxes of the annotation containers, each in the first unit of its segment, around the units the segment has on the line of that
+    // one, where `boxes` has them all placed. (KNOWN GAP: a container has no box on a line its segment goes on on.)
+    pub(super) fn contain(&self, boxes: &mut [Box]) {
+        let units: Vec<usize> = self.ats.iter().map(|&at| self.runs[at].font as usize).collect();
+        let segment = |unit: usize| Head::read(&self.pass.inputs[unit].get(), self.pass.grids).segment;
+        for (k, &unit) in units.iter().enumerate() {
+            for (holder, _) in self.pass.parts(unit).filter(|(_, part)| part.kind == PART_CONTAINER) {
+                let on_line = units[k..].iter().copied().take_while(|&other| segment(other) == segment(unit) && boxes[other].line == boxes[unit].line);
+                let bases = on_line.flat_map(|other| self.pass.parts(other).filter(|(_, part)| part.level == 0).map(move |(base, _)| (other, base)));
+                let reach = bases.map(|(of, base)| {
+                    let (n, x) = (self.pass.inputs[base].get(), boxes[of].x + boxes[base].x - boxes[unit].x);
+                    [x - Input::m(n.ml), x + boxes[base].w + Input::m(n.mr)]
+                });
+                if let Some([from, to]) = reach.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]) {
+                    (boxes[holder].x, boxes[holder].w) = (from, to - from);
+                }
+            }
+        }
+    }
+    fn fit(&self, places: &[Place], boxes: &mut [Box], failed: &Cell<bool>) -> Vec<Run> {
+        let (mut units, mut runs) = (Vec::new(), Vec::new());
+        for (&at, place) in self.ats.iter().zip(places) {
+            let (among, texts) = match &self.styled {
+                Some((runs, texts)) if place.first => (runs, &texts[..]),
+                _ => (&self.runs, self.texts),
+            };
+            let unit = among[at].font as usize;
+            let mut fit = || {
+                let over = overhangs(&self.pass, among, texts, at)?;
+                let justify = self.pass.justified(unit)?;
+                let measured = measure_unit(unit, place.first, over, place.room, &self.pass, boxes, failed)?;
+                let run = Run { ls: over[0], ws: measured.space_after, size: f64::from(u8::from(justify.is_some())), justify: justify.unwrap_or_default(), ..among[at] };
+                Some((measured, run))
+            };
+            match if place.first { fit() } else { self.pass.on_any_line(unit, fit) } {
+                Some((measured, run)) => {
+                    units.push(measured);
+                    runs.push(run);
+                }
+                None => {
+                    failed.set(true);
+                    return self.ats.iter().map(|&at| self.runs[at]).collect();
+                }
+            }
+        }
+        let mut from = 0;
+        while from < units.len() {
+            let count = units[from..].iter().zip(&places[from..]).take_while(|(unit, place)| unit.segment == units[from].segment && place.line == places[from].line).count();
+            settle(&units[from..from + count], &mut runs[from..from + count], &self.pass, boxes);
+            from += count;
+        }
+        runs
+    }
+}
+impl Pass<'_> {
+    // How the base of `unit` is justified with its line: none where it is not all the unit is wide, spread over that by its
+    // `ruby-align` (Chrome, where Firefox has the line's room in it too), nor over several.
+    fn justified(&self, unit: usize) -> Option<Option<Justify>> {
+        let columns = self.columns(unit)?;
+        let mut bases = self.parts(unit).filter(|(_, part)| part.level == 0);
+        let (Some((base, _)), None) = (bases.next(), bases.next()) else { return Some(None) };
+        let text = self.runs_of(base).find(|&at| self.runs[at].kind == RUN_TEXT);
+        Some(text.map(|at| self.runs[at].justify).filter(|_| columns[0] - self.width(base).unwrap_or(0.0) <= LAYOUT_UNIT))
     }
 }
 
@@ -366,11 +535,15 @@ pub(super) fn intrinsic(unit: usize, pass: &Pass) -> Option<(f64, f64)> {
 }
 
 // What `measure_unit` found of a unit, for `settle` to put it on its line by.
-pub(super) struct Measured {
+struct Measured {
     unit: usize,
-    head: Head,
+    segment: usize,
+    // The ruby container's type there.
+    own: Type,
     // How far the lines of its bases reach over and under the baseline, their `line-height` and all,
     line: [f64; 2],
+    // …the em boxes of their text alone,
+    text: [f64; 2],
     // …and, by level, the em boxes in each part, which abut, and its box's edges.
     levels: Vec<(i32, Reach)>,
     // How tall the emphasis marks of its bases are.
@@ -391,13 +564,16 @@ impl Reach {
     }
 }
 
-// A unit's parts laid out, each across its columns; `[before, after]` what of it is over its neighbours (`overhangs`).
+// A unit's parts laid out, each across its columns; `[before, after]` what of it is over its neighbours (`overhangs`), and `room` how
+// much wider a justified line has its base's text.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn measure_unit(unit: usize, [before, after]: [f64; 2], pass: &Pass, boxes: &mut [Box], failed: &Cell<bool>) -> Option<Measured> {
-    let columns = pass.columns(unit)?;
+fn measure_unit(unit: usize, first: bool, [before, after]: [f64; 2], room: f64, pass: &Pass, boxes: &mut [Box], failed: &Cell<bool>) -> Option<Measured> {
+    let mut columns = pass.columns(unit)?;
+    columns[0] += room;
     let n = pass.inputs[unit].get();
     let total: f64 = columns.iter().sum();
-    let mut found = Measured { unit, head: Head::read(&n, pass.grids), line: [0.0; 2], levels: Vec::new(), marks: [0.0; 2], space_after: pass.space_after(unit)? };
+    let head = Head::read(&n, pass.grids);
+    let mut found = Measured { unit, segment: head.segment, own: head.types[usize::from(first)], line: [0.0; 2], text: [0.0; 2], levels: Vec::new(), marks: [0.0; 2], space_after: pass.space_after(unit)? };
     for (c, part) in pass.parts(unit) {
         let start: f64 = columns[..part.column].iter().sum();
         let width: f64 = columns[part.column..part.column + part.span].iter().sum();
@@ -412,7 +588,14 @@ pub(super) fn measure_unit(unit: usize, [before, after]: [f64; 2], pass: &Pass, 
         let hidden = part.kind == PART_HIDDEN;
         let own = if hidden || part.kind == PART_BESIDE { pass.width(c)? } else { width - pass.beside_width(unit, part)? };
         let w = (own - margins).max(0.0);
+        let justified = room > 0.0 && part.level == 0;
+        if justified {
+            pass.inputs[c].set(Input { text_align: LineAlign::every(ALIGN_JUSTIFY), ..k });
+        }
         measure(c, w, f64::NAN, pass.inputs, pass.runs, pass.run_texts, pass.grids, pass.children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+        if justified {
+            pass.inputs[c].set(k);
+        }
         boxes[c].x = x + Input::m(k.ml) + if part.kind == PART_BESIDE && !n.from_right() { width - own } else { 0.0 };
         boxes[c].hidden = hidden;
         // (…an annotation of nothing no wider than that: Chrome and Firefox)
@@ -429,11 +612,17 @@ pub(super) fn measure_unit(unit: usize, [before, after]: [f64; 2], pass: &Pass, 
             // (…not its own edges, which are an inline box's)
             let [over, under] = flip([first - k.pt - k.bt, boxes[c].h - first - k.pb - k.bb]);
             found.line = [found.line[0].max(over), found.line[1].max(under)];
+            let text = pass.em_reach(c, &part, |_| None);
+            found.text = [found.text[0].max(text[0]), found.text[1].max(text[1])];
             found.marks = [found.marks[0].max(part.marks[0]), found.marks[1].max(part.marks[1])];
         }
-        let mut em = pass.em_reach(c, &part, first, boxes, flip);
+        let mut em = pass.em_reach(c, &part, |atomic| {
+            let (k, b) = (pass.inputs[atomic].get(), &boxes[atomic]);
+            Some(flip([first - b.y + Input::m(k.mt), b.y + b.h + Input::m(k.mb) - first]))
+        });
         // Its box as tall as its font's content box, as an inline box's is, whatever its `line-height`.
-        let [over, under] = [part.content_asc, part.content_h - part.content_asc];
+        let own = pass.type_of(c, &part.types);
+        let [over, under] = [own.content_asc, own.content_h - own.content_asc];
         let [start, end] = flip([over, under]);
         let top = k.pt + k.bt;
         let shift = top + start - first;
@@ -454,7 +643,7 @@ pub(super) fn measure_unit(unit: usize, [before, after]: [f64; 2], pass: &Pass, 
             em[side] += more[side] + if part.level == 0 { 0.0 } else { outside[side] + part.marks[side] };
             edge[side] = edge[side].max(em[side]);
         }
-        let reach = Reach { em, edge, shown };
+        let reach = if part.kind == PART_SPACE { Reach::default() } else { Reach { em, edge, shown } };
         match found.levels.iter_mut().find(|(level, _)| *level == part.level) {
             Some((_, there)) => *there = there.with(reach),
             None => found.levels.push((part.level, reach)),
@@ -472,41 +661,41 @@ impl Pass<'_> {
         }
         Some(width)
     }
-    // How far over and under the baseline of part `c`, `baseline` from its start, its content reaches: the em box of each of its
-    // texts, centred in the content box of its font, and the margin box of each atomic; its own font's where it has none.
-    fn em_reach(&self, c: usize, part: &Part, baseline: f64, boxes: &[Box], flip: impl Fn([f64; 2]) -> [f64; 2]) -> [f64; 2] {
+    // How far over and under the baseline of part `c` its content reaches: the em box of each of its texts, centred in the content
+    // box of its font, and each atomic as far as `atomic` says of its box; its own font's where it has none.
+    fn em_reach(&self, c: usize, part: &Part, atomic: impl Fn(usize) -> Option<[f64; 2]>) -> [f64; 2] {
         let mut reach: Option<[f64; 2]> = None;
         let mut take = |[over, under]: [f64; 2]| reach = Some(reach.map_or([over, under], |r| [r[0].max(over), r[1].max(under)]));
         for at in self.runs_of(c) {
-            let run = &self.runs[at];
+            let run = self.run(c, at);
             match run.kind {
                 RUN_TEXT if self.run_texts[at].as_deref().is_some_and(|t| t.iter().any(|&u| !is_ws_u16(u))) => {
                     let middle = run.asc - run.line_height / 2.0;
                     take([middle + run.size / 2.0, run.size / 2.0 - middle]);
                 }
-                RUN_ATOMIC if run.font >= 0 => {
-                    let (k, b) = (self.inputs[run.font as usize].get(), &boxes[run.font as usize]);
-                    take(flip([baseline - b.y + Input::m(k.mt), b.y + b.h + Input::m(k.mb) - baseline]));
-                }
+                RUN_ATOMIC if run.font >= 0 => atomic(run.font as usize).into_iter().for_each(&mut take),
                 _ => {}
             }
         }
         reach.unwrap_or_else(|| {
-            let middle = part.content_asc - part.content_h / 2.0;
-            [middle + part.size / 2.0, part.size / 2.0 - middle]
+            let Type { content_asc, content_h, size } = self.type_of(c, &part.types);
+            let middle = content_asc - content_h / 2.0;
+            [middle + size / 2.0, size / 2.0 - middle]
         })
     }
 }
 
-// The units of one segment on the lines of their block, each put on its run (`runs`, by the place in `units` beside each): their levels in line
-// with one another, and the line's `line-height` made as much taller as the annotations need past it — CSS Ruby 1 §3.6 (csswg-drafts#5963), as
+// The units of one segment on one line, each put on its run, the one of `runs` in its place: their levels in line with one another,
+// and the line's `line-height` made as much taller as the annotations need past it — CSS Ruby 1 §3.6 (csswg-drafts#5963), as
 // Firefox has it: on the side they need it, where the two sides together have too little.
-pub(super) fn settle(units: &[(usize, Measured)], runs: &mut [Run], pass: &Pass, boxes: &mut [Box]) {
+fn settle(units: &[Measured], runs: &mut [Run], pass: &Pass, boxes: &mut [Box]) {
     let mut levels: Vec<(i32, Reach)> = Vec::new();
     let mut line = [f64::NEG_INFINITY; 2];
     let mut marks = [0.0f64; 2];
-    for (_, unit) in units {
+    let mut text = [f64::NEG_INFINITY; 2];
+    for unit in units {
         marks = [marks[0].max(unit.marks[0]), marks[1].max(unit.marks[1])];
+        text = [text[0].max(unit.text[0]), text[1].max(unit.text[1])];
         line = [line[0].max(unit.line[0]), line[1].max(unit.line[1])];
         for &(level, reach) in &unit.levels {
             match levels.iter_mut().find(|(l, _)| *l == level) {
@@ -515,14 +704,15 @@ pub(super) fn settle(units: &[(usize, Measured)], runs: &mut [Run], pass: &Pass,
             }
         }
     }
-    let Some((_, first)) = units.first() else { return };
+    let Some(Type { content_asc, content_h, .. }) = units.first().map(|unit| unit.own) else { return };
     levels.sort_unstable_by_key(|(level, _)| level.abs());
     // How far over the line's baseline that of each level is, and how far the outermost reach.
     let mut baselines = vec![(0, 0.0)];
-    let mut needs = [first.head.content_asc, first.head.content_h - first.head.content_asc];
+    let content = [content_asc, content_h - content_asc];
     let base = levels.iter().find(|(level, _)| *level == 0).map_or([0.0; 2], |(_, reach)| reach.em);
     let mut pen = base;
-    let content = needs;
+    // (…the text of a base in a larger font than the ruby's with them)
+    let mut needs = [content[0].max(text[0]), content[1].max(text[1])];
     for &(level, reach) in levels.iter().filter(|(level, _)| *level != 0) {
         let side = usize::from(level < 0);
         let away = pen[side] + reach.em[1 - side];
@@ -539,7 +729,8 @@ pub(super) fn settle(units: &[(usize, Measured)], runs: &mut [Run], pass: &Pass,
     let need = [needs[0] - content[0], needs[1] - content[1]];
     let has = [line[0] - content[0], line[1] - content[1]];
     let mut room = has;
-    if levels.iter().any(|(level, reach)| *level != 0 && reach.shown) || marks != [0.0; 2] {
+    // (…none where they are within what the ruby's own font has)
+    if (levels.iter().any(|(level, reach)| *level != 0 && reach.shown) || marks != [0.0; 2]) && need != [0.0; 2] {
         if need[0] > has[0] && need[1] > has[1] {
             room = need;
         } else {
@@ -550,7 +741,7 @@ pub(super) fn settle(units: &[(usize, Measured)], runs: &mut [Run], pass: &Pass,
         }
     }
     let [asc, desc] = [content[0] + room[0], content[1] + room[1]];
-    for (at, unit) in units {
+    for (unit, run) in units.iter().zip(runs) {
         let n = pass.inputs[unit.unit].get();
         let start = if n.over_is_end() { desc } else { asc };
         let mut spans: Vec<(i32, [f64; 2])> = Vec::new();
@@ -578,29 +769,23 @@ pub(super) fn settle(units: &[(usize, Measured)], runs: &mut [Run], pass: &Pass,
         }
         let b = &mut boxes[unit.unit];
         (b.h, b.first_baseline, b.last_baseline) = (asc + desc, Some(start), Some(start));
-        let run = &mut runs[*at];
         (run.asc, run.line_height, run.metric) = (run.asc + asc, asc + desc, b.w);
-    }
-}
-impl Measured {
-    pub(super) fn segment(&self) -> usize {
-        self.head.segment
-    }
-    pub(super) fn space_after(&self) -> f64 {
-        self.space_after
     }
 }
 
 // The one line of a base or an annotation spread over the `width` its columns have, by its `ruby-align` (§4.3): the free room at the ends and,
 // but for `start` and `center`, between its characters where text is justified (`Gap`). What the text of a spread line covers is the whole
 // width, each character's share after it, as Chrome and Firefox have it; of another its characters alone (Firefox).
-pub(super) fn spread(ll: &mut LineLayout, runs: &[Run], run_texts: &[RunText], width: f64, align: u8, rtl: bool) -> Option<()> {
+pub(super) fn spread(ll: &mut LineLayout, runs: &[Run], run_texts: &[RunText], first: &[f64], width: f64, align: u8, rtl: bool) -> Option<()> {
     // (…none in a line of nothing)
     let Some([left, right]) = ll.reach else { return Some(()) };
     let free = width - (right - left);
     if free <= LAYOUT_UNIT || ll.first != ll.last {
         return Some(());
     }
+    // (…as they are on a first line, which its one line is)
+    let styled = (!first.is_empty()).then(|| super::on_first_line(runs, run_texts, first));
+    let (runs, run_texts) = styled.as_ref().map_or((runs, run_texts), |(runs, texts)| (runs, texts));
     struct Item {
         x: f64,
         w: f64,

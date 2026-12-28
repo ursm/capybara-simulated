@@ -27,6 +27,8 @@
   in its line, on the side `ruby-position` says, spread by `ruby-align` and hanging over the text beside it by `ruby-overhang` — so
   is what is written with `<rb>`, `<rtc>` or the `ruby` displays. A click on an annotation, its boxes and its carets are where it is
   painted.
+- A line is justified inside a ruby's base too, a ruby on a `::first-line` is in its font, a float in one goes to the side of its
+  block, the bases under an `<rtc>` break between them, and white space alone in an `<rb>` or between two `<rt>`s has its width.
 - **A variable font is measured and drawn at the instance the style asks for**: `font-weight`, `font-stretch`, `font-style` and the
   size (`font-optical-sizing`) set its axes, within the ranges its `@font-face` declares, and `font-variation-settings`, the
   rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at

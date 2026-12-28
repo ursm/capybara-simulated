@@ -866,6 +866,9 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         ruby_marks: [0.0; 2],
         root_font_size: None,
         firsts: Firsts::default(),
+        hoists: None,
+        floats_of_ruby: Vec::new(),
+        hoisted: Vec::new(),
         holds_block: RefCell::new(FxHashMap::default()),
         counted_moved: None,
         quirky_lines: {
@@ -1254,6 +1257,11 @@ struct Walk<'a> {
     ruby_merged: Vec<NodeId>,
     // …and how tall the emphasis marks over and under the base or the annotation made last are.
     ruby_marks: [f64; 2],
+    // The record of the ruby's base or annotation walked next, whose lines are in its ruby's block and so are its floats; those of the
+    // last block of lines walked, and those of the ruby's unit so far.
+    hoists: Option<i32>,
+    hoisted: Vec<NodeId>,
+    floats_of_ruby: Vec<NodeId>,
     // …and the principal writing mode's style, whose flow is that block's.
     principal: Option<Arc<ComputedValues>>,
     inputs: Vec<Input>,
@@ -2197,6 +2205,9 @@ struct Gather<'s> {
     // What a `::first-line` makes of the first of them, and the `::first-letter` on it.
     first: Option<FirstStyles>,
     letter: Option<Lettered>,
+    // Of a ruby's base or annotation, the floats in it, which are the block's its line is in (CSS Ruby 1 §2: "trapped by the ruby
+    // container's containing block").
+    hoisted: Option<Vec<NodeId>>,
 }
 
 // What `first_line` makes of the lines of a block.
@@ -3138,8 +3149,8 @@ impl<'a> Walk<'a> {
     // What the first line in the box `id` takes of the pseudo-elements that style one: the box's own, or those of the blocks
     // it is the first in.
     fn firsts_in(&self, id: NodeId, style: &ComputedValues) -> Firsts {
-        // (…a ruby's base the letter of the line the ruby is on: `Walk::unit`)
-        if self.ruby_inside(id, style) == Some(DisplayInside::RubyBase) {
+        // (…a ruby's bases and annotations what `Walk::ruby_box` has for them)
+        if self.ruby_inside(id, style).is_some() {
             return self.firsts.clone();
         }
         if !matches!(self.laid_display(id, style.get_box()).inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell) {
@@ -3546,7 +3557,8 @@ impl<'a> Walk<'a> {
         if inline && in_flow {
             return self.mixed_block(kids, idx, style, ws_mode);
         }
-        if inline || (self.inputs[idx as usize].keeps_line != KEEPS_NO_LINE && !in_flow) {
+        // (…a ruby's base or annotation of white space alone too, which is between it and what is beside it)
+        if inline || (self.inputs[idx as usize].keeps_line != KEEPS_NO_LINE || self.hoists == Some(idx)) && !in_flow {
             return self.text_block(kids, idx, style, ws_mode);
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
@@ -3944,7 +3956,7 @@ impl<'a> Walk<'a> {
         rec.parent = idx;
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
-        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first, letter: None };
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first, letter: None, hoisted: None };
         g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
         // (…the line after it none, but past one an inside marker is alone on, before a block of its item: CSS Pseudo-Elements 4
         // §2.2.1)
@@ -4780,7 +4792,7 @@ impl<'a> Walk<'a> {
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { cased_from, ..Source::whole(id, CONTROL_VALUE) }]);
         let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false, justify: text_justify(owner) };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None, hoisted: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
@@ -6128,7 +6140,7 @@ impl<'a> Walk<'a> {
         let first = first_styles(firsts.line.as_ref());
         let font = self.line_font(style, style, central, first.as_ref().map(|f| &*f.root))?;
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None, hoisted: self.hoists.take_if(|of| *of == idx).map(|_| Vec::new()) };
         g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
         match self.holds_ruby(idx, style) {
             Some(container) => {
@@ -6137,6 +6149,8 @@ impl<'a> Walk<'a> {
             }
             None => self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?,
         }
+        let in_ruby = g.hoisted.is_some();
+        self.hoisted = g.hoisted.take().unwrap_or_default();
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
         let rec = &mut self.inputs[idx as usize];
@@ -6152,8 +6166,8 @@ impl<'a> Walk<'a> {
         // (…not an anonymous item's or cell's: the property is its container's, and not inherited)
         rec.cuts_lines = rec.nid >= 0.0 && cuts_lines(style);
         // Only white space: an empty block — unless an inline box occupies a line, where a first-line
-        // indent is taken, or the block keeps a line for nothing (`keeps_line`).
-        if rec.keeps_line == KEEPS_NO_LINE && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
+        // indent is taken, or the block keeps a line for nothing (`keeps_line`), or it is a ruby's base or annotation.
+        if rec.keeps_line == KEEPS_NO_LINE && !in_ruby && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
             rec.display = DISPLAY_BLOCK;
             return Ok(());
         }
@@ -6462,6 +6476,10 @@ impl<'a> Walk<'a> {
                         continue;
                     }
                     if b.clone_float() != Float::None {
+                        if let Some(hoisted) = &mut g.hoisted {
+                            hoisted.push(c);
+                            continue;
+                        }
                         let rec = self.inputs.len() as i32;
                         self.inline_level_box(c, g)?;
                         g.runs.push(Pending::Float { ws: ws_mode, rec });

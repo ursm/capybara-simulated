@@ -1011,7 +1011,9 @@ pub(crate) const RUN_CLOSE: u8 = 2;
 pub(crate) const RUN_BR: u8 = 3;
 // An ATOMIC inline (an inline replaced element — svg / img / a control): a single box on the line. `metric`
 // is its margin-box width (advance), `asc` its ascent above the line baseline, `line_height` its full
-// margin-box height (asc + descent). Placed like an unbreakable word; grows the line box by asc / descent.
+// margin-box height (asc + descent). Placed like an unbreakable word; grows the line box by asc / descent. A ruby's
+// (`ruby::Rubies`) has in `ls` how far its annotation is over what is before it, in `ws` the space its base ends in, and a
+// `size` other than 0 where a justified line's room is in its base too, as its `justify` says.
 pub(crate) const RUN_ATOMIC: u8 = 4;
 // How an atomic hangs on its line when not by its own baseline (the code the walk's `vertical_align` arm sends): against
 // the parent's font box, from the figure of that font its run carries.
@@ -2529,7 +2531,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], marker: n.marker_line, cuts: n.cuts_lines };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], first_rubies: &[], marker: n.marker_line, cuts: n.cuts_lines };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -2851,6 +2853,8 @@ struct LineStyle<'a> {
     over_is_end: bool,
     // What a `::first-line` makes of the first line (`Input::first_line`): empty where none styles it.
     first:   &'a [f64],
+    // (…its rubies there, each by its run)
+    first_rubies: &'a [(usize, Run)],
     // …and the least it reaches over and under its baseline: `Input::marker_line`.
     marker:  [f64; 2],
     // Whether the painter is told of each line (`CutLine`).
@@ -2891,7 +2895,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, marker, cuts} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, first_rubies, marker, cuts} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -3033,7 +3037,10 @@ fn line_layout(
     let mut line_no = 0usize;
     // The runs and their texts as the line the flow is on has them: on a first line a `::first-line` styles, in its fonts and
     // its case (`on_first_line`).
-    let (styled, styled_texts) = on_first_line(runs, run_texts, first);
+    let (mut styled, styled_texts) = on_first_line(runs, run_texts, first);
+    for &(at, ruby) in first_rubies {
+        styled[at] = ruby;
+    }
     let styles_line = |no: usize| no == 0 && !styled.is_empty();
     let (mut now, mut now_texts): (&[Run], &[RunText]) = if styled.is_empty() { (runs, run_texts) } else { (&styled, &styled_texts) };
     // The current line's box, seeded to the strut and grown by each placed run's ascent / descent.
@@ -3398,7 +3405,7 @@ fn line_layout(
             p
         }};
     }
-    let mut line_atomics: Vec<(usize, f64, usize, usize, usize, f64)> = Vec::new();
+    let mut line_atomics: Vec<LineAtomic> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
     // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
@@ -3505,7 +3512,7 @@ fn line_layout(
             // two families moves anything, and it moves the edge it is NOT anchored to.
             if line_placed && line_outer_min > line_asc + line_desc || !line_hung.extents.is_empty() {
                 let (mut max_top, mut max_bottom) = (0.0f64, 0.0f64);
-                let atomics = line_atomics.iter().map(|&(ri, ..)| (runs[ri].line_mode, runs[ri].line_height));
+                let atomics = line_atomics.iter().map(|a| (runs[a.run].line_mode, runs[a.run].line_height));
                 for (mode, h) in atomics.chain(line_hung.extents.iter().map(|h| (frags[h.hung - 1].ib.line_mode, h.asc + h.desc))) {
                     match mode {
                         1 => max_top = max_top.max(h),
@@ -3620,18 +3627,22 @@ fn line_layout(
                 crate::bidi::LineOrder::new(&items, boxes, &clones, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
-            for (run, x, before, item, hung, lead) in line_atomics.drain(..) {
-                let x = lead + match &order {
+            for LineAtomic { run, x: at, gaps: [before, inside], item, hung, lead, turned } in line_atomics.drain(..) {
+                let mut x = lead + match &order {
                     Some(o) => o.place(item) + base,
-                    None => x + shift_box(before),
+                    None => at + shift_box(before),
                 };
+                // (…right to left, past the room after a ruby's last character)
+                if turned && gaps.get(before + inside).is_some_and(|gap| matches!(gap.kind, GapKind::After(_)) && gap.x < band_l!(total) + at + now[run].metric) {
+                    x += extra;
+                }
                 let asc = now[run].asc;
                 if cuts && recording {
                     let mut row = [0.0; TEXT_ROW_LEN];
                     [row[0], row[3], row[6], row[10]] = [run as f64, x, now[run].metric, f64::from(LINE_BOX)];
                     texts.push(row);
                 }
-                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h, on_first_line: styles_line(line_no) });
+                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h, on_first_line: styles_line(line_no), room: inside.min(gaps.len() - before.min(gaps.len())) as f64 * extra });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -5145,16 +5156,16 @@ fn line_layout(
                 }
                 settle_pending_oofs!();
                 flush_open_edges!();
-                // …and the separators a preceding non-wrapping run ENDED in are gaps now that this box follows
-                // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
-                line_gaps.atomic();
                 // (…a ruby's annotation over no text where the line starts)
                 let lead = if base.is_some() && !line_has_content { run.ls } else { 0.0 };
                 width += lead;
                 let (at, to) = advance!(width);
                 // …where its margin box starts from there: past that, or, right to left, before the space its base ends in
                 let turned = bidi.as_ref().is_some_and(|levels| levels.of(ri, 0) % 2 == 1);
-                line_atomics.push((ri, at, line_gaps.len(), line_segs.len(), hung, if turned { -space_after } else { lead }));
+                // …and the separators a preceding non-wrapping run ENDED in are gaps now that this box follows
+                // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
+                let gaps = line_gaps.ruby(base.filter(|_| run.size > 0.0), run.justify, band_l!(total) + at, band_l!(total) + to)?;
+                line_atomics.push(LineAtomic { run: ri, x: at, gaps, item: line_segs.len(), hung, lead: if turned { -space_after } else { lead }, turned });
                 if let Some(levels) = &bidi {
                     let (before, after) = levels.around(ri, 0, 1);
                     let level = levels.of(ri, 0);
@@ -5786,8 +5797,22 @@ struct PlacedAtomic {
     line_top: f64,
     line_base: f64,
     line_h: f64,
-    // …and whether that is a first line a `::first-line` styles.
+    // …whether that is a first line a `::first-line` styles,
     on_first_line: bool,
+    // …and how much of what a justified one has free is in the text of a ruby's base.
+    room: f64,
+}
+// …and an atomic on the line being laid out: its run, where it is, how many gaps are before it and in it (`LineGaps::ruby`), its
+// place among the line's items, the box it is hung in, how far its margin box starts from there, and whether it is in a
+// right-to-left text.
+struct LineAtomic {
+    run: usize,
+    x: f64,
+    gaps: [usize; 2],
+    item: usize,
+    hung: usize,
+    lead: f64,
+    turned: bool,
 }
 // A line box, from the content top: what a line-clamp container counts (`line_clamp_lines`) and columns break between
 // (columns.rs).
@@ -7997,7 +8022,6 @@ fn measure_contents(
             // there is such an atomic), which `line_layout` places like any other atomic.
             let has_native_atomic = runs[rs..re].iter().any(|r| r.kind == RUN_ATOMIC && r.font >= 0);
             let mut owned: Vec<Run> = if has_native_atomic { runs[rs..re].to_vec() } else { Vec::new() };
-            let mut rubies: Vec<(usize, ruby::Measured)> = Vec::new();
             for at in 0..owned.len() {
                 if owned[at].kind != RUN_ATOMIC || owned[at].font < 0 {
                     continue;
@@ -8005,16 +8029,7 @@ fn measure_contents(
                 let c = owned[at].font as usize;
                 let k = inputs[c].get();
                 if k.display == DISPLAY_RUBY {
-                    let pass = ruby::Pass { inputs, runs, run_texts, grids, children };
-                    let over = ruby::overhangs(&pass, &owned, &run_texts[rs..re], at);
-                    match over.and_then(|over| Some((over, ruby::measure_unit(c, over, &pass, boxes, failed)?))) {
-                        Some(([before, _], measured)) => {
-                            (owned[at].ls, owned[at].ws) = (before, measured.space_after());
-                            rubies.push((at, measured));
-                        }
-                        None => failed.set(true),
-                    }
-                    continue;
+                    continue; // (`ruby::Rubies`)
                 }
                 let r = &mut owned[at];
                 let (ml, mr, mt, mb) = (Input::m(k.ml), Input::m(k.mr), Input::m(k.mt), Input::m(k.mb));
@@ -8087,10 +8102,12 @@ fn measure_contents(
                 r.metric = outer_units(w, ml, mr);
                 r.line_height = outer;
             }
-            for units in rubies.chunk_by(|a, b| a.1.segment() == b.1.segment()) {
-                ruby::settle(units, &mut owned, &ruby::Pass { inputs, runs, run_texts, grids, children }, boxes);
+            let pass = ruby::Pass { inputs, runs, run_texts, grids, children };
+            let mut rubies = has_native_atomic.then(|| ruby::Rubies::among(&owned, &run_texts[rs..re], n.first_line_in(grids), pass)).flatten();
+            if let Some(rubies) = &mut rubies {
+                rubies.start(&mut owned, boxes, failed);
             }
-            let local: &[Run] = if has_native_atomic { &owned } else { &runs[rs..re] };
+            let mut local: &[Run] = if has_native_atomic { &owned } else { &runs[rs..re] };
             // A FLOAT written among the runs is measured up front — its box does not depend on where it lands —
             // and placed by the lines into this block's float context. A block that establishes its own
             // context CONTAINS those floats (its content reaches down to their bottom) and they go no further;
@@ -8101,9 +8118,19 @@ fn measure_contents(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line, cuts: n.cuts_lines || line_clamping()}) {
+            let lay = |runs: &[Run], first_rubies: &[(usize, Run)], floats: &mut Vec<FloatItem>| line_layout(runs, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, floats, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), first_rubies, marker: n.marker_line, cuts: n.cuts_lines || line_clamping()});
+            let mut laid = lay(local, rubies.as_ref().map_or(&[], ruby::Rubies::on_first), &mut fc.items);
+            // (…again where its rubies are of another height as they are on their lines, its floats with it)
+            if let (Some(rubies), Some(ll)) = (&mut rubies, &laid) {
+                if rubies.placed(&ll.atomics, &mut owned, boxes, failed) {
+                    fc.items.truncate(floats_before);
+                    laid = lay(&owned, rubies.on_first(), &mut fc.items);
+                }
+                local = &owned;
+            }
+            match laid {
                 Some(mut ll) => {
-                    if n.text_align.all >= ruby::ALIGN && ruby::spread(&mut ll, local, &run_texts[rs..re], content_w, n.text_align.all, n.from_right()).is_none() {
+                    if n.text_align.all >= ruby::ALIGN && ruby::spread(&mut ll, local, &run_texts[rs..re], n.first_line_in(grids), content_w, n.text_align.all, n.from_right()).is_none() {
                         failed.set(true);
                     }
                     let mut line_boxes = ll.lines.len();
@@ -8163,9 +8190,12 @@ fn measure_contents(
                         boxes[c].line = line;
                         boxes[c].on_first_line = a.on_first_line;
                         if a.on_first_line && k.display == DISPLAY_RUBY {
-                            ruby::on_first_line(c, &ruby::Pass { inputs, runs, run_texts, grids, children }, boxes);
+                            ruby::on_first_line(c, &pass, boxes);
                         }
                         boxes[c].suppressed = entered || clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
+                    }
+                    if let Some(rubies) = &rubies {
+                        rubies.contain(boxes);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would
                     // have given it: the inline offset it interrupted and the top of that line (after
@@ -11518,10 +11548,10 @@ impl IwMemo {
         IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(IwAnswers { first: vec![None; len], others: Default::default() })))
     }
     // The height a record is asked at, its bounds with it — a group's the one it hands its items, a subgrid's the tracks it is
-    // handed — in one figure.
+    // handed — and whether its first line is a `::first-line`'s (`ruby::Pass::on_any_line`), in one figure.
     fn key(n: &Input) -> u64 {
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
-        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.subgrid_tracks].into_iter().fold(0, mix)
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.subgrid_tracks, u64::from(n.first_line)].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {

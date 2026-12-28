@@ -2,7 +2,7 @@
 // each annotation container — and each column of a segment, a base with its annotations, recorded as one box on the line
 // (`layout::ruby`), or the whole segment where an annotation is over several of its bases.
 use super::*;
-use crate::layout::ruby::{Head, Part, ALIGN_AROUND, ALIGN_BETWEEN, ALIGN_CENTER, ALIGN_START, OVER_SPACES, OVER_TEXT, PART_BESIDE, PART_CONTAINER, PART_CONTENT, PART_HIDDEN};
+use crate::layout::ruby::{Head, Part, Type, ALIGN_AROUND, ALIGN_BETWEEN, ALIGN_CENTER, ALIGN_START, OVER_SPACES, OVER_TEXT, PART_BESIDE, PART_CONTAINER, PART_CONTENT, PART_HIDDEN, PART_SPACE};
 use crate::layout::DISPLAY_RUBY;
 use style::computed_values::ruby_align::T as RubyAlign;
 use style::computed_values::visibility::T as Visibility;
@@ -26,7 +26,7 @@ pub(super) struct Around<'a> {
 struct RubyBox {
     element: Option<NodeId>,
     kids: Vec<NodeId>,
-    // (…and the white space before a base, between it and the last)
+    // (…and the white space before a base, or before an annotation, between it and the last)
     space: Vec<NodeId>,
 }
 impl RubyBox {
@@ -152,13 +152,11 @@ impl Walk<'_> {
                     segment = Segment { container: Some(c), bases: self.boxes_among(&kids, DisplayInside::RubyBase)?, ..Segment::default() };
                 }
                 DisplayInside::RubyText => {
-                    // (…the white space before it, between it and its base or the annotation before it, is none: §2.4)
-                    if blank {
-                        loose.clear();
-                    }
+                    // (…the white space before it, between it and its base, is none: §2.4)
+                    let space = if blank { std::mem::take(&mut loose) } else { Vec::new() };
                     self.loose_base(&mut loose, &mut segment, around, g)?;
                     match segment.levels.last_mut().filter(|level| level.container.is_none()) {
-                        Some(level) => level.boxes.push(RubyBox::of(c)),
+                        Some(level) => level.boxes.push(RubyBox { space, ..RubyBox::of(c) }),
                         None => segment.levels.push(RubyLevel { boxes: vec![RubyBox::of(c)], ..RubyLevel::default() }),
                     }
                 }
@@ -261,15 +259,22 @@ impl Walk<'_> {
         let Segment { bases, levels, .. } = segment;
         // (…bases with no annotations: their text on the line as any, which may break in it)
         if levels.is_empty() && bases.iter().all(|base| base.element.is_none()) {
+            let from = g.runs.len();
             for base in bases {
                 self.gather(&base.kids, around.style, around.font, around.ws_mode, around.wrap, around.shift, g)?;
+            }
+            for run in &mut g.runs[from..] {
+                match run {
+                    Pending::Text { text, ws, .. } if preserving(*ws) => join_lines(text),
+                    _ => {}
+                }
             }
             return Ok(());
         }
         let columns = levels.iter().filter(|level| !level.spans).map(|level| level.boxes.len()).chain([bases.len(), 1]).max().unwrap_or(1);
         // (…its number where its first record is under its block's, which no other segment on the lines has)
         let number = self.inputs.len() - g.idx as usize;
-        let mut whole = columns > 1 && levels.iter().any(|level| level.spans || level.container.is_some());
+        let mut whole = columns > 1 && levels.iter().any(|level| level.spans);
         for level in &levels {
             if columns > 1 && !level.spans {
                 let merge = match level.container {
@@ -285,6 +290,10 @@ impl Walk<'_> {
         for column in 0..columns {
             if let Some(space) = bases.get(column).map(|base| &base.space).filter(|space| !space.is_empty()) {
                 self.gather(space, around.style, around.font, around.ws_mode, around.wrap, around.shift, g)?;
+            } else if let Some(space) = levels.iter().find_map(|level| level.boxes.get(column).map(|b| &b.space).filter(|space| !space.is_empty())) {
+                // (…white space between two annotations, where none is between their bases: an annotation over a base of nothing, §2.4)
+                let over = RubyLevel { boxes: vec![RubyBox::around(space.clone())], ..RubyLevel::default() };
+                self.unit(number, 0..1, &[], &[over], around, g)?;
             }
             self.unit(number, column..column + 1, &bases, &levels, around, g)?;
         }
@@ -292,7 +301,8 @@ impl Walk<'_> {
     }
     // One unit: the columns `columns` of a segment.
     fn unit(&mut self, segment: usize, columns: std::ops::Range<usize>, bases: &[RubyBox], levels: &[RubyLevel], around: Around, g: &mut Gather) -> Step {
-        let Around { container, style, font, ws_mode, shift, .. } = around;
+        let Around { container, style, font, ws_mode, wrap, shift } = around;
+        let outer = std::mem::take(&mut self.floats_of_ruby);
         let at = self.inputs.len() as i32;
         self.push_record(Input { display: DISPLAY_RUBY, ..self.anonymous_record(container, g.idx, style) });
         let count = columns.len();
@@ -306,10 +316,7 @@ impl Walk<'_> {
             let base = bases.get(column).unwrap_or(&empty);
             // (…with the `::first-letter` of the line where that is in it)
             let letter = g.letter.take_if(|letter| base.element.as_slice().iter().chain(&base.kids).any(|&at| self.holds(at, letter.text)));
-            self.firsts.letter = letter.map(|letter| letter.of);
-            let made = self.ruby_box(base, at, around, !after_space);
-            self.firsts = Firsts::default();
-            let mut part = made?;
+            let mut part = self.ruby_box(base, at, around, letter.map(|letter| letter.of), !after_space, g)?;
             spaced = part.2;
             let run_start = self.inputs[part.0 as usize].run_start.max(0) as usize;
             let runs = run_start..run_start + self.inputs[part.0 as usize].run_count.max(0) as usize;
@@ -328,11 +335,11 @@ impl Walk<'_> {
         let mut last_over = false;
         for level in levels {
             let of = level.container.or_else(|| level.boxes.first().and_then(|b| b.element));
-            let of = match of {
-                Some(of) => self.style(of)?,
-                None => continue,
-            };
+            let of = self.style(of.unwrap_or(container))?;
             // (…what an anonymous container is styled by: the ruby's own style)
+            if let Some(container) = level.container {
+                self.first_style(container, g);
+            }
             let text = if level.container.is_some() { of.get_inherited_text() } else { style.get_inherited_text() };
             let position = text.ruby_position;
             let first = above == 0 && below == 0;
@@ -346,13 +353,14 @@ impl Walk<'_> {
             last_over = over;
             let beside = position == RubyPosition::InterCharacter && self.wm(container) == crate::writing_modes::WM_HORIZONTAL_TB;
             let kind = if beside { PART_BESIDE } else { PART_CONTENT };
-            // (…an annotation container's own box, under what it holds: as wide as the columns, and its annotations tall)
-            if let Some(holder) = level.container.filter(|_| !level.spans) {
+            // (…an annotation container's own box, under what it holds: as wide as the columns of its units on the line of the first
+            // (`layout::ruby::contain`), and its annotations tall)
+            if let Some(holder) = level.container.filter(|_| !level.spans && columns.start == 0) {
                 let rec = self.anonymous_record(container, at, &of);
                 self.push_record(Input { nid: holder.to_f64(), ..rec });
                 self.rec_index.insert(holder, self.inputs.len() as i32 - 1);
                 self.inputs.last_mut().unwrap().display = DISPLAY_BLOCK;
-                parts.push(Part { kind: PART_CONTAINER, level: level_at, column: 0, span: count, content_asc: 0.0, content_h: 0.0, size: 0.0, overhang: OVER_TEXT, marks: [0.0; 2] });
+                parts.push(Part { kind: PART_CONTAINER, level: level_at, column: 0, span: count, overhang: OVER_TEXT, marks: [0.0; 2], types: Type::NONE });
             }
             let merged = text.ruby_merge == RubyMerge::Merge && !level.spans && count > 1;
             if level.spans || merged {
@@ -360,7 +368,7 @@ impl Walk<'_> {
                 let all = RubyBox::around(if merged { level.boxes.iter().flat_map(|b| b.element.iter().chain(&b.kids)).copied().collect() } else { Vec::new() });
                 let holder = Around { style: &of, ..around };
                 let outer = std::mem::replace(&mut self.ruby_merged, level.boxes.iter().filter(|_| merged).filter_map(|b| b.element).collect());
-                let made = self.ruby_box(if merged { &all } else { &level.boxes[0] }, at, holder, false);
+                let made = self.ruby_box(if merged { &all } else { &level.boxes[0] }, at, holder, None, false, g);
                 self.ruby_merged = outer;
                 let mut part = made?.1;
                 (part.level, part.kind, part.column, part.span) = (level_at, if self.is_collapsed(&of) { PART_HIDDEN } else { kind }, 0, count);
@@ -370,18 +378,21 @@ impl Walk<'_> {
             for column in columns.clone() {
                 let Some(annotation) = level.boxes.get(column) else { continue };
                 let holder = Around { style: &of, ..around };
-                let mut part = self.ruby_box(annotation, at, holder, false)?.1;
-                let hidden = self.is_hidden(annotation, bases.get(column), &of)?;
-                (part.level, part.kind, part.column, part.span) = (level_at, if hidden { PART_HIDDEN } else { kind }, column - columns.start, 1);
+                let space = annotation.element.is_none() && self.is_blank(&annotation.kids, WS_NORMAL)?;
+                let mut part = self.ruby_box(annotation, at, holder, None, space, g)?.1;
+                let kind = match self.is_hidden(annotation, bases.get(column), &of)? {
+                    true => PART_HIDDEN,
+                    false if space => PART_SPACE,
+                    false => kind,
+                };
+                (part.level, part.kind, part.column, part.span) = (level_at, kind, column - columns.start, 1);
                 parts.push(part);
             }
         }
         // (…after what its parts put on the stream, as they have their own)
         self.inputs[at as usize].grid_start = self.grids.len() as i32;
         let central = self.central_baseline(at, style);
-        let content_asc = if central { central_ascent(font.content_h) } else { font.content_asc };
-        let same_on_first = g.first.as_ref().is_some_and(|first| same_type(&first.root, g.block));
-        Head { columns: count, segment, content_asc, content_h: font.content_h, same_on_first }.write(&mut self.grids);
+        Head { columns: count, segment, types: types_of(font, central) }.write(&mut self.grids);
         parts.iter().for_each(|part| part.write(&mut self.grids));
         self.add_chain_rel(at, g.rel.as_ref());
         let text = text.filter(|text| spaced || has_content(text)).map(|text| {
@@ -392,7 +403,8 @@ impl Walk<'_> {
         });
         g.runs.push(Pending::Atomic { ws: ws_mode, rec: at, shift: shift[0], moved: shift[1] - shift[0], code: 0, figure: 0.0, line_mode: 0, text });
         g.makes_line = true;
-        Ok(())
+        let floats = std::mem::replace(&mut self.floats_of_ruby, outer);
+        self.gather(&floats, style, font, ws_mode, wrap, shift, g)
     }
     // Whether `text` is in `node`, or is it.
     fn holds(&self, node: NodeId, text: NodeId) -> bool {
@@ -418,11 +430,20 @@ impl Walk<'_> {
     // A base's or an annotation's record under the unit `at`: a block of lines as wide as its columns, whatever `width` or `height`
     // it declares (CSS Ruby 1 §3.3) and with no `text-indent`: its record's index, what it is to the unit, and whether it ends in
     // a space that collapses.
-    fn ruby_box(&mut self, of: &RubyBox, at: i32, around: Around, leads: bool) -> Result<(i32, Part, bool), &'static str> {
+    fn ruby_box(&mut self, of: &RubyBox, at: i32, around: Around, letter: Option<FirstLetter>, leads: bool, g: &mut Gather) -> Result<(i32, Part, bool), &'static str> {
         let rec = self.inputs.len() as i32;
         self.ruby_marks = [0.0; 2];
         let own = of.element.map(|el| self.style(el)).transpose()?;
         let style: &ComputedValues = own.as_deref().unwrap_or(around.style);
+        // (…on the first line of its block, and inheriting as an inline box there does)
+        let first = match of.element {
+            Some(el) => self.first_style(el, g),
+            None => g.first.as_ref().map(|first| first.boxes.get(&around.container).unwrap_or(&first.root).clone()),
+        };
+        let line = first.filter(|first| !same_type(first, style)).map(|root| FirstLine { pseudo: root.clone(), root });
+        let on_first = line.as_ref().map(|line| line.root.clone());
+        self.firsts = Firsts { line, letter };
+        self.hoists = Some(rec);
         match of.element {
             Some(el) => self.record(el, at)?,
             None => {
@@ -430,9 +451,11 @@ impl Walk<'_> {
                 self.anonymous_block(record, &of.kids, style)?;
             }
         }
+        (self.firsts, self.hoists) = (Firsts::default(), None);
+        self.floats_of_ruby.append(&mut self.hoisted);
         let marks = std::mem::take(&mut self.ruby_marks);
         let central = self.central_baseline(rec, style);
-        let font = self.line_font(style, style, central, None)?;
+        let font = self.line_font(style, style, central, on_first.as_deref())?;
         let nan = f64::NAN;
         let r = &mut self.inputs[rec as usize];
         [r.width, r.height, r.min_w, r.max_w, r.min_h, r.max_h] = [nan; 6];
@@ -444,9 +467,8 @@ impl Walk<'_> {
         r.keeps_line = crate::layout::KEEPS_LINE_BOX;
         let spaced = self.keep_edge_spaces(rec, leads);
         self.join_lines(rec);
-        let content_asc = if central { central_ascent(font.content_h) } else { font.content_asc };
         let overhang = if style.get_inherited_text().ruby_overhang == RubyOverhang::Spaces { OVER_SPACES } else { OVER_TEXT };
-        Ok((rec, Part { kind: PART_CONTENT, level: 0, column: 0, span: 1, content_asc, content_h: font.content_h, size: font.size, overhang, marks }, spaced))
+        Ok((rec, Part { kind: PART_CONTENT, level: 0, column: 0, span: 1, overhang, marks, types: types_of(&font, central) }, spaced))
     }
     // The collapsible space the lines of the base or the annotation at record `rec` end in, and the one they start in where it
     // `leads`, kept: a base's is between it and what comes after it in the ruby, not at an edge of a line (§2.4).
@@ -479,8 +501,7 @@ impl Walk<'_> {
         }
         after.is_some() || !content && before.is_some() && leads
     }
-    // The lines of the base or the annotation at record `rec` made one: a line feed its text keeps is a space (§2.2, "Suppress line
-    // breaks"; Chrome and Firefox), as a `<br>` is nothing in it (`Walk::inline_child`: Firefox, where Chrome has a space).
+    // The lines of the base or the annotation at record `rec` made one.
     fn join_lines(&mut self, rec: i32) {
         let n = &self.inputs[rec as usize];
         if n.display != DISPLAY_TEXT_BLOCK {
@@ -488,10 +509,23 @@ impl Walk<'_> {
         }
         for k in n.run_start.max(0) as usize..(n.run_start + n.run_count).max(0) as usize {
             if let Some(text) = self.run_texts[k].as_mut().filter(|text| preserving(self.runs[k].ws_mode) && text.contains(&0x0A)) {
-                *text = text.iter().map(|&u| if u == 0x0A { 0x20 } else { u }).collect();
+                let mut own = text.to_vec();
+                join_lines(&mut own);
+                *text = own.into();
             }
         }
     }
+}
+// A line feed that a ruby's text keeps is a space (§2.2, "Suppress line breaks"; Chrome and Firefox), as a `<br>` is nothing in it
+// (`Walk::inline_child`: Firefox, where Chrome has a space).
+fn join_lines(text: &mut [u16]) {
+    text.iter_mut().filter(|u| **u == 0x0A).for_each(|u| *u = 0x20);
+}
+// The type of a box of `font`, on any line and on a styled first one.
+fn types_of(font: &FontInfo, central: bool) -> [Type; 2] {
+    let of = |content_asc: f64, content_h: f64, size: f64| Type { content_asc: if central { central_ascent(content_h) } else { content_asc }, content_h, size };
+    let own = of(font.content_asc, font.content_h, font.size);
+    [own, font.first.map_or(own, |first| of(first.content_asc, first.content_h, first.size))]
 }
 // Whether what the lines have so far ends in a space that collapses, or there is nothing yet.
 fn ends_in_space(runs: &[Pending]) -> bool {
