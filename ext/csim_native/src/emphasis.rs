@@ -90,6 +90,10 @@ pub(crate) fn room(s: &ComputedValues, face: i32, size: f64) -> [f64; 2] {
     if marks.under { [NO_ROOM[0], em - over + mark] } else { [over + mark, NO_ROOM[1]] }
 }
 
+// …how tall the marks themselves are, over a text of `size` px and under it, where they have that `room`.
+pub(crate) fn beside(room: [f64; 2], size: f64) -> [f64; 2] {
+    std::array::from_fn(|side| if room[side] == NO_ROOM[side] { 0.0 } else { size * SCALE })
+}
 // …that `room` from the middle of the text's em box, which a vertical line goes by: half the box, and the marks'.
 pub(crate) fn central_room(room: [f64; 2], size: f64) -> [f64; 2] {
     room.map(|side| if side == NO_ROOM[0] { side } else { size * (0.5 + SCALE) })

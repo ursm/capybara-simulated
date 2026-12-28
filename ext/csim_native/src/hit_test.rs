@@ -172,7 +172,7 @@ impl<'a> Painting<'a> {
         self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
     }
     fn visit(&mut self, id: NodeId, skipped: bool) {
-        let skipped = skipped || self.arena.anchors.hides(id);
+        let skipped = skipped || self.arena.hides(id);
         let at = self.preorder.len();
         self.order.insert(id, at as f64);
         self.preorder.push(id);
@@ -310,7 +310,7 @@ impl<'a> Painting<'a> {
         {
             return true;
         }
-        if b.transform_style == TransformStyle::Preserve3d && !crate::geometry::non_replaced_inline(self.arena, id, s) {
+        if b.transform_style == TransformStyle::Preserve3d && crate::geometry::takes_transforms(self.arena, id, s) {
             return true;
         }
         const GROUPING: [&str; 8] = ["opacity", "mix-blend-mode", "isolation", "clip-path", "mask", "mask-image", "view-transition-name", "transform-style"];
@@ -1334,7 +1334,7 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag))) && p.arena.picker_option(target).is_none();
         match () {
             () if boxless => None,
-            () if std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(p.arena, n)).any(|n| p.arena.anchors.hides(n)) => Some("is hidden by its `position-visibility`"),
+            () if std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(p.arena, n)).any(|n| p.arena.hides(n)) => Some("is hidden by its `position-visibility`, or as a ruby annotation"),
             () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),
             () if crate::style::primary_style(p.arena, target).is_some_and(|s| s.get_inherited_box().visibility != Visibility::Visible) => Some("is not visible"),
             () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),

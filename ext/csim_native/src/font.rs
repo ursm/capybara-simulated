@@ -102,6 +102,9 @@ pub(crate) struct FontMetrics {
     colours: bool,
     family: Option<Arc<str>>,
     palette: Option<Arc<Palette>>,
+    // Of a face whose characters stand upright in a vertical line, its advances how far down it they go (`register_upright`): the
+    // face it is of, whose are across it.
+    across: Option<i32>,
     // When it was last asked for, counted in tables made (`TABLES_MADE`).
     asked: std::cell::Cell<u64>,
 }
@@ -403,7 +406,11 @@ impl FontMetrics {
         })
     }
     fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
-        crate::text::advance(&self.path, self.scale, self.adjust, self.caps, char::from_u32(cp)?, presentation)
+        let c = char::from_u32(cp)?;
+        let across = crate::text::advance(&self.path, self.scale, self.adjust, self.caps, c, presentation)?;
+        // (…upright in a vertical line, how far down it that goes)
+        let down = self.across.filter(|_| across > 0.0).and_then(|_| crate::text::descends(&self.path, self.scale, self.adjust, self.caps, c, presentation));
+        Some(down.unwrap_or(across))
     }
     // The face a character is set in, where that is not this face itself — the member of a split it selects, the face it
     // falls back to where the face that sets it does not map it (text.rs `fallback_for`), in the presentation the
@@ -671,6 +678,7 @@ impl FontMetrics {
             varying: None,
             adjust: None,
             colours: font.cpal().is_ok(),
+            across: None,
             family: font.cpal().ok().and_then(|_| own_family(&font)),
             palette: None,
             asked: Default::default(),
@@ -896,7 +904,7 @@ fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
 }
 
 // Whether `cp` is a variation selector or an emoji modifier after a pictograph, which adds to the pictograph's glyph.
-fn rides(cp: u32, prev: i64) -> bool {
+pub(crate) fn rides(cp: u32, prev: i64) -> bool {
     matches!(cp, 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF) && prev >= 0 && crate::unicode::is_emoji_base(prev as u32)
 }
 
@@ -1260,6 +1268,28 @@ pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
     // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
     let ascii = crate::text::caps_advances(&fm.path, caps).map_or(fm.ascii, |advances| Arc::new(advances.map(|a| a.map(|a| a * fm.scale))));
     keep(key, Some(FontMetrics { ascii, split, caps, ..fm }))
+}
+
+// The face `handle` as its characters stand upright in a vertical line (`text-orientation: upright`), each as far down it as
+// its glyph's vertical advance. Its own handle, shared per face.
+pub(crate) fn register_upright(handle: i32) -> i32 {
+    if handle < 0 {
+        return handle;
+    }
+    let key = format!("u:{handle}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
+    let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_upright(m.handle), ..m.clone() }).collect());
+    let down = |cp: usize| crate::text::descends(&fm.path, fm.scale, fm.adjust, fm.caps, char::from(cp as u8), "");
+    let ascii = Arc::new(std::array::from_fn(|cp| fm.ascii[cp].map(|across| down(cp).unwrap_or(across))));
+    keep(key, Some(FontMetrics { ascii, split, across: Some(handle), ..fm }))
+}
+// How wide `text` is at `size` in the face `handle`, across the vertical line it may stand upright in.
+pub(crate) fn width_across(handle: i32, text: &[u16], size: f64) -> Option<f64> {
+    let across = with_font(handle, |fm| fm.across)?.unwrap_or(handle);
+    with_font(across, |fm| fm.measure_run(text, size, 0.0, 0.0, 0.0, 0.0, 0.0))
 }
 
 // The face `handle` as an `@font-face` describes it (`font-weight`'s range up to `weight`, `font-style` slanted or not),

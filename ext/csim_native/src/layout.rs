@@ -31,6 +31,7 @@ pub(crate) mod columns;
 use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, column_bound, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
 pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
+pub(crate) mod ruby;
 use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
@@ -98,6 +99,9 @@ pub(crate) const DISPLAY_TABLE_COLUMN: u8 = 8;
 // declares and its items' lines. An out-of-flow child is positioned against its containing block, as a block's is
 // (`place_out_of_flow`).
 pub(crate) const DISPLAY_GRID: u8 = 7;
+// CSS Ruby 1 (`ruby.rs`): a base with its annotations, one box on a line; what each of its children is to it is in the grid
+// stream, from its `grid_start`.
+pub(crate) const DISPLAY_RUBY: u8 = 9;
 // A box's self-alignment in one axis of the room it has (`Input::grid_self`, `Input::inset_self`), by its PHYSICAL sides.
 pub(crate) const GRID_STRETCH: u8 = 0;
 pub(crate) const GRID_START: u8 = 1;
@@ -600,6 +604,8 @@ pub(crate) struct Input {
     // field's placeholder, which the field clips and never scrolls to (Chrome: an `<input>`'s scrollWidth is its
     // clientWidth whatever placeholder it shows; a `<textarea>`'s grows with one).
     pub(crate) text_overflows: bool,
+    // Whether what goes past the end of a line of it is cut there (`text-overflow`): the painter is told of its lines (`CutLine`).
+    pub(crate) cuts_lines: bool,
     // Its content's size — and of a `<textarea>` its text sizes, no replaced box, the least that is: its caret's.
     pub(crate) intrinsic_w: f64,
     pub(crate) intrinsic_h: f64,
@@ -736,12 +742,12 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level, central } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level, central, marked } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
             && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && other_faces.map(f64::to_bits) == o.other_faces.map(f64::to_bits) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
             && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
-            && block_level.bit_eq(&o.block_level) && central.bit_eq(&o.central)
+            && block_level.bit_eq(&o.block_level) && central.bit_eq(&o.central) && marked.bit_eq(&o.marked)
     }
 }
 impl InlineBox {
@@ -765,7 +771,7 @@ impl InlineBox {
 pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -921,6 +927,7 @@ impl Input {
             && control_line_h.bit_eq(&o.control_line_h)
             && control_line_asc.bit_eq(&o.control_line_asc)
             && text_overflows.bit_eq(&o.text_overflows)
+            && cuts_lines.bit_eq(&o.cuts_lines)
             && intrinsic_w.bit_eq(&o.intrinsic_w)
             && intrinsic_h.bit_eq(&o.intrinsic_h)
             && rows_math.bit_eq(&o.rows_math)
@@ -1122,6 +1129,8 @@ pub(crate) struct Run {
     // that into a text run's own `asc`; this asks it of the faces other than its own (`text_extent`) and of an atomic
     // that has no baseline of its own, whose central baseline is halfway between its margin edges.
     pub(crate) central: bool,
+    // Whether a TEXT run has emphasis marks over it, and under it.
+    pub(crate) marked: [bool; 2],
 }
 
 impl Input {
@@ -1833,6 +1842,8 @@ pub(crate) struct Box {
     // in-flow child of a block from the box the point stands before on, or an atomic of a line after it — and so painted
     // and hit as nothing (hit_test.rs `suppressed_at`), its own content with it.
     pub(crate) suppressed: bool,
+    // Whether it is a ruby annotation that is hidden (`ruby::PART_HIDDEN`): neither painted nor hit (`RealmArena::hides`).
+    pub(crate) hidden: bool,
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
@@ -1870,7 +1881,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, static_at: [0.0; 4], line: 0, on_first_line: false, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, hidden: false, area: None, static_at: [0.0; 4], line: 0, on_first_line: false, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -1939,6 +1950,7 @@ pub(crate) struct Laid {
     pub(crate) texts: Vec<TextRow>,
     pub(crate) whites: Vec<(usize, TextRow)>,
     pub(crate) first_lines: Vec<TextRow>,
+    pub(crate) cut_lines: Vec<CutLine>,
     // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
     pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
     // …and what the columns of its multi-column containers leave (columns.rs).
@@ -2075,10 +2087,14 @@ pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
 // Last, what its line was justified by: how much wider each space beside the piece is, where the line holds that; and where the
 // white space before it and after it starts, from where the piece does — after it on a line that reorders alone
 // (`LineOrder::spaces`), and before it, elsewhere, as the pen went, a justified line's share not in it.
-pub(crate) const TEXT_ROW_LEN: usize = 24;
+// Then the room a ruby's alignment leaves before the piece and after it, which is its text's (`ruby::spread`), and how far the
+// annotations over a base and under it have its emphasis marks from it (`ruby::settle`).
+pub(crate) const TEXT_ROW_LEN: usize = 28;
 pub(crate) const TEXT_ROW_WM: usize = 16;
 pub(crate) const TEXT_ROW_SPREAD: usize = 21;
 pub(crate) const TEXT_ROW_SPACES: usize = 22;
+pub(crate) const TEXT_ROW_ROOM: usize = 24;
+pub(crate) const TEXT_ROW_MARKS: usize = 26;
 // …and the sides of a piece its line holds something on: content before it — no edge of an inline box is any, after which
 // a space still starts the line — and anything after it, to where the line's content ends.
 pub(crate) const BESIDE_BEFORE: u8 = 1;
@@ -2094,6 +2110,34 @@ pub(crate) const WHITE_ALONE: u8 = 16;
 // …and that it is the box of a first line a `::first-line` styles, from where its content starts to where that ends and as tall
 // as its font's content box: its run any of its block's.
 pub(crate) const LINE_ITSELF: u8 = 32;
+// …and that it is the room a line has, between the floats beside it, of a block whose lines are cut where they go past that
+// (`Input::cuts_lines`) or are clamped: how far into it the line's content starts and ends for its characters, and 1 for its
+// `justify` on the last line a clamped one shows (`CutLine`).
+const LINE_ROOM: u8 = 64;
+// A row that is no piece of text.
+const NO_PIECE: u8 = WHITE_ALONE | LINE_ITSELF | LINE_ROOM;
+// A line that may be cut: its block's record, which of the pass's pieces and of its rows of white space are on it, and the row
+// of its room (`LINE_ROOM`).
+pub(crate) struct CutLine {
+    pub(crate) record: usize,
+    pub(crate) texts: std::ops::Range<usize>,
+    pub(crate) whites: std::ops::Range<usize>,
+    pub(crate) room: TextRow,
+}
+impl CutLine {
+    pub(crate) fn is_clamped(&self) -> bool {
+        self.room[7] != 0.0
+    }
+}
+// What the lines of a pass leave: its inline fragments, and `Laid`'s `texts`, `whites`, `first_lines` and `cut_lines`.
+#[derive(Default)]
+struct LaidLines {
+    frags: Vec<FragRow>,
+    texts: Vec<TextRow>,
+    whites: Vec<(usize, TextRow)>,
+    first_lines: Vec<TextRow>,
+    cut_lines: Vec<CutLine>,
+}
 // A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
 pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
     if r[TEXT_ROW_WM] == 0.0 {
@@ -2291,24 +2335,28 @@ impl FragStore {
     }
     // What the pass laid out, in record order, once `place` has put every fragment and text piece in the document's
     // frame.
-    #[allow(clippy::type_complexity)]
-    fn take() -> (Vec<FragRow>, Vec<TextRow>, Vec<(usize, TextRow)>, Vec<TextRow>) {
+    fn take() -> LaidLines {
         FRAG_PASS.with(|m| {
             let mut pass = m.borrow_mut();
             let Some(p) = pass.as_mut() else { return Default::default() };
-            let frags = p.rows.iter_mut().flat_map(std::mem::take).collect();
             let pieces = p.texts.iter().flatten().map(Vec::len).sum();
-            let (mut texts, mut whites, mut first_lines) = (Vec::with_capacity(pieces), Vec::new(), Vec::new());
-            for row in p.texts.iter_mut().flatten().flat_map(std::mem::take) {
-                if row[10] as u8 & LINE_ITSELF != 0 {
-                    first_lines.push(row);
-                } else if row[10] as u8 & WHITE_ALONE != 0 {
-                    whites.push((texts.len(), row));
-                } else {
-                    texts.push(row);
+            let mut out = LaidLines { frags: p.rows.iter_mut().flat_map(std::mem::take).collect(), texts: Vec::with_capacity(pieces), ..LaidLines::default() };
+            for (record, rows) in p.texts.iter_mut().flatten().enumerate() {
+                let mut from = [out.texts.len(), out.whites.len()];
+                for row in std::mem::take(rows) {
+                    match row[10] as u8 {
+                        is if is & LINE_ITSELF != 0 => out.first_lines.push(row),
+                        is if is & WHITE_ALONE != 0 => out.whites.push((out.texts.len(), row)),
+                        is if is & LINE_ROOM != 0 => {
+                            let to = [out.texts.len(), out.whites.len()];
+                            out.cut_lines.push(CutLine { record, texts: from[0]..to[0], whites: from[1]..to[1], room: row });
+                            from = to;
+                        }
+                        _ => out.texts.push(row),
+                    }
                 }
             }
-            (frags, texts, whites, first_lines)
+            out
         })
     }
 }
@@ -2435,6 +2483,33 @@ fn store_texts(i: usize, rows: Vec<TextRow>) {
     });
 }
 
+// The line `line` of record `i` the last its clamped block shows.
+fn clamp_after(i: usize, line: usize) {
+    FRAG_PASS.with(|m| {
+        if let Some(rows) = m.borrow_mut().as_mut().and_then(|p| p.texts.as_mut()).and_then(|t| t.get_mut(i)) {
+            rows.iter_mut().filter(|r| r[10] as u8 & LINE_ROOM != 0).nth(line).into_iter().for_each(|r| r[7] = 1.0);
+        }
+    });
+}
+
+// The texts of record `i` on a first line a `::first-line` styles.
+fn put_on_first_line(i: usize) {
+    FRAG_PASS.with(|m| {
+        if let Some(rows) = m.borrow_mut().as_mut().and_then(|p| p.texts.as_mut()).and_then(|t| t.get_mut(i)) {
+            rows.iter_mut().for_each(|r| r[10] = f64::from(r[10] as u8 | ON_FIRST_LINE));
+        }
+    });
+}
+
+// The emphasis marks of the texts of record `i` moved `away` from them, over and under (`TEXT_ROW_MARKS`).
+fn move_marks(i: usize, away: [f64; 2]) {
+    FRAG_PASS.with(|m| {
+        if let Some(rows) = m.borrow_mut().as_mut().and_then(|p| p.texts.as_mut()).and_then(|t| t.get_mut(i)) {
+            rows.iter_mut().for_each(|r| r[TEXT_ROW_MARKS..].copy_from_slice(&away));
+        }
+    });
+}
+
 // The text a control SHOWS (walk.rs `control_text`) laid out as lines in its content box, which its size never reads: a
 // textarea's from the top of the box, as a block's lines are, and any other control's on the chrome's baseline — its
 // line centred in the content box, as the control's inner editor is (`control_baseline` 1). Its text pieces and the
@@ -2445,7 +2520,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], marker: n.marker_line };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[], marker: n.marker_line, cuts: n.cuts_lines };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -2487,7 +2562,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, Vec<Option<ChunkRoot>>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), first_lines: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), whites: Vec::new(), first_lines: Vec::new(), cut_lines: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -2506,6 +2581,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
                         | DISPLAY_TABLE_ROW
                         | DISPLAY_TABLE_COLUMN
                         | DISPLAY_GRID
+                        | DISPLAY_RUBY
                 )
             {
                 children[p].push(i);
@@ -2619,9 +2695,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // The inline boxes' fragments, each laid out by the text block its runs belong to and placed with it. A box no
     // text block answered for is left out: every tabled box belongs to a committed stream, so an absent one is a
     // bug to see, not a box to guess at.
-    let (frags, texts, whites, first_lines) = FragStore::take();
+    let LaidLines { frags, texts, whites, first_lines, cut_lines } = FragStore::take();
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len() + whites.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts, whites, first_lines, tracks: TrackStore::take(), columns })
+    Outcome::LaidOut(Laid { boxes, frags, texts, whites, first_lines, cut_lines, tracks: TrackStore::take(), columns })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -2766,6 +2842,8 @@ struct LineStyle<'a> {
     first:   &'a [f64],
     // …and the least it reaches over and under its baseline: `Input::marker_line`.
     marker:  [f64; 2],
+    // Whether the painter is told of each line (`CutLine`).
+    cuts:    bool,
 }
 
 // Greedy line layout for a text block's run/marker STREAM (`runs` / `run_texts` parallel, this block's slice). TEXT
@@ -2802,7 +2880,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, marker} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, marker, cuts} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -3358,7 +3436,7 @@ fn line_layout(
             }
         }};
     }
-    let mut line_atomics: Vec<(usize, f64, usize, usize, usize)> = Vec::new();
+    let mut line_atomics: Vec<(usize, f64, usize, usize, usize, f64)> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
     // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
@@ -3580,8 +3658,8 @@ fn line_layout(
                 crate::bidi::LineOrder::new(&items, boxes, &clones, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
-            for (run, x, before, item, hung) in line_atomics.drain(..) {
-                let x = match &order {
+            for (run, x, before, item, hung, lead) in line_atomics.drain(..) {
+                let x = lead + match &order {
                     Some(o) => o.place(item) + base,
                     None => x + shift_box(before),
                 };
@@ -3654,7 +3732,7 @@ fn line_layout(
                 row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 row[TEXT_ROW_SPREAD] = extra;
                 match &order {
-                    Some(o) => row[TEXT_ROW_SPACES..].copy_from_slice(&o.spaces(item)),
+                    Some(o) => row[TEXT_ROW_SPACES..TEXT_ROW_ROOM].copy_from_slice(&o.spaces(item)),
                     None => row[TEXT_ROW_SPACES] = white_from - x,
                 }
                 // (…a `break-spaces` run's spaces are text on the line, as its words are)
@@ -3671,6 +3749,14 @@ fn line_layout(
                     }
                     None => texts.push(row),
                 }
+            }
+            // …and the room it has, where what is past that is cut.
+            if cuts && on_line && recording {
+                let mut row = [0.0; TEXT_ROW_LEN];
+                let left = band_l!(total) + lead;
+                row[1..7].copy_from_slice(&[shown[0] - left, shown[1] - left, left, total, total + line_asc, line_w(total)]);
+                (row[9], row[10]) = (line_h, f64::from(LINE_ROOM));
+                texts.push(row);
             }
             // …and the box a `::first-line` makes of the line, as an inline one around all that is on it.
             if let (0, true, true, &[_, _, h, asc, ..]) = (line_no, on_line, recording, first) {
@@ -5012,7 +5098,12 @@ fn line_layout(
                 // become one by having an atomic after it: a non-wrapping run's trailing space leaves a HARD
                 // barrier (`breaks: false`), and the atomic honours it.
                 unit_fits = false;
-                let width = run.metric;
+                // (…a ruby's base the text the line breaks beside, as if it were on the line itself: CSS Ruby 1 §3.5)
+                let (base, spaced) = ruby::base_text(&run_texts[ri]);
+                // (…without the space a ruby's base ends in, which comes after it as any other does)
+                let space_after = if spaced { run.ws } else { 0.0 };
+                let mut width = run.metric - space_after;
+                let ends_in = base.map_or(After::Atomic, |text| After::Nothing.text(text, Within::Nowhere, false));
                 let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
                     Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
                     None => (false, 0.0, NO_EXTENT, false, false, false),
@@ -5029,17 +5120,22 @@ fn line_layout(
                 // ancestor with what precedes it lets one fall (`boundary_wraps!`: Chrome and Firefox keep
                 // `xxxx<img>` on one overflowing line in a `nowrap` block, and two images). A HARD barrier, which is
                 // what a non-wrapping run's trailing space leaves, gives none.
-                let may_break_here = !space_is_hard && (space_breaks || after.breaks_anyway() || boundary_wraps!());
+                let at_boundary = match base {
+                    Some(text) => after.breaks_before(text, Within::Nowhere, Strictness::Normal, boundary_wraps!()),
+                    None => after.breaks_anyway() || boundary_wraps!(),
+                };
+                let may_break_here = !space_is_hard && (space_breaks || at_boundary);
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
-                // — has to fit beside it, and goes with it where it does not.
-                let mut glued = if may_break_here && (may_end!()) || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
+                // — has to fit beside it, and goes with it where it does not (…none after a ruby whose base ends in a space).
+                let beside = !spaced && (may_break_here && (may_end!()) || !space_is_hard && outer_wraps);
+                let mut glued = if beside { glued!(ri, ends_in, None) } else { 0.0 };
                 if may_break_here && (may_end!()) && overflows(line_x + ow + width + glued, band_w!(total)) {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                     // (…on a line of the block's own style, after a styled first one: both as they are there)
                     if !std::ptr::eq(run, &now[ri]) {
                         run = &now[ri];
-                        glued = glued!(ri, After::Atomic, None);
+                        glued = if beside { glued!(ri, ends_in, None) } else { 0.0 };
                     }
                 }
                 if space_on_line && !broke {
@@ -5057,11 +5153,19 @@ fn line_layout(
                 // …and the separators a preceding non-wrapping run ENDED in are gaps now that this box follows
                 // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
                 flush_tail_gaps!();
+                // (…a ruby's annotation over no text where the line starts)
+                let lead = if base.is_some() && !line_has_content { run.ls } else { 0.0 };
+                width += lead;
                 let (at, to) = advance!(width);
-                line_atomics.push((ri, at, line_gaps.len(), line_segs.len(), hung)); // its margin box starts here on this line
+                // …where its margin box starts from there: past that, or, right to left, before the space its base ends in
+                let turned = bidi.as_ref().is_some_and(|levels| levels.of(ri, 0) % 2 == 1);
+                line_atomics.push((ri, at, line_gaps.len(), line_segs.len(), hung, if turned { -space_after } else { lead }));
                 if let Some(levels) = &bidi {
                     let (before, after) = levels.around(ri, 0, 1);
-                    line_segs.push(crate::bidi::Placed { at, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Text, before, after });
+                    let level = levels.of(ri, 0);
+                    // (…the space a ruby's base ends in is the ruby's, at its level, whatever isolate it is the end of)
+                    let after = if spaced { level } else { after };
+                    line_segs.push(crate::bidi::Placed { at, to, level, kind: crate::bidi::Kind::Text, before, after });
                 }
                 drop_hangs!(false);
                 note_open!(at, to, false);
@@ -5077,7 +5181,19 @@ fn line_layout(
                 }
                 line_has_content = true;
                 line_placed = true;
-                after = After::Atomic; // a break opportunity follows it
+                after = ends_in; // a break opportunity follows it
+                if spaced {
+                    // (…on the line already, in the boxes the ruby is in: hung there until content follows it)
+                    let from = band_l!(total) + line_x;
+                    space_segs = line_segs.len();
+                    hang_space!(true, space_after);
+                    let to = band_l!(total) + line_x;
+                    note_open!(from, to, true);
+                    if let Some(levels) = &bidi {
+                        line_segs.push(crate::bidi::Placed { at: from, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Space, before: 0, after: 0 });
+                    }
+                    pending_space = Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: !ws_modes(run.ws_mode)?.0, sep: true, placed: true });
+                }
                 boundary_depth = open.len();
                 shy_pending = None; // …the one opportunity: it replaces a soft hyphen's
             }
@@ -5527,12 +5643,21 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
             RUN_WBR if ws_modes(run.ws_mode)?.0 => {}
             RUN_WBR => break,
             RUN_ATOMIC => {
-                if gap.is_none() && wraps(&opened, base, boundary)? {
+                let breaks_after = wraps(&opened, base, depth)?;
+                let wraps = wraps(&opened, base, boundary)?;
+                let (base_text, spaced) = ruby::base_text(text);
+                if gap.is_none() && base_text.map_or(wraps, |text| after.breaks_before(text, Within::Nowhere, Strictness::Normal, wraps)) {
                     return Some(furthest.max(width - hang - lead));
                 }
                 width += gap.take().unwrap_or(0.0) + run.metric;
                 furthest = furthest.max(width);
-                (boundary, after, lead, hang) = (depth, After::Atomic, 0.0, 0.0);
+                gap = spaced.then_some(0.0);
+                let ends_in = base_text.map_or(After::Atomic, |text| After::Nothing.text(text, Within::Nowhere, false));
+                // (…and the space a ruby's base ends in an opportunity)
+                if spaced && breaks_after {
+                    return Some(furthest);
+                }
+                (boundary, after, lead, hang) = (depth, ends_in, 0.0, 0.0);
             }
             RUN_TEXT => {
                 let text: &[u16] = text.as_ref()?;
@@ -7156,6 +7281,9 @@ fn line_clamp_behind(c: Option<usize>, entered: bool) -> bool {
         }
         match c {
             Some(c) if pass.counted() >= pass.max => {
+                if let Some(last) = pass.marks.iter().rev().find(|m| m.lines > 0) {
+                    clamp_after(last.record, last.lines as usize - 1);
+                }
                 pass.marks.push(ClampMark { record: c, lines: 0, clamps: true, before: true });
                 true
             }
@@ -7874,12 +8002,26 @@ fn measure_contents(
             // there is such an atomic), which `line_layout` places like any other atomic.
             let has_native_atomic = runs[rs..re].iter().any(|r| r.kind == RUN_ATOMIC && r.font >= 0);
             let mut owned: Vec<Run> = if has_native_atomic { runs[rs..re].to_vec() } else { Vec::new() };
-            for r in owned.iter_mut() {
-                if r.kind != RUN_ATOMIC || r.font < 0 {
+            let mut rubies: Vec<(usize, ruby::Measured)> = Vec::new();
+            for at in 0..owned.len() {
+                if owned[at].kind != RUN_ATOMIC || owned[at].font < 0 {
                     continue;
                 }
-                let c = r.font as usize;
+                let c = owned[at].font as usize;
                 let k = inputs[c].get();
+                if k.display == DISPLAY_RUBY {
+                    let pass = ruby::Pass { inputs, runs, run_texts, grids, children };
+                    let over = ruby::overhangs(&pass, &owned, &run_texts[rs..re], at);
+                    match over.and_then(|over| Some((over, ruby::measure_unit(c, over, &pass, boxes, failed)?))) {
+                        Some(([before, _], measured)) => {
+                            (owned[at].ls, owned[at].ws) = (before, measured.space_after());
+                            rubies.push((at, measured));
+                        }
+                        None => failed.set(true),
+                    }
+                    continue;
+                }
+                let r = &mut owned[at];
                 let (ml, mr, mt, mb) = (Input::m(k.ml), Input::m(k.mr), Input::m(k.mt), Input::m(k.mb));
                 let auto_w = if k.replaced && k.ratio_only {
                     (content_w - ml - mr).max(0.0)
@@ -7950,6 +8092,9 @@ fn measure_contents(
                 r.metric = outer_units(w, ml, mr);
                 r.line_height = outer;
             }
+            for units in rubies.chunk_by(|a, b| a.1.segment() == b.1.segment()) {
+                ruby::settle(units, &mut owned, &ruby::Pass { inputs, runs, run_texts, grids, children }, boxes);
+            }
             let local: &[Run] = if has_native_atomic { &owned } else { &runs[rs..re] };
             // A FLOAT written among the runs is measured up front — its box does not depend on where it lands —
             // and placed by the lines into this block's float context. A block that establishes its own
@@ -7961,8 +8106,11 @@ fn measure_contents(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line, cuts: n.cuts_lines || line_clamping()}) {
                 Some(mut ll) => {
+                    if n.text_align >= ruby::ALIGN && ruby::spread(&mut ll, local, &run_texts[rs..re], content_w, n.text_align, n.from_right()).is_none() {
+                        failed.set(true);
+                    }
                     let mut line_boxes = ll.lines.len();
                     if n.keeps_line != KEEPS_NO_LINE && (ll.last.is_none() || n.form_control) {
                         ll.add_line(&n);
@@ -7981,7 +8129,11 @@ fn measure_contents(
                     // taken into account", and an atomic of a later line is suppressed (§5.3.1) — every one of a block
                     // entered past the point, whose own record has no node for the hit test to find (an anonymous one).
                     let entered = line_clamped();
-                    let clamp = line_clamp_lines(i, line_boxes).and_then(|k| ll.lines.get(k.checked_sub(1)?).map(|l| (l.baseline, l.bottom)));
+                    let clamp = line_clamp_lines(i, line_boxes).and_then(|k| {
+                        let last = k.checked_sub(1)?;
+                        clamp_after(i, last);
+                        ll.lines.get(last).map(|l| (l.baseline, l.bottom))
+                    });
                     store_lines(i, content_top_rel, &ll.lines);
                     if let Some((baseline, _)) = clamp {
                         boxes[i].last_baseline = Some(content_top_rel + baseline);
@@ -8015,6 +8167,9 @@ fn measure_contents(
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
                         boxes[c].line = line;
                         boxes[c].on_first_line = a.on_first_line;
+                        if a.on_first_line && k.display == DISPLAY_RUBY {
+                            ruby::on_first_line(c, &ruby::Pass { inputs, runs, run_texts, grids, children }, boxes);
+                        }
                         boxes[c].suppressed = entered || clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would
@@ -11679,6 +11834,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         // A FLEX container with its own algorithm as well (CSS Flexbox §9.9.1): its items' contributions summed along a
         // row, the widest down a column — its runs of text among them, as the anonymous items the walk sends them as.
         DISPLAY_FLEX => flex_intrinsic_widths(i, inputs, runs, run_texts, grids, children),
+        DISPLAY_RUBY => ruby::intrinsic(i, &ruby::Pass { inputs, runs, run_texts, grids, children }),
         DISPLAY_BLOCK => {
             let (mut min, mut max) = (0.0f64, 0.0f64);
             let mut floats = PackedFloats::default();
@@ -12161,7 +12317,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     let mut open_ws: smallvec::SmallVec<[u8; 8]> = smallvec::SmallVec::new();
     let (mut boundary, mut after) = (0usize, After::Nothing);
     // …and how deep the text before the one at hand is common with it.
-    let mut shared: usize;
+    let mut shared = 0usize;
     macro_rules! boundary_wraps {
         () => {{
             let d = boundary.min(open_ws.len());
@@ -12503,14 +12659,29 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 take_indent!();
                 // (…the opportunity of a space a wrapping run queued too, `pend!`, where one of a run that does not wrap gives none —
                 // and nothing where the line holds an inline box's edges alone, which no break leaves behind)
-                awaits |= after.breaks_anyway() || inline_on_line && !pending_joins && boundary_wraps!();
+                // (…a ruby as its base's text, less what of its annotation goes over the text beside it)
+                let (base, spaced) = ruby::base_text(&run_texts[ri]);
+                let wraps = inline_on_line && !pending_joins && boundary_wraps!();
+                awaits |= base.map_or(after.breaks_anyway() || wraps, |text| after.breaks_before(text, Within::Nowhere, Strictness::Normal, wraps));
+                let ([before, over], space_after) = match k.display {
+                    DISPLAY_RUBY => {
+                        let pass = ruby::Pass { inputs, runs: all_runs, run_texts: all_texts, grids, children };
+                        (ruby::overhangs(&pass, runs, run_texts, ri)?, if spaced { pass.space_after(c)? } else { 0.0 })
+                    }
+                    _ => ([0.0; 2], 0.0),
+                };
                 place!();
                 take_pending!();
-                line += imax + m;
-                word += imin + m;
+                let own = m - over - space_after;
+                line += imax + own - if inline_on_line { before } else { 0.0 };
+                word += imin + own - if word > 0.0 { before } else { 0.0 };
                 min = min.max(word);
                 inline_on_line = true;
-                (boundary, after) = (open_ws.len(), After::Atomic);
+                (boundary, after) = (open_ws.len(), base.map_or(After::Atomic, |text| After::Nothing.text(text, Within::Nowhere, false)));
+                if spaced {
+                    // (…which any after it goes into, of no width too)
+                    pend!(space_after.max(f64::MIN_POSITIVE));
+                }
             }
             _ => return None, // a run this measure does not model
         }
@@ -13784,6 +13955,7 @@ mod tests {
             control_line_h: 0.0,
             control_line_asc: 0.0,
             text_overflows: false,
+            cuts_lines: false,
             intrinsic_w: 0.0,
             intrinsic_h: 0.0,
             cb_index: CB_NONE,

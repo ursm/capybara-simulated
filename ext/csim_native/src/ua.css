@@ -124,9 +124,15 @@ small { font-size: smaller; }
 sub { vertical-align: sub; }
 sup { vertical-align: super; }
 sub, sup { font-size: smaller; }
+/* (…CSS Ruby 1, Appendix A, but its `rbc` and `text-justify: ruby`, which neither engine has) */
 ruby { display: ruby; }
-/* (…half the size of its base: CSS Ruby 1, Appendix A) */
-rt { display: ruby-text; font-size: 50%; }
+rb { display: ruby-base; white-space: nowrap; }
+rtc { display: ruby-text-container; }
+rt { display: ruby-text; }
+ruby, rb, rt, rtc { unicode-bidi: isolate; }
+rtc, rt { font-variant-east-asian: ruby; text-emphasis: none; text-indent: 0; white-space: nowrap; line-height: 1; }
+rtc, :not(rtc) > rt { font-size: 50%; }
+rtc:lang(zh-TW), :not(rtc) > rt:lang(zh-TW), rtc:lang(zh-Hanb), :not(rtc) > rt:lang(zh-Hanb) { font-size: 30%; }
 
 :link { color: #0000EE; }
 :visited { color: #551A8B; }

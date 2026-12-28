@@ -210,6 +210,26 @@ RSpec.describe "a text's ink" do
     expect(inks([[drawn, [10, 60], [30, 60]]])).to match([[half([0, 0, 255]), [be_within(2).of(191), be_within(2).of(191), 255]]])
   end
 
+  # (…under any operator but `source-over`, each thinned by `globalAlpha` first: X at 10–60 and 40–90, their shadows 60 down)
+  it 'composites a canvas text that casts a shadow as one, by an operator that is not source-over' do
+    text = lambda {|op, style|
+      canvas(<<~JS)
+        context.fillStyle = '#fff'; context.fillRect(0, 0, 150, 80);
+        context.shadowColor = 'red'; context.shadowOffsetY = 70; context.letterSpacing = '-20px'; context.font = '100px Boxes';
+        context.globalCompositeOperation = '#{op}';
+        #{style}; context.fillText('XX', 10, 70);
+      JS
+    }
+    # (…and what shows of white under it)
+    once   = [be_within(2).of(255), be_within(2).of(127), be_within(2).of(127)]
+    twice  = [be_within(2).of(255), be_within(2).of(63), be_within(2).of(63)]
+    points = [[20, 100], [50, 100], [80, 100]]
+    thin   = "context.fillStyle = 'rgb(0 0 255 / 0.5)'"
+    faded  = "context.fillStyle = '#00f'; context.globalAlpha = 0.5"
+
+    expect(inks(%w[xor lighter multiply difference].flat_map {|op| [[text.(op, thin), *points], [text.(op, faded), *points]] })).to all(match([once, twice, once]))
+  end
+
   # (…and so the shadow leaves of the canvas what the shape then goes by)
   it 'composites a canvas shape after its shadow with an operator that clears what is outside of a shape' do
     drawn = ->(operator) {
@@ -291,7 +311,7 @@ RSpec.describe "a text's ink" do
   it 'keeps joined letters, and an emoji of several characters, whole under letter-spacing' do
     picture = ->(style, text) { screenshot(page(%(<p style="font: 40px sans-serif; #{style}">#{text}</p>))).rgba }
 
-    ['سلام', 'سَلَامٌ', '👨‍👩‍👧'].each do |text|
+    ['سلام', 'سَلَامٌ', '👨‍👩‍👧', "1\u{FE0F}\u{20E3}"].each do |text|
       expect(picture.('letter-spacing: 5px', text)).to eq(picture.('', text))
     end
     expect(picture.('letter-spacing: 5px', 'ab')).not_to eq(picture.('', 'ab'))
@@ -354,6 +374,35 @@ RSpec.describe "a text's ink" do
     ])).to eq([%i[blue blue lime lime]])
   end
 
+  # …and of an SVG text, as many CSS pixels from it and as soft whatever scales it, turned with it and with its glyphs, its lines
+  # and its stroke cast as it is; a vertical one's across the page and down it (Firefox; Chrome turns that with the line).
+  it 'draws the shadow of an SVG text' do
+    shadow = ->(style, attributes = '', text = 'X') {
+      %(<svg width=#{INK_CELL} height=#{INK_CELL}><g #{attributes}><text x=20 y=100 style="font: 100px Boxes; fill: #00f; text-shadow: 40px 20px lime; #{style}">#{text}</text></g></svg>)
+    }
+    expect(inks([
+      [shadow.(''), [45, 60], [85, 60], [85, 115], [62, 115], [30, 115]],
+      [shadow.('font-size: 50px', 'transform="translate(-20 -100) scale(2)"'), [45, 60], [85, 60], [85, 115], [62, 115], [30, 115]],
+      [shadow.('', 'transform="rotate(90 45 65)"'), [45, 60], [25, 100], [55, 100], [70, 100]],
+      [shadow.('text-shadow: 40px 20px'), [85, 60]],
+      [shadow.('text-shadow: 40px 20px lime, 60px 0 red'), [85, 60], [110, 40]],
+      [shadow.('fill: none'), [45, 60], [85, 60]],
+      [shadow.('fill: none; stroke: #00f; stroke-width: 10px'), [45, 60], [70, 40], [85, 60], [110, 60]],
+      [shadow.('', '', '<tspan style="text-shadow: none">X</tspan>'), [45, 60], [85, 60]],
+      [shadow.('text-decoration: underline'), [45, 60], [85, 60], [85, 115]]
+    ])).to eq([
+      %i[blue lime lime lime white],
+      %i[blue lime lime lime white],
+      %i[blue lime lime white],
+      %i[black],
+      %i[lime red],
+      %i[white white],
+      %i[white blue white lime],
+      %i[blue white],
+      %i[blue lime lime]
+    ])
+  end
+
   # The offsets are across the page and down it: Firefox's. Chrome turns them with the line, but those of an upright character.
   it 'draws the shadow of a vertical text, and of its marks, as far from them as it says' do
     style = "font: 40px/60px Boxes; writing-mode: vertical-rl; text-emphasis: 'X' red; text-shadow: 10px 60px lime"
@@ -361,6 +410,39 @@ RSpec.describe "a text's ink" do
       [text(style), [50, 30], [83, 30], [60, 90], [93, 90], [14, 30]],
       [text("#{style}; text-orientation: upright"), [52, 35], [81, 35], [62, 95], [91, 95], [14, 35]]
     ])).to all(eq(%i[blue red lime lime white]))
+  end
+
+  # …the marks as far from an upright character as any (a `W` as wide as it is high and an `i` alike), and one of an SVG text's
+  # with its shadow where a turned one's is. Both engines' figures, within 2px.
+  it 'draws the marks and the shadow of an upright character' do
+    style  = 'font: 30px/60px Arial; writing-mode: vertical-rl; text-orientation: upright'
+    image  = screenshot(page(<<~HTML))
+      <p style="#{style}; text-emphasis: dot red">EmW</p>
+      <svg style="position: absolute; left: 100px; top: 0" width=110 height=150><text x=70 y=10 style="#{style}; text-shadow: 20px 5px red">EmW</text></svg>
+    HTML
+    red    = ->(across, down) { across.to_a.product(down.to_a).select {|x, y| image[x, y].then {|r, g, b| r > 200 && g < 90 && b < 90 } }.map(&:first).minmax }
+
+    expect(red.(20...100, 0...150)).to match([be_within(2).of(73), be_within(2).of(75)])
+    expect(red.(100...210, 0...150)).to match([be_within(2).of(177), be_within(2).of(204)])
+  end
+
+  # The line of a control's value has the room its marks need, and is centred in the field with it: the text is lower, and the
+  # marks show as far as the field goes. Chrome's figures, but that its `<button>`s are 36 high, as Firefox's are: Firefox leaves a
+  # field's text where it is without marks. A field with nothing in it has none.
+  it "makes room for emphasis marks in a control's line" do
+    session = page(<<~HTML)
+      <style>input { font: 20px Arial; margin: 0; text-emphasis: dot red; } i { display: inline-block; }</style>
+      <div><input value=Hello><i></i></div><div><input value=Hello style="height: 60px"><i></i></div><div><input><i></i></div>
+      <div><input type=button value=Hello><i></i></div>
+    HTML
+    figures = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('input')].map(input => {
+        const box = input.getBoundingClientRect();
+        return [box.height, input.nextSibling.getBoundingClientRect().bottom - box.top];
+      })
+    JS
+
+    expect(figures).to eq([[29, 25], [66, 43.5], [29, 21], [37, 29]])
   end
 
   # The mark is an X of Boxes at 25px, 12.5 wide and 17.5 high, its middle over the middle of its letter, and its em box on

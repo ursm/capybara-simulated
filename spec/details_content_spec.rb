@@ -240,10 +240,11 @@ RSpec.describe '::details-content' do
     of       = ->(at) { ->(display) { "#{display} #{at} #{computed.fetch(display, 'block')} true" } }
     displays = %w[inline inline-block table-cell table-row table-caption table-column ruby ruby-text contents]
     expect(items['flex']).to eq(displays.map(&of['4 0 10 20']))
-    expect(items['grid']).to eq(displays.map(&of['0 20 1024 20']))
+    # (…a ruby's line is a base, as wide as its content: Chrome and Firefox)
+    expect(items['grid']).to eq(displays.map {|display| of[display == 'ruby' ? '0 20 10 20' : '0 20 1024 20'][display] })
     # (…a legacy box's inline-level children are in an anonymous item, blockified by neither engine; and a table's column is
-    # no box)
-    boxed = displays.map {|display| "#{display} #{display == 'table-column' ? 'none' : '4 0 10 20'} #{display} true" }
+    # no box. A ruby's annotation in none is over an empty base: Firefox and css-ruby, Chrome laying it out as inline)
+    boxed = displays.map {|display| "#{display} #{{'table-column' => 'none', 'ruby-text' => '4 -5 10 20'}.fetch(display, '4 0 10 20')} #{display} true" }
     expect(items['-webkit-box']).to eq(boxed)
     expect(items['block']).to all(end_with('true'))
   end

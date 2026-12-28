@@ -4975,7 +4975,9 @@ pub(crate) fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> boo
     use style::values::specified::box_::{DisplayInside, DisplayOutside};
     arena.get(id).is_some_and(|n| {
         let display = s.get_box().walk_display(n.rendering_tag());
-        display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
+        // (…a ruby's bases and annotations on the lines the ruby is on)
+        let on_lines = || display.inside() == DisplayInside::Flow || crate::walk::is_ruby_internal(s.get_box().clone_display().inside());
+        display.outside() == DisplayOutside::Inline && on_lines() || display.inside() == DisplayInside::Contents
     })
 }
 // The style of the `::first-letter` box `id`, as the walk made it.

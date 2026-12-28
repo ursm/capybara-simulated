@@ -21,7 +21,7 @@ use rustc_hash::FxHashMap;
 
 use crate::layout::{ChunkRoot, InlineBox, Input, MeasureCache, Run, RunText};
 use crate::walk::{Extent, MathTable, Prior, Splice};
-use crate::layout::{DISPLAY_GRID, DISPLAY_TABLE, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_WBR};
+use crate::layout::{DISPLAY_GRID, DISPLAY_RUBY, DISPLAY_TABLE, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_WBR};
 
 #[derive(Default)]
 pub(crate) struct WalkReuse {
@@ -417,11 +417,11 @@ fn input_rel(x: &Input, b: &Base) -> Input {
     x
 }
 
-// Whether a record names a place in the grid stream: a grid's, a table's or a first line's. (Every other record carries
+// Whether a record names a place in the grid stream: a grid's, a table's, a ruby's or a first line's. (Every other record carries
 // a `grid_start` of 0 as it was made, which is no position — rebased as one, a table put in anywhere before a subtree
 // moved its key.)
 pub(crate) fn has_grid(x: &Input) -> bool {
-    (matches!(x.display, DISPLAY_GRID | DISPLAY_TABLE) || x.first_line) && x.grid_start >= 0
+    (matches!(x.display, DISPLAY_GRID | DISPLAY_TABLE | DISPLAY_RUBY) || x.first_line) && x.grid_start >= 0
 }
 
 // A run with the record or inline entry it names made the subtree's own.

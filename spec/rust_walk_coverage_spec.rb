@@ -151,8 +151,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     expect(fixed).to eq([[11, 115], [53.2, 152]])
   end
 
-  # A `<ruby>` is an inline box, its annotation on the line beside its base (Chrome puts the annotation above: a
-  # divergence recorded).
+  # A `<ruby>` is an inline box, its annotation over its base (native_layout_ruby_spec.rb has the rest).
   it 'lays out ruby markup' do
     body = '<p style="font: 16px monospace; width: 120px">some text <ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby> more text</p>'
     expect_layout_golden(body, app: app(body))

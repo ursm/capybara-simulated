@@ -5,7 +5,7 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
-use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
+use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_ROOM, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::direction::T as Direction;
@@ -241,9 +241,9 @@ fn off_band(y: f64, top: f64, h: f64) -> f64 {
 }
 
 // How far from a piece's LEFT edge a place `x` from its start is: as far, or — a piece that reads right to left, its bidi
-// level odd (`TextRow`) — that far back from its right edge.
+// level odd (`TextRow`) — that far back from its right edge, short of a ruby's room there.
 fn across(r: &TextRow, x: f64) -> f64 {
-    if r[13] % 2.0 == 1.0 { r[6] - x } else { x }
+    if r[13] % 2.0 == 1.0 { r[6] - r[TEXT_ROW_ROOM + 1] - x } else { x }
 }
 
 // What the line of the piece `r` added to each space in the stretch of its run's text from `from` on: in the piece, or in the
@@ -1126,7 +1126,17 @@ impl RealmArena {
         }
         let x0 = self.place_x(g, r, &reach, lo);
         let x1 = if lo == hi { x0 } else { self.place_x(g, r, &reach, hi) };
-        Some([r[3] + x0.min(x1), r[3] + x0.max(x1)])
+        // (…with the room a ruby's alignment put round it, where all of that end is in, and the caret there past it: Chrome, Firefox)
+        let [mut on_left, mut on_right] = [lo == reach.from, hi == reach.to];
+        if r[13] % 2.0 != 0.0 {
+            std::mem::swap(&mut on_left, &mut on_right);
+        }
+        let before = if on_left { r[TEXT_ROW_ROOM] } else { 0.0 };
+        let after = if on_right { r[TEXT_ROW_ROOM + 1] } else { 0.0 };
+        Some(match lo == hi {
+            false => [r[3] + x0.min(x1) - before, r[3] + x0.max(x1) + after],
+            true => [r[3] + x0 + if after != 0.0 { after } else { -before }; 2],
+        })
     }
 
     // The rect of what is in a range of `node`'s text of the white space alone `r`, and of the newline after it, of no width; the
@@ -1484,7 +1494,8 @@ impl RealmArena {
     fn space_went_before(&self, g: &TextView, run: usize) -> bool {
         let before = g.runs[..run].iter().zip(&g.texts[..run]).rev().find(|(r, _)| !matches!(r.kind, RUN_OPEN | RUN_CLOSE | RUN_OOF | RUN_FLOAT));
         before.is_some_and(|(r, text)| {
-            r.kind == RUN_TEXT && !crate::walk::preserving(r.ws_mode) && text.as_deref().and_then(|t| t.last()).is_some_and(|&u| crate::rendered::is_collapsible_ws(u))
+            // (…or in a ruby's base, whose text the ruby has)
+            matches!(r.kind, RUN_TEXT | RUN_ATOMIC) && !crate::walk::preserving(r.ws_mode) && text.as_deref().and_then(|t| t.last()).is_some_and(|&u| crate::rendered::is_collapsible_ws(u))
         })
     }
     // …and where in the piece a place in that reach is, from its left edge (`across`): from its start — in a collapsed run,
