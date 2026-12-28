@@ -3566,30 +3566,14 @@ css/css-transforms/animation/canvas-webgl-translate-in-animation.html:
 - "== css/css-transforms/animation/canvas-webgl-translate-in-animation-ref.html (both
   renderings blank)"
 css/css-transforms/animation/transform-interpolation-computed-value.html:
-- Interpolation between perspective(10px) and perspective(2.5px) gives the correct
-  computed value halfway according to computedStyleMap with zoom active.
-- Interpolation between perspective(10px) and perspective(none) gives the correct
-  computed value halfway according to computedStyleMap with zoom active.
 - Interpolation between rotate(0deg) and rotateZ(90deg) gives the correct computed
   value halfway according to computedStyleMap with zoom active.
 - Interpolation between rotate(0deg) and rotateZ(90deg) gives the correct computed
   value halfway according to computedStyleMap.
-- Interpolation between translate(50px, -50px) and translate(100px, 50px) gives the
-  correct computed value halfway according to computedStyleMap with zoom active.
-- Interpolation between translate(50px, 0px) and translate(100px, 0px) gives the correct
-  computed value halfway according to computedStyleMap with zoom active.
-- Interpolation between translateX(0px) and translateX(50px) gives the correct computed
-  value halfway according to computedStyleMap with zoom active.
-- Interpolation between translateX(50px) and translateY(50px) gives the correct computed
-  value halfway according to computedStyleMap with zoom active.
-- Interpolation between translateX(50px) and translateZ(50px) gives the correct computed
-  value halfway according to computedStyleMap with zoom active.
 - Interpolation between translateY(0%) and translateX(50%) gives the correct computed
   value halfway according to computedStyleMap with zoom active.
 - Interpolation between translateY(0%) and translateX(50%) gives the correct computed
   value halfway according to computedStyleMap.
-- Interpolation between translateZ(50px) and translateX(50px) gives the correct computed
-  value halfway according to computedStyleMap with zoom active.
 css/css-transforms/animation/transform-interpolation-inline-value.html:
 - Interpolation between rotate(0deg) and rotateZ(90deg) gives the correct computed
   value halfway according to commitStyles.
