@@ -708,7 +708,7 @@ fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64, vertic
         let font = s.get_font();
         let size = font_size(&s);
         let metrics = || {
-            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)));
+            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font))).map(|face| face.setting(font));
             face.map_or([0.0; 3], |f| [crate::walk::js_round(f.asc * size * scale) / scale, crate::walk::js_round(f.desc * size * scale) / scale, f.xh * size])
         };
         let b = s.get_box();

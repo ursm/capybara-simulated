@@ -10,31 +10,73 @@ use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use harfrust::{Direction, Feature, ShapeOptions, ShaperData, Tag, UnicodeBuffer};
-use skrifa::instance::{LocationRef, Size};
+use harfrust::{Direction, Feature, ShapeOptions, Shaper, ShaperData, ShaperInstance, Tag, UnicodeBuffer};
+use skrifa::instance::{Location, LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::canvas_path::Ring;
 use crate::font::{FileBytes, Synthesis};
 
-// A face text is shaped and drawn in: its file's bytes, the index of the face in them (a collection — a `.ttc` — holds
-// several), and its shaping tables, parsed once. Mapped once per process (`face`).
+// A face text is shaped and drawn in: the font of its file, where in its design space it is set (nowhere, for a font at its
+// default instance), and its vertical metrics (font.rs `vertical_metrics`) there, which a line it sets a character of is
+// laid out by. Made once per process (`face`).
 struct Face {
+    file: Arc<FontFile>,
+    location: Location,
+    instance: ShaperInstance,
+    vertical: Option<crate::font::VerticalMetrics>,
+    // Whether the shaper sets a character by another glyph than the one mapped there (its GSUB's `FeatureVariations`).
+    substitutes: bool,
+}
+// …a font, of all its instances: its file's bytes, the index of the font in them (a collection — a `.ttc` — holds
+// several), and its shaping tables, parsed once.
+struct FontFile {
     data: FileBytes,
     index: u32,
     shaper: ShaperData,
     // The features its GSUB has (a feature record of any script).
     features: Vec<[u8; 4]>,
-    // …and its vertical metrics (font.rs `vertical_metrics`), which a line it sets a character of is laid out by.
-    vertical: Option<crate::font::VerticalMetrics>,
     // Whether it draws colour glyphs (a `COLR`, `CBDT`, `sbix` or `SVG ` table): an emoji presentation's face.
     colour: bool,
 }
 
-impl Face {
+impl FontFile {
+    fn read(name: &str) -> Option<FontFile> {
+        let (path, index) = crate::font::face_file(name);
+        let (data, index) = (crate::font::file_bytes(path)?, index & 0xFFFF);
+        let (shaper, features, colour) = {
+            let font = FontRef::from_index(&data, index).ok()?;
+            let colour = [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|tag| font.table_data(skrifa::Tag::new(tag)).is_some());
+            (ShaperData::new(&font), gsub_features(&font), colour)
+        };
+        Some(FontFile { data, index, shaper, features, colour })
+    }
     fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(&self.data, self.index).expect("a face `face` parsed")
+        FontRef::from_index(&self.data, self.index).expect("a font `read` parsed")
+    }
+}
+
+impl Face {
+    // The face `name` (`font::face_name`) of `file`.
+    fn of(file: Arc<FontFile>, name: &str) -> Option<Face> {
+        let (location, instance, vertical, substitutes) = {
+            let (font, location) = crate::font::font_in(&file.data, name)?;
+            let instance = ShaperInstance::from_coords(&font, location.coords().iter().copied());
+            let substitutes = !LocationRef::from(&location).is_default() && varies_glyphs(&font);
+            let vertical = crate::font::vertical_metrics(&font, (&location).into());
+            (location, instance, vertical, substitutes)
+        };
+        Some(Face { file, location, instance, vertical, substitutes })
+    }
+    fn font(&self) -> FontRef<'_> {
+        self.file.font()
+    }
+    fn at(&self) -> LocationRef<'_> {
+        (&self.location).into()
+    }
+    fn shaper<'a>(&'a self, font: &FontRef<'a>) -> Shaper<'a> {
+        self.file.shaper.shaper(font).instance(Some(&self.instance)).build()
     }
     fn maps(&self, c: char) -> bool {
         self.font().charmap().map(c).is_some()
@@ -43,12 +85,16 @@ impl Face {
         f64::from(self.font().metrics(Size::unscaled(), LocationRef::default()).units_per_em)
     }
     fn has(&self, tag: &[u8; 4]) -> bool {
-        self.features.contains(tag)
+        self.file.features.contains(tag)
     }
     // The advance in ems of `c`'s glyph, None where the face does not map it.
     fn advance(&self, c: char) -> Option<f64> {
         let font = self.font();
-        let units = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(font.charmap().map(c)?)?;
+        let glyph = font.charmap().map(c)?;
+        if self.substitutes {
+            return Some(self.shaped(c.encode_utf8(&mut [0; 4]), &[]));
+        }
+        let units = font.glyph_metrics(Size::unscaled(), self.at()).advance_width(glyph)?;
         Some(f64::from(units) / self.upem())
     }
     // …and of `text` shaped with `features` on.
@@ -58,13 +104,13 @@ impl Face {
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
-        let glyphs = self.shaper.shaper(&font).build().shape(buffer, ShapeOptions::new().features(&features));
+        let glyphs = self.shaper(&font).shape(buffer, ShapeOptions::new().features(&features));
         f64::from(glyphs.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>()) / self.upem()
     }
 }
 
-// The face fontconfig named (`font::face_name`), mapped the first time it is asked for — None where it is none skrifa
-// parses.
+// The face fontconfig named (`font::face_name`), made the first time it is asked for — None where it is none skrifa
+// parses — of the file its font's other instances are of.
 fn face(name: &str) -> Option<Arc<Face>> {
     static FACES: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
     let mut faces = FACES.get_or_init(Default::default).lock().ok()?;
@@ -72,19 +118,29 @@ fn face(name: &str) -> Option<Arc<Face>> {
     if let Some(known) = faces.get(name) {
         return known.clone();
     }
-    faces
-        .entry(name.to_owned())
-        .or_insert_with(|| {
-            let (path, index) = crate::font::face_file(name);
-            let data = crate::font::file_bytes(path)?;
-            let (shaper, features, vertical, colour) = {
-                let font = FontRef::from_index(&data, index).ok()?;
-                let colour = [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|tag| font.table_data(skrifa::Tag::new(tag)).is_some());
-                (ShaperData::new(&font), gsub_features(&font), crate::font::vertical_metrics(&font), colour)
-            };
-            Some(Arc::new(Face { data, index, shaper, features, vertical, colour }))
-        })
-        .clone()
+    let (path, index) = crate::font::face_file(name);
+    let font = crate::font::face_name(path, index & 0xFFFF);
+    let file = faces.get(&font).map(|known| known.as_ref().map(|face| face.file.clone())).unwrap_or_else(|| FontFile::read(&font).map(Arc::new));
+    let made = |name: &str| file.clone().and_then(|file| Face::of(file, name)).map(Arc::new);
+    let face = made(name);
+    if font != name {
+        faces.entry(font).or_insert_with_key(|font| made(font));
+    }
+    faces.insert(name.to_owned(), face.clone());
+    face
+}
+
+// The face `name` with its axes set to `axes` over those of the named instance it is (`font::name_at`), None for a face not
+// read.
+pub(crate) fn instance_name(name: &str, axes: &[crate::font::Axis]) -> Option<String> {
+    let face = face(name)?;
+    let font = face.font();
+    let location = font.axes().location(crate::font::named_instance(&font, name).into_iter().chain(axes.iter().copied()));
+    Some(crate::font::name_at(name, &location))
+}
+// …the axes it has, each with the most it takes.
+pub(crate) fn axes(name: &str) -> Vec<crate::font::Axis> {
+    face(name).map_or_else(Vec::new, |face| face.font().axes().iter().map(|axis| (axis.tag(), axis.max_value())).collect())
 }
 
 // The face fontconfig finds for `pattern` (a character's `:charset=`, its presentation), asked once per process: the
@@ -131,7 +187,7 @@ fn sets_itself(own: &Face, c: char) -> bool {
 // own (Chrome: `⚓\u{FE0F}` in `Arial, 'Noto Sans Symbols'` is the system's colour emoji face's, `⚓` and `⚓\u{FE0E}` the
 // symbols face's; in `Arial, E`, E a colour emoji `@font-face`, E's).
 fn presents(own: &Face, c: char, presentation: &str) -> bool {
-    if emoji_presented(u32::from(c), presentation) { own.colour && own.maps(c) } else { sets_itself(own, c) }
+    if emoji_presented(u32::from(c), presentation) { own.file.colour && own.maps(c) } else { sets_itself(own, c) }
 }
 // …of the face `name` (`font::face_name`): whether a family of a `font-family` list that names it takes `c` (CSS Fonts 4
 // §5, "if … the matched face does not contain a glyph for the character to be rendered, the next family name is
@@ -277,6 +333,15 @@ pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<[Opti
     Some(ascii)
 }
 
+// …and those of a variable font's face whose glyphs its instance substitutes (`Face::substitutes`), None for any other.
+pub(crate) fn substituted_advances(name: &str) -> Option<[Option<f64>; 128]> {
+    // (…asked of every face registered: one at its default instance is none, and its file not read for it)
+    if !name.contains('\0') || !face(name)?.substitutes {
+        return None;
+    }
+    caps_advances(name, crate::font::Caps::Normal)
+}
+
 // The line's own face: the one `handle` (font.rs) names, or — where it is a split, of `unicode-range`s or of the families of
 // its list — the member a character picks, in the presentation the character `next` after it asks for; its
 // `size-adjust`, and the bold and slant it synthesizes.
@@ -364,6 +429,11 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
 fn ignorable(c: char) -> bool {
     matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
+// Whether a font's GSUB sets other glyphs at some of its instances (its `FeatureVariations`).
+fn varies_glyphs(font: &FontRef) -> bool {
+    use skrifa::raw::TableProvider;
+    font.gsub().is_ok_and(|gsub| gsub.feature_variations().is_some())
+}
 // The features a face's GSUB has (a feature record of any script).
 fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
     use skrifa::raw::TableProvider;
@@ -411,7 +481,7 @@ fn shape(text: &str, handle: i32, size: f64, off: &[&[u8; 4]], rtl: bool) -> (Ve
     for (run, rtl_run) in ordered {
         let font = run.face.font();
         let scale = size * run.size / run.face.upem();
-        let shaper = run.face.shaper.shaper(&font).build();
+        let shaper = run.face.shaper(&font);
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
@@ -554,7 +624,7 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
         };
         pen.origin = (g.x, -g.y);
         let first = pen.rings.len();
-        let settings = DrawSettings::unhinted(Size::new((g.scale * upem) as f32), LocationRef::default());
+        let settings = DrawSettings::unhinted(Size::new((g.scale * upem) as f32), g.face.at());
         if outline.draw(settings, &mut pen).is_ok() {
             pen.close();
         }
@@ -605,10 +675,12 @@ pub(crate) fn own_underline(handle: i32) -> Option<[f64; 2]> {
     use skrifa::raw::TableProvider;
     let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
     let face = face(&name)?;
-    let post = face.font().post().ok()?;
+    let font = face.font();
+    let post = font.post().ok()?;
     let of = |units: f64| units * scale / face.upem();
-    let thickness = f64::from(post.underline_thickness().to_i16());
-    (thickness > 0.0).then(|| [of(-f64::from(post.underline_position().to_i16())), of(thickness)])
+    let at = |units: i16, tag: &[u8; 4]| f64::from(units) + crate::font::metric_delta(&font, face.at(), tag);
+    let (position, thickness) = (at(post.underline_position().to_i16(), b"undo"), at(post.underline_thickness().to_i16(), b"unds"));
+    (thickness > 0.0).then(|| [of(-position), of(thickness)])
 }
 
 // The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `outlines` has
@@ -871,9 +943,11 @@ fn em_split(face: &Face) -> Option<f64> {
     use skrifa::raw::TableProvider;
     let font = face.font();
     let (asc, desc) = match font.os2() {
-        Ok(os2) => (f64::from(os2.s_typo_ascender()), f64::from(os2.s_typo_descender())),
-        Err(_) => font.hhea().ok().map(|h| (f64::from(h.ascender().to_i16()), f64::from(h.descender().to_i16())))?,
+        Ok(os2) => (os2.s_typo_ascender(), os2.s_typo_descender()),
+        Err(_) => font.hhea().ok().map(|h| (h.ascender().to_i16(), h.descender().to_i16()))?,
     };
+    let at = |units: i16, tag: &[u8; 4]| f64::from(units) + crate::font::metric_delta(&font, face.at(), tag);
+    let (asc, desc) = (at(asc, b"hasc"), at(desc, b"hdsc"));
     (asc - desc > 0.0).then(|| asc / (asc - desc))
 }
 

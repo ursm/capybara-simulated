@@ -219,10 +219,10 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
     let overrides = own_face.map_or([None; 3], |k| faces[k].overrides);
     let handle = match own_at {
         None => -1,
-        Some(at) if candidates.len() > 1 => stack_handle((cid, realm(scope, cid).face_list_gen), &faces, at, &candidates),
+        Some(at) if candidates.len() > 1 => stack_handle((cid, realm(scope, cid).face_list_gen), &faces, styling, at, &candidates),
         Some(at) => {
             let h = candidates[at].1.as_deref().map_or(-1, crate::font::register_path);
-            own_face.map_or(h, |k| faces[k].set(h))
+            own_face.map_or(h, |k| faces[k].set(h, styling))
         }
     };
     let resolved = (handle, overrides);
@@ -239,14 +239,15 @@ fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, styli
     crate::font_faces::unknown_families(faces, family, styling).into_iter().filter(|(name, quoted)| crate::font_files::installed(name, *quoted, styling)).collect()
 }
 
-// A split registered as one face: each candidate its own registered face — a downloaded one under its `size-adjust` — in
-// pick order with its `@font-face` metric overrides (its vertical metrics raise the line a run's characters select it on,
-// font.rs `run_vmax`) and its ranges. The candidate at `own` is the stack's primary — what a character no candidate sets
-// is measured by, and what a `ch` is (style_fonts.rs). -1 where any candidate has no file native reads. A candidate one no character has
-// asked for (`asks`) is a member that asks as one does (`StackMember::wanted`, of the realm and the generation of its face
-// list `list`), measured past where it has no file yet (`None`).
+// A split registered as one face: each candidate its own registered face — a downloaded one as its rule sets it for
+// `styling` (font_faces.rs `set`) — in pick order with its `@font-face` metric overrides (its vertical metrics raise the
+// line a run's characters select it on, font.rs `run_vmax`) and its ranges. The candidate at `own` is the stack's primary
+// — what a character no candidate sets is measured by, and what a `ch` is (style_fonts.rs). -1 where any candidate has no
+// file native reads. A candidate one no character has asked for (`asks`) is a member that asks as one does
+// (`StackMember::wanted`, of the realm and the generation of its face list `list`), measured past where it has no file yet
+// (`None`).
 type Candidate = (Option<usize>, Option<String>, bool);
-fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: usize, candidates: &[Candidate]) -> i32 {
+fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], styling: Styling, own: usize, candidates: &[Candidate]) -> i32 {
     let mut primary = -1;
     let mut members = Vec::new();
     for (at, (k, path, asks)) in candidates.iter().enumerate() {
@@ -258,7 +259,7 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
             continue;
         };
         let h = crate::font::register_path(path);
-        let h = face.map_or(h, |f| f.set(h));
+        let h = face.map_or(h, |f| f.set(h, styling));
         if h < 0 {
             return -1;
         }
@@ -331,9 +332,9 @@ pub(crate) fn apart_face(faces: &[crate::font_faces::FaceRecord], files: &[Optio
         let handle = match &candidates[..] {
             [(_, path, _)] => {
                 let handle = path.as_deref().map_or(-1, crate::font::register_path);
-                face.map_or(handle, |face| face.set(handle))
+                face.map_or(handle, |face| face.set(handle, styling))
             }
-            _ => stack_handle((-1, 0), faces, at, &candidates),
+            _ => stack_handle((-1, 0), faces, styling, at, &candidates),
         };
         Ok::<_, std::convert::Infallible>((handle, face.map_or([None; 3], |face| face.overrides)))
     });

@@ -111,16 +111,14 @@ fn traits(styling: Styling) -> String {
 // extra-condensed faces is set in the semi-condensed one). The faces are the family's the stack ASKED for (`asked`),
 // where the face is listed under that name — a face of `Noto Serif` listed as `Noto Serif ExtraCondensed` too is that
 // name's only width, as Chrome and Firefox set it — else its first family's (a generic's, which names none of them).
-// fontconfig's own face where it is as near as any (of two files of one face, the one it prefers), or where it is a
-// variable font's, whose file lists no face to pick from (fontconfig.rs `family_faces`) — but not where it is a file no
-// text is set in, a Type 1 twin of a face that fontconfig has at another weight than the SFNT one.
+// fontconfig's own face where it is as near as any (of two files of one face, the one it prefers) — but not where it is a
+// file no text is set in, a Type 1 twin of a face that fontconfig has at another weight than the SFNT one. A variable
+// font's faces are its named instances (fontconfig.rs `family_faces`), and nothing between them: Chrome and Firefox set an
+// installed one by none of its axes, `font-variation-settings` and optical sizing included (CSS Fonts 4 §7.2 would).
 fn styled(face: String, asked: Option<&str>, styling: Styling) -> String {
     let Some(families) = face_families(&face) else { return face };
     let family = asked.and_then(|a| families.iter().find(|f| f.eq_ignore_ascii_case(a))).unwrap_or(&families[0]);
-    let (faces, variable) = &*family_faces(family);
-    if variable.iter().any(|file| file == crate::font::face_file(&face).0) {
-        return face;
-    }
+    let faces = &*family_faces(family);
     let styling = if plain(faces) { styling.italic_for_oblique() } else { styling };
     let distance = |listed: &Listed| {
         let stretch = crate::fontconfig::percent_of_width(listed.width);
@@ -152,7 +150,7 @@ fn plain(faces: &[Listed]) -> bool {
     slots.contains(&(false, false)) && slots.len() == faces.len() && faces.iter().all(|listed| upright_or_italic(listed) && listed.width == faces[0].width)
 }
 // …the family's faces, listed once, and the families a face is listed under.
-fn family_faces(family: &str) -> std::sync::Arc<(Vec<Listed>, Vec<String>)> {
+fn family_faces(family: &str) -> std::sync::Arc<[Listed]> {
     kept(&FAMILIES, family.to_lowercase(), || Some(crate::fontconfig::family_faces(family).into())).unwrap_or_default()
 }
 fn face_families(face: &str) -> Option<std::sync::Arc<[String]>> {
@@ -241,7 +239,7 @@ type Kept<T = String, K = (String, Styling)> = OnceLock<Mutex<HashMap<K, Option<
 static MATCHED: Kept<(String, Vec<String>), String> = OnceLock::new();
 static INSTALLED: Kept = OnceLock::new();
 static LOCAL: Kept<String, String> = OnceLock::new();
-static FAMILIES: Kept<std::sync::Arc<(Vec<Listed>, Vec<String>)>, String> = OnceLock::new();
+static FAMILIES: Kept<std::sync::Arc<[Listed]>, String> = OnceLock::new();
 static FACE_FAMILIES: Kept<std::sync::Arc<[String]>, String> = OnceLock::new();
 static FIRST: Kept<String, String> = OnceLock::new();
 
@@ -301,10 +299,10 @@ mod tests {
     // The listing of the face `face` among its first family's.
     fn listed(face: &str) -> Option<crate::fontconfig::Listed> {
         let families = crate::fontconfig::face_families(face)?;
-        family_faces(&families[0]).0.iter().find(|listed| listed.face == face).cloned()
+        family_faces(&families[0]).iter().find(|listed| listed.face == face).cloned()
     }
     fn widths(family: &str) -> Vec<i32> {
-        family_faces(family).0.iter().map(|listed| listed.width).collect()
+        family_faces(family).iter().map(|listed| listed.width).collect()
     }
 
     #[test]
@@ -335,7 +333,7 @@ mod tests {
         // or 500 the other of the two before any lighter; a lighter one the next lighter, a heavier one the next heavier)
         let family = "Noto Sans";
         let upright: Vec<f64> = {
-            let mut weights: Vec<f64> = family_faces(family).0.iter().filter(|l| l.width == 100 && l.slant == 0).map(|l| crate::fontconfig::css_weight(f64::from(l.weight))).collect();
+            let mut weights: Vec<f64> = family_faces(family).iter().filter(|l| l.width == 100 && l.slant == 0).map(|l| crate::fontconfig::css_weight(f64::from(l.weight))).collect();
             weights.sort_by(f64::total_cmp);
             weights.dedup();
             weights
@@ -354,7 +352,7 @@ mod tests {
         assert_eq!(at(300.0), below(300.0).or(above(300.0)));
         assert_eq!(at(950.0), above(950.0).or(below(950.0)));
         // (…and the slant before it: an italic of any weight is an italic face where the family has one)
-        if family_faces(family).0.iter().any(|l| l.width == 100 && l.slant == crate::fontconfig::SLANT_ITALIC) {
+        if family_faces(family).iter().any(|l| l.width == 100 && l.slant == crate::fontconfig::SLANT_ITALIC) {
             let italic = stack(family, Styling::of(600.0, Slant::Italic, 100.0)).and_then(|f| listed(&f));
             assert_eq!(italic.map(|l| l.slant), Some(crate::fontconfig::SLANT_ITALIC));
         }

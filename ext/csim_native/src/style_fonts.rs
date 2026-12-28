@@ -71,6 +71,7 @@ impl FontMetricsProvider for Metrics {
         let key = crate::walk::face_key(font);
         let Some(face) = self.faces.with(|faces| faces.for_metrics(key)) else { return FontMetrics::default() };
         let size = size.px();
+        let face = face.varied(font, size);
         let (zero, cap, ic) = crate::font::with_font(face.handle, |m| (m.zero_advance(), m.cap_height(), m.ideographic_advance())).unwrap_or((0.5, None, None));
         let em = |v: f64| Length::new(v as f32 * size);
         FontMetrics {
@@ -86,7 +87,8 @@ impl FontMetricsProvider for Metrics {
     // …a line box's own (`walk::normal_line_height`), as Chrome and Firefox resolve the units by.
     fn normal_line_height(&self, font: &style::properties::style_structs::Font) -> Option<Length> {
         let face = self.faces.with(|faces| faces.for_line_height(crate::walk::face_key(font)))?;
-        let size = f64::from(font.font_size.computed_size().px());
+        let size = font.font_size.computed_size().px();
+        let (face, size) = (face.varied(font, size), f64::from(size));
         Some(Length::new(crate::walk::normal_line_height(size, face.asc, face.desc, face.gap) as f32))
     }
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Layout
+
+- **A variable font is measured and drawn at the instance the style asks for**: `font-weight`, `font-stretch`, `font-style` and the
+  size (`font-optical-sizing`) set its axes, within the ranges its `@font-face` declares, and `font-variation-settings`, the
+  rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at
+  its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
+  instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content
