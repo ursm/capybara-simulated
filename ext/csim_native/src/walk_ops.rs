@@ -236,7 +236,7 @@ const FACE_ROUNDS: u32 = 3;
 // declines by reason.
 #[derive(Default)]
 pub(crate) struct LayoutCounts {
-    passes: u32,
+    pub(crate) passes: u32,
     walked: u32,
     declined: std::collections::BTreeMap<String, u32>,
 }

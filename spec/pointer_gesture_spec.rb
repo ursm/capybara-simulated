@@ -121,8 +121,10 @@ RSpec.describe 'pointer gestures' do
     expect(log).to include('lost at #document')
     gesture { "hooks['mousedown:a1'] = (e) => e.target.remove()" }
     session.find('#a1').click
-    # (…over what held it, still hovered: no boundary event, its ancestors `:hover` all along)
-    expect(log.drop_while {|l| !l.start_with?('mousedown') }.drop(1)).to eq(['pointerup a b0 bs0 d0 act:', 'mouseup a b0 bs0 d1 act:'])
+    # (…over what held it, `:hover` all along: an over there, no out — Chrome 159 and Firefox 162, 2026-12-28)
+    expect(log.drop_while {|l| !l.start_with?('mousedown') }.drop(1)).to eq([
+      'pointerover a b-1 bs1 d0 act:', 'mouseover a b0 bs1 d0 act:', 'pointerup a b0 bs0 d0 act:', 'mouseup a b0 bs0 d1 act:'
+    ])
     expect(session.evaluate_script("states(':hover')")).to eq('out/a')
   end
 

@@ -1267,8 +1267,40 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
 fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let hit = painting(scope, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
+    let cid = crate::dom::realm_id(scope);
+    let hit = topmost(scope, cid, x, y);
     rv.set(crate::dom::node_value(scope, hit));
+}
+// The topmost element a hit at the point of realm `cid`'s viewport lands on (`Painting::hit`), none for none: the last one asked
+// for, where nothing a hit test sees has moved since. A user's click asks for one place over and over — what is over its
+// target, what it lands on, where its press and its release are.
+pub(crate) fn topmost(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<NodeId> {
+    let now = crate::dom::dom(scope).arena.timeline_time(cid);
+    let seen = Seen::of(crate::dom::realm(scope, cid), now, [x, y]);
+    if let Some((_, hit)) = crate::dom::realm(scope, cid).last_hit.as_ref().filter(|(at, _)| seen.as_ref() == Some(at)) {
+        return *hit;
+    }
+    let hit = painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten();
+    crate::dom::realm(scope, cid).last_hit = seen.map(|seen| (seen, hit));
+    hit
+}
+// What a hit test sees, and the point it is asked at: the layout of the document as it is, with the styles that show in one
+// (style.rs `layout_relevant_change`) and its top layer (dom.rs `set_state`), its scroll offsets and its animations at a time.
+#[derive(PartialEq)]
+pub(crate) struct Seen {
+    point: [f64; 2],
+    layout: [u32; 3],
+    passes: u32,
+    scroll: u32,
+    now: f64,
+}
+impl Seen {
+    // (…none before it is laid out, nor in a view transition, whose phases move none of it)
+    fn of(arena: &RealmArena, now: f64, point: [f64; 2]) -> Option<Self> {
+        let layout = arena.laid_out_at.filter(|&at| at == crate::walk_ops::layout_state(arena) && arena.view_transition.is_none())?;
+        let scroll = arena.generations.get(crate::dom::GEN_SCROLL);
+        Some(Seen { point, layout, passes: arena.layout_counts.passes, scroll, now })
+    }
 }
 // Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
 // however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window) — nor anywhere in a
@@ -1308,8 +1340,9 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let cid = crate::dom::realm_id(scope);
+    let Some(hit) = topmost(scope, cid, x, y) else { return rv.set(crate::dom::node_value(scope, Some(target))) };
     let at = painting(scope, |p| {
-        let hit = p.hit(x, y, false).first().copied()?;
         let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
         // (…an option is picked in its `<select>`'s picker, which is in no box of the page's but for a customizable one's)
         let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option")) || p.arena.picker_option(target).is_some();
@@ -1367,8 +1400,7 @@ fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let Some(&[tx, ty, tw, th]) = crate::dom::f64_arg(args.get(3)).first_chunk::<4>() else { return };
     let [vw, vh] = crate::viewport::here(scope);
     let cid = crate::dom::realm_id(scope);
-    let Some(hit) = painting(scope, |p| p.hit(x, y, false)) else { return };
-    let hit = hit.first().copied();
+    let hit = topmost(scope, cid, x, y);
     let arena = crate::dom::realm(scope, cid);
     let other = if arena.is_inert(target) {
         hit.or_else(|| arena.parent_of(target).or_else(|| arena.get(target)?.host))
@@ -1419,7 +1451,7 @@ fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Opt
     if x < 0.0 || y < 0.0 || x > vw || y > vh {
         return None;
     }
-    let hit = painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
+    let hit = topmost(scope, cid, x, y)?;
     crate::geometry::flat_inclusive_ancestor(crate::dom::realm(scope, cid), id, hit).then_some([x, y])
 }
 // __dom.obscured(nid) -> whether a click at the element's centre would NOT land on it or a descendant (`click_point`) —

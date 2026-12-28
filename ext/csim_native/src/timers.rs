@@ -731,6 +731,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "stepRenderAt", step_render_at);
     register(scope, ns, "stepRendered", step_rendered);
     register(scope, ns, "stepAnimFrameAt", step_anim_frame_at);
+    register(scope, ns, "stepLookAt", step_look_at);
     register(scope, ns, "stepPin", step_pin);
     register(scope, ns, "agentRealms", agent_realms);
     register(scope, ns, "agentSettleGen", agent_settle_gen);
@@ -1639,9 +1640,12 @@ const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before t
 const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the animations'
 const RENDER_CANVASES: u8 = 17; // what an OffscreenCanvas drew pushed to the `<canvas>` that shows it
 const RENDER_VIEW_TRANSITION: u8 = 18; // "perform pending transition operations"
+const RENDER_POINTER: u8 = 19; // the look at what is under a pointer that stays, on the layout before the update's own
 const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
-const RENDER_ORDER: [u8; 17] = [
+const RENDER_ORDER: [u8; 18] = [
     RENDER_REVEAL,
+    // (…as Chrome has it, ahead of the scroll events and the animation frame callbacks: what those change is the next update's)
+    RENDER_POINTER,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
     // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
@@ -1667,11 +1671,14 @@ const RENDER_ORDER: [u8; 17] = [
     RENDER_MUTATIONS,
 ];
 
-// A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and
-// where it is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its
-// first step has been named. One begun in another's step (a spin of the event loop a callback ran) is on top of it until it ends.
+// A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and where it
+// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its first step has
+// been named; and the realms of those it started an animation in, a transform's looked at under a pointer that stays as it
+// starts, which is told nothing of where it goes (`render_ends`). One begun in another's step (a spin of the event loop a
+// callback ran) is on top of it until it ends.
 pub(crate) struct RenderUpdate {
     realms: Vec<i32>,
+    animated: Vec<i32>,
     step: usize,
     realm: usize,
     stepping: bool,
@@ -1711,6 +1718,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         RENDER_VIEW_TRANSITION => arena.realm_state(realm).is_some_and(|s| s.view_transition.is_some()),
         RENDER_FULLSCREEN => arena.owes_fullscreen_events(realm),
         RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
+        RENDER_POINTER => crate::pointer::under_pointer(arena, realm) && pointer_look_due(scope, realm),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
         // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
         RENDER_MEDIA => {
@@ -1732,6 +1740,16 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
     }
 }
 
+// Whether what the pointer is on in realm `realm`'s document is to be looked for in this update: a look was asked for
+// (pointer.rs `owe_look`), what was there is out of the document, or the page or an animation asked for the update (`frames_owed`) — which a change observations are owed for alone
+// did not.
+fn pointer_look_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
+    look_owed(&dom(scope).arena, realm) || frames_owed(scope, true)
+}
+fn look_owed(arena: &crate::dom::RealmArena, realm: i32) -> bool {
+    arena.realm_state(realm).is_some_and(|s| s.generations.get(crate::dom::GEN_OBSERVATIONS) & crate::observations::POINTED != 0)
+}
+
 // The style engines of `realms` told the rendering update has begun, or ended (`Animations::in_update`): what its
 // steps' style flushes make before its "update animations and send events" is its own.
 fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bool) {
@@ -1747,7 +1765,7 @@ fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bo
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &mut dom(scope).arena.event_loop;
     event_loop.rendered = Some(event_loop.now());
-    event_loop.renders.push(RenderUpdate { realms: Vec::new(), step: 0, realm: 0, stepping: false });
+    event_loop.renders.push(RenderUpdate { realms: Vec::new(), animated: Vec::new(), step: 0, realm: 0, stepping: false });
 }
 
 // __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * RENDER_STEPS + step`, or -1
@@ -1776,6 +1794,11 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
             {
                 state.timers.focus_fixup_owed = false;
             }
+            if step == RENDER_COMMIT
+                && let Some(update) = dom(scope).arena.event_loop.renders.last_mut()
+            {
+                update.animated.push(realm);
+            }
             // (…and the document revealed from here on)
             if step == RENDER_REVEAL
                 && let Some(doc) = dom(scope).arena.realm_document(realm)
@@ -1788,11 +1811,23 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 
 // __dom.renderEnds() — the rendering update begun last is over, however it ended: its documents' style engines out of
-// it, but those an update it was begun under holds, which goes on.
+// it, but those an update it was begun under holds, which goes on — and what they changed themselves asking for no other
+// update to look under the pointer at (pointer.rs `still_op`), but a transform's animation it started.
 fn render_ends(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let renders = &mut dom(scope).arena.event_loop.renders;
     let Some(update) = renders.pop() else { return };
     let done: Vec<i32> = update.realms.into_iter().filter(|r| !renders.iter().any(|u| u.stepping && u.realms.contains(r))).collect();
+    let arena = &mut dom(scope).arena;
+    for &realm in &done {
+        if let Some(st) = arena.realm_state_mut(realm) {
+            crate::pointer::looked(st);
+        }
+    }
+    for realm in update.animated {
+        if dom(scope).styles.get(&realm).is_some_and(|engine| engine.animates_transform()) {
+            crate::pointer::owe_look(scope, realm);
+        }
+    }
     set_in_update(scope, &done, false);
 }
 
@@ -1853,6 +1888,20 @@ fn step_render_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn step_rendered(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &dom(scope).arena.event_loop;
     rv.set_bool(event_loop.rendered == Some(event_loop.now()));
+}
+
+// __dom.stepLookAt(limit) -> whether a look at what is under the pointer is owed (pointer.rs `owe_look`), the clock moved on to
+// the next rendering opportunity for it, within `limit`: a transition the step's update started is looked at as it starts, not
+// as far into it as the step ends.
+fn step_look_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
+    let arena = &dom(scope).arena;
+    let at = arena.event_loop.clock.max(arena.event_loop.next_frame());
+    let owed = at <= limit && arena.event_loop_realms().into_iter().any(|realm| !arena.rendering_suppressed(realm) && look_owed(arena, realm));
+    if owed {
+        move_clock(scope, at);
+    }
+    rv.set_bool(owed);
 }
 
 // __dom.stepAnimFrameAt(limit) -> whether an animation the style engine runs in any of the event loop's realms needs a

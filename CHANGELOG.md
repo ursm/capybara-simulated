@@ -49,6 +49,11 @@
 
 ### Input
 
+- **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
+  gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
+  frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
+  frame's load or an animation, and for no other change. A click's press and release are at what is there when each comes: a
+  `mousedown` listener that hides its element has the `mouseup` go to what was under it.
 - **A window that loses the system focus** — to a pop-up a click opened, as it closes — has its focused element's `change`, `blur`
   and `focusout` before its own `blur`, `:focus` matches nothing in it, and the element's `focus` and `focusin` come as it is back.
 

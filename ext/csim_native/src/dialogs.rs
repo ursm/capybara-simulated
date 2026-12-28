@@ -116,9 +116,13 @@ impl RealmArena {
                 self.set_state(id, bits);
             }
         }
-        if let Some(parent) = parent.filter(|&p| hovered.is_some() && self.hover.is_none() && self.is_element(p) && self.is_connected(p)) {
-            let bits = self.get(parent).map_or(0, |n| n.state);
-            self.set_state(parent, bits | STATE_HOVERED);
+        if hovered.is_some() && self.hover.is_none() {
+            if let Some(parent) = parent.filter(|&p| self.is_element(p) && self.is_connected(p)) {
+                let bits = self.get(parent).map_or(0, |n| n.state);
+                self.set_state(parent, bits | STATE_HOVERED);
+            }
+            self.hover_lost = true;
+            self.note_observers();
         }
         changed
     }

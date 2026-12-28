@@ -2075,7 +2075,7 @@ pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl
 // The caret position at the viewport point (`x`, `y`) of realm `cid` (`caret_from_point`), in the element a hit there
 // lands on — none where it lands on none.
 fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<(NodeId, u32)> {
-    let hit = crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
+    let hit = crate::hit_test::topmost(scope, cid, x, y)?;
     let n = crate::dom::realm(scope, cid).get(hit)?;
     // (…its start: Chrome, and Firefox where it holds nothing for where it can't be shown)
     if n.is_html_named("canvas") {

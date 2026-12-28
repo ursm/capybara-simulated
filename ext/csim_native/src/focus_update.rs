@@ -225,6 +225,10 @@ pub(crate) fn focusing_steps(scope: &mut v8::PinScope<'_, '_>, target: Target, b
     let old = current.map_or_else(Vec::new, |c| arena.focus_chain_of(c));
     let new = arena.focus_chain_of(area);
     focus_update(scope, old, new, Some(area), asked, system)?;
+    // (…a ring or a caret to be shown, or no more: a rendering update, whose look at what is under the pointer finds what a `:focus`
+    // rule moved, or the dialog shown — Firefox 162 for any move of the focus, Chrome 159 for all but some, a button's `blur()`,
+    // 2026-12-29)
+    crate::pointer::owe_look(scope, realm);
     Some(Some(area))
 }
 
@@ -608,6 +612,8 @@ fn flush_autofocus_candidates(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> O
 pub(crate) fn fragment_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let target = arena.target_element_of(cid, arena.realm_document(cid)?)?;
+    // (…and what a `:target` rule moved, whatever takes the focus: Chrome 159 and Firefox 162, 2026-12-29)
+    crate::pointer::owe_look(scope, cid);
     focus_or_viewport(scope, cid, Some(target))
 }
 
@@ -704,7 +710,10 @@ fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     }
     let old = arena.current_focus_chain(top);
     let new = arena.focus_chain_of(area);
-    focus_update(scope, old, new, Some(area), None, true)
+    focus_update(scope, old, new, Some(area), None, true)?;
+    // (…and the look of any move of the focus: `focusing_steps`)
+    crate::pointer::owe_look(scope, realm);
+    Some(())
 }
 
 // The system focus to the window of realm `top`, as the window manager gives it: a pop-up `window.open` made with

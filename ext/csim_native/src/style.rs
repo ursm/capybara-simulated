@@ -2496,6 +2496,10 @@ impl StyleEngine {
         }
         out
     }
+    // Whether an animation sets a transform, as of the last look (`reconcile_animated`).
+    pub(crate) fn animates_transform(&self) -> bool {
+        self.animated.values().flatten().any(|name| matches!(name.as_str(), "transform" | "translate" | "rotate" | "scale") || name.starts_with("offset-"))
+    }
     // What the animations on each element of `ids` set, looked at again — after an animation made, sought, paused, let go,
     // its effect, keyframes or target changed, a CSS animation or transition — and whether one of them newly animates a
     // custom property, `display` or `visibility`: what reaches what is keyed on the whole rule set (a `var()` a
@@ -5094,6 +5098,20 @@ impl RegisteredSpeculativePainters for NoPainters {
 const COMPUTED_VALUES_SIZE: usize = 248;
 const _: () = assert!(std::mem::size_of::<ComputedValues>() == COMPUTED_VALUES_SIZE, "stylo's ComputedValues changed: check `layout_relevant_change` lists every style struct");
 pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues) -> bool {
+    let (o, n) = (old.get_effects(), new.get_effects());
+    laid_out_change(old, new)
+        || old.get_box() != new.get_box()
+        || old.get_position().z_index != new.get_position().z_index
+        || o.opacity != n.opacity
+        || o.filter != n.filter
+}
+// …one a pointer that stays is not told of: an animation's of a transform, a `z-index`, an `opacity` or a `filter`, which moves no box from
+// where it was laid out (Chrome 159 and Firefox 162, 2026-12-29).
+fn unfelt_change(old: &ComputedValues, new: &ComputedValues) -> bool {
+    (old.rules().has_animation_or_transition_rules() || new.rules().has_animation_or_transition_rules()) && !laid_out_change(old, new)
+}
+// Whether they differ in more of it than their transforms, their `z-index`, their `opacity` and their `filter`.
+fn laid_out_change(old: &ComputedValues, new: &ComputedValues) -> bool {
     // (…a struct equal to `new`'s once its paint-only fields are `new`'s)
     macro_rules! same_but {
         ($get:ident) => {{
@@ -5112,7 +5130,7 @@ pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues)
     // (…and the background and the outline, which no layout reads at all, by nothing)
     !(old.writing_mode == new.writing_mode
         && old.effective_zoom == new.effective_zoom
-        && same_but!(get_box)
+        && same_but!(get_box, transform, translate, rotate, scale, offset_path, offset_distance, offset_rotate, offset_anchor, offset_position)
         && same_but!(get_column)
         && same_but!(get_counters)
         && same_but!(get_font)
@@ -5123,12 +5141,12 @@ pub(crate) fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues)
         && same_but!(get_margin)
         && same_but!(get_padding)
         && same_but!(get_page)
-        && same_but!(get_position)
+        && same_but!(get_position, z_index)
         && same_but!(get_svg)
         && same_but!(get_table)
         && same_but!(get_ui)
         && same_but!(get_border, border_top_color, border_right_color, border_bottom_color, border_left_color)
-        && same_but!(get_effects, box_shadow)
+        && same_but!(get_effects, box_shadow, opacity, filter)
         && same_but!(get_inherited_text, color, text_shadow, text_emphasis_color, _webkit_text_fill_color, _webkit_text_stroke_color)
         && same_but!(get_inherited_ui, accent_color, caret_color, cursor, scrollbar_color)
         && same_but!(get_text, text_decoration_color, text_decoration_style))
@@ -5311,7 +5329,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     _ => true,
                 });
                 if laid_out {
-                    el.arena().note_restyled(el.id);
+                    let unfelt = before.iter().zip(&after).all(|(o, n)| match (o, n) {
+                        (Some(o), Some(n)) => Arc::ptr_eq(o, n) || unfelt_change(o, n),
+                        (o, n) => o.is_none() && n.is_none(),
+                    });
+                    if unfelt { el.arena().note_animated(el.id) } else { el.arena().note_restyled(el.id) }
                 }
                 // (…and the images its values use are owed a fetch at the rendering update)
                 // (…a `display: none` element's pseudo-elements generate no box either, though their values are computed)
