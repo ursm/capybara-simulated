@@ -1252,6 +1252,11 @@ pub(crate) fn em_box(handle: i32) -> Option<(EmSplit, f64)> {
     let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
     Some((em_split(&*face(&name)?).unwrap_or(EmSplit { above: 1.0, whole: true }), scale))
 }
+// Whether the primary face of `handle` has a glyph of `c`.
+pub(crate) fn maps(handle: i32, c: char) -> bool {
+    crate::font::with_font(handle, |fm| fm.source().0).and_then(|name| face(&name)).is_some_and(|face| face.maps(c))
+}
+
 // The fraction of the em square above the baseline — the face's typographic ascender over its ascender and descender (OS/2, else
 // hhea) — and whether those two are the em square as they are.
 #[derive(Clone, Copy)]

@@ -7644,10 +7644,11 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     }
     let root = node.parent.and_then(|p| arena.get(p)).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
     let effects = style.get_effects();
-    if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty()) {
+    let b = style.get_box();
+    // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
+    if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty() || b.will_change.bits.contains(WillChangeBits::FIXPOS_CB_NON_SVG)) {
         return true;
     }
-    let b = style.get_box();
     let d = b.walk_display(node.rendering_tag());
     // (…a block-holding inline among the inline boxes they do not apply to: it is one, broken around the block)
     let transformable = !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !replaced_or_control(arena, id, node))
@@ -7672,9 +7673,7 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     if b.content_visibility != ContentVisibility::Visible {
         return true;
     }
-    // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
-    let filters = if root { WillChangeBits::empty() } else { WillChangeBits::FIXPOS_CB_NON_SVG };
-    b.will_change.bits.intersects(filters | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
+    b.will_change.bits.intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
 }
 
 // The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its

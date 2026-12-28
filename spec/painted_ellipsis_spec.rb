@@ -157,6 +157,52 @@ RSpec.describe 'an ellipsis, painted' do
     expect(session.find('section:first-of-type div').text).to eq('HHHHHHHHHH')
   end
 
+  it 'is under an inline box that is a layer of its own, by whatever property' do
+    styles = ['clip-path: inset(0)', 'mask: linear-gradient(#000, #000)', 'backdrop-filter: blur(0)', 'will-change: opacity', 'will-change: filter', 'color: #000']
+    body   = styles.map.with_index {|style, i| %(<section style="top: #{i * ELLIPSIS_ROW}px"><div>HH<b style="font-weight: normal; background: #fff; #{style}">HHHHHHHH</b></div></section>) }.join
+    image  = self.class.shot(shown(ELLIPSIS_PAGE + body, styles.size * ELLIPSIS_ROW))
+    dots   = styles.each_index.map {|i| image.ink_columns((i * ELLIPSIS_ROW) + 20, (i * ELLIPSIS_ROW) + 22).select {|x| x > 122 }.minmax.compact.map {|x| x - 50 } }
+    expect(dots).to eq([[], [], [], [], [], [75, 89]])
+  end
+
+  it 'takes the place of what a box it hides holds, but not of what a box around it places' do
+    placed = '<b style="position: absolute; left: 0; top: 40px; width: 30px; height: 10px; background: #000"></b>'
+    lines  = [
+      "HHHHHH<i style='display: inline-block; width: 20px'>#{placed}</i>H",
+      "HHHHHH<i style='display: inline-flex'>H#{placed}</i>H",
+      "HHHHHH<i style='display: inline-block; width: 20px; position: relative'>#{placed}</i>H",
+      "HHHHHH<i style='display: inline-block; width: 20px'>#{placed.sub('absolute', 'fixed').sub('left: 0; top: 40px', "left: 50px; top: #{(3 * ELLIPSIS_ROW) + 40}px")}</i>H"
+    ]
+    body   = lines.map.with_index {|line, i| %(<section style="top: #{i * ELLIPSIS_ROW}px"><div>#{line}</div></section>) }.join
+    image  = self.class.shot(shown(ELLIPSIS_PAGE + body, lines.size * ELLIPSIS_ROW))
+    expect(lines.each_index.map {|i| image.ink_columns((i * ELLIPSIS_ROW) + 42, (i * ELLIPSIS_ROW) + 48).minmax.compact }).to eq([[50, 79], [50, 79], [], [50, 79]])
+  end
+
+  # (Where a font has no U+2026: 5 letters of Noto Sans Thai's stack beside `...`, of 16.7px, and as wide as the full stops are.)
+  it 'is three full stops in a font without the character' do
+    font  = "'Noto Sans Thai', Arial"
+    lines = ["<div style=\"font-family: #{font}\">HHHHHHHHHH</div>", "<div style=\"font-family: #{font}; text-overflow: '...'\">HHHHHHHHHH</div>", "<div style=\"font-family: #{font}; text-overflow: '…'\">HHHHHHHHHH</div>"]
+    body  = lines.map.with_index {|line, i| %(<section style="top: #{i * ELLIPSIS_ROW}px">#{line}</section>) }.join
+    image = self.class.shot(shown(ELLIPSIS_PAGE + body, lines.size * ELLIPSIS_ROW))
+    drawn, dots, character = lines.each_index.map {|i| image.ink_columns(i * ELLIPSIS_ROW, (i * ELLIPSIS_ROW) + 30) }
+    expect(drawn).to eq(dots)
+    expect(drawn).not_to eq(character)
+  end
+
+  # A string is laid out as a paragraph of the line's direction: `>>` is mirrored on a right-to-left line, and the bracket of
+  # `(a` is beside the text, the letter after it.
+  it 'is a string in the order of its line' do
+    shape = ->(string, dir) {
+      image = self.class.shot(shown(%(#{ELLIPSIS_PAGE}<section><div dir=#{dir} style="text-overflow: '#{string}'">HHHHHHHHHH</div></section>), ELLIPSIS_ROW))
+      image.ink_columns(0, 30).then {|xs| dir == 'rtl' ? xs.select {|x| x < 78 } : xs.select {|x| x > 122 } }.then {|xs| xs.map {|x| x - xs.min } }
+    }
+    # (…as the same string mirrored is on a left-to-right one)
+    expect(shape.call('>>', 'rtl')).to eq(shape.call('<<', 'ltr'))
+    # (…within a pixel, at another place on the grid)
+    expect(shape.call('(a', 'rtl').first(12)).to eq(shape.call('a)', 'ltr').first(12))
+    expect(shape.call('(a', 'rtl').first(12)).not_to eq(shape.call('(a', 'ltr').first(12))
+  end
+
   # (Firefox's, and the text's: Chrome takes one value alone.)
   it 'stands at each side two values name, before the first letter that leaves it room' do
     lines = {

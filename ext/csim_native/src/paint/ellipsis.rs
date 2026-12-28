@@ -8,10 +8,12 @@ use style::values::specified::text::TextOverflowSide;
 use rustc_hash::FxHashMap;
 
 use super::{CutLine, Owner, Painted, Painter, AN_ELLIPSIS, IN_PLACEHOLDER, ROW};
-use crate::dom::{NodeId, STATE_FOCUSED};
+use crate::dom::{NodeId, RealmArena, STATE_FOCUSED};
 use crate::writing_modes::WM_SIDEWAYS_LR;
 
-const ELLIPSIS: &str = "\u{2026}";
+// What a line that is cut ends in, and in a font with no such character (Chrome and Firefox).
+const ELLIPSIS: char = '\u{2026}';
+const DOTS: &str = "...";
 // How far a line goes past an edge before it is past it: the layout's own rounding.
 const SLACK: f64 = 0.02;
 // …and one of a block scrolled, whose offsets are whole pixels.
@@ -21,7 +23,7 @@ const SCROLLED_SLACK: f64 = 1.0;
 type Marks<T> = [Option<T>; 2];
 // …one as it is drawn: its text, its characters' pen steps in a vertical line, and how wide it is.
 struct Mark {
-    units: Vec<u16>,
+    text: String,
     steps: Vec<f64>,
     room: f64,
 }
@@ -45,19 +47,19 @@ impl Painter<'_> {
     // The page's pieces as the ellipses of its lines leave them. None where it has none.
     pub(super) fn elided(&mut self, painted: &Painted) -> Option<Painted> {
         let mut cuts = Cuts::default();
-        // (…what a block ends its lines in, asked once for all of them)
-        let mut last: Option<(NodeId, Marks<String>)> = None;
+        // (…what a block ends its lines in, and the last a `line-clamp` shows, asked once for all of them)
+        let mut last: Option<(NodeId, Marks<String>, String)> = None;
         for line in &painted.cut_lines {
-            if last.as_ref().is_none_or(|(block, _)| *block != line.block) {
-                last = Some((line.block, self.marks_of(line.block, line.rtl)));
+            if last.as_ref().is_none_or(|(block, ..)| *block != line.block) {
+                last = Some((line.block, self.marks_of(line.block, line.rtl), self.ellipsis(line.block)));
             }
-            let Some((_, [start, end])) = &last else { continue };
+            let Some((_, [start, end], ellipsis)) = &last else { continue };
             if start.is_none() && end.is_none() && !line.clamped {
                 continue;
             }
             let line = self.in_room(line);
             let [before, after] = self.goes_past(painted, &line);
-            let marks = [start.as_deref().filter(|_| before), if line.clamped { Some(ELLIPSIS) } else { end.as_deref().filter(|_| after) }];
+            let marks = [start.as_deref().filter(|_| before), if line.clamped { Some(ellipsis.as_str()) } else { end.as_deref().filter(|_| after) }];
             if marks != [None, None] {
                 self.elide(painted, &line, marks, &mut cuts);
             }
@@ -78,6 +80,11 @@ impl Painter<'_> {
         }
         Some(out)
     }
+    // The ellipsis of the lines of `block`, as its font has it.
+    fn ellipsis(&mut self, block: NodeId) -> String {
+        let has = self.font(Owner::of(block)).is_none_or(|font| crate::text::maps(font.face, ELLIPSIS));
+        if has { ELLIPSIS.to_string() } else { DOTS.to_owned() }
+    }
     // What the lines of `block` that go past its edges show there: one value at their end, and of two the first at the left edge —
     // the top one, of a vertical line — and the second at the other (§4.1; Firefox, Chrome taking one alone).
     fn marks_of(&mut self, block: NodeId, rtl: bool) -> Marks<String> {
@@ -87,7 +94,7 @@ impl Painter<'_> {
         let sides = &style.get_text().text_overflow;
         let mut marks = [&sides.first, &sides.second].map(|side| match side {
             TextOverflowSide::Clip => None,
-            TextOverflowSide::Ellipsis => Some(ELLIPSIS.to_owned()),
+            TextOverflowSide::Ellipsis => Some(self.ellipsis(block)),
             TextOverflowSide::String(text) => Some(text.0.to_string()),
         });
         if rtl && !sides.sides_are_logical {
@@ -164,7 +171,7 @@ impl Painter<'_> {
                     let kept = !ended && (fits || first);
                     shows |= kept;
                     if let Some(node) = node.filter(|_| !kept) {
-                        self.skipped.hide(node);
+                        self.skipped.elide(node);
                     }
                     kept.then_some([start, till])
                 }
@@ -210,14 +217,22 @@ impl Painter<'_> {
         }
         let left = left.unwrap_or_else(|| [line.along(line.content[0], line.content[1] - line.content[0])[0].min(to).max(from).max(0.0); 2]);
         for (mark, at) in [(first, left[0] - from), (last, left[1])] {
-            let Some(Mark { units, steps, room }) = mark.filter(|mark| !mark.units.is_empty()) else { continue };
-            let mut row = vec![0.0; ROW];
-            let x = if line.rtl { line.edges[1] - at - room } else { line.edges[0] + at };
-            // (…a text of its own direction: a `<` is one in a right-to-left line too, in Firefox)
-            let rtl = crate::unicode::first_strong_direction(&units).unwrap_or(false);
-            [row[0], row[2], row[3], row[5], row[6], row[9]] = [x, line.baseline + drop, room, line.block.to_f64(), drawn_in, f64::from(u8::from(rtl))];
-            row[10..16].copy_from_slice(&line.turn);
-            cuts.marks.push(((row, units, steps), self.drawn_with(line)));
+            let Some(Mark { text, steps, room }) = mark else { continue };
+            let Some(font) = self.font(owner) else { continue };
+            let with = self.drawn_with(line);
+            let mut x = if line.rtl { line.edges[1] - at - room } else { line.edges[0] + at };
+            // (…a paragraph of the line's direction)
+            for (run, rtl) in crate::bidi::visual_runs(&text, line.rtl) {
+                let units: Vec<u16> = text[run.clone()].encode_utf16().collect();
+                let first = text[..run.start].chars().count();
+                let steps = if steps.is_empty() { Vec::new() } else { steps[3 * first..][..3 * text[run].chars().count()].to_vec() };
+                let wide = room_of(font, &units, &steps);
+                let mut row = vec![0.0; ROW];
+                [row[0], row[2], row[3], row[5], row[6], row[9]] = [x, line.baseline + drop, wide, line.block.to_f64(), drawn_in, f64::from(u8::from(rtl))];
+                row[10..16].copy_from_slice(&line.turn);
+                cuts.marks.push(((row, units, steps), with));
+                x += wide;
+            }
         }
     }
     // The ellipsis `mark` of a line, drawn as `owner`'s.
@@ -229,8 +244,7 @@ impl Painter<'_> {
             let face = if stands { crate::font::register_upright(font.face) } else { font.face };
             steps.extend(crate::font::with_font(face, |fm| fm.pen_steps(c.encode_utf16(&mut [0; 2]), font.size, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))?);
         }
-        let room = if steps.is_empty() { width(font.face, &units, font.size) } else { steps.chunks_exact(3).map(|step| step[1]).sum() };
-        Some(Mark { units, steps, room })
+        Some(Mark { text: mark.to_owned(), room: room_of(font, &units, &steps), steps })
     }
     // The inline box the ellipsis of `line` is drawn with, over the backgrounds of all that are on it: the last of them. None where the
     // block alone is.
@@ -251,17 +265,21 @@ impl Painter<'_> {
         let mut at = Some(node);
         while let Some(el) = at.filter(|&el| el != block) {
             let style = crate::geometry::box_style(self.arena, el)?;
-            inner = if is_apart(&style) { None } else { inner.or(Some(el)) };
+            inner = if is_apart(self.arena, el, &style) { None } else { inner.or(Some(el)) };
             at = crate::geometry::flat_parent(self.arena, el);
         }
         inner
     }
 }
-// Whether an inline box of style `s` is painted as a layer of its own.
-fn is_apart(s: &style::properties::ComputedValues) -> bool {
-    use style::computed_values::{isolation::T as Isolation, mix_blend_mode::T as MixBlendMode, position::T as Position};
-    let effects = s.get_effects();
-    s.get_box().clone_position() != Position::Static || effects.opacity < 1.0 || !effects.filter.0.is_empty() || effects.mix_blend_mode != MixBlendMode::Normal || s.get_box().isolation == Isolation::Isolate
+// How wide a stretch of an ellipsis is, of pen steps `steps` in a vertical line.
+fn room_of(font: super::Font, units: &[u16], steps: &[f64]) -> f64 {
+    if steps.is_empty() { width(font.face, units, font.size) } else { steps.chunks_exact(3).map(|step| step[1]).sum() }
+}
+// Whether the inline box `id`, of style `s`, is painted as a layer of its own.
+fn is_apart(arena: &RealmArena, id: NodeId, s: &style::properties::ComputedValues) -> bool {
+    use style::computed_values::position::T as Position;
+    let contains = |n| crate::walk::contains_out_of_flow(s, arena, id, n);
+    s.get_box().clone_position() != Position::Static || crate::hit_test::composites_as_group(arena, id, s) || arena.get(id).is_some_and(contains)
 }
 
 impl CutLine {

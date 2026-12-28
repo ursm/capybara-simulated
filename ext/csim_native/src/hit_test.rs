@@ -135,6 +135,32 @@ pub(crate) struct Painting<'a> {
     skipped: Vec<bool>,
 }
 
+// The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
+// isolation, a clip path, a mask, a view-transition name, a transformable box that preserves 3D, and a `will-change`
+// naming one of them.
+pub(crate) fn composites_as_group(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> bool {
+    use style::computed_values::isolation::T as Isolation;
+    use style::computed_values::mix_blend_mode::T as MixBlendMode;
+    use style::computed_values::transform_style::T as TransformStyle;
+    use style_traits::ToCss;
+    let b = s.get_box();
+    let effects = s.get_effects();
+    if effects.opacity < 1.0
+        || effects.mix_blend_mode != MixBlendMode::Normal
+        || b.isolation == Isolation::Isolate
+        || !matches!(s.get_svg().clip_path, style::values::generics::basic_shape::GenericClipPath::None)
+        || s.get_svg().mask_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None))
+        || s.get_ui().view_transition_name != style::values::computed::ViewTransitionName::none()
+    {
+        return true;
+    }
+    if b.transform_style == TransformStyle::Preserve3d && crate::geometry::takes_transforms(arena, id, s) {
+        return true;
+    }
+    const GROUPING: [&str; 8] = ["opacity", "mix-blend-mode", "isolation", "clip-path", "mask", "mask-image", "view-transition-name", "transform-style"];
+    let names = b.will_change.to_css_string();
+    names.split(", ").any(|n| GROUPING.contains(&n))
+}
 impl<'a> Painting<'a> {
     pub(crate) fn new(arena: &'a RealmArena, engine: Option<&'a StyleEngine>) -> Painting<'a> {
         let mut p = Painting {
@@ -284,38 +310,12 @@ impl<'a> Painting<'a> {
             || self.arena.in_top_layer(id)
             || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(WillChangeBits::Z_INDEX)))
             || crate::walk::contains_out_of_flow(s, self.arena, id, node)
-            || self.composites_as_group(id, s)
+            || composites_as_group(self.arena, id, s)
             || self.animates(id, &self.stacking_animated)
     }
     // Whether an animation in effect on `id` is of one of `properties`.
     pub(crate) fn animates(&self, id: NodeId, properties: &[String]) -> bool {
         self.engine.is_some_and(|e| e.animation_activity(id, properties).0)
-    }
-    // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
-    // isolation, a clip path, a mask, a view-transition name, a transformable box that preserves 3D, and a `will-change`
-    // naming one of them.
-    fn composites_as_group(&self, id: NodeId, s: &ComputedValues) -> bool {
-        use style::computed_values::isolation::T as Isolation;
-        use style::computed_values::mix_blend_mode::T as MixBlendMode;
-        use style::computed_values::transform_style::T as TransformStyle;
-        use style_traits::ToCss;
-        let b = s.get_box();
-        let effects = s.get_effects();
-        if effects.opacity < 1.0
-            || effects.mix_blend_mode != MixBlendMode::Normal
-            || b.isolation == Isolation::Isolate
-            || !matches!(s.get_svg().clip_path, style::values::generics::basic_shape::GenericClipPath::None)
-            || s.get_svg().mask_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None))
-            || s.get_ui().view_transition_name != style::values::computed::ViewTransitionName::none()
-        {
-            return true;
-        }
-        if b.transform_style == TransformStyle::Preserve3d && crate::geometry::takes_transforms(self.arena, id, s) {
-            return true;
-        }
-        const GROUPING: [&str; 8] = ["opacity", "mix-blend-mode", "isolation", "clip-path", "mask", "mask-image", "view-transition-name", "transform-style"];
-        let names = b.will_change.to_css_string();
-        names.split(", ").any(|n| GROUPING.contains(&n))
     }
     // Is the box painted as ONE UNIT, as if it made a context, without making one: a positioned box of `z-index: auto`,
     // a float, an item, an atomic inline.

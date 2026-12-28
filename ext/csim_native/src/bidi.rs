@@ -66,6 +66,19 @@ pub(crate) fn bidi_class(c: char) -> BidiClass {
 
 // Whether a UTF-16 unit may begin a character that makes text right-to-left: the blocks every R, AL and AN character is
 // in (Hebrew through Arabic Extended, the presentation forms, the supplementary right-to-left scripts' surrogates) and the
+// …and the runs of one level of it, as where in it each is and whether it reads right to left, in visual order.
+pub(crate) fn visual_runs(text: &str, rtl: bool) -> Vec<(std::ops::Range<usize>, bool)> {
+    let levels = levels(text, rtl);
+    let mut runs: Vec<(std::ops::Range<usize>, Level)> = Vec::new();
+    for (at, &level) in levels.iter().enumerate() {
+        match runs.last_mut().filter(|(_, last)| *last == level) {
+            Some((run, _)) => run.end = at + 1,
+            None => runs.push((at..at + 1, level)),
+        }
+    }
+    let of_runs: Vec<Level> = runs.iter().map(|&(_, level)| level).collect();
+    BidiInfo::reorder_visual(&of_runs).into_iter().map(|k| (runs[k].0.clone(), runs[k].1.is_rtl())).collect()
+}
 // right-to-left formatting characters. A filter, not an answer — `rtl_text` asks the class of what it lets through — so an
 // ASCII or CJK text costs one comparison a unit.
 fn may_be_rtl(u: u16) -> bool {
