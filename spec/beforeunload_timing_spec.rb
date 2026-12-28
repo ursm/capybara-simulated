@@ -195,4 +195,63 @@ RSpec.describe 'the time of beforeunload' do
       expect(log).to include('navigate:push', 'navigate:traverse')
     end
   end
+
+  # Each hyperlink's navigation asks, one another ends before the host has got to it too — a link, a form, `location`, a reload
+  # or `stop()` after it, in its task or in a timer that comes first — and before the next is told to `navigation` (Chrome 159
+  # and Firefox 162, 2026-12-28; the two of a form after a link, whose link's navigation Firefox goes on with, Chrome's).
+  {
+    'a.click(); a.click()'                              => %w[navigate:push bu navigate:push bu],
+    'a.click(); a.click(); a.click()'                   => %w[navigate:push bu navigate:push bu navigate:push bu],
+    "a.click(); location.href = '/y'"                   => %w[navigate:push bu navigate:push bu],
+    'a.click(); f.submit()'                             => %w[navigate:push bu navigate:push bu],
+    'a.click(); location.reload()'                      => %w[navigate:push bu navigate:reload bu],
+    'a.click(); setTimeout(() => a.click(), 0)'         => %w[navigate:push bu navigate:push bu],
+    'a.click(); stop()'                                 => %w[navigate:push bu],
+    'f.submit(); f.submit()'                            => %w[navigate:push bu],
+    "a.click(); location.hash = 'h'"                    => %w[navigate:push navigate:push bu]
+  }.each do |js, asked|
+    it "asks for each of #{js}" do
+      session.execute_script("handler = () => {}; setTimeout(() => { #{js} }, 0)")
+      session.has_no_css?('absent')
+      expect(log.grep(/\A(?:navigate|bu\z)/)).to eq(asked)
+    end
+  end
+
+  it 'asks for each of the links a traversal ends' do
+    session.visit('/p')
+    session.visit('/start')
+    session.execute_script("localStorage.log = ''; setTimeout(() => { a.click(); history.back(); a.click() }, 0)")
+    session.has_no_css?('absent')
+    expect(log.count('bu')).to eq(3)
+  end
+
+  it 'asks a frame for each link into it, and a pop-up for each of its own' do
+    session.execute_script("const l = document.createElement('a'); l.href = '/x'; l.target = 'fr'; l.click(); l.click()")
+    session.has_no_css?('absent')
+    expect(log.count('fbu')).to eq(2)
+    expect(requests.count('/x')).to eq(1)
+
+    session.execute_script("localStorage.log = ''; frames[0].location = '/f'; setTimeout(() => { const l = document.createElement('a'); l.href = '/x'; l.target = 'fr'; l.click(); document.querySelector('iframe').src = '/p' }, 200)")
+    session.evaluate_async_script('setTimeout(arguments[0], 600)')
+    expect(log.count('fbu')).to eq(2)
+
+    session.execute_script("w = open('/p')")
+    session.evaluate_async_script('setTimeout(arguments[0], 200)')
+    session.execute_script("w.location = '/start'")
+    session.evaluate_async_script('setTimeout(arguments[0], 200)')
+    ['w.history.back(); w.f.submit()', 'w.f.submit(); w.history.back()', 'w.history.back(); w.a.click()'].each do |js|
+      session.execute_script("localStorage.log = ''; #{js}")
+      session.evaluate_async_script('setTimeout(arguments[0], 300)')
+      expect(log.count('bu')).to eq(2), js
+      session.execute_script("w.location = '/start'")
+      session.evaluate_async_script('setTimeout(arguments[0], 200)')
+    end
+  end
+
+  it 'goes on with the second of two links whose first the user declines' do
+    session.find('body').click
+    session.execute_script('let asked = 0; handler = (e) => { if (!asked++) e.preventDefault() }')
+    session.dismiss_confirm { session.execute_script("a.click(); f.action = '/y'; f.submit()") }
+    expect(session).to have_current_path('/y')
+  end
 end

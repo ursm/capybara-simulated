@@ -2215,7 +2215,8 @@ module Capybara
           blob:           host_blob(pending['blob']),
           container:      pending['container'],
           user_activated: pending['userActivated'] == true,
-          replace:        pending['replace'] == true
+          replace:        pending['replace'] == true,
+          prompted:       pending['prompted'] == true
         )
       end
 

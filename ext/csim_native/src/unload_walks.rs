@@ -261,7 +261,11 @@ impl RealmArena {
     // A check whether realm `root`'s document and its descendants' may be unloaded begun, from realm `cid` (its
     // container's, a frame's) — `shown` where the user was asked by a check this one is part of (a traversal's over
     // several navigables: browser.rb `unload_traversed_frames`), who is then asked no second time.
+    // (…the navigation the host is on to asked of with it: navigation_plan.rs `NavigationPlan::taken`)
     pub(crate) fn begin_prompt(&mut self, cid: i32, root: i32, traversal: bool, shown: bool) -> u32 {
+        if let Some(state) = self.realm_state_mut(root) {
+            state.navigation_plan.asked();
+        }
         let container = self.frame_container(cid, root);
         self.begin_walk(root, Kind::Prompt { asking: None, traversal, shown, verdict: PROMPT_NONE, container })
     }

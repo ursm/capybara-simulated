@@ -263,7 +263,8 @@ const PUT_OFF: u32 = 1 << 20;
 pub(crate) enum HostNavigation {
     // (…`container` the policy container of the document that began it as it did, HTML's source snapshot params' — what
     // the document of a local URL it makes clones: referrer.rs `policy_container`; `prompted` whether its document was
-    // asked if it may be unloaded as it began: location_navigation.rs `may_unload`)
+    // asked if it may be unloaded as it began: location_navigation.rs `may_unload` — `asked` once another had:
+    // `ask_of_planned`)
     Navigate {
         url: String,
         replace: bool,
@@ -273,6 +274,7 @@ pub(crate) enum HostNavigation {
         activated: bool,
         container: (String, Option<String>),
         prompted: bool,
+        asked: bool,
     },
     // (…of the session history entry its navigable was at as `reload()` was called, at its URL then (session_history.rs
     // `entry_to_reload`) — a `document.open()` moves the document's URL, not that; of a navigable of no entry, the URL its
@@ -395,6 +397,22 @@ impl FrameNavigations {
         let Some((_, HostNavigation::Submit { request, source, referrer, held, delays })) = nav.host.take() else { return None };
         nav.taken = Some(delays);
         Some((c, request, source, referrer, held))
+    }
+    // The navigation planned of container `c`'s navigable that its document is yet to be asked of, asked from now on: the order
+    // it was planned in — and that one let go (navigation_plan.rs `asks_now`, `declined`).
+    pub(crate) fn asks_now(&mut self, c: NodeId) -> Option<u64> {
+        match self.0.get_mut(&c)?.host.as_mut()? {
+            (at, HostNavigation::Navigate { prompted: false, asked: asked @ false, .. }) => {
+                *asked = true;
+                Some(*at)
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn declined(&mut self, c: NodeId, at: u64) {
+        if let Some(nav) = self.0.get_mut(&c) {
+            nav.host.take_if(|&mut (planned, _)| planned == at);
+        }
     }
     // Whether a form's submission is planned to navigate container `c`'s navigable.
     pub(crate) fn submission_planned(&self, c: NodeId) -> bool {
@@ -1174,7 +1192,7 @@ pub(crate) fn plan_location(
     let begun = begun.or_else(|| nav.host.take_if(|(_, host)| !prompted && matches!(host, HostNavigation::Navigate { prompted: true, .. })));
     nav.superseded = begun.or(nav.superseded.take());
     nav.aborted_document = aborted;
-    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source, prompted };
+    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source, prompted, asked: false };
     nav.host = Some((crate::navigation_plan::next_planned(), host));
     crate::session_history::begin_navigation_of(arena, cid, None);
     true
@@ -1325,7 +1343,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         };
         let realm = v8::Integer::new(scope, realm).into();
         let item = match host {
-            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, .. } => {
+            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, asked, .. } => {
                 let sandbox = target.sandbox.map_or_else(|| v8::null(scope).into(), |s| v8::String::new(scope, &s).unwrap().into());
                 let item = [
                     realm,
@@ -1337,7 +1355,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
                     v8::Array::new_with_elements(scope, &[sandbox]).into(),
                     v8::Boolean::new(scope, activated).into(),
                     v8::Boolean::new(scope, superseded).into(),
-                    v8::Boolean::new(scope, prompted).into(),
+                    v8::Boolean::new(scope, prompted || asked).into(),
                     unbuilt,
                 ];
                 v8::Array::new_with_elements(scope, &item).into()
@@ -2028,7 +2046,7 @@ impl RealmArena {
         let url = self.enter(initiator).parse_document_url(doc, &src).map(|url| url.href().to_owned());
         let container = crate::referrer::policy_container(self, initiator);
         self.enter(entered);
-        Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true })
+        Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true, asked: false })
     }
     // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or are to once it
     // nears the viewport, or one the host plans.

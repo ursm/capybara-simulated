@@ -23,6 +23,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "reloadDocument", reload_document_op);
     register(scope, ns, "navigatesInPlace", navigates_in_place_op);
     register(scope, ns, "navigationNavigate", navigation_navigate_op);
+    register(scope, ns, "askOfPlanned", ask_of_planned_op);
     register(scope, ns, "abortForNavigation", abort_for_navigation_op);
 }
 
@@ -154,8 +155,26 @@ struct Begun {
 // promises), and the navigation under way going on — nor where a handler removed its frame. None where the bindings' steps
 // were terminated.
 fn may_unload(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<bool> {
-    let goes_on = call_host_step(scope, "askToUnload", &[])?.is_true();
+    let document = v8::Integer::new(scope, cid).into();
+    let goes_on = call_host_step(scope, "askToUnload", &[document])?.is_true();
     Some(goes_on && realm(scope, cid).navigables.fully_active(cid))
+}
+// …asked for a navigation its navigable is on to that it is yet to be asked of, a hyperlink's or a refresh's, before another
+// begins, or `stop()` ends it: each asks, and the first ahead of what the next does (Chrome 159 and Firefox 162, 2026-12-28) — let
+// go where the user declined.
+pub(crate) fn ask_of_planned(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
+    if let Some(planned) = crate::navigation_plan::asks_now(&mut dom(scope).arena, cid) {
+        if !may_unload(scope, cid)? {
+            crate::navigation_plan::declined(&mut dom(scope).arena, cid, planned);
+        }
+    }
+    Some(())
+}
+// __dom.askOfPlanned(realm): `ask_of_planned` of realm `realm`'s document.
+fn ask_of_planned_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(cid) = args.get(0).int32_value(scope) {
+        ask_of_planned(scope, cid);
+    }
 }
 
 // The document of realm `cid`, which a navigation planned of its navigable aborted (frame_navigation.rs `abort_document`), left
@@ -214,6 +233,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     if fragment(scope, cid, &begun.url, begun.handling, initiator)? {
         return Some(());
     }
+    ask_of_planned(scope, cid)?;
     let replace = match begun.handling {
         Handling::Auto => realm(scope, cid).navigates_in_place(Some(initiator), cid, &begun.url),
         handling => handling == Handling::Replace,
@@ -379,6 +399,9 @@ fn navigates_in_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     if realm(scope, cid).unloading(cid) {
+        return;
+    }
+    if ask_of_planned(scope, cid).is_none() {
         return;
     }
     let here = realm(scope, cid).location.href().to_owned();
