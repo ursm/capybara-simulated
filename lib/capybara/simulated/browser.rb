@@ -5611,7 +5611,12 @@ module Capybara
           binary:          binary
         )
         sw_chain_answer(chain, -> { follower.virtual_clock }, ->(request) { sw_hop_from_network(request, follower) }) {|wire|
-          sw_direct_reply(handle.to_i, wire, -handle.to_i, follower:)
+          asked = follower.virtual_clock
+          reply = sw_direct_reply(handle.to_i, wire, -handle.to_i, follower:)
+          # (…the window on by what the worker's scripts took over it too, as over any answer waited for in place: sw-client.js
+          # `interceptFetchSync` — an image's, a script's and a sheet's alike: Chrome 159, and Firefox 162's loads, 2026-12-28)
+          follower.clock_at_least asked + time_taken(reply)
+          reply
         }
       end
 
@@ -6089,6 +6094,8 @@ module Capybara
 
         resp == '{}' ? %({"took":#{took}}) : %({"took":#{took},#{resp[1..]})
       end
+      # …and that time, read back.
+      private def time_taken(reply) = reply.to_s[/\A\{"took":([\d.e+-]+)/, 1].to_f
       # (…`spent` the time the worker spent on it from when it was due to take it, which the client's clock is on by from
       # its ask when the answer reaches it; `took` the time from its event's dispatch, which a client waiting in place is
       # on by: sw-client.js)
