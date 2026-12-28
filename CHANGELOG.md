@@ -919,6 +919,9 @@ frames).
 - **Visibility is WebDriver's.** An element of zero size, one whose `opacity` is 0, or one clipped away by an
   ancestor's `overflow` is not visible to Capybara's finds, as with a real browser's driver. The `:hover` "candidate-chain" fallback is
   gone: content revealed by `:hover` is visible only after `element.hover`.
+- **A form with an invalid control is not submitted**, as in a browser: an empty `required` field, a date outside its `min` and
+  `max` or a value its `pattern` does not match holds the submit button's click back, where 0.11 sent the form. A test of what
+  the server says of such a value needs one the browser lets through, or a `novalidate` form.
 - **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
   to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
   it was, instead of showing the body as the page.
