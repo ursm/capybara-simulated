@@ -9,8 +9,8 @@
 // And a `<mask>` or a `<filter>` a CSS box names is a document of its own too (`mask_document`, `filter_document`): what the
 // painter masks the box's group by, and what draws the picture of that group through the filter.
 //
-// Not painted: a bitmap glyph (a colour emoji), an `<image>` of another document's, a `mask-image` that is no `<mask>` inside
-// the `<svg>`.
+// Not painted: a bitmap glyph (a colour emoji), the colours of a `COLR` one (its layers' outlines are filled as the text
+// is), an `<image>` of another document's, a `mask-image` that is no `<mask>` inside the `<svg>`.
 
 use std::fmt::Write;
 

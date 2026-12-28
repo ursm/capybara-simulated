@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Screenshots
+
+- **An emoji is in its colours**, and so is any glyph of a colour font (`COLR`, version 0 and 1, `CBDT` and `sbix`), in a page's
+  text and a canvas's — not yet an SVG's — where each was a shape in the text's colour. An underline goes on under an emoji.
+
+### Layout
+
+- **A variable font is measured and drawn at the instance the style asks for**: `font-weight`, `font-stretch`, `font-style` and the
+  size (`font-optical-sizing`) set its axes, within the ranges its `@font-face` declares, and `font-variation-settings`, the
+  rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at
+  its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
+  instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
+
 ### Navigation
 
 - Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.

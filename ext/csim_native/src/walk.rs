@@ -136,14 +136,31 @@ pub(crate) struct Face {
     pub(crate) space: f64,
     // (…and its x-height, CSS's half an em where the face carries none)
     pub(crate) xh: f64,
+    // …and whether a style's `font-optical-sizing` and `font-variation-settings` move it (`varied`): a variable font of an
+    // `@font-face`'s, or a stack with one.
+    pub(crate) varies: bool,
 }
 
 impl Face {
-    // The face setting the capitals `font` asks for (`font-variant-caps`) and drawing the bold and slant it synthesizes
-    // (`font-synthesis`): a handle of its own, its vertical metrics and its space the face's — a space is caseless, never
-    // a capital, and a synthesized bold or slant moves no glyph's advance.
+    // The face at the instance `font` sets it at, its text `size` px (font.rs `register_varied`), with the metrics it has
+    // there.
+    pub(crate) fn varied(self, font: &style::properties::style_structs::Font, size: f32) -> Face {
+        use style::computed_values::font_optical_sizing::T as OpticalSizing;
+        if !self.varies {
+            return self;
+        }
+        let size = (font.clone_font_optical_sizing() == OpticalSizing::Auto).then_some(size);
+        let settings: Vec<crate::font::Axis> = font.font_variation_settings.0.iter().map(|v| (skrifa::Tag::from_u32(v.tag.0), v.value)).collect();
+        let handle = crate::font::register_varied(self.handle, size, &settings);
+        let own = crate::font::with_font(handle, crate::font::FontMetrics::varied_overrides).flatten();
+        own.and_then(|overrides| crate::walk_ops::measuring_face((handle, overrides))).unwrap_or(Face { handle, ..self })
+    }
+    // …as a run of `font` is set in it: there, setting the capitals `font` asks for (`font-variant-caps`) and drawing the
+    // bold and slant it synthesizes (`font-synthesis`): a handle of its own, its vertical metrics and its space the face's
+    // — a space is caseless, never a capital, and a synthesized bold or slant moves no glyph's advance.
     pub(crate) fn setting(self, font: &style::properties::style_structs::Font) -> Face {
-        Face { handle: crate::font::register_setting(self.handle, crate::font::Caps::of(font), crate::font::Synthesis::wanted(font)), ..self }
+        let face = self.varied(font, font.font_size.computed_size().px());
+        Face { handle: crate::font::register_setting(face.handle, crate::font::Caps::of(font), crate::font::Synthesis::wanted(font)), ..face }
     }
 }
 
@@ -6708,7 +6725,7 @@ impl<'a> Walk<'a> {
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
             // needs: `build` answers NeedsFaces rather than records built with it — or with its guess, `Faces::for_walk`)
-            None => Ok(Face { handle: -1, asc: 0.0, desc: 0.0, gap: 0.0, space: 0.0, xh: 0.5 }),
+            None => Ok(Face { handle: -1, asc: 0.0, desc: 0.0, gap: 0.0, space: 0.0, xh: 0.5, varies: false }),
         }
     }
 
@@ -8067,7 +8084,7 @@ mod tests {
     fn the_root_line_height_is_noted_only_once_read() {
         use super::{Face, Faces};
         let key = || ("serif".to_string(), crate::font_faces::Styling::REGULAR);
-        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
+        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5, varies: false };
 
         let mut faces = Faces::default();
         faces.styling_root();
@@ -8120,7 +8137,7 @@ mod tests {
     fn a_walk_guesses_a_face_another_realm_was_told() {
         use super::{Face, Faces};
         let key = |family: &str| (family.to_string(), crate::font_faces::Styling::REGULAR);
-        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
+        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5, varies: false };
         let fallback = Face { handle: 2, ..face };
 
         let mut first = Faces::default();

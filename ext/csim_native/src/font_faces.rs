@@ -5,6 +5,7 @@
 // face's sources loads is the page side's to find out (it fetches); everything about WHICH face is native's.
 
 use crate::dom::RealmArena;
+use crate::font::Axis;
 
 // A face's source, in `src` order: a downloaded file's absolute URL, or the name of an installed font.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,10 +19,13 @@ pub(crate) struct FaceRecord {
     // The family it is a face of, ASCII-lowercased.
     family: String,
     pub(crate) sources: Vec<FaceSource>,
-    weight: (f64, f64),
-    // Its `font-stretch` range, in percent.
-    stretch: (f64, f64),
-    slant: FaceSlant,
+    // Its `font-weight` range, its `font-stretch` one, in percent, and its slant — None for each that is `auto`: matched as
+    // `normal`, and no bound on a variable font's axis (§4.4).
+    weight: Option<(f64, f64)>,
+    stretch: Option<(f64, f64)>,
+    slant: Option<FaceSlant>,
+    // Its `font-variation-settings`.
+    variations: Vec<Axis>,
     // The code points it covers, None for every one.
     pub(crate) ranges: Option<Vec<(u32, u32)>>,
     // Its `size-adjust` (1 for none) and its `ascent-override` / `descent-override` / `line-gap-override`, em fractions.
@@ -139,17 +143,56 @@ impl Default for FaceRecord {
 impl FaceRecord {
     // A face of `family` with every descriptor at its initial value.
     fn of(family: String) -> FaceRecord {
-        FaceRecord { family, sources: Vec::new(), weight: (400.0, 400.0), stretch: (100.0, 100.0), slant: FaceSlant::UPRIGHT, ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
+        FaceRecord { family, sources: Vec::new(), weight: None, stretch: None, slant: None, variations: Vec::new(), ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
     }
-    // Its file's face (font.rs `handle`) as the rule sets it: at its `size-adjust`, and of the weight and the slant its
-    // descriptors give it — the most of its weight range — which decide what is synthesized for it, as Chrome and Firefox
-    // decide a web font's.
-    pub(crate) fn set(&self, handle: i32) -> i32 {
-        crate::font::register_described(crate::font::register_scaled(handle, self.size_adjust), self.weight.1, self.slant.slanted())
+    // Its file's face (font.rs `handle`) as the rule sets it for `styling`: at its `size-adjust`, where it is a variable font
+    // at the instance they come to, and of the weight and the slant its descriptors give it — the most of its weight range
+    // — which decide what is synthesized for it, as Chrome and Firefox decide a web font's.
+    pub(crate) fn set(&self, handle: i32, styling: Styling) -> i32 {
+        use crate::font::{Varying, ITALIC, OPTICAL_SIZE, SLANT, WEIGHT};
+        let scaled = crate::font::register_scaled(handle, self.size_adjust);
+        let (weight, slanted) = (self.weight.map(|w| w.1), self.slant.map(FaceSlant::slanted));
+        let variable = crate::font::with_font(scaled, |fm| fm.variable().then(|| fm.source().0)).flatten();
+        let Some(path) = variable else {
+            return crate::font::register_described(scaled, weight.unwrap_or(400.0), slanted.unwrap_or(false));
+        };
+        let axes = crate::text::axes(&path);
+        let most = |tag| axes.iter().find(|&&(axis, _)| axis == tag).map(|&(_, most)| f64::from(most));
+        let mut set = self.styled_axes(styling, most(ITALIC).is_some());
+        set.extend(&self.variations);
+        let optical = most(OPTICAL_SIZE).is_some() && !self.variations.iter().any(|&(tag, _)| tag == OPTICAL_SIZE);
+        let varying = crate::font::register_varying(scaled, Varying { axes: set, optical, overrides: self.overrides });
+        // (…nothing is synthesized for an `auto` descriptor the font has an axis for, though it end short of what is asked:
+        // §4.4 has it only "where the font descriptors imply this is needed" — Chrome's; Firefox goes by the axis's end)
+        let weight = weight.unwrap_or(if most(WEIGHT).is_some() { f64::INFINITY } else { 400.0 });
+        let slanted = slanted.unwrap_or_else(|| most(SLANT).is_some() || most(ITALIC).is_some());
+        crate::font::register_described(varying, weight, slanted)
+    }
+    // What `styling` sets the axes of its variable font to (CSS Fonts 4 §7.2), each value within the range its descriptor
+    // gives: the weight, the width, and either `ital`, for an italic style of an italic face — or of one that says nothing
+    // and `has_italic`, the axis — or `slnt`, for any other: an italic style of an oblique face slants by the 14° of
+    // `oblique`, as one of no angle does, and so does every other style of an italic face (Chrome and Firefox). Firefox's,
+    // as the text has it ("the slnt variation is used to implement oblique values, and the ital variation … the italic
+    // values", "the ital axis is not used to satisfy an oblique request"); Chrome takes `oblique` for `italic`, and sets
+    // either axis for it, the one the font has.
+    fn styled_axes(&self, styling: Styling, has_italic: bool) -> Vec<Axis> {
+        let within = |value: f64, range: Option<(f64, f64)>| range.map_or(value, |(lo, hi)| value.clamp(lo, hi)) as f32;
+        let italic = self.slant.map_or(has_italic, |slant| slant == FaceSlant::Italic);
+        let leaning = if italic && styling.slant() == Slant::Italic {
+            (crate::font::ITALIC, 1.0)
+        } else {
+            let range = self.slant.map(|slant| match slant {
+                FaceSlant::Italic => (Slant::DEFAULT_OBLIQUE, Slant::DEFAULT_OBLIQUE),
+                FaceSlant::Oblique(lo, hi) => (lo, hi),
+            });
+            // (…OpenType's angle counter-clockwise)
+            (crate::font::SLANT, -within(styling.slant().degrees(), range))
+        };
+        vec![(crate::font::WEIGHT, within(styling.weight(), self.weight)), (crate::font::WIDTH, within(styling.stretch(), self.stretch)), leaning]
     }
     // How far it is from what a style asks for.
     fn distance(&self, styling: Styling) -> Distance {
-        styling.distance(self.stretch, self.slant, self.weight)
+        styling.distance(self.stretch.unwrap_or((100.0, 100.0)), self.slant.unwrap_or(FaceSlant::UPRIGHT), self.weight.unwrap_or((400.0, 400.0)))
     }
     // Whether its `unicode-range` covers `c`.
     pub(crate) fn covers(&self, c: u32) -> bool {
@@ -178,20 +221,20 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
         .font_stretch
         .as_ref()
         .and_then(|s| s.compute())
-        .map_or((100.0, 100.0), |s| (f64::from(s.0.to_percentage().0) * 100.0, f64::from(s.1.to_percentage().0) * 100.0));
+        .map(|s| (f64::from(s.0.to_percentage().0) * 100.0, f64::from(s.1.to_percentage().0) * 100.0));
     let weight = d
         .font_weight
         .as_ref()
         .and_then(|w| w.compute())
-        .map_or((400.0, 400.0), |w| (f64::from(w.0.value()), f64::from(w.1.value())));
-    let slant = match &d.font_style {
-        Some(FontStyleRange::Italic) => FaceSlant::Italic,
-        Some(FontStyleRange::Oblique(a, b)) => {
-            let (a, b) = (f64::from(a.degrees().unwrap_or(0.0)), f64::from(b.degrees().unwrap_or(0.0)));
+        .map(|w| (f64::from(w.0.value()), f64::from(w.1.value())));
+    let slant = d.font_style.as_ref().map(|style| match style {
+        FontStyleRange::Italic => FaceSlant::Italic,
+        FontStyleRange::Oblique(a, b) => {
+            // (…a NaN is 0: CSS Values 4 §10.9)
+            let [a, b] = [a, b].map(|angle| angle.degrees().filter(|v| !v.is_nan()).map_or(0.0, f64::from));
             FaceSlant::Oblique(a.min(b), a.max(b))
         }
-        None => FaceSlant::UPRIGHT,
-    };
+    });
     let ranges = d.unicode_range.as_ref().map(|r| r.iter().map(|u| (u.start, u.end)).collect::<Vec<_>>());
     let ranges = ranges.filter(|r| !r.iter().any(|&(lo, hi)| lo == 0 && hi >= 0x10ffff));
     let size_adjust = d.size_adjust.as_ref().and_then(|p| p.compute()).map_or(1.0, |p| decimal(p.0));
@@ -203,6 +246,7 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
         weight,
         stretch,
         slant,
+        variations: d.font_variation_settings.as_ref().map_or_else(Vec::new, variations),
         ranges,
         size_adjust,
         overrides: [over(&d.ascent_override), over(&d.descent_override), over(&d.line_gap_override)],
@@ -210,6 +254,10 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
         usable_for: usable_for(d.font_display),
         ..FaceRecord::of(family)
     })
+}
+// The axes a parsed `font-variation-settings` descriptor sets.
+fn variations(settings: &style::values::specified::font::FontVariationSettings) -> Vec<Axis> {
+    settings.0.iter().filter_map(|v| Some((skrifa::Tag::from_u32(v.tag.0), v.value.get()?))).collect()
 }
 // How long a face's file may take to come in and still be used, by its `font-display` (CSS Fonts 4 §4.9.2): `auto` and
 // `block` a short block period (3 s) and an infinite swap period, `swap` an infinite swap period, `fallback` an extremely
@@ -716,13 +764,13 @@ mod tests {
 
     #[test]
     fn weight_and_slant_read_the_descriptors() {
-        let style_of = |weight: &str, style: &str| parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map(|f| (f.weight, f.slant.slanted()));
-        assert_eq!(style_of("bold", "normal"), Some(((700.0, 700.0), false)));
-        assert_eq!(style_of("700 400", "normal"), Some(((400.0, 700.0), false)));
-        assert_eq!(style_of("650.5", "italic"), Some(((650.5, 650.5), true)));
-        assert_eq!(style_of("normal", "oblique 0deg"), Some(((400.0, 400.0), false)));
-        assert_eq!(style_of("normal", "oblique -10deg"), Some(((400.0, 400.0), true)));
-        assert_eq!(style_of("auto", "auto"), Some(((400.0, 400.0), false)));
+        let style_of = |weight: &str, style: &str| parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map(|f| (f.weight, f.slant.map(FaceSlant::slanted)));
+        assert_eq!(style_of("bold", "normal"), Some((Some((700.0, 700.0)), Some(false))));
+        assert_eq!(style_of("700 400", "normal"), Some((Some((400.0, 700.0)), Some(false))));
+        assert_eq!(style_of("650.5", "italic"), Some((Some((650.5, 650.5)), Some(true))));
+        assert_eq!(style_of("normal", "oblique 0deg"), Some((Some((400.0, 400.0)), Some(false))));
+        assert_eq!(style_of("normal", "oblique -10deg"), Some((Some((400.0, 400.0)), Some(true))));
+        assert_eq!(style_of("auto", "auto"), Some((None, None)));
     }
 
     #[test]
@@ -769,7 +817,7 @@ mod tests {
     }
 
     fn face(family: &str, weight: (f64, f64), slanted: bool) -> FaceRecord {
-        FaceRecord { weight, slant: if slanted { FaceSlant::Italic } else { FaceSlant::UPRIGHT }, ..FaceRecord::of(family.to_owned()) }
+        FaceRecord { weight: Some(weight), slant: slanted.then_some(FaceSlant::Italic), ..FaceRecord::of(family.to_owned()) }
     }
 
     #[test]
@@ -811,8 +859,8 @@ mod tests {
         .unwrap();
         assert_eq!(f.family, "my face");
         assert_eq!(f.sources, vec![FaceSource::Local("Foo".to_owned()), FaceSource::Url("https://example.com/css/b.woff2".to_owned())]);
-        assert_eq!(f.weight, (300.0, 600.0));
-        assert_eq!(f.slant, FaceSlant::Oblique(10.0, 10.0));
+        assert_eq!(f.weight, Some((300.0, 600.0)));
+        assert_eq!(f.slant, Some(FaceSlant::Oblique(10.0, 10.0)));
         assert_eq!(f.ranges, Some(vec![(0x41, 0x5a)]));
         assert_eq!(f.size_adjust, 1.5);
         assert_eq!(f.overrides[0], Some(0.9));

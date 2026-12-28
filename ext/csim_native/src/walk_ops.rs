@@ -487,7 +487,8 @@ pub(crate) fn lay_out_apart(arena: &mut RealmArena, engine: &crate::style::Style
 // them — none where it has no handle.
 pub(crate) fn measuring_face((handle, overrides): crate::font_resolve::Resolved) -> Option<Face> {
     let (v, space, xh) = crate::font::with_font(handle, |fm| fm.face(overrides)).flatten()?;
-    (handle >= 0).then(|| Face { handle, asc: v.asc, desc: v.desc, gap: v.gap, space, xh: if xh > 0.0 { xh } else { 0.5 } })
+    let varies = crate::font::with_font(handle, crate::font::FontMetrics::varies).unwrap_or(false);
+    (handle >= 0).then(|| Face { handle, asc: v.asc, desc: v.desc, gap: v.gap, space, xh: if xh > 0.0 { xh } else { 0.5 }, varies })
 }
 // A face learnt for a family and a styling.
 pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, styling: crate::font_faces::Styling, resolved: crate::font_resolve::Resolved) {

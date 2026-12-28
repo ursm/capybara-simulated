@@ -635,6 +635,30 @@ pub(crate) enum Paint<'a> {
     Tiled { paint: Box<Paint<'a>>, from: [f64; 2], scale: [f64; 2], at: [f64; 2], size: [f64; 2], step: [Option<f64>; 2] },
     // …and a colour as deep as a blurred box is there, or as it is not (`inset`).
     Blurred { mask: &'a Blurred, at: [f64; 2], inset: bool, col: Rgb, a: f64 },
+    // A line of text some of whose glyphs have colours of their own: the others in `ink`, those at its alpha where that is one
+    // colour's (`opacity`) — placed in the bitmap's pixels, `ctm` the way from the user space.
+    Lettering { line: Lettering, ink: Box<Paint<'a>>, opacity: f64, ctm: Matrix },
+}
+
+// A colour over another, neither premultiplied.
+fn over_other((over, a): (Rgb, f64), (under, under_a): (Rgb, f64)) -> (Rgb, f64) {
+    let keep = under_a * (1.0 - a);
+    let all = a + keep;
+    if all <= 0.0 {
+        return (under, 0.0);
+    }
+    let mix = |over: f64, under: f64| (over * a + under * keep) / all;
+    (Rgb { r: mix(over.r, under.r), g: mix(over.g, under.g), b: mix(over.b, under.b) }, all)
+}
+
+// …its glyphs' coverage, `w` × `h` bytes placed at (`x`, `y`), and the coloured ones as large (text.rs `Mask`).
+pub(crate) struct Lettering {
+    pub(crate) mask: Vec<u8>,
+    pub(crate) painting: crate::text::Painting,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) x: i64,
+    pub(crate) y: i64,
 }
 
 pub(crate) struct Image<'a> {
@@ -770,6 +794,21 @@ impl Paint<'_> {
                 let depth = mask.depth(ux - at[0], uy - at[1]);
                 let depth = if *inset { 1.0 - depth } else { depth };
                 (depth > 0.0).then_some((*col, a * depth))
+            }
+            Paint::Lettering { line, ink, opacity, ctm } => {
+                let (x, y) = apply(ctm, ux, uy);
+                let [x, y] = [floor(x) - line.x as f64, floor(y) - line.y as f64];
+                if x < 0.0 || y < 0.0 || x >= line.w as f64 || y >= line.h as f64 {
+                    return None;
+                }
+                let i = y as usize * line.w + x as usize;
+                let px = &line.painting.rgba[i * 4..i * 4 + 4];
+                let own = (Rgb { r: f64::from(px[0]), g: f64::from(px[1]), b: f64::from(px[2]) }, unit(px[3]) * opacity);
+                let Some((col, a)) = ink.sample(ux, uy, whole) else { return Some(own) };
+                // (…the ink of the glyphs before a coloured one under it, that of those after it over it)
+                let after = line.painting.over[i];
+                let [under, over] = [line.mask[i].saturating_sub(after), after].map(|cover| (col, a * unit(cover)));
+                Some(over_other(over, over_other(own, under)))
             }
         }
     }
@@ -1423,17 +1462,29 @@ fn draw_path(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, how: u32, 
 // A shape drawn with the state's fill or stroke style (`slot`): its gradient's or its pattern's paint (canvas_paint.rs
 // `paint_data`), else its solid colour.
 pub(crate) fn draw_style(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, shape: &Shape<'_>) {
+    let (data, own) = style_data(scope, h, slot);
+    draw(scope, h, false, shape, &data, own);
+}
+// …and a line of text some of whose glyphs have colours of their own.
+pub(crate) fn draw_lettering(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, mut line: Lettering) {
+    let (data, own) = style_data(scope, h, slot);
+    let covered: Vec<u8> = line.mask.iter().zip(line.painting.rgba.chunks_exact(4)).map(|(&ink, px)| if ink > 0 || px[3] > 0 { 255 } else { 0 }).collect();
+    let shape = Shape::Mask { mask: &covered, w: line.w, h: line.h, x: line.x, y: line.y };
+    draw_with(scope, h, false, &shape, |to| {
+        let ink = to.paint_of(&data, own)?;
+        convert_buffer(SRGB, to.own, &mut line.painting.rgba);
+        let opacity = if let Paint::Solid { a, .. } = ink { a } else { 1.0 };
+        Some(Paint::Lettering { line, ink: Box::new(ink), opacity, ctm: to.ctm })
+    });
+}
+// The paint in the slot, as `Target::paint_of` takes it.
+fn style_data<'s>(scope: &mut v8::PinScope<'s, '_>, h: &CanvasStateHandle, slot: usize) -> (Vec<f64>, v8::Local<'s, v8::Value>) {
     if let Some((data, own)) = h.object(scope, slot).and_then(|p| crate::canvas_paint::paint_data(scope, p)) {
-        let own: v8::Local<'_, v8::Value> = own.map_or_else(|| v8::null(scope).into(), Into::into);
-        return draw(scope, h, false, shape, &data, own);
+        return (data, own.map_or_else(|| v8::null(scope).into(), Into::into));
     }
-    let paint = {
-        let s = h.state();
-        let c = if slot == crate::canvas_state::FILL { &s.fill } else { &s.stroke };
-        [0.0, f64::from(c.rgb[0]), f64::from(c.rgb[1]), f64::from(c.rgb[2]), c.a]
-    };
-    let none = v8::null(scope).into();
-    draw(scope, h, false, shape, &paint, none);
+    let s = h.state();
+    let c = if slot == crate::canvas_state::FILL { &s.fill } else { &s.stroke };
+    (vec![0.0, f64::from(c.rgb[0]), f64::from(c.rgb[1]), f64::from(c.rgb[2]), c.a], v8::null(scope).into())
 }
 
 // One drawing operation on the context's bitmap, in its colour space, made now where it has none (`Draw::run`): under

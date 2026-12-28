@@ -687,6 +687,11 @@ Firefox 162, but for those that give a date:
 - In CSS View Transitions (`view_transitions_spec.rb`; 2026-12-28): `:active-view-transition-type(*)` is a syntax error; and the
   rejection of a transition's `finished` promise, its update callback having failed, is reported as unhandled, where the text marks
   it handled.
+- An installed variable font is set only at a named instance fontconfig lists: `font-variation-settings`, optical sizing,
+  `font-stretch` and a slant do nothing to its axes, where css-fonts-4 §7.2 varies it; and an `opsz` in an `@font-face`'s own
+  `font-variation-settings` beats automatic optical sizing, which §7.2 applies later (`variable_fonts_spec.rb`; 2026-12-28).
+- An underline goes on under a bitmap emoji, where CSS Text Decoration 4 §2.9 has it skip any glyph's ink
+  (`colour_fonts_spec.rb`; 2026-12-28).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

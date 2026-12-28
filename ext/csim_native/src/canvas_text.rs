@@ -69,7 +69,8 @@ impl Setting {
         // (…as a page's text draws them, by its style's own angle — a canvas `font` has no `font-synthesis`)
         let synthesis = Synthesis { bold: s.font.weight >= 600.0, skew: s.font.slant.degrees().to_radians().tan() };
         Setting {
-            face: crate::font::register_setting(face, caps, synthesis),
+            // (…its variable fonts at its size: a canvas `font` has no other of their axes, nor a `font-optical-sizing`)
+            face: crate::font::register_setting(crate::font::register_varied(face, Some(s.font.px as f32), &[]), caps, synthesis),
             size: s.font.px,
             kerning: KERNINGS[s.kerning as usize] != "none",
             rtl,
@@ -210,9 +211,12 @@ pub(crate) fn draw_text(
 // operator — copy, source-in, … — clears outside a shape).
 #[allow(clippy::too_many_arguments)]
 fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, s: &Setting, text: &str, x: f64, y: f64, max_width: Option<f64>, align: f64) {
-    let (m, shadow) = {
+    let plain = h.object(scope, slot).is_none();
+    let (m, shadow, foreground) = {
         let st = h.state();
-        (st.m, (st.shadow.a > 0.0).then_some((st.shadow_x, st.shadow_y, st.shadow_blur)))
+        // (…black in a gradient or a pattern)
+        let color = if slot == crate::canvas_state::FILL { st.fill.rgb } else { st.stroke.rgb };
+        (st.m, (st.shadow.a > 0.0).then_some((st.shadow_x, st.shadow_y, st.shadow_blur)), if plain { color } else { [0; 3] })
     };
     let scale = m[0].hypot(m[1]).max(m[2].hypot(m[3]));
     let scale = if scale > 0.0 { scale } else { 1.0 };
@@ -226,16 +230,20 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
         max_width: max_width.map_or(0.0, |mw| mw * scale),
         window: [(-ox).min(0.0), (-oy).min(0.0), w.max(w - ox), hgt.max(hgt - oy)],
         shadow_blur: blur,
+        foreground,
     };
     let Some(l) = std::panic::catch_unwind(|| line(text, s.face, s.size * scale, s.kerning, s.rtl, Some(&place))).ok().flatten() else { return };
-    let (w, hgt, x, y, mask) = match l.mask {
-        Some(mk) => (mk.width as usize, mk.height as usize, mk.x as i64, mk.y as i64, mk.bytes),
-        None => (1, 1, 0, 0, vec![0]),
+    let (w, hgt, x, y, mask, painting) = match l.mask {
+        Some(mk) => (mk.width, mk.height, mk.x, mk.y, mk.bytes, mk.painting),
+        None => (1, 1, 0, 0, vec![0], None),
     };
     if w == 0 || hgt == 0 || mask.len() < w * hgt {
         return;
     }
-    crate::canvas::draw_style(scope, h, slot, &crate::canvas::Shape::Mask { mask: &mask, w, h: hgt, x, y });
+    match painting {
+        Some(painting) => crate::canvas::draw_lettering(scope, h, slot, crate::canvas::Lettering { mask, painting, w, h: hgt, x, y }),
+        None => crate::canvas::draw_style(scope, h, slot, &crate::canvas::Shape::Mask { mask: &mask, w, h: hgt, x, y }),
+    }
 }
 
 // The CTM `m` over its `scale`, less its translation, where it does more to a line than set its size — None for one that

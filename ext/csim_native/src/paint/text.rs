@@ -252,6 +252,10 @@ impl Painter<'_> {
             }
         }
         glyphs.retain(|g| g.advance > 0.0 && !g.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')));
+        // (…from left to right, each over the one before)
+        if rtl {
+            glyphs.reverse();
+        }
         glyphs
     }
     fn paint_glyphs(&mut self, piece: &Words, color: usize, m: [f64; 6]) {
@@ -426,7 +430,7 @@ impl Painter<'_> {
 pub(super) fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64)> {
     let f = s.get_font();
     let size = f64::from(f.font_size.computed_size().px());
-    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?;
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?.setting(f);
     Some((crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size)))
 }
 // The lines a box of style `s` decorates its text with that are among `which`, by the figures of its own font (§2.5, §2.8).
@@ -439,7 +443,7 @@ pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecoratio
     let size = f64::from(s.get_font().font_size.computed_size().px());
     let (ascent, descent) = ascent(arena, s).unwrap_or((0.8 * size, 0.2 * size));
     let own = || {
-        let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(s.get_font())))?;
+        let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(s.get_font())))?.setting(s.get_font());
         crate::text::own_underline(face.handle).map(|u| u.map(|v| v * size))
     };
     // (…a tenth of the font's size where it is `auto`, and no thinner than a pixel)
