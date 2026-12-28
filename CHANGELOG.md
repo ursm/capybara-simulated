@@ -290,6 +290,16 @@
   would have been in a block container, as in Chrome (Firefox leaves it at the start).
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
   numbers with a space between them (`12 34`) too.
+- **`line-break`**: `anywhere` breaks a line between any two characters, and `strict`, `normal` and `loose` before a small kana, an
+  iteration mark, a `〜` or, in Chinese and Japanese, a `・` or a `％`, by the text's language.
+- **The system fonts of the `font` shorthand** (`font: caption`, `menu`, `status-bar` and the rest), each `16px Arial`, as Chrome's are
+  with no desktop to ask. A canvas's `font` takes them for the same.
+- A `matrix()` or a `matrix3d()` under `zoom` is moved as far as the zoom has it, and a `zoom` between an element and the parent it
+  inherits a length from is counted, as in Chrome. `computedStyleMap()` tells lengths unzoomed, as `getComputedStyle` does.
+- `polygon(round 10px, …)` rounds the corners of a `clip-path` or an `offset-path`, as in Chrome, and an `offset-path` takes a fill rule
+  in its `polygon()` and `shape()`.
+- `CSS.supports('at-rule(@layer)')`, `font-format(woff2)` and `font-tech(variations)`, and `@supports` of them, answer as in a browser, and
+  a `src` of an `@font-face` whose `format()` or `tech()` is of none of those is passed over with no request.
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
   out. A percentage padding or margin counts as nothing in what an item asks of its track.
 - **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
@@ -909,6 +919,9 @@ frames).
 - **Visibility is WebDriver's.** An element of zero size, one whose `opacity` is 0, or one clipped away by an
   ancestor's `overflow` is not visible to Capybara's finds, as with a real browser's driver. The `:hover` "candidate-chain" fallback is
   gone: content revealed by `:hover` is visible only after `element.hover`.
+- **A form with an invalid control is not submitted**, as in a browser: an empty `required` field, a date outside its `min` and
+  `max` or a value its `pattern` does not match holds the submit button's click back, where 0.11 sent the form. A test of what
+  the server says of such a value needs one the browser lets through, or a `novalidate` form.
 - **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
   to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
   it was, instead of showing the body as the page.

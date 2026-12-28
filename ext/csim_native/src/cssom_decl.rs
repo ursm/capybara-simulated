@@ -475,7 +475,8 @@ pub(crate) fn number(text: &str) -> Option<f64> {
 }
 
 // The longhands a `font` shorthand sets: its style, small-caps, weight, stretch, size and family, specified — None
-// where it is no `font` value (a CSS-wide keyword, a `var()`, a system font, nothing that parses).
+// where it is no `font` value (a CSS-wide keyword, a `var()`, nothing that parses). A system font's are what it stands for, as
+// Chrome has a canvas's `font` (Firefox gives the keyword back; 2026-12-28).
 struct FontShorthand {
     style: String,
     variant_caps: String,
@@ -486,7 +487,9 @@ struct FontShorthand {
 }
 fn font_shorthand(text: &str) -> Option<FontShorthand> {
     use style::properties::ShorthandId;
-    use style::values::specified::FontFamily;
+    use style::values::specified::font::{AbsoluteFontWeight, SystemFont};
+    use style::values::specified::length::NoCalcLength;
+    use style::values::specified::{FontFamily, FontSize, FontWeight, LengthPercentage};
     let mut source = SourcePropertyDeclaration::default();
     parse_one_declaration_into(
         &mut source,
@@ -509,6 +512,16 @@ fn font_shorthand(text: &str) -> Option<FontShorthand> {
             PropertyDeclaration::FontStretch(v) => stretch = Some(v.to_css_string()),
             PropertyDeclaration::FontSize(v) => size = Some(v),
             PropertyDeclaration::FontFamily(FontFamily::Values(list)) => family = Some(list),
+            PropertyDeclaration::FontFamily(FontFamily::System(_)) => {
+                return Some(FontShorthand {
+                    style: SystemFont::font_style().to_css_string(),
+                    variant_caps: "normal".to_owned(),
+                    weight: FontWeight::Absolute(AbsoluteFontWeight::Normal),
+                    stretch: "normal".to_owned(),
+                    size: FontSize::Length(LengthPercentage::Length(NoCalcLength::from_px(SystemFont::font_size().px()))),
+                    family: SystemFont::font_family().families,
+                });
+            }
             _ => {}
         }
     }

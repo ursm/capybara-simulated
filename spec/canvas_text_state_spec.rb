@@ -42,7 +42,7 @@ RSpec.describe 'canvas text state' do
       ['600 12px "My Font", serif', 'italic small-caps bold 2em/3 a', 'caption', '12px inherit'].forEach(function (v) { x.font = v; out.push(x.font); });
       return out;
     JS
-    expect(got).to eq(['600 12px "My Font", serif', 'italic small-caps bold 20px a', '16px sans-serif', '16px sans-serif'])
+    expect(got).to eq(['600 12px "My Font", serif', 'italic small-caps bold 20px a', '16px Arial', '16px Arial'])
   end
 
   # A font size in a font-relative unit resolves against the canvas element's font — `ex`, `ch`, `cap`, `ic` by the

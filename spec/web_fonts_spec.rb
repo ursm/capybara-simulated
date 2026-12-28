@@ -1224,4 +1224,38 @@ RSpec.describe 'web fonts', engine_global: true do
     s.execute_script("var st = document.createElement('style'); st.textContent = '@font-face { font-family: Later; src: url(/ahem.ttf); }'; document.head.appendChild(st); var el = document.createElement('span'); el.id = 'later'; el.style.fontFamily = 'Later'; el.textContent = 'ab'; document.body.appendChild(el);")
     expect(width(s, 'later')).to eq(40)
   end
+
+  # css-fonts-4 §4.3.1: "If parsing a component value results in a parsing error or its format or tech are unsupported, do not add
+  # it to the list of supported sources." Chrome 159 and Firefox 162 (2026-12-28) both make these requests.
+  it 'requests the first source of a format and a technology there is' do
+    first = [
+      'format(woff2) tech(variations)', 'format("woff2") tech(variations)', 'tech(variations)', 'tech(variations, palettes)', 'tech(color-colrv1)',
+      'tech(features-opentype)', 'format("woff2-variations")', 'format("WOFF2")', 'format("truetype-variations")', 'format(opentype)', ''
+    ]
+    second = [
+      'tech(incremental)', 'tech(variations, incremental)', 'format("nothing")', 'format("font/woff2")', 'format("")', 'format("svg-variations")',
+      'format("woff2 supports variations")', 'format(svg)', 'format("embedded-opentype")'
+    ]
+    hints    = first + second
+    requests = Queue.new
+    faces    = hints.each_with_index.map {|hint, i| "@font-face { font-family: F#{i}; src: url(/a#{i}.woff2) #{hint}, url(/b#{i}.woff2) }" }
+    spans    = hints.each_index.map {|i| %(<span id="s#{i}" style="font-family: F#{i}">abcd</span>) }
+    page     = "<!DOCTYPE html><style>body { font: 20px monospace } #{faces.join}</style>#{spans.join('<br>')}"
+    s        = simulated_session(->(env) {
+      next [200, {'content-type' => 'text/html'}, [page]] unless env['PATH_INFO'].end_with?('.woff2')
+
+      requests << env['PATH_INFO']
+      [200, {'content-type' => 'font/woff2'}, [AHEM_WOFF2]]
+    })
+    s.visit '/'
+    poll_until { hints.each_index.all? {|i| width(s, "s#{i}") == 80 } }
+    # (…a face of the rule's in `document.fonts`, and one a script makes, by the same)
+    s.evaluate_async_script('const done = arguments[0]; Promise.all([...document.fonts].map(face => face.load())).then(() => done(1))')
+    expect(Array.new(requests.size) { requests.pop }).to match_array(first.each_index.map {|i| "/a#{i}.woff2" } + second.each_index.map {|i| "/b#{first.size + i}.woff2" })
+    s.evaluate_async_script(<<~JS)
+      const done = arguments[0], face = (hint, i) => new FontFace('X', `url(/x${i}.woff2) ${hint}, url(/y${i}.woff2)`).load();
+      Promise.all([face('tech(variations)', 0), face('tech(incremental)', 1)]).then(() => done(1));
+    JS
+    expect(Array.new(requests.size) { requests.pop }).to contain_exactly('/x0.woff2', '/y1.woff2')
+  end
 end

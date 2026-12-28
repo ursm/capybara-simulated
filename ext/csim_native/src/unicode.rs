@@ -165,6 +165,70 @@ pub(crate) fn is_sign(cp: u32) -> bool {
     matches!(icu_properties::CodePointMapData::<Lb>::new().get32(cp), Lb::PrefixNumeric | Lb::PostfixNumeric)
 }
 
+// How strict the rules of a text's line breaks are: its `line-break` (CSS Text 3 §5.3), the `normal` and `loose` ones of a text
+// in Chinese or Japanese (`Cjk`) apart. `auto`'s are `Usual`, the ones the rest of this file has, and `normal`'s in any other
+// language are the same (Firefox 162 and, but in Korean, where it goes by the rules of the two, and for its `auto` in Chinese, which
+// goes by `normal`'s, Chrome 159; 2026-12-28).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Strictness {
+    Usual,
+    Strict,
+    Normal,
+    NormalCjk,
+    Loose,
+    LooseCjk,
+    Anywhere,
+}
+impl Strictness {
+    pub(crate) const ALL: [Strictness; 7] = {
+        use Strictness::*;
+        [Usual, Strict, Normal, NormalCjk, Loose, LooseCjk, Anywhere]
+    };
+    // …of a text in Chinese or Japanese.
+    pub(crate) fn in_cjk(self) -> Strictness {
+        match self {
+            Strictness::Normal => Strictness::NormalCjk,
+            Strictness::Loose => Strictness::LooseCjk,
+            other => other,
+        }
+    }
+    pub(crate) fn is_loose(self) -> bool {
+        matches!(self, Strictness::Loose | Strictness::LooseCjk)
+    }
+    // The classes `prev` and `next`, of the classes `[p, n]`, are taken for: a character the rules allow a break beside for an
+    // ideograph, a small kana or a prolonged sound mark for a nonstarter where they are strict — none where a break is allowed whatever
+    // the two are.
+    fn classes(self, prev: u32, next: u32, [p, n]: [icu_properties::props::LineBreak; 2]) -> Option<[icu_properties::props::LineBreak; 2]> {
+        use icu_properties::props::{EastAsianWidth, LineBreak as Lb};
+        let wide = |cp: u32| {
+            let width = icu_properties::CodePointMapData::<EastAsianWidth>::new().get32(cp);
+            matches!(width, EastAsianWidth::Ambiguous | EastAsianWidth::Fullwidth | EastAsianWidth::Wide)
+        };
+        let loose = self.is_loose();
+        if self == Strictness::Anywhere || loose && p == Lb::Inseparable && n == Lb::Inseparable {
+            return None;
+        }
+        let breaks_before = match next {
+            // (…the hyphens of CJK)
+            0x301C | 0x30A0 => matches!(self, Strictness::NormalCjk | Strictness::LooseCjk),
+            // (…the iteration marks)
+            0x3005 | 0x303B | 0x309D | 0x309E | 0x30FD | 0x30FE => loose,
+            // (…the centred punctuation)
+            0x30FB | 0xFF1A | 0xFF1B | 0xFF65 | 0x203C | 0x2047..=0x2049 | 0xFF01 | 0xFF1F => self == Strictness::LooseCjk,
+            // (…and the other hyphens, after an ideograph or a kana alone)
+            0x2010 | 0x2013 => self == Strictness::LooseCjk && matches!(p, Lb::Ideographic | Lb::ConditionalJapaneseStarter),
+            _ => self == Strictness::LooseCjk && n == Lb::PostfixNumeric && wide(next),
+        };
+        // (…a sign of an amount before such a character no longer one: `$々`)
+        let breaks_after = p == Lb::PrefixNumeric && (breaks_before || self == Strictness::LooseCjk && wide(prev));
+        Some([(p, breaks_after), (n, breaks_before)].map(|(class, breaks)| match class {
+            _ if breaks => Lb::Ideographic,
+            Lb::ConditionalJapaneseStarter if self == Strictness::Strict => Lb::Nonstarter,
+            class => class,
+        }))
+    }
+}
+
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
 // its rules, as it does beside an ideograph anywhere): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/`
@@ -175,7 +239,7 @@ pub(crate) fn is_sign(cp: u32) -> bool {
 // currency sign or before a `%` / `°` beside what an amount is written with, no other sign (LB23a / LB25, with letters read as
 // ideographs: `ab$cd` is "ab" / "$cd"), nor between two em dashes (LB17), nor before a Hebrew letter after a slash (LB21b).
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
-pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
+pub(crate) fn line_break_glues(prev: u32, next: u32, strictness: Strictness) -> bool {
     use icu_properties::props::LineBreak as Lb;
     let classes = icu_properties::CodePointMapData::<Lb>::new();
     // (…a mark of a script a dictionary breaks one as any other: LB1)
@@ -183,7 +247,13 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
         Lb::ComplexContext if is_combining_mark(cp) => Lb::CombiningMark,
         class => class,
     };
-    let (p, n) = (class(prev), class(next));
+    let (mut p, mut n) = (class(prev), class(next));
+    if strictness != Strictness::Usual {
+        (p, n) = match strictness.classes(prev, next, [p, n]) {
+            Some([p, n]) => (p, n),
+            None => return false,
+        };
+    }
     // (…nothing glues to a zero-width space: LB8)
     if p == Lb::ZWSpace {
         return false;

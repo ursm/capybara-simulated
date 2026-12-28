@@ -231,9 +231,7 @@ fn source_list(src: Option<&style::font_face::SourceList>) -> Vec<FaceSource> {
     for source in src.map_or(&[][..], |s| &s.0[..]) {
         match source {
             Source::Url(u) => {
-                // (…a container no decoder here reads — EOT, an SVG font — is passed over, as a browser passes over a
-                // format it does not support)
-                if unreadable_format(u) {
+                if !supported(u) {
                     continue;
                 }
                 // (…one its base cannot resolve — a blob: worker's — as written, which the host resolves against the page)
@@ -248,19 +246,11 @@ fn source_list(src: Option<&style::font_face::SourceList>) -> Vec<FaceSource> {
 fn decimal(x: f32) -> f64 {
     x.to_string().parse().unwrap_or(f64::from(x))
 }
-// A `url()` source whose `format()` (or, with none, its extension) names a container no decoder here reads: EOT or an
-// SVG font.
-fn unreadable_format(u: &style::font_face::UrlSource) -> bool {
-    use style::font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword as K};
-    match &u.format_hint {
-        Some(FontFaceSourceFormat::Keyword(K::EmbeddedOpentype | K::Svg)) => true,
-        Some(FontFaceSourceFormat::String(s)) => matches!(s.to_ascii_lowercase().as_str(), "embedded-opentype" | "svg"),
-        Some(_) => false,
-        None => u.url.url().is_some_and(|url| {
-            let path = url.path().to_ascii_lowercase();
-            path.ends_with(".eot") || path.ends_with(".svg")
-        }),
-    }
+// Whether a `url()` source is of a format and a technology supported, as a browser tells before it asks for the file — of an
+// EOT or an SVG font, which no decoder here reads, by its extension where it has no `format()`.
+fn supported(u: &style::font_face::UrlSource) -> bool {
+    let unreadable = |path: String| path.ends_with(".eot") || path.ends_with(".svg");
+    u.is_supported() && (u.format_hint.is_some() || !u.url.url().is_some_and(|url| unreadable(url.path().to_ascii_lowercase())))
 }
 
 // The faces of one family of a stack (a computed `font-family`, lowercased) for a `styling`, as indices into `faces`, in

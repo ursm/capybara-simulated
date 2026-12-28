@@ -19,6 +19,7 @@ use style::typed_om::{
     TypedValueList, UnitValue,
 };
 use style::values::generics::calc::CalcUnits;
+use style::values::resolved;
 use style::values::specified::calc::{CalcNode, CalcParseFlags};
 use style_traits::{StyleParseErrorKind, ToCss};
 
@@ -85,10 +86,21 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
     let style = engine.computed_style(arena, id, None, now)?;
     let mut text = String::new();
     style.computed_or_resolved_value(longhand, None, &mut text).ok()?;
+    // (…a length as the page wrote it: a zoom scales used values (CSS Viewport 1 §4), but the engine computes them scaled. Chrome;
+    // Firefox tells the scaled ones, though not of a `matrix()`)
+    let mut unscaled = (!style.effective_zoom.is_one() && (text.contains("px") || text.contains("matrix"))).then(|| resolved::Context {
+        style: &style,
+        for_property: PropertyId::NonCustom(longhand.into()),
+        current_longhand: Some(longhand),
+    });
+    if unscaled.is_some() {
+        text.clear();
+        style.computed_or_resolved_value(longhand, unscaled.as_mut(), &mut text).ok()?;
+    }
     if COMPUTED_TEXT_ALONE.contains(&name) {
         return Some(vec![Value::Opaque(text)]);
     }
-    Some(of_value(name, style.property_value_to_typed_value_list(longhand), &text))
+    Some(of_value(name, style.computed_or_resolved_typed_value_list(longhand, unscaled.as_mut()), &text))
 }
 
 // The computed value of a custom property, by the syntax it is registered with (css-properties-values-api-1 §6.2) — the
