@@ -4087,6 +4087,10 @@ impl StyleEngine {
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.walked_pseudo_style(arena, id, PseudoElement::FileSelectorButton)
     }
+    // …and a number field's spinner, Chrome's `::-webkit-inner-spin-button` (walk.rs `spinner_room`).
+    pub(crate) fn spinner_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.walked_pseudo_style(arena, id, PseudoElement::InnerSpinButton)
+    }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)

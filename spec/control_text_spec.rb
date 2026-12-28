@@ -51,6 +51,26 @@ RSpec.describe "a control's text" do
     expect(across('type=number value=12', 'text-align: right; appearance: textfield')).to eq([82, 100])
   end
 
+  # (…what pages say to have none in either, each engine reading its own half of it: Chrome's of its pseudo-element, which Firefox
+  # doesn't know)
+  it 'leaves a number field whose spin button is hidden no room for it' do
+    field = 'type=number value=12 style="width: 104px; text-align: right"'
+    ends  = ->(session) { screenshot(session).ink_columns(0, 33).minmax }
+
+    [
+      'input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0 } input { -moz-appearance: textfield }',
+      'input::-webkit-inner-spin-button { display: none }'
+    ].each do |css|
+      expect(ends.(page("<style>#{css}</style><input #{field}>"))).to eq([82, 100]), css
+    end
+    expect(ends.(page("<style>input::-webkit-inner-spin-button { width: 40px }</style><input #{field}>"))).to eq([67, 85])
+
+    session = page("<style>.bare::-webkit-inner-spin-button { appearance: none }</style><input #{field}>")
+    expect(ends.(session)).to eq([67, 85])
+    session.execute_script("document.querySelector('input').className = 'bare'")
+    expect(ends.(session)).to eq([82, 100])
+  end
+
   # The heights without marks are Chrome's. With them, Firefox's of the file inputs are both 40, and 38.5 of the date; Chrome's 49, 43
   # and 49, which leave the marks over the line of a control their room twice.
   it "draws the emphasis marks of a file input's button and its text, and of a date" do

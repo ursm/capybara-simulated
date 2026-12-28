@@ -101,10 +101,10 @@ pub(super) fn widget(arena: &RealmArena, el: NodeId, s: &ComputedValues) -> Opti
 // Where the text of a drop-down select shows, beside its arrow, or a number field's, beside its spinner. None for any other box,
 // whose own clip is all there is.
 pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
-    let n = arena.get(el).filter(|n| matches!(n.rendering_tag(), "select" | "input"))?;
+    arena.get(el).filter(|n| matches!(n.rendering_tag(), "select" | "input"))?;
     let s = crate::geometry::box_style(arena, el)?;
     let mut edges = crate::geometry::edges(arena, el)?;
-    let beside = match crate::walk::spinner_room(n, &s) {
+    let beside = match crate::walk::spinner_room(arena, el, &s) {
         room if room > 0.0 && s.writing_mode.is_horizontal() => {
             // (…inside its padding)
             [1, 3].into_iter().for_each(|side| edges[4 + side] += edges[side]);
@@ -143,7 +143,7 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
     if number {
         let (above, below) = ascent(arena, &s)?;
         let (middle, half) = ((top + bottom) / 2.0, ((above + below) / 2.0).ceil());
-        let wide = crate::walk::spinner_room(n, &s);
+        let wide = crate::walk::spinner_room(arena, el, &s);
         let across = if s.writing_mode.is_bidi_ltr() { right - wide..right } else { left..left + wide };
         let native = !matches!(s.get_box().clone_appearance(), Appearance::None | Appearance::Textfield | Appearance::Base);
         return (native && across.contains(&x) && (middle - half..middle + half).contains(&y)).then_some(ControlPart::Spinner { up: y < middle });

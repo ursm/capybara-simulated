@@ -558,6 +558,7 @@ input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disab
 }
 input:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3); }
 select:-servo-list-box :is(option, optgroup):disabled, select:-servo-list-box:disabled option { color: rgb(128, 128, 128); }
+input[type=number i]::-webkit-inner-spin-button { appearance: auto; }
 input[type=file i]::file-selector-button {
   appearance: auto;
   user-select: none;

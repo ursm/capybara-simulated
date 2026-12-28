@@ -2518,12 +2518,19 @@ const SELECT_ARROW: f64 = 20.0;
 const SCROLL_BAR: f64 = 15.0;
 // …and a number field's spinner beside its digits.
 const NUMBER_SPINNER: f64 = 15.0;
-// The room beside the line of `node`, of style `style`, a spinner takes: a number field's, but of `appearance: textfield`, which a
-// page asks for to have none (Firefox, CSS UI and HTML saying nothing of it — Chrome leaves the room empty, as both do of
-// `appearance: none`).
-pub(crate) fn spinner_room(node: &crate::dom::NodeData, style: &ComputedValues) -> f64 {
-    let spins = is_input(node, &["number"]) && style.get_box().clone_appearance() != style::values::computed::Appearance::Textfield;
-    if spins { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 }
+// The room beside the line of the control `id`, of style `style`, a spinner takes: a number field's, but of `appearance:
+// textfield`, or where its `::-webkit-inner-spin-button` is of no appearance or no box, as the walk found that — what pages ask for
+// in Firefox and in Chrome to have none, most of them at once. (CSS UI and HTML say nothing of it; Chrome leaves the room of a
+// `textfield` empty, and Firefox knows no such pseudo-element.)
+pub(crate) fn spinner_room(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> f64 {
+    use style::values::computed::Appearance;
+    if !arena.get(id).is_some_and(|n| is_input(n, &["number"])) || style.get_box().clone_appearance() == Appearance::Textfield {
+        return 0.0;
+    }
+    let walked = arena.walked_lazily.borrow();
+    let spinner = walked.get(&id).and_then(|styles| styles.iter().find(|(pseudo, _)| *pseudo == style::selector_parser::PseudoElement::InnerSpinButton));
+    let hidden = spinner.is_some_and(|(_, s)| s.get_box().clone_appearance() == Appearance::None || s.get_box().clone_display().is_none());
+    if hidden { 0.0 } else { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) }
 }
 // The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
 // and the longest fraction, with the point before it — of a number JavaScript writes with a positive exponent, its
@@ -4249,7 +4256,7 @@ impl<'a> Walk<'a> {
                         let range = (ty == "number").then(|| number_columns(node)).flatten();
                         let size = node.get_attr("size").filter(|_| ty != "number").and_then(crate::validity::parse_positive);
                         let columns = range.unwrap_or(size.unwrap_or(20) as f64);
-                        let spinner = if range.is_some() { spinner_room(node, &*self.style(id)?) } else { 0.0 };
+                        let spinner = if range.is_some() { self.spinner_room(id, &*self.style(id)?) } else { 0.0 };
                         let ([avg, max], line) = self.char_widths(id)?;
                         // (HTML §15.5.6, "converting a character width to pixels")
                         sized(((columns - 1.0) * avg + max).ceil() + spinner, line)
@@ -4329,13 +4336,19 @@ impl<'a> Walk<'a> {
             _ => false,
         }
     }
+    fn spinner_room(&self, id: NodeId, style: &ComputedValues) -> f64 {
+        if is_input(self.node(id), &["number"]) {
+            self.engine.and_then(|engine| engine.spinner_style(self.arena, id));
+        }
+        spinner_room(self.arena, id, style)
+    }
     // The content box of a text field sized to its content: the line it shows, its value or its placeholder (`shown_text`),
     // and as tall as its own line however small a placeholder is — one of a line of its own, `normal` whatever it asks for
     // (Chrome and Firefox). A number field's spinner is beside its value; a placeholder is over both (Chrome).
     fn field_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
         let style = self.style(id)?;
         let font = self.control_font(id, &style, &style)?;
-        let spinner = spinner_room(self.node(id), &style);
+        let spinner = self.spinner_room(id, &style);
         let sized = Intrinsic::sized;
         let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
             return Ok(sized(CARET + spinner, font.lh));
@@ -4817,7 +4830,7 @@ impl<'a> Walk<'a> {
         };
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
-        let spinner = spinner_room(self.node(id), style);
+        let spinner = self.spinner_room(id, style);
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;

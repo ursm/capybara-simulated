@@ -38,7 +38,8 @@
   its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
 - Text of `text-orientation: upright` runs from the top down whatever its script or its `direction`: Hebrew ran from the bottom up.
-- The text of `<input type=number>` keeps off the spinner, 15px at the end of the field, but under `appearance: textfield`.
+- The text of `<input type=number>` keeps off the spinner, 15px at the end of the field, but under `appearance: textfield`
+  or with its `::-webkit-inner-spin-button` hidden.
 - A keycap's mark after a digit with no variation selector (`1⃣`) has its width.
 - **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
