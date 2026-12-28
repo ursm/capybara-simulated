@@ -35,7 +35,7 @@ pub(crate) fn half_leading(lh: f64, content_h: f64) -> f64 {
 // advances.
 #[derive(Clone)]
 pub(crate) struct FontMetrics {
-    ascii: [Option<f64>; 128],
+    ascii: Arc<[Option<f64>; 128]>,
     avg: f64,
     // …and every other character's (`advance`), found as text asks for it.
     advances: ByChar<f64>,
@@ -91,6 +91,8 @@ pub(crate) struct FontMetrics {
     // (`register_varying`) — none of an installed one, which is set at the named instance fontconfig answers with.
     variable: bool,
     varying: Option<Arc<Varying>>,
+    // When it was last asked for, counted in tables made (`TABLES_MADE`).
+    asked: std::cell::Cell<u64>,
 }
 
 // A variable font of an `@font-face` as its rule and a weight, a width and a slant set it (CSS Fonts 4 §7.2, the steps
@@ -227,7 +229,7 @@ pub(crate) fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
 }
 
 // What a face answers per character, by blocks of 256 code points: where in `blocks` each block's are (0 where it has none
-// yet), `Unasked::UNASKED` one not asked for.
+// yet, as past its end), `Unasked::UNASKED` one not asked for.
 #[derive(Default)]
 struct ByChar<T>(RefCell<(Vec<u16>, Vec<[T; 256]>)>);
 impl<T> Clone for ByChar<T> {
@@ -263,7 +265,10 @@ impl<T: Unasked> ByChar<T> {
         let (block, at) = ((cp >> 8) as usize, (cp & 0xFF) as usize);
         let (index, blocks) = &mut *self.0.borrow_mut();
         if index.is_empty() {
-            index.resize(0x1100, 0);
+            TABLES_MADE.set(TABLES_MADE.get() + 1);
+        }
+        if index.len() <= block {
+            index.resize(block + 1, 0);
         }
         if index[block] == 0 {
             blocks.push([T::UNASKED; 256]);
@@ -277,7 +282,24 @@ impl<T: Unasked> ByChar<T> {
     }
 }
 
+impl<T> ByChar<T> {
+    fn is_empty(&self) -> bool {
+        self.0.borrow().0.is_empty()
+    }
+}
+
 impl FontMetrics {
+    // Whether it keeps what it answered per character; and those answers let go of, each found again as text asks for it.
+    fn keeps_tables(&self) -> bool {
+        !(self.advances.is_empty() && self.glyph_faces.iter().all(ByChar::is_empty) && self.chosen.is_empty() && self.split_units.is_empty())
+    }
+    fn forget_tables(&mut self) {
+        self.advances = ByChar::default();
+        self.glyph_faces = Default::default();
+        self.glyph_metrics = RefCell::default();
+        self.chosen = ByChar::default();
+        self.split_units = ByChar::default();
+    }
     // The advance in ems of a character the ASCII table has none for, as the face sets it (text.rs `advance`): its glyph's,
     // else its fallback face's — none of a format character or a nonspacing mark — and the mean for one of a face not read.
     fn advance(&self, cp: u32) -> f64 {
@@ -529,7 +551,7 @@ impl FontMetrics {
             font.head().ok().map_or(0.0, |head| (f64::from(head.x_max()) - f64::from(head.x_min())) / upem)
         ];
         Some(FontMetrics {
-            ascii,
+            ascii: Arc::new(ascii),
             avg,
             advances: ByChar::default(),
             glyph_faces: Default::default(),
@@ -553,6 +575,7 @@ impl FontMetrics {
             synthesis: Synthesis::default(),
             variable: font.fvar().is_ok(),
             varying: None,
+            asked: Default::default(),
         })
     }
 
@@ -812,7 +835,8 @@ fn after(cp: u32, prev: i64) -> i64 {
 
 // The isolate-level font registry: parsed metrics keyed by an integer handle, deduped by source. A
 // font's metrics don't depend on the realm, so this is thread-local, not per-realm (like the compiled
-// selectors in selector.rs).
+// selectors in selector.rs). A handle is for good — the runs of a kept layout hold it — and so is what its face is made of;
+// what it answered per character, most of its size, is kept for the faces asked for last alone (`forget_tables`).
 thread_local! {
     static FONTS: RefCell<Vec<Option<FontMetrics>>> = const { RefCell::new(Vec::new()) };
     static FONT_IDX: RefCell<HashMap<String, i32>> = RefCell::new(HashMap::new());
@@ -822,8 +846,38 @@ thread_local! {
     static SETTINGS: RefCell<rustc_hash::FxHashMap<(i32, Caps, bool, u64), i32>> = RefCell::new(rustc_hash::FxHashMap::default());
     // The faces of a split a character asked for that no one has asked to load yet (`StackMember::wanted`).
     static WANTED: RefCell<Vec<(Wanted, bool)>> = const { RefCell::new(Vec::new()) };
+    // How many tables of answers per character (`ByChar`) were made, and at how many faces were last let go of theirs.
+    static TABLES_MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static TABLES_SWEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     // Whether what is measured is a probe of the layout's own (`probing`), which asks for no face.
     static PROBING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// How many faces keep their tables, and how many tables more are made before the rest are let go of.
+const FACES_WITH_TABLES: usize = 256;
+const TABLES_BETWEEN: u64 = 256;
+// Let the faces asked for longest ago go of their tables, but `FACES_WITH_TABLES` — unless one is being asked.
+fn forget_tables() {
+    FONTS.with(|fonts| {
+        let Ok(mut fonts) = fonts.try_borrow_mut() else { return };
+        TABLES_SWEPT.set(TABLES_MADE.get());
+        let mut kept: Vec<&mut FontMetrics> = fonts.iter_mut().flatten().filter(|fm| fm.keeps_tables()).collect();
+        if kept.len() > FACES_WITH_TABLES {
+            let past = kept.len() - FACES_WITH_TABLES;
+            kept.select_nth_unstable_by_key(past, |fm| fm.asked.get());
+            kept[..past].iter_mut().for_each(|fm| fm.forget_tables());
+        }
+    });
+}
+
+// How many answers `VARIED` and `SETTINGS` each keep: past it they begin again, a handle being found again by its key.
+const ANSWERS: usize = 4096;
+fn remember<K: std::hash::Hash + Eq>(answers: &RefCell<rustc_hash::FxHashMap<K, i32>>, key: K, handle: i32) {
+    let mut answers = answers.borrow_mut();
+    if answers.len() >= ANSWERS {
+        answers.clear();
+    }
+    answers.insert(key, handle);
 }
 
 type VariedKey = (i32, Option<u32>, Vec<(Tag, u32)>);
@@ -911,6 +965,10 @@ pub(crate) fn name_at(name: &str, location: &Location) -> String {
         let _ = write!(out, "{:04x}", coord.to_bits());
     }
     out
+}
+// …whether that is what `name` is.
+pub(crate) fn is_set_elsewhere(name: &str) -> bool {
+    name.bytes().filter(|&b| b == 0).count() == 2
 }
 // …and the font it is of its file's `bytes`, with where in its design space it is set: nowhere (no coordinates) for a font
 // at its default instance, as every static one is.
@@ -1001,7 +1059,7 @@ pub(crate) fn register_path(name: &str) -> i32 {
     let h = match file_bytes(face_file(name).0) {
         Some(bytes) => {
             let metrics = FontMetrics::from_bytes(&bytes, name).map(|fm| {
-                let ascii = crate::text::substituted_advances(name).unwrap_or(fm.ascii);
+                let ascii = crate::text::substituted_advances(name).map_or(fm.ascii.clone(), Arc::new);
                 FontMetrics { ascii_own: fm.own_ascii(), ascii, ..fm }
             });
             let ok = metrics.is_some();
@@ -1035,7 +1093,7 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
     }
     let scaled = FONTS.with(|f| {
         f.borrow().get(handle as usize).and_then(Option::as_ref).map(|fm| FontMetrics {
-            ascii: fm.ascii.map(|a| a.map(|a| a * scale)),
+            ascii: Arc::new(fm.ascii.map(|a| a.map(|a| a * scale))),
             avg: fm.avg * scale,
             split: None,
             scale: fm.scale * scale,
@@ -1102,7 +1160,7 @@ pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_caps(m.handle, caps), ..m.clone() }).collect());
     // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
-    let ascii = crate::text::caps_advances(&fm.path, caps).map_or(fm.ascii, |advances| advances.map(|a| a.map(|a| a * fm.scale)));
+    let ascii = crate::text::caps_advances(&fm.path, caps).map_or(fm.ascii, |advances| Arc::new(advances.map(|a| a.map(|a| a * fm.scale))));
     keep(key, Some(FontMetrics { ascii, split, caps, ..fm }))
 }
 
@@ -1154,7 +1212,7 @@ pub(crate) fn register_varied(handle: i32, size: Option<f32>, settings: &[Axis])
         return h;
     }
     let h = varied(handle, size, settings);
-    VARIED.with(|m| m.borrow_mut().insert(key, h));
+    VARIED.with(|m| remember(m, key, h));
     h
 }
 fn varied(handle: i32, size: Option<f32>, settings: &[Axis]) -> i32 {
@@ -1220,7 +1278,7 @@ pub(crate) fn register_setting(handle: i32, caps: Caps, wanted: Synthesis) -> i3
         return h;
     }
     let h = register_synthesis(register_caps(handle, caps), wanted);
-    SETTINGS.with(|m| m.borrow_mut().insert(key, h));
+    SETTINGS.with(|m| remember(m, key, h));
     h
 }
 
@@ -1271,9 +1329,14 @@ pub(crate) fn with_font<R>(handle: i32, f: impl FnOnce(&FontMetrics) -> R) -> Op
     if handle < 0 {
         return None;
     }
+    let made = TABLES_MADE.get();
+    if made - TABLES_SWEPT.get() >= TABLES_BETWEEN {
+        forget_tables();
+    }
     FONTS.with(|fonts| {
         let v = fonts.borrow();
         let fm = v.get(handle as usize)?.as_ref()?;
+        fm.asked.set(made);
         Some(f(fm))
     })
 }
@@ -1324,5 +1387,28 @@ mod tests {
         let sized = crate::text::instance_name(&bold, &[(OPTICAL_SIZE, 144.0)]).unwrap();
         assert_eq!([advance(&sized, 'W'), advance(&sized, 'O')], [Some(800.0), Some(720.0)]);
         assert_eq!(with_font(register_path(&bold), |fm| fm.weight), Some(700.0));
+    }
+
+    // However many instances a page sets a variable font at, few keep what they answered per character — each answering the
+    // same when it is asked again — nor are they made for good, nor the answers of what is asked for.
+    #[test]
+    fn few_instances_keep_their_tables() {
+        let name = fixture("fixtures/fonts/variable.ttf");
+        let varying = Varying { axes: vec![(WEIGHT, 400.0)], optical: false, overrides: [None; 3] };
+        let handle = register_varying(register_path(&name), varying);
+        let set = |weight: usize| register_varied(handle, None, &[(WEIGHT, 100.0 + weight as f32 / 8.0)]);
+        // (…a letter from the table every face has, and one from a table made for it)
+        let measure = |handle: i32| with_font(handle, |fm| fm.measure_run(&[0x57, 0x3B1], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap();
+        let handles: Vec<i32> = (0..6000).map(set).collect();
+        let bounded = || {
+            let kept = FONTS.with(|fonts| fonts.borrow().iter().flatten().filter(|fm| fm.keeps_tables()).count());
+            kept <= FACES_WITH_TABLES + TABLES_BETWEEN as usize && VARIED.with(|m| m.borrow().len()) <= ANSWERS && crate::text::instances_made() <= 512
+        };
+
+        let first: Vec<f64> = handles.iter().map(|&h| measure(h)).collect();
+        assert!(first[5999] > first[0] && bounded());
+        assert_eq!(handles.iter().map(|&h| measure(h)).collect::<Vec<_>>(), first);
+        assert!(bounded());
+        assert_eq!((0..6000).map(set).collect::<Vec<_>>(), handles);
     }
 }

@@ -113,22 +113,48 @@ impl Face {
 // The face fontconfig named (`font::face_name`), made the first time it is asked for — None where it is none skrifa
 // parses — of the file its font's other instances are of.
 fn face(name: &str) -> Option<Arc<Face>> {
-    static FACES: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
     let mut faces = FACES.get_or_init(Default::default).lock().ok()?;
+    let Faces { known, asked } = &mut *faces;
+    *asked += 1;
     // (…one asked for before found without a key made for it: asked once per character a split takes)
-    if let Some(known) = faces.get(name) {
-        return known.clone();
+    if let Some((face, last)) = known.get_mut(name) {
+        *last = *asked;
+        return face.clone();
     }
     let (path, index) = crate::font::face_file(name);
     let font = crate::font::face_name(path, index & 0xFFFF);
-    let file = faces.get(&font).map(|known| known.as_ref().map(|face| face.file.clone())).unwrap_or_else(|| FontFile::read(&font).map(Arc::new));
+    let file = known.get(&font).map(|(face, _)| face.as_ref().map(|face| face.file.clone())).unwrap_or_else(|| FontFile::read(&font).map(Arc::new));
     let made = |name: &str| file.clone().and_then(|file| Face::of(file, name)).map(Arc::new);
     let face = made(name);
     if font != name {
-        faces.entry(font).or_insert_with_key(|font| made(font));
+        known.entry(font).or_insert_with_key(|font| (made(font), *asked));
     }
-    faces.insert(name.to_owned(), face.clone());
+    known.insert(name.to_owned(), (face.clone(), *asked));
+    faces.forget();
     face
+}
+// The faces made, each with when it was last asked for, counted in asks.
+#[derive(Default)]
+struct Faces {
+    known: HashMap<String, (Option<Arc<Face>>, u64)>,
+    asked: u64,
+}
+static FACES: OnceLock<Mutex<Faces>> = OnceLock::new();
+#[cfg(test)]
+pub(crate) fn instances_made() -> usize {
+    FACES.get_or_init(Default::default).lock().unwrap().known.keys().filter(|name| crate::font::is_set_elsewhere(name)).count()
+}
+impl Faces {
+    // Let go of the instances of variable fonts asked for longest ago, a half of them once there are `INSTANCES`: a page can
+    // set one at any number of weights, each made again where it is asked for again. The fonts themselves stay.
+    const INSTANCES: usize = 512;
+    fn forget(&mut self) {
+        let mut instances: Vec<u64> = self.known.iter().filter(|(name, _)| crate::font::is_set_elsewhere(name)).map(|(_, &(_, last))| last).collect();
+        if instances.len() >= Self::INSTANCES {
+            let (_, &mut middle, _) = instances.select_nth_unstable(Self::INSTANCES / 2);
+            self.known.retain(|name, (_, last)| *last >= middle || !crate::font::is_set_elsewhere(name));
+        }
+    }
 }
 
 // The face `name` with its axes set to `axes` over those of the named instance it is (`font::name_at`), None for a face not
