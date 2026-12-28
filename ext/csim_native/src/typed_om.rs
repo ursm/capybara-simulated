@@ -88,7 +88,7 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
     if COMPUTED_TEXT_ALONE.contains(&name) {
         return Some(vec![Value::Opaque(text)]);
     }
-    Some(of_value(name, style.property_value_to_typed_value_list(longhand), &text))
+    Some(of_value(name, style.computed_or_resolved_typed_value_list(longhand, None), &text))
 }
 
 // The computed value of a custom property, by the syntax it is registered with (css-properties-values-api-1 §6.2) — the
