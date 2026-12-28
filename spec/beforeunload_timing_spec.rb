@@ -17,6 +17,7 @@ RSpec.describe 'the time of beforeunload' do
              when '/start' then "#{logger('bu')}<a id=a href=/x>a</a><form id=f action=/x></form><iframe name=fr src=/f></iframe>"
              when '/f'     then logger('fbu')
              when '/p'     then logger('pbu')
+             when '/n'     then "#{logger('nbu')}<script>L('new')</script>"
              when '/ref'   then "<p id=ref>#{env['HTTP_REFERER']}</p>"
              else env['PATH_INFO']
              end
@@ -246,6 +247,33 @@ RSpec.describe 'the time of beforeunload' do
       session.execute_script("w.location = '/start'")
       session.evaluate_async_script('setTimeout(arguments[0], 200)')
     end
+  end
+
+  # …and before a window or a frame planned ahead of it has its document, that one's response in after the link was followed: a
+  # frame asked in its own turn, and with the page once more (Chrome 159 and Firefox 162, 2026-12-28).
+  {
+    "open('/n'); a.click()"                                                           => %w[bu fbu new],
+    "open('/n', '_blank', 'noopener'); a.click()"                                     => %w[bu fbu new],
+    "const l = a.cloneNode(); l.href = '/n'; l.target = 'fr'; l.click(); a.click()"   => %w[fbu bu fbu]
+  }.each do |js, order|
+    it "asks before the document of #{js[0, 40]}… is made" do
+      session.execute_script("setTimeout(() => { #{js} }, 0)")
+      expect(session).to have_current_path('/x')
+      expect(log.grep(/\A(?:f?bu|new)\z/).first(3)).to eq(order)
+    end
+  end
+
+  # (…and a frame its `beforeunload` listener took out of it navigates it no more: Chrome 159 and Firefox 162, 2026-12-28)
+  it 'is not navigated by the _top link of a frame its asking removed' do
+    session.execute_script(<<~JS)
+      const top = frames[0].document.body.appendChild(frames[0].document.createElement('a'));
+      Object.assign(top, {href: '/y', target: '_top'});
+      handler = () => document.querySelector('iframe')?.remove();
+      a.click();
+      top.click();
+    JS
+    expect(session).to have_current_path('/x')
+    expect(requests).not_to include('/y')
   end
 
   it 'goes on with the second of two links whose first the user declines' do

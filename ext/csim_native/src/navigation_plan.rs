@@ -223,9 +223,9 @@ pub(crate) struct NavigationPlan {
     // Whether the traversal planned ends a navigation of the document that it was not asked of yet — a hyperlink's, a refresh's —
     // and is to be before the traversal asks it in its turn (`traversalEnds`). (…a form's is `submission` still)
     unasked: bool,
-    // The hyperlink's navigation the host took and is to ask the document of, once what is due before it ran — its number, 0
-    // for none (`asks_now`): what one of those tasks begins, or ends, finds it as if planned still.
-    taken: u64,
+    // The hyperlink's navigation the host took and is to ask the document of, once what is due before it ran — its number and the
+    // order it was planned in (`asks_now`): what one of those tasks begins, or ends, finds it as if planned still.
+    taken: Option<(u64, u64)>,
     // What the plan was as the host began running the tasks due before a navigation of the document — kept apart while
     // they run (`flushBegin`) — and what they planned, kept once they ran (`flushEnd`): for the host to put back where
     // the navigation commits no document after all (`flushRestore`).
@@ -386,7 +386,7 @@ impl NavigationPlan {
     // 159 and Firefox 162)
     pub(crate) fn plan_traversal(&mut self, traversal: Traversal) {
         let unasked = self.unasked
-            || std::mem::take(&mut self.taken) != 0
+            || self.taken.take().is_some()
             || self.navigation.as_ref().is_some_and(|n| !n.asked)
             || self.own.asks();
         let submission = self.submission.take();
@@ -402,7 +402,11 @@ impl NavigationPlan {
     }
     // The document asked if it may be unloaded.
     pub(crate) fn asked(&mut self) {
-        self.taken = 0;
+        self.taken = None;
+    }
+    // The order the hyperlink's navigation planned, or taken by the host, that the document is yet to be asked of was planned in, none for none.
+    pub(crate) fn unasked_hyperlink(&self) -> Option<u64> {
+        self.navigation.as_ref().filter(|n| !n.asked).map(|n| n.planned).or(self.taken.map(|(_, planned)| planned))
     }
     // …and whether a traversal of either kind waits for the host to apply it: those queued after it wait for it, their
     // steps judged from the one it goes to (session_history.rs `applyTraversal`).
@@ -424,8 +428,8 @@ pub(crate) fn asks_now(arena: &mut crate::dom::RealmArena, cid: i32) -> Option<u
     let ongoing = crate::session_history::ongoing_navigation_of(arena, cid);
     let opens = arena.window_history(cid).is_some_and(|(history, _)| history.opens(ongoing));
     let plan = &mut arena.realm_state_mut(cid)?.navigation_plan;
-    let taken = std::mem::take(&mut plan.taken);
-    if std::mem::take(&mut plan.unasked) || taken != 0 && ongoing == Some(taken) {
+    let taken = plan.taken.take();
+    if std::mem::take(&mut plan.unasked) || taken.is_some_and(|(number, _)| ongoing == Some(number)) {
         return Some(0);
     }
     if let Some(n) = plan.navigation.as_mut().filter(|n| !n.asked) {
@@ -459,6 +463,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "planNavigation", plan_navigation);
     register(scope, ns, "supersedePlanned", supersede_planned);
     register(scope, ns, "takeNavigation", take_navigation);
+    register(scope, ns, "takenAsked", taken_asked);
     register(scope, ns, "takeSubmission", take_submission);
     register(scope, ns, "plannedSubmission", planned_submission);
     register(scope, ns, "takeDownload", take_download);
@@ -516,7 +521,8 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     }
     let chosen = arena.chosen_realm(cid, choice);
     if let Some(chosen) = chosen {
-        if crate::location_navigation::ask_of_planned(scope, chosen).is_none() {
+        // (…nor by a document a `beforeunload` listener took away)
+        if crate::location_navigation::ask_of_planned(scope, chosen).is_none() || !realm(scope, cid).navigables.fully_active(cid) {
             return;
         }
     }
@@ -596,7 +602,7 @@ fn take_navigation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
 }
 fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 8]> {
     let n = plan(scope).navigation.take()?;
-    plan(scope).taken = if n.asked { 0 } else { n.ongoing };
+    plan(scope).taken = (!n.asked).then_some((n.ongoing, n.planned));
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let url = v8::String::new(scope, &n.url)?;
     let referrer = [v8::String::new(scope, &n.referrer.0)?.into(), v8::String::new(scope, &n.referrer.1)?.into()];
@@ -605,6 +611,12 @@ fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'
     let (activated, replace) = (v8::Boolean::new(scope, n.activated).into(), v8::Boolean::new(scope, n.replace).into());
     let (ongoing, asked) = (v8::Number::new(scope, n.ongoing as f64).into(), v8::Boolean::new(scope, n.asked).into());
     Some([url.into(), referrer, blob, activated, ongoing, replace, container, asked])
+}
+
+// __dom.takenAsked() -> whether the document was asked of the navigation the host took (`takeNavigation`) since, by one of the
+// tasks due before it.
+fn taken_asked(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(plan(scope).taken.is_none());
 }
 
 // __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.
@@ -1082,7 +1094,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let arena = realm(scope, cid);
     // (…a navigation of the navigable it chose, a hyperlink's, asked of first)
     if let Some(chosen) = arena.chosen_realm(cid, arena.choose_navigable(cid, &target)) {
-        if crate::location_navigation::ask_of_planned(scope, chosen).is_none() || !realm(scope, cid).navigables.fully_active(chosen) {
+        if crate::location_navigation::ask_of_planned(scope, chosen).is_none() || [chosen, cid].iter().any(|&r| !realm(scope, cid).navigables.fully_active(r)) {
             return;
         }
     }

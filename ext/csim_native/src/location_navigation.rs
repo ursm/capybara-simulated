@@ -24,6 +24,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "navigatesInPlace", navigates_in_place_op);
     register(scope, ns, "navigationNavigate", navigation_navigate_op);
     register(scope, ns, "askOfPlanned", ask_of_planned_op);
+    register(scope, ns, "askOfPagePlan", ask_of_page_plan);
     register(scope, ns, "abortForNavigation", abort_for_navigation_op);
 }
 
@@ -176,6 +177,19 @@ fn ask_of_planned_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         ask_of_planned(scope, cid);
     }
 }
+// __dom.askOfPagePlan(): `ask_of_planned` of the calling realm's document, the page's, where a hyperlink is to navigate it,
+// after the frames whose navigations were planned before that.
+fn ask_of_page_plan(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let page = realm_id(scope);
+    let arena = realm(scope, page);
+    let Some(planned) = arena.navigation_plan.unasked_hyperlink() else { return };
+    let frames: Vec<i32> = arena.frame_navigations.unasked_before(planned).into_iter().filter_map(|c| arena.frame_realm(c)).collect();
+    for cid in frames.into_iter().chain([page]) {
+        if ask_of_planned(scope, cid).is_none() {
+            return;
+        }
+    }
+}
 
 // The document of realm `cid`, which a navigation planned of its navigable aborted (frame_navigation.rs `abort_document`), left
 // `complete`, firing its `readystatechange`, before the setter or the method that navigates it returns: Chrome 159 and
@@ -233,7 +247,11 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     if fragment(scope, cid, &begun.url, begun.handling, initiator)? {
         return Some(());
     }
+    // (…which may take the document it navigates, or the one that navigates it, away)
     ask_of_planned(scope, cid)?;
+    if [cid, initiator].iter().any(|&r| !realm(scope, cid).navigables.fully_active(r)) {
+        return Some(());
+    }
     let replace = match begun.handling {
         Handling::Auto => realm(scope, cid).navigates_in_place(Some(initiator), cid, &begun.url),
         handling => handling == Handling::Replace,

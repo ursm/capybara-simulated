@@ -65,7 +65,8 @@
 - An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
   sets next.
 - A form sends the Referer of when the task that submitted it ended, whatever referrer policy a later one sets.
-- Each link followed in one task asks the page's `beforeunload`, though the next replaces it.
+- Each link followed in one task asks the page's `beforeunload`, though the next replaces it — before the document of a frame or
+  a new window that a link before it went to is made.
 - A `javascript:` URL a frame navigates itself to as it loads runs ahead of its `load`, which a string result never fires; and of
   frames inserted together, those of a `javascript:` URL come first, then those of a `srcdoc`.
 

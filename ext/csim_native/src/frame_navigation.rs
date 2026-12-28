@@ -410,6 +410,16 @@ impl FrameNavigations {
             _ => None,
         }
     }
+    // …the containers of those planned before `at` that are yet to be asked so, in the order they were planned.
+    pub(crate) fn unasked_before(&self, at: u64) -> Vec<NodeId> {
+        let unasked = |(&c, n): (&NodeId, &FrameNavigation)| match n.host {
+            Some((planned, HostNavigation::Navigate { prompted: false, asked: false, .. })) if planned < at => Some((planned, c)),
+            _ => None,
+        };
+        let mut found: Vec<(u64, NodeId)> = self.0.iter().filter_map(unasked).collect();
+        found.sort_unstable_by_key(|&(planned, _)| planned);
+        found.into_iter().map(|(_, c)| c).collect()
+    }
     pub(crate) fn declined(&mut self, c: NodeId, at: u64) {
         if let Some(nav) = self.0.get_mut(&c) {
             nav.host.take_if(|&mut (planned, _)| planned == at);
