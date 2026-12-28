@@ -63,6 +63,7 @@
 
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
+- A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 
 ### Images

@@ -278,3 +278,74 @@ RSpec.describe 'a navigation whose server takes its time', :every_host_local do
     expect(session.current_url).to eq('http://a.test/slow')
   end
 end
+
+RSpec.describe 'an app that sleeps as it answers a frame' do
+  # The page's clock runs on as the frame's server takes its time, whatever planned the navigation: a timer's as a script's.
+  # Chrome 159, Firefox 162 (2026-12-28): the frame at 400 ms, the timer beside it at 200. (…given what a loaded machine's
+  # scripts and threads add to a clock that runs by the time the server really takes)
+  it "takes its time where a timer of the page's navigated the frame" do
+    page    = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><iframe id="frame" name="target" src="/form"></iframe><a id="link" href="/slow" target="target">go</a>
+    HTML
+    app     = lambda {|env|
+      sleep 0.3 if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/' ? page : '<!DOCTYPE html><meta charset="utf-8"><form action="/slow"></form>']]
+    }
+    session = simulated_session(app)
+    times   = ['frame.contentWindow.location = "/slow"', 'frame.contentDocument.forms[0].submit()', 'link.click()', 'frame.src = "/slow"'].map {|navigate|
+      session.visit '/'
+      session.evaluate_async_script(<<~JS)
+        const done = arguments[0], start = performance.now(), times = [];
+        const at = () => times.push(performance.now() - start);
+        frame.onload = () => { at(); done(times); };
+        setTimeout(at, 200);
+        setTimeout(() => { #{navigate} }, 100);
+      JS
+    }
+    expect(times).to all(match([be_within(90).of(200), be_between(390, 550)]))
+  end
+
+  # (…and another frame's navigation beside it is no later for that)
+  {
+    "a timer's after it" => ["setTimeout(() => { two.contentWindow.location = '/fast'; }, 150)", ['two', 200]],
+    'the same task'      => ["setTimeout(() => { two.contentWindow.location = '/fast'; }, 100)", ['two', 100]]
+  }.each do |name, (navigate, two)|
+    it "takes its time where another frame is navigated meanwhile: #{name}" do
+      page    = '<!DOCTYPE html><meta charset="utf-8"><iframe id="one"></iframe><iframe id="two"></iframe>'
+      session = simulated_session(lambda {|env|
+        sleep 0.3 if env['PATH_INFO'] == '/slow'
+        [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/' ? page : '']]
+      })
+      session.visit '/'
+      times = session.evaluate_async_script(<<~JS).to_h {|frame, at| [frame, at] }
+        const done = arguments[0], start = performance.now(), times = [];
+        const at = (name) => times.push([name, performance.now() - start]);
+        for (const frame of [one, two]) frame.onload = () => at(frame.id);
+        setTimeout(at, 200, 'timer');
+        setTimeout(() => { one.contentWindow.location = '/slow'; }, 100);
+        #{navigate};
+        setTimeout(() => done(times), 800);
+      JS
+      expect(times['timer']).to be_within(90).of(200)
+      expect(times['one']).to be_between(390, 550)
+      expect(times[two[0]]).to be_between(two[1] - 50, 380)
+    end
+  end
+
+  # (…nor does a page that navigates a frame again and again, faster than its server answers, nest each in the last)
+  it 'ends where a timer navigates the frame before each answer' do
+    session = simulated_session(lambda {|env|
+      sleep 0.1 if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><iframe id="one"></iframe>']]
+    })
+    session.visit '/'
+    loads = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      let begun = 0, loads = 0;
+      one.onload = () => { loads++; };
+      const timer = setInterval(() => { if (++begun === 6) clearInterval(timer); one.contentWindow.location = '/slow'; }, 50);
+      setTimeout(() => done(loads), 800);
+    JS
+    expect(loads).to eq(1)
+  end
+end

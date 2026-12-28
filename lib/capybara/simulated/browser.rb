@@ -3708,10 +3708,34 @@ module Capybara
         return unless ms.positive?
 
         @server_slept += ms
-        return if @ticking || @runtime.call('scriptOnStack')
+        return if (@ticking && !@runtime.at_top_level?) || @runtime.call('scriptOnStack')
 
-        tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false) if ms > SERVER_TIE_MS
+        if ms > SERVER_TIE_MS
+          @ticking ? step_within_tick(ms - SERVER_TIE_MS) : tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false)
+        end
         @runtime.call('clockOn', [ms, SERVER_TIE_MS].min)
+      end
+      # …of a request made between two steps of a tick — a frame's navigation a timer of the page's planned, taken as its turn
+      # comes (`take_frame_navigations_due`) — the event loops run on within that tick.
+      # (…the other frames' navigations due by then taken meanwhile, whose servers answer as this one is waited for, but none as
+      # one of those waits in turn: a page that navigates a frame again and again would have each nest in the last. That makes a
+      # third frame's wait for the second's, and the first's too where the second's takes longer.)
+      private def step_within_tick(ms)
+        taking, @taking_frame_navigations = @taking_frame_navigations, @taking_meanwhile
+        meanwhile, @taking_meanwhile      = @taking_meanwhile, taking
+        @runtime.call('queueNavigationTurn') if taking && !meanwhile && own_planned.anybits?(Native::OWN_FRAMES_PLANNED)
+        left = ms
+        loop do
+          began = @runtime.clock
+          r     = @runtime.run_loop_step(left)
+          left -= @runtime.clock - began
+          @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
+          break if left <= 0 || !r['navigation']
+        end
+        step_background_windows(ms)
+      ensure
+        @taking_frame_navigations = taking
+        @taking_meanwhile         = meanwhile
       end
       # …a synchronous fetch's server time `slept` (`server_timed_sleeps`), which what is waiting inside it waits through: the
       # page's clock moved on by it as the server took it — none of the time it really took its scripts' (`agentExcuse`), as
