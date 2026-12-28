@@ -84,6 +84,17 @@ RSpec.describe 'colour fonts' do
     expect([75, 225, 275].map {|x| image[x, 20].first(3) }).to eq([red, lime, lime])
   end
 
+  # (…whole: its ring, and what is not in it, whichever of the two reaches the box of the coloured glyph — here beside the same
+  # letters after one that is hidden, right of where the two emoji are)
+  it 'draws a letter after one as it is after none' do
+    letters = %w[visible hidden].map {|visibility|
+      image = screenshot(%(<div style="font: italic 40px/100px Noto Sans; color: #000"><span style="visibility: #{visibility}">😀</span>bdeopqaO0@</div>))
+      (65...300).map {|x| (0...100).map {|y| image[x, y].first(3) } }
+    }
+
+    expect(letters.first).to eq(letters.last)
+  end
+
   it 'draws them on a canvas' do
     image = screenshot(<<~HTML)
       <canvas width=300 height=100 style="display: block"></canvas>

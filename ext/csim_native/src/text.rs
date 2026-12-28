@@ -617,7 +617,7 @@ impl<'a> Coloured<'a> {
     // Draw it onto `onto`, `to` mapping the line's px to its pixels, what is in the text's own colour in `foreground`, and
     // over the ink in `over` — on a pixmap no larger than what is seen of it, which is where its pixels are: none for one out
     // of sight.
-    fn paint(&self, foreground: [u8; 3], to: tiny_skia::Transform, onto: &mut tiny_skia::Pixmap, over: &mut tiny_skia::Mask) -> Option<Bounds> {
+    fn paint(&self, foreground: [u8; 3], to: tiny_skia::Transform, onto: &mut tiny_skia::Pixmap, over: &mut [u8]) -> Option<Bounds> {
         let seen = bounds(&self.shape, to)?.intersect(&Bounds::from_xywh(0.0, 0.0, onto.width() as f32, onto.height() as f32)?)?;
         let (left, top) = (seen.left().floor(), seen.top().floor());
         let mut own = tiny_skia::Pixmap::new((seen.right().ceil() - left) as u32, (seen.bottom().ceil() - top) as u32)?;
@@ -635,7 +635,7 @@ impl<'a> Coloured<'a> {
         }
         onto.draw_pixmap(left as i32, top as i32, own.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
         let stride = onto.width() as usize;
-        let rows = over.data_mut().chunks_exact_mut(stride).skip(top as usize);
+        let rows = over.chunks_exact_mut(stride).skip(top as usize);
         for (row, drawn) in rows.zip(own.pixels().chunks_exact(own.width() as usize)) {
             for (ink, px) in row[left as usize..].iter_mut().zip(drawn) {
                 *ink = (u16::from(*ink) * u16::from(255 - px.alpha()) / 255) as u8;
@@ -769,37 +769,31 @@ impl<'a> Ink<'a> {
         self.rings.iter().chain(self.coloured.iter().flat_map(|c| &c.shape))
     }
     // Its coloured glyphs painted on `width` × `height` pixels, `to` mapping the line's px to them — None where it has none.
-    fn painting(&self, foreground: [u8; 3], to: tiny_skia::Transform, width: usize, height: usize) -> Option<Painting> {
+    fn painting(&self, foreground: [u8; 3], to: [f64; 6], width: usize, height: usize) -> Option<Painting> {
         if self.coloured.is_empty() {
             return None;
         }
         let mut onto = tiny_skia::Pixmap::new(width as u32, height as u32)?;
-        let mut over = tiny_skia::Mask::new(width as u32, height as u32)?;
+        let mut over = vec![0; width * height];
+        let [a, b, c, d, e, f] = to.map(|v| v as f32);
+        let placed = tiny_skia::Transform::from_row(a, b, c, d, e, f);
         let mut painted: Option<Bounds> = None;
         let next = self.coloured.iter().skip(1).map(|glyph| glyph.after).chain([self.rings.len()]);
         for (glyph, until) in self.coloured.iter().zip(next) {
-            painted = [painted, glyph.paint(foreground, to, &mut onto, &mut over)].into_iter().flatten().reduce(|a, b| a.join(&b).unwrap_or(a));
-            if let Some(painted) = painted {
-                cover(&self.rings[glyph.after..until], painted, to, &mut over);
+            painted = [painted, glyph.paint(foreground, placed, &mut onto, &mut over)].into_iter().flatten().reduce(|a, b| a.join(&b).unwrap_or(a));
+            // (…the glyphs after it over it, all of them: a letter is of several rings, its holes too)
+            let after = &self.rings[glyph.after..until];
+            if painted.is_some_and(|painted| bounds(after, placed).is_some_and(|b| b.intersect(&painted).is_some())) {
+                let [a, b, c, d, e, f] = to;
+                let after: Vec<Ring> = after.iter().map(|ring| ring.iter().map(|&(x, y)| (a * x + c * y + e, b * x + d * y + f)).collect()).collect();
+                let _ = crate::canvas::cover_rings(&after, false, width, height, (0.0, 0.0), &mut |x, y, c| {
+                    let ink = &mut over[y * width + x];
+                    *ink += (c * f64::from(255 - *ink)).round() as u8;
+                });
             }
         }
-        Some(Painting { rgba: crate::image_decode::unpremultiplied(&onto), over: over.take() })
+        Some(Painting { rgba: crate::image_decode::unpremultiplied(&onto), over })
     }
-}
-
-// Add the coverage of `rings`, those that reach `within`, to `mask`, `to` mapping them to its pixels.
-fn cover(rings: &[Ring], within: Bounds, to: tiny_skia::Transform, mask: &mut tiny_skia::Mask) {
-    let mut path = tiny_skia::PathBuilder::new();
-    for ring in rings.iter().filter(|ring| bounds([*ring], to).is_some_and(|b| b.intersect(&within).is_some())) {
-        let mut points = ring.iter().map(|p| (p.0 as f32, p.1 as f32));
-        if let Some((x, y)) = points.next() {
-            path.move_to(x, y);
-            points.for_each(|(x, y)| path.line_to(x, y));
-            path.close();
-        }
-    }
-    let Some(path) = path.finish() else { return };
-    mask.fill_path(&path, tiny_skia::FillRule::Winding, true, to);
 }
 
 // Where the glyphs of `text`, of one bidi level, set in the face `handle` at `size` px from the pen's start — condensed to
@@ -1049,8 +1043,7 @@ impl Line {
         let mut bytes = vec![0u8; width * height];
         let _ = crate::canvas::cover_rings(&rings, false, width, height, (-left, -top), &mut |x, y, c| bytes[y * width + x] = (c * 255.0).round() as u8);
         let (dx, dy) = map(&(0.0, 0.0));
-        let to = [a * squeeze, b * squeeze, c, d, dx - left, dy - top].map(|v| v as f32);
-        let painting = ink.painting(place.foreground, tiny_skia::Transform::from_row(to[0], to[1], to[2], to[3], to[4], to[5]), width, height);
+        let painting = ink.painting(place.foreground, [a * squeeze, b * squeeze, c, d, dx - left, dy - top], width, height);
         Some(Mask { x: left as i64, y: top as i64, width, height, bytes, painting })
     }
     // The coverage of the line's `ink`, inside `bounds` (left, top, right, bottom: px from the pen's start and the
@@ -1083,7 +1076,7 @@ impl Line {
         let (left, top) = (x0 + s0 as f64, y0 + i0 as f64);
         let mut bytes = vec![0u8; sw * rows];
         let _ = crate::canvas::cover_rings(&ink.rings, false, sw, rows, (frac - left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
-        let mut painting = ink.painting(place.foreground, tiny_skia::Transform::from_translate((frac - left) as f32, -top as f32), sw, rows);
+        let mut painting = ink.painting(place.foreground, [1.0, 0.0, 0.0, 1.0, frac - left, -top], sw, rows);
         // (…condensed: each output column samples the source column it falls in, so a device pixel composites once)
         if squeeze != 1.0 {
             let sampled = || (0..rows).flat_map(|y| (j0..j1).map(move |j| (y, j))).map(|(y, j)| y * sw + source(j) - s0);
