@@ -3,8 +3,9 @@
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content
-security policies, bidirectional text, what an editor does with a user's keys, and screenshots nearer to a browser's. Actions and scripts answer as Capybara's Selenium driver does in more places; see "Upgrading from 1.0" at the end
-for what an existing suite may have to change.
+security policies, bidirectional text, what an editor does with a user's keys, and screenshots nearer to a browser's.
+Actions and scripts answer as Capybara's Selenium driver does in more places; see "Upgrading from 1.0" at the end for
+what an existing suite may have to change.
 
 ### Installation
 
