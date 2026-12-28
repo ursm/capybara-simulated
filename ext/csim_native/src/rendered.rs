@@ -86,13 +86,20 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 #[derive(Default)]
 pub(crate) struct Skipped(FxHashMap<NodeId, bool>, FxHashMap<NodeId, bool>);
 
+impl RealmArena {
+    // Whether box `id` is hidden, and all it holds, whatever its `visibility` says: by its `position-visibility`, or as a ruby
+    // annotation that is.
+    pub(crate) fn hides(&self, id: NodeId) -> bool {
+        self.anchors.hides(id) || self.get(id).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.hidden)
+    }
+}
 impl Skipped {
     // Whether `id` — an element, a generated box, a text — is in skipped contents, or a box hidden for where its anchor is.
     pub(crate) fn node(&mut self, arena: &RealmArena, id: NodeId) -> bool {
         if let Some(&skipped) = self.0.get(&id) {
             return skipped;
         }
-        let skipped = arena.anchors.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p) || on_deep_stack(|| self.node(arena, p)));
+        let skipped = arena.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p) || on_deep_stack(|| self.node(arena, p)));
         self.0.insert(id, skipped);
         skipped
     }

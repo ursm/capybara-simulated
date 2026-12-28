@@ -697,6 +697,10 @@ Firefox 162, but for those that give a date:
 - A `text-shadow` is of a text's fill alone, not of its `-webkit-text-stroke`; the translucent glyphs of a canvas text composite
   one over another, over the shadows of all; and `text-emphasis` does nothing in `::first-line` and `::first-letter`, where
   css-pseudo-4 has it apply (`text_ink_spec.rb`; 2026-12-28).
+- The `text-shadow` of an SVG text is as many CSS pixels away, and as soft, whatever scales the text, where SVG 2 has a length in user
+  units (`text_ink_spec.rb`; 2026-12-28).
+- A canvas's `fillRect()` with one side of 0, under an operator that applies to the whole canvas, clears it, where HTML has it do
+  nothing (`canvas_raster_spec.rb`; 2026-12-28).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

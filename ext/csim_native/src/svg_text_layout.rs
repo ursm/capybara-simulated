@@ -252,6 +252,10 @@ struct Flow {
     along: f64,
     across: f64,
 }
+// The angle a text of style `s` is turned by on a line, but for its upright characters.
+pub(crate) fn line_turn(s: &ComputedValues) -> f64 {
+    Flow::of(s).angle()
+}
 impl Flow {
     fn of(s: &ComputedValues) -> Self {
         let mode = s.writing_mode;
@@ -348,7 +352,7 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
         let font = os.get_font();
         let (size, zoom) = (font_size(&os), zoom_of(Some(&os)));
         let face = arena.faces.with(|faces| {
-            let face = faces.for_metrics(crate::walk::face_key(font))?.setting(font);
+            let face = faces.for_metrics(crate::walk::face_key(font))?.setting(&os);
             Some(crate::walk::Face { handle: faces.painted(font, face), ..face })
         })?;
         let inherited = os.get_inherited_text();
@@ -629,7 +633,7 @@ fn adjust(adjusted: &[Adjusted], visual: &[usize], cells: &mut [Cell], fragments
 fn line_drops(arena: &RealmArena, text: &ComputedValues, stretches: &[Stretch]) -> Option<Vec<f64>> {
     let extent = |s: &ComputedValues| {
         let font = s.get_font();
-        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?.setting(font);
+        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?.setting(s);
         let zoom = zoom_of(Some(s));
         let size = font_size(s) * zoom;
         let [asc, desc] = [face.asc, face.desc].map(|of| crate::walk::js_round(of * size));
@@ -711,7 +715,7 @@ fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64, vertic
         let font = s.get_font();
         let size = font_size(&s);
         let metrics = || {
-            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font))).map(|face| face.setting(font));
+            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font))).map(|face| face.setting(&s));
             face.map_or([0.0; 3], |f| [crate::walk::js_round(f.asc * size * scale) / scale, crate::walk::js_round(f.desc * size * scale) / scale, f.xh * size])
         };
         let b = s.get_box();

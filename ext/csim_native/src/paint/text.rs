@@ -66,6 +66,8 @@ struct Words {
     width: f64,
     font: Font,
     marker: bool,
+    // (…how far from it its emphasis marks are, over it and under it)
+    marks: [f64; 2],
     glyphs: Vec<Glyphs>,
 }
 
@@ -87,7 +89,7 @@ impl Painter<'_> {
         let touches = |a: &(usize, Owner), b: &(usize, Owner)| {
             let (r, s) = (painted.row(a.0), painted.row(b.0));
             let apart = (r[0] + r[3] - s[0]).abs().min((s[0] + s[3] - r[0]).abs());
-            (a.1.node, a.1.pseudo) == (b.1.node, b.1.pseudo) && r[2] == s[2] && r[10..] == s[10..] && apart < 0.01
+            (a.1.node, a.1.pseudo, a.1.ellipsis) == (b.1.node, b.1.pseudo, b.1.ellipsis) && r[2] == s[2] && r[10..] == s[10..] && apart < 0.01
         };
         for run in rows.chunk_by(touches) {
             let words: Vec<usize> = run.iter().map(|&(row, _)| row).collect();
@@ -104,7 +106,8 @@ impl Painter<'_> {
         let bands: Option<Vec<([f64; 4], [f64; 6])>> = rows.iter().map(|&row| self.run_frame(painted, row, owner, box_owner)).collect();
         let Some(bands) = bands else { return };
         let Some((band, m)) = bands.into_iter().reduce(|(a, m), (b, _)| (super::around(a, b), m)) else { return };
-        let past = self.text_reach(owner);
+        // (…its marks past a ruby's annotations)
+        let past = self.text_reach(owner) + rows.iter().flat_map(|&row| [painted.row(row)[16], painted.row(row)[17]]).fold(0.0, f64::max);
         let bounds = self.bounds(grown(inked(band), past), m);
         if self.off_frame(bounds) {
             return;
@@ -123,7 +126,7 @@ impl Painter<'_> {
         // (…moved from where the flow placed them as their band is)
         let shift = band[0] - rows.iter().map(|&row| painted.row(row)[0]).fold(f64::INFINITY, f64::min);
         let glyphs = rows.iter().flat_map(|&row| self.glyphs(painted, row, owner, shift)).collect();
-        let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), glyphs };
+        let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), marks: [painted.row(rows[0])[16], painted.row(rows[0])[17]], glyphs };
         let decorations = self.decorations(owner);
         let baselines: Vec<f64> = decorations.iter().map(|d| self.baseline_of(painted, rows[0], owner, d, &piece)).collect();
         let shadows = &style.get_inherited_text().text_shadow.0;
@@ -192,12 +195,14 @@ impl Painter<'_> {
         let stands = mode.is_vertical() && !mode.is_sideways();
         let font = Font { face: piece.font.face, size: piece.font.size * crate::emphasis::SCALE };
         let measured = |text: &[u16], size: f64| crate::font::with_font(font.face, |f| f.measure_run(text, size, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap_or(0.0);
-        let baseline = piece.y + crate::emphasis::baseline(marks, font.face, piece.font.size);
+        let away = if marks.under { piece.marks[1] } else { -piece.marks[0] };
+        let baseline = piece.y + away + crate::emphasis::baseline(marks, font.face, piece.font.size);
         // (…where the middle of an upright one is, from that of the line)
-        let across = piece.font.size * (0.5 + crate::emphasis::SCALE / 2.0) * if marks.under { 1.0 } else { -1.0 };
+        let across = piece.font.size * (0.5 + crate::emphasis::SCALE / 2.0) * if marks.under { 1.0 } else { -1.0 } + away;
         let middle = piece.y - EM_MIDDLE * piece.font.size + across;
         let mark: Vec<u16> = marks.mark.encode_utf16().collect();
-        let width = measured(&mark, font.size);
+        // (…one that stands as wide as it is across the line)
+        let width = if stands { crate::font::width_across(font.face, &mark, font.size).unwrap_or(0.0) } else { measured(&mark, font.size) };
         let mut centres = Vec::new();
         for g in &piece.glyphs {
             let units: Vec<u16> = g.text.encode_utf16().collect();
@@ -301,12 +306,20 @@ impl Painter<'_> {
         let cursive = |c: char| crate::unicode::is_cursive(u32::from(c));
         let mut pen = if rtl { x + width } else { x };
         let mut glyphs: Vec<Glyphs> = Vec::new();
+        let mut before = -1;
         for (k, ch) in text.chars().enumerate() {
             let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
             let at = if rtl { pen - step } else { pen };
             pen = if rtl { at } else { pen + step };
             let stands = upright.get(k) == Some(&true);
+            let rides = crate::font::rides(u32::from(ch), std::mem::replace(&mut before, i64::from(u32::from(ch))));
             match glyphs.last_mut() {
+                // (…one glyph with the character before it, which has the spacing of both)
+                Some(last) if rides => {
+                    last.text.push(ch);
+                    last.advance += adv;
+                    last.at = last.at.min(at);
+                }
                 // (…what takes no room with the character before it: a mark on a letter, the rest of an emoji of several)
                 Some(last) if adv == 0.0 && !ch.is_whitespace() => last.text.push(ch),
                 // (…and a vertical line's letters lying on their side as they join, but where a spacing parts them — and those of a
@@ -339,14 +352,16 @@ impl Painter<'_> {
                 self.list.cmds.push(Cmd::Fill(color, rings, false));
                 continue;
             }
-            let glyph = Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max: (advance > 0.0).then_some(advance), stroke };
+            let glyph = |at: f64, max| Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max, stroke };
             if upright {
+                let units: Vec<u16> = text.encode_utf16().collect();
+                let width = crate::font::width_across(font.face, &units, font.size).unwrap_or(advance);
                 // (…turned back about the middle of its em box, which the line's central baseline goes through)
                 let (cx, cy) = (at + advance / 2.0, y - EM_MIDDLE * font.size);
                 let turned = self.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
-                self.list.cmds.extend([turned, glyph, self.under(Some(&m))]);
+                self.list.cmds.extend([turned, glyph(cx - width / 2.0, None), self.under(Some(&m))]);
             } else {
-                self.list.cmds.push(glyph);
+                self.list.cmds.push(glyph(at, (advance > 0.0).then_some(advance)));
             }
         }
     }
@@ -370,6 +385,10 @@ impl Painter<'_> {
     pub(super) fn decorations(&mut self, owner: Owner) -> Vec<Decoration> {
         let arena = self.arena;
         let mut out = Vec::new();
+        // (…nor into the ellipsis of a line: Chrome, Firefox)
+        if owner.ellipsis {
+            return out;
+        }
         let (mut node, mut style) = (owner.node, self.style(owner.element, owner.pseudo));
         // (…a control's placeholder in the control)
         let mut within = (owner.pseudo.is_some() && owner.node == owner.element).then_some(owner.element);
@@ -382,7 +401,9 @@ impl Painter<'_> {
                 && (owner.pseudo == Some("marker") && node == owner.node && crate::style::primary_style(arena, owner.element).is_none_or(|item| item.get_list().list_style_position == ListStylePosition::Outside)
                     || s.get_box().clone_position().is_absolutely_positioned()
                     || s.get_box().clone_float() != Float::None
-                    || display.is_some_and(|d| d.outside() == DisplayOutside::Inline && !matches!(d.inside(), DisplayInside::Flow | DisplayInside::Contents)));
+                    // (…a ruby's base is on the line all the same: its annotation is what none goes into)
+                    || s.get_box().clone_display().inside() != DisplayInside::RubyBase
+                        && display.is_some_and(|d| d.outside() == DisplayOutside::Inline && !matches!(d.inside(), DisplayInside::Flow | DisplayInside::Contents)));
             if let Some((_, first)) = first_line.take_if(|_| !crate::style::in_line(arena, node, &s)).filter(|(_, first)| !first.get_text().text_decoration_line.is_empty()) {
                 out.push(Decoration { style: first, node });
             }
@@ -510,7 +531,7 @@ fn stroke_reach(s: &ComputedValues) -> f64 {
 pub(super) fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64)> {
     let f = s.get_font();
     let size = f64::from(f.font_size.computed_size().px());
-    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?.setting(f);
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?.setting(s);
     Some((crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size)))
 }
 // The lines a box of style `s` decorates its text with that are among `which`, by the figures of its own font (§2.5, §2.8).
@@ -523,7 +544,7 @@ pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecoratio
     let size = f64::from(s.get_font().font_size.computed_size().px());
     let (ascent, descent) = ascent(arena, s).unwrap_or((0.8 * size, 0.2 * size));
     let own = || {
-        let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(s.get_font())))?.setting(s.get_font());
+        let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(s.get_font())))?.setting(s);
         crate::text::own_underline(face.handle).map(|u| u.map(|v| v * size))
     };
     // (…a tenth of the font's size where it is `auto`, and no thinner than a pixel)

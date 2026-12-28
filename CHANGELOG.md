@@ -13,9 +13,17 @@
 - Arabic, and emoji joined into one (`👨‍👩‍👧`), stay joined under `letter-spacing`.
 - The `text-shadow` of a vertical text is as far across the page and down it as it says: it was turned with the line.
 - A `@font-face` with an empty family name is used by a `font-family` of `''`.
+- A keycap emoji (`1️⃣`) stays whole under `letter-spacing`.
+- An SVG text has its `text-shadow`.
+- A line cut by `text-overflow: ellipsis`, or by another string, ends in it, and so does the last line `-webkit-line-clamp` shows:
+  the text was cut off at the box's edge.
 
 ### Layout
 
+- **Ruby is laid out**: the `<rt>` of a `<ruby>` is over its base, small, and not in the line after it — paired with it, making room
+  in its line, on the side `ruby-position` says, spread by `ruby-align` and hanging over the text beside it by `ruby-overhang` — so
+  is what is written with `<rb>`, `<rtc>` or the `ruby` displays. A click on an annotation, its boxes and its carets are where it is
+  painted.
 - **A variable font is measured and drawn at the instance the style asks for**: `font-weight`, `font-stretch`, `font-style` and the
   size (`font-optical-sizing`) set its axes, within the ranges its `@font-face` declares, and `font-variation-settings`, the
   rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at
@@ -24,6 +32,8 @@
 - **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
+- The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
+- An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
 
 ### Canvas
 
@@ -31,6 +41,11 @@
   override's order; and a `font` of `0px`, or of a `calc()` size, is taken.
 - A shape with a shadow under `source-in`, `source-out`, `destination-in` or `destination-atop` is composited after its shadow, by
   what that leaves of the canvas.
+- A `fillRect` of no area under an operator that applies to the whole canvas (`copy`, `source-in`, …) clears it, and what is drawn
+  under a transform that flattens it does nothing.
+- `filter: blur()` takes in the ink of a text just off the canvas.
+- A text's overlapping glyphs cast one shadow under any operator but `source-over`.
+- A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 
 ### Navigation
 

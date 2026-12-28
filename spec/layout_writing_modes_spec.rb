@@ -280,6 +280,25 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # An upright character goes down by the font's vertical advance, and by its ascent and descent where the font has none (CSS
+  # Writing Modes 4 §5.1): 44.69 in Arial at 40px, 40 in a CJK face, a space too. Firefox's figures,
+  # which are 134 and 80; Chrome rounds an Arial one to 44. A small capital goes down by its own size, 0.7 of the font's: Chrome's
+  # 79 and 69, rounded likewise, Firefox having it 0.8.
+  it 'advances an upright character by how high it is' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;font:40px/60px Arial;height:400px"><span id="a">iWm</span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;font:40px/60px Arial;height:400px"><span id="s">i i</span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;font:40px/60px Noto Sans CJK JP;height:400px"><span id="c">iW</span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;font:30px/60px Arial;height:400px"><span id="d" style="font-variant:small-caps">Abc</span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;font:30px/60px Arial;height:400px"><span id="e" style="font-variant:all-small-caps">ABc</span></div>',
+      'a' => [8, 0, 44, 134.06],
+      's' => [8, 400, 44, 134.06],
+      'c' => [1, 800, 58, 80],
+      'd' => [14, 1200, 33, 80.44],
+      'e' => [14, 1600, 33, 70.38]
+    )
+  end
+
   # An orthogonal item's percentage height and keyword bounds are of the inline space it has, its area's height (CSS
   # Writing Modes 4 §7.3.1): in the one `auto` row of a 200px-tall grid, `height: 50%` is 100 — laid out again at that
   # once the row is sized, not left as the `auto` it was while it was — and `max-height: 30%` 60; `min-height: stretch`

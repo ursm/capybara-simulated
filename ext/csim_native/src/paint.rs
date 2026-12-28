@@ -43,6 +43,7 @@ mod borders;
 mod columns;
 pub(crate) mod edges;
 pub(crate) mod effects;
+mod ellipsis;
 mod gradients;
 mod images;
 mod masks;
@@ -71,24 +72,47 @@ use crate::walk::WalkDisplay;
 // for none; `rtl` 1 where its bidi level is odd (layout.rs `TextRow`) — its text, empty for the white space a line renders
 // beside a word, drawn as nothing but for a decoration's line, and the pen steps of a piece drawn a character at a time,
 // `[advance, step, size]` per character — then the matrix that puts it on the page, the identity but for a piece of a
-// vertical writing mode, whose figures are along its line (layout.rs `text_row_matrix`).
+// vertical writing mode, whose figures are along its line (layout.rs `text_row_matrix`), and how far from it its emphasis marks
+// are over it and under it (`TEXT_ROW_MARKS`).
 #[derive(Default)]
 pub(crate) struct Painted {
     pub(crate) rows: Vec<f64>,
     pub(crate) texts: Vec<Vec<u16>>,
     pub(crate) steps: Vec<f64>,
-    // …and the first lines a `::first-line` styles.
+    // …and the first lines a `::first-line` styles,
     first_lines: Vec<FirstLine>,
+    // …and those a block may cut, in order (ellipsis.rs).
+    cut_lines: Vec<CutLine>,
+    // The inline box each ellipsis among the pieces is drawn with, by its place among them, where that is not its block.
+    with: FxHashMap<usize, NodeId>,
 }
 // A first line a `::first-line` styles: its block, and the box it makes of the line, in the document.
+#[derive(Clone)]
 struct FirstLine {
     block: NodeId,
     rect: [f64; 4],
 }
-pub(crate) const ROW: usize = 16;
+// A line of the block `block` that may be cut: which of the pieces are on it, the room it has between `edges`, in the document,
+// where the content of it is there, its baseline, whether it starts at the right one, whether something before its first piece
+// shows, whether it is the last its block's `line-clamp` has, and whether the block is scrolled along it (`in_room`).
+#[derive(Clone)]
+struct CutLine {
+    block: NodeId,
+    pieces: std::ops::Range<usize>,
+    edges: [f64; 2],
+    content: [f64; 2],
+    baseline: f64,
+    rtl: bool,
+    begun: bool,
+    clamped: bool,
+    scrolled: bool,
+}
+pub(crate) const ROW: usize = 18;
 // What a piece is drawn in but its owner's own style, 0: the owner's `::placeholder`, or what a `::first-line` makes of it.
 pub(crate) const IN_PLACEHOLDER: f64 = 1.0;
 pub(crate) const IN_FIRST_LINE: f64 = 2.0;
+// …or its own, as the ellipsis of a line of it (ellipsis.rs).
+const AN_ELLIPSIS: f64 = 3.0;
 impl Painted {
     fn row(&self, i: usize) -> &[f64] {
         &self.rows[i * ROW..][..ROW]
@@ -406,7 +430,7 @@ fn font_of(arena: &RealmArena, s: &ComputedValues) -> Option<Font> {
     if !(size > 0.0) {
         return None;
     }
-    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)).map_or(-1, |face| faces.painted(f, face.setting(f))));
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)).map_or(-1, |face| faces.painted(f, face.setting(s))));
     Some(Font { face, size })
 }
 
@@ -433,6 +457,13 @@ struct Owner {
     pseudo: Option<&'static str>,
     // …and whether it is on a first line a `::first-line` styles, which makes them what `Painter::text_style` has.
     first_line: bool,
+    // …and whether it is the ellipsis of a line.
+    ellipsis: bool,
+}
+impl Owner {
+    fn of(el: NodeId) -> Owner {
+        Owner { node: el, element: el, pseudo: None, first_line: false, ellipsis: false }
+    }
 }
 
 // The boxes drawn as one picture that a layer is of, or in, outermost first — and where among them those with a filter are.
@@ -1321,9 +1352,9 @@ impl Painter<'_> {
         };
         // (…a control's placeholder drawn in its `::placeholder`)
         if r[6] == IN_PLACEHOLDER {
-            return Some(Owner { node: element, element, pseudo: Some("placeholder"), first_line: false });
+            return Some(Owner { pseudo: Some("placeholder"), ..Owner::of(element) });
         }
-        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE })
+        Some(Owner { node, element, pseudo, first_line: r[6] == IN_FIRST_LINE, ellipsis: r[6] == AN_ELLIPSIS })
     }
     // The box a piece paints WITH: the box of the element it was written in, or the nearest ancestor's that has one. Its
     // owner may generate no box of its own — a `<slot>`, any `display: contents` box, a placeholder — whose text the
@@ -1578,6 +1609,8 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
     let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), isolated: Default::default(), boxes: Default::default(), within: None, cut: Vec::new(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None, on_line: None };
     p.paint_canvas(on);
+    let elided = p.elided(painted);
+    let painted = elided.as_ref().unwrap_or(painted);
 
     // The layers, in the order they paint.
     let mut layers: Vec<Layer> = Vec::new();
@@ -1596,7 +1629,8 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         if blank && p.decorations(owner).is_empty() {
             continue;
         }
-        if let Some(box_owner) = p.box_owner(owner) {
+        let drawn_with = painted.with.get(&row).map_or(owner, |&el| Owner::of(el));
+        if let Some(box_owner) = p.box_owner(drawn_with) {
             content(&mut layers, &mut contents, box_owner).rows.push((row, owner));
         }
     }

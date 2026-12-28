@@ -17,6 +17,8 @@
 // records say only what the page declares.
 
 mod grid;
+mod ruby;
+pub(crate) use ruby::is_ruby_internal;
 
 use crate::casing::{Cased, Language};
 use crate::colour_glyph::{Base, Palette};
@@ -28,6 +30,7 @@ use std::rc::Rc;
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
+use style::computed_value_flags::ComputedValueFlags;
 use style::computed_values::{
     box_sizing::T as BoxSizing, clear::T as Clear, direction::T as Direction, float::T as Float, hyphens::T as Hyphens,
     overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign,
@@ -43,8 +46,8 @@ use style::values::specified::text::LineBreak;
 
 // The display the walk lays a box out by: the style engine's, with a `-webkit-box` / `-webkit-inline-box` a FLEX /
 // `inline-flex` container — the legacy box Chrome and Firefox lay out with their flex layout, by its own properties
-// (`legacy_box`) — and a RUBY display an inline box, its annotation on the line beside its base (a `block ruby` is a
-// block). Chrome lays a ruby out with its annotation above its base: a divergence recorded. (A `-webkit-box` that clamps
+// (`legacy_box`) — and a RUBY container an inline box (a `block ruby` a block), as its base container is, with its bases and
+// its annotations boxes of their own on the line (walk/ruby.rs). (A `-webkit-box` that clamps
 // its lines is none by now: the style engine has computed a `flow-root` / `inline-block` of it, `line_clamp`.) (A ruby
 // display an AUTHOR gives any other element is inline-level too: that is what the spec and Chrome say, and which origin
 // a display came from is no computed value.)
@@ -65,8 +68,12 @@ impl WalkDisplay for style::properties::style_structs::Box {
             | DisplayInside::RubyText
             | DisplayInside::RubyBaseContainer
             | DisplayInside::RubyTextContainer => {
-                let internal = !matches!(d.inside(), DisplayInside::Ruby);
-                if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") { Display::Block } else { Display::Inline }
+                let internal = is_ruby_internal(d.inside());
+                match d.inside() {
+                    _ if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") => Display::Block,
+                    DisplayInside::Ruby | DisplayInside::RubyBaseContainer => Display::Inline,
+                    _ => Display::InlineBlock,
+                }
             }
             DisplayInside::Flow if tag == "button" && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
             // (…and a `<fieldset>` a list item behaves as an inline-block or a flow-root, as its outer type says, and so no
@@ -83,7 +90,7 @@ impl WalkDisplay for style::properties::style_structs::Box {
 // sets, "only takes effect if the specified value of the 'display' property is '-webkit-box' or '-webkit-inline-box' and
 // the value of the '-webkit-box-orient' property is 'vertical'" — the box the style engine has computed a `flow-root` /
 // `inline-block` of for it (§5.3), its specified display kept as the ORIGINAL one. Such a box is a line-clamp container.
-fn line_clamp(style: &ComputedValues) -> u32 {
+pub(crate) fn line_clamp(style: &ComputedValues) -> u32 {
     use style::computed_values::_webkit_box_orient::T as BoxOrient;
     let b = style.get_box();
     let lines = b.clone__webkit_line_clamp().0;
@@ -92,6 +99,13 @@ fn line_clamp(style: &ComputedValues) -> u32 {
     } else {
         0
     }
+}
+
+// Whether the lines of a block container of this style are cut at their end (CSS Overflow 4 §4.1).
+fn cuts_lines(style: &ComputedValues) -> bool {
+    !matches!(style.get_text().text_overflow.second, style::values::specified::text::TextOverflowSide::Clip)
+        && style.get_box().overflow_x != style::computed_values::overflow_x::T::Visible
+        && !style.writing_mode.is_vertical()
 }
 
 // Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
@@ -162,12 +176,20 @@ impl Face {
         let k = crate::font::scale_from(self.handle, handle);
         Face { handle, asc: self.asc * k, desc: self.desc * k, gap: self.gap * k, space: self.space * k, xh: self.xh * k, varies: self.varies }
     }
-    // …as a run of `font` is set in it: there, setting the capitals `font` asks for (`font-variant-caps`) and drawing the
+    // …as a run of `style` is set in it: there, setting the capitals `font` asks for (`font-variant-caps`) and drawing the
     // bold and slant it synthesizes (`font-synthesis`): a handle of its own, its vertical metrics and its space the face's
-    // — a space is caseless, never a capital, and a synthesized bold or slant moves no glyph's advance.
-    pub(crate) fn setting(self, font: &style::properties::style_structs::Font) -> Face {
+    // — a space is caseless, never a capital, and a synthesized bold or slant moves no glyph's advance — but where its
+    // characters stand upright in a vertical line, and its advances are down it.
+    pub(crate) fn setting(self, style: &ComputedValues) -> Face {
+        let font = style.get_font();
         let face = self.varied(font, font.font_size.computed_size().px());
-        Face { handle: crate::font::register_setting(face.handle, crate::font::Caps::of(font), crate::font::Synthesis::wanted(font)), ..face }
+        let handle = crate::font::register_setting(face.handle, crate::font::Caps::of(font), crate::font::Synthesis::wanted(font));
+        if !style.writing_mode.is_upright() {
+            return Face { handle, ..face };
+        }
+        let handle = crate::font::register_upright(handle);
+        let space = crate::font::with_font(handle, |fm| fm.measure_run(&[0x20], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        Face { handle, space: space.unwrap_or(face.space), ..face }
     }
 }
 
@@ -832,6 +854,9 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         extents: Vec::new(),
         prior,
         spliced: Vec::new(),
+        ruby_segment: None,
+        ruby_merged: Vec::new(),
+        ruby_marks: [0.0; 2],
         root_font_size: None,
         firsts: Firsts::default(),
         holds_block: RefCell::new(FxHashMap::default()),
@@ -1216,6 +1241,12 @@ struct Walk<'a> {
     // …and those it asked for last, which nearly every box is of one of.
     last_faces: Vec<(style::values::computed::FontFamily, crate::font_faces::Styling, Face)>,
     basis: Basis,
+    // The ruby segment whose base container's box is being gathered (`Walk::segment`).
+    ruby_segment: Option<ruby::Segment>,
+    // …and the annotations `ruby-merge` has in one box, each an inline box of its lines.
+    ruby_merged: Vec<NodeId>,
+    // …and how tall the emphasis marks over and under the base or the annotation made last are.
+    ruby_marks: [f64; 2],
     // …and the principal writing mode's style, whose flow is that block's.
     principal: Option<Arc<ComputedValues>>,
     inputs: Vec<Input>,
@@ -2222,7 +2253,8 @@ enum Pending {
     Float { ws: u8, rec: i32 },
     // An atomic inline, hung by its `vertical-align`: a baseline shift, an alignment against the parent's font (its
     // code and the parent-font figure it reads), or a line-relative mode (1 top, 2 bottom).
-    Atomic { ws: u8, rec: i32, shift: f64, moved: f64, code: u8, figure: f64, line_mode: u8 },
+    // (…and, a ruby's, the text of its base, which the line breaks beside: `layout::ruby`)
+    Atomic { ws: u8, rec: i32, shift: f64, moved: f64, code: u8, figure: f64, line_mode: u8, text: RunText },
 }
 
 // An inline box's edges as its entry and its runs carry them (`Walk::entry`): the margins, the border + padding
@@ -2968,6 +3000,9 @@ impl<'a> Walk<'a> {
         if crate::svg_geometry::is_foreign_object(node) {
             return Display::FlowRoot;
         }
+        if self.ruby_merged.contains(&id) {
+            return Display::Inline;
+        }
         let d = b.walk_display(node.rendering_tag());
         // (…an image in a generated box that is a flex or grid container is an item of it)
         if self.is_item_image(id) {
@@ -3095,6 +3130,10 @@ impl<'a> Walk<'a> {
     // What the first line in the box `id` takes of the pseudo-elements that style one: the box's own, or those of the blocks
     // it is the first in.
     fn firsts_in(&self, id: NodeId, style: &ComputedValues) -> Firsts {
+        // (…a ruby's base the letter of the line the ruby is on: `Walk::unit`)
+        if self.ruby_inside(id, style) == Some(DisplayInside::RubyBase) {
+            return self.firsts.clone();
+        }
         if !matches!(self.laid_display(id, style.get_box()).inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell) {
             return Firsts::default();
         }
@@ -3735,7 +3774,7 @@ impl<'a> Walk<'a> {
                 let cd = self.laid_display(c, cb);
                 Ok(if cd.is_none() {
                     FlowPart::Nothing
-                } else if self.breaks_line(c, cd) {
+                } else if self.breaks_line(c, cd) || self.is_inline_table_part(c, cd) {
                     FlowPart::Inline
                 } else if matches!(cb.clone_position(), Position::Absolute | Position::Fixed) {
                     FlowPart::Kid(Kid::OutOfFlow)
@@ -3948,6 +3987,7 @@ impl<'a> Walk<'a> {
         // a Hebrew line on either side of a block child of a `plaintext` block)
         r.text_align = align;
         r.unicode_bidi = unicode_bidi(style);
+        r.cuts_lines = cuts_lines(style);
         r.anon_group = true;
         self.commit(anon, font, g);
         Ok(())
@@ -4301,10 +4341,13 @@ impl<'a> Walk<'a> {
         let (indent, _) = indent(style)?;
         Ok((indent.px + self.measure(font, text)).max(0.0))
     }
-    // The height of the line of a control's text, in the font of `owner`, and how far its baseline is down it.
+    // The height of the line of a control's text, in the font of `owner`, and how far its baseline is down it: with the room the
+    // marks beside a value need (Chrome's; Firefox leaves a field's text where it is without them, a drop-down's not).
     fn control_line(&mut self, id: NodeId, owner: &ComputedValues, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
         let font = self.control_font(id, owner, style)?.centred(central);
-        Ok((font.lh, font.asc))
+        let marked = font.marks != crate::emphasis::NO_ROOM && self.node(id).rendering_tag() != "textarea" && self.arena.shown_text(id).is_some_and(|(text, placeholder)| !placeholder && !text.is_empty());
+        let [lh, asc] = with_marks(font.lh, font.asc, if marked { font.marks } else { crate::emphasis::NO_ROOM });
+        Ok((lh, asc))
     }
     fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")
@@ -4323,7 +4366,8 @@ impl<'a> Walk<'a> {
         for line in &lines {
             width = width.max(self.measure(&font, line));
         }
-        Ok(sized(width, lines.len() as f64 * font.lh))
+        let [lh, _] = with_marks(font.lh, font.asc, font.marks);
+        Ok(sized(width, lines.len() as f64 * lh))
     }
     // A date or time `<input>`'s content box: its fields (`temporal_fields::Part`), each with 1px of padding around
     // it, beside the button that opens its picker — a glyph of the font's size in 2px of padding, a clock's in 3px, a little
@@ -4753,6 +4797,7 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
+        r.cuts_lines = cuts_lines(style);
         r.keeps_line = if caret_line { KEEPS_CARET_LINE } else { KEEPS_NO_LINE };
         self.commit(idx, &strut, g);
         if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
@@ -4806,6 +4851,32 @@ impl<'a> Walk<'a> {
             "wbr" => of_items(),
             _ => false,
         }
+    }
+    // Whether `id`, of `display`, is a part of a table in an inline box, a ruby container among them, with no table around it: it
+    // and those beside it are an anonymous `inline-table` on the line (CSS Tables 3 §3.1).
+    fn is_inline_table_part(&self, id: NodeId, display: Display) -> bool {
+        matches!(display.outside(), DisplayOutside::InternalTable | DisplayOutside::TableCaption)
+            && self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).and_then(|p| Some((p, self.style(p).ok()?))).is_some_and(|(p, style)| {
+                let d = self.laid_display(p, style.get_box());
+                matches!((d.outside(), d.inside()), (DisplayOutside::Inline, DisplayInside::Flow)) || self.ruby_inside(p, &style).is_some()
+            })
+    }
+    // The parts of a table among `kids`, the first of them one in an inline box, that one anonymous `inline-table` holds: those
+    // after it, with nothing but white space between them — and how many of `kids` they and that white space are.
+    fn inline_table(&self, kids: &[NodeId], ws_mode: u8) -> Result<(Vec<NodeId>, usize), &'static str> {
+        let (mut parts, mut to) = (vec![kids[0]], 1);
+        for (at, &c) in kids.iter().enumerate().skip(1) {
+            match self.node(c).kind {
+                NodeKind::Text if matches!(self.flow_part(c, ws_mode)?, FlowPart::Space) => {}
+                NodeKind::Element if self.is_inline_table_part(c, self.laid_display(c, self.style(c)?.get_box())) => {
+                    parts.push(c);
+                    to = at + 1;
+                }
+                NodeKind::Element | NodeKind::Text => break,
+                _ => {}
+            }
+        }
+        Ok((parts, to))
     }
     // The style of the flex or grid container whose item `id` is, where it is one's: a child of that box itself.
     fn item_container(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -6051,7 +6122,13 @@ impl<'a> Walk<'a> {
         let align = line_align(style);
         let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None };
         g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
-        self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?;
+        match self.holds_ruby(idx, style) {
+            Some(container) => {
+                let around = ruby::Around { container, style, font: &font, ws_mode, wrap: wrap_mode(style), shift: [0.0; 2] };
+                self.gather_ruby(kids, around, &mut g)?;
+            }
+            None => self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?,
+        }
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
         let rec = &mut self.inputs[idx as usize];
@@ -6064,6 +6141,8 @@ impl<'a> Walk<'a> {
         rec.unicode_bidi = unicode_bidi(style);
         rec.ws_mode = ws_mode;
         rec.lines_kept = lines_kept(style);
+        // (…not an anonymous item's or cell's: the property is its container's, and not inherited)
+        rec.cuts_lines = rec.nid >= 0.0 && cuts_lines(style);
         // Only white space: an empty block — unless an inline box occupies a line, where a first-line
         // indent is taken, or the block keeps a line for nothing (`keeps_line`).
         if rec.keeps_line == KEEPS_NO_LINE && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
@@ -6109,6 +6188,10 @@ impl<'a> Walk<'a> {
             }
             self.grids.extend(texts);
         }
+        // (…a ruby's base's or annotation's marks not over the line it is on, but past what is over it: `layout::ruby`)
+        let of_ruby = self.inputs.get(self.inputs[idx as usize].parent as usize).is_some_and(|n| n.display == crate::layout::DISPLAY_RUBY);
+        self.ruby_marks = [0.0; 2];
+        let rec = &mut self.inputs[idx as usize];
         // (…none for a line of no runs, `keeps_line`'s: a start is moved with the runs it is the start of)
         rec.run_start = if g.runs.is_empty() { -1 } else { self.runs.len() as i32 };
         rec.run_count = g.runs.len() as i32;
@@ -6121,7 +6204,11 @@ impl<'a> Walk<'a> {
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
-                    let [line_height, asc] = with_marks(font.lh, font.asc, font.marks);
+                    let [line_height, asc] = with_marks(font.lh, font.asc, if of_ruby { crate::emphasis::NO_ROOM } else { font.marks });
+                    if of_ruby {
+                        let tall = crate::emphasis::beside(font.marks, font.size);
+                        self.ruby_marks = [self.ruby_marks[0].max(tall[0]), self.ruby_marks[1].max(tall[1])];
+                    }
                     let run = Run {
                         kind: RUN_TEXT,
                         font: font.face,
@@ -6141,6 +6228,7 @@ impl<'a> Walk<'a> {
                         isolated,
                         block_level: false,
                         central: font.central,
+                        marked: crate::emphasis::beside(font.marks, font.size).map(|tall| tall > 0.0),
                     };
                     let styled = font.first_font([shift, moved]).filter(|_| first);
                     let first = (styled.is_some() || cased.is_some()).then(|| {
@@ -6197,8 +6285,8 @@ impl<'a> Walk<'a> {
                     self.run_texts.push(None);
                     edge_run(RUN_FLOAT, rec as usize, 0.0, ws)
                 }
-                Pending::Atomic { ws, rec, shift, code, figure, line_mode, .. } => {
-                    self.run_texts.push(None);
+                Pending::Atomic { ws, rec, shift, code, figure, line_mode, text, .. } => {
+                    self.run_texts.push(text);
                     Run { asc: shift, line_height: code as f64, metric: figure, line_mode, central: g.central, ..edge_run(RUN_ATOMIC, rec as usize, 0.0, ws) }
                 }
             };
@@ -6226,7 +6314,12 @@ impl<'a> Walk<'a> {
     // The runs of `parent`'s children in the inline formatting context `g` builds: `owner` the
     // element whose font, `white-space` and wrap mode its text takes — the block, or the inline box it is in.
     fn gather(&mut self, kids: &[NodeId], owner: &ComputedValues, font: &FontInfo, ws_mode: u8, wrap: u8, shift: Raise, g: &mut Gather) -> Step {
-        for &c in kids {
+        // (…how many of them an anonymous box took in with one before them)
+        let mut taken = 0;
+        for (at, &c) in kids.iter().enumerate() {
+            if at < taken {
+                continue;
+            }
             let cn = self.node(c);
             match cn.kind {
                 NodeKind::Text if g.letter.as_ref().is_some_and(|l| l.text == c) => {
@@ -6364,6 +6457,22 @@ impl<'a> Walk<'a> {
                         g.floats.push(c);
                         continue;
                     }
+                    if is_ruby_internal(b.clone_display().inside()) && self.ruby_inside(c, &cs).is_some() && !self.ruby_merged.contains(&c) {
+                        taken = at + self.stray_ruby(&kids[at..])?;
+                        let container = self.layout_parent(c).unwrap_or(c);
+                        self.gather_ruby(&kids[at..taken], ruby::Around { container, style: owner, font, ws_mode, wrap, shift }, g)?;
+                        continue;
+                    }
+                    if !self.breaks_line(c, d) && self.is_inline_table_part(c, d) {
+                        let (parts, count) = self.inline_table(&kids[at..], ws_mode)?;
+                        taken = at + count;
+                        let rec = self.inputs.len() as i32;
+                        self.anonymous_table(&parts, g.idx, owner)?;
+                        self.add_chain_rel(rec, g.rel.as_ref());
+                        g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift: shift[0], moved: shift[1] - shift[0], code: 0, figure: 0.0, line_mode: 0, text: None });
+                        g.makes_line = true;
+                        continue;
+                    }
                     self.inline_child(c, &cs, ws_mode, shift, g)?;
                 }
                 _ => {}
@@ -6428,8 +6537,13 @@ impl<'a> Walk<'a> {
             if d.is_none() || matches!(b.clone_position(), Position::Absolute | Position::Fixed) || b.clone_float() != Float::None {
                 continue;
             }
+            // (…in a ruby's bases too, and in none of its annotations: Chrome and Firefox)
+            let ruby = self.ruby_inside(c, &cs);
+            if matches!(ruby, Some(DisplayInside::RubyText | DisplayInside::RubyTextContainer)) {
+                continue;
+            }
             if !matches!(d.outside(), DisplayOutside::Inline)
-                || !matches!(d.inside(), DisplayInside::Flow)
+                || !matches!(d.inside(), DisplayInside::Flow) && ruby != Some(DisplayInside::RubyBase)
                 || matches!(node.rendering_tag(), "br" | "wbr")
                 || node.ns == web_atoms::ns!(mathml)
                 || replaced_or_control(self.arena, c, node)
@@ -6523,7 +6637,7 @@ impl<'a> Walk<'a> {
             };
             let rec = self.inputs.len() as i32;
             self.inline_level_box(c, g)?;
-            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, moved, code, figure, line_mode });
+            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, moved, code, figure, line_mode, text: None });
             g.makes_line = true;
             return Ok(());
         }
@@ -6549,7 +6663,8 @@ impl<'a> Walk<'a> {
             // (…a `<wbr>`'s of no height: Chrome and Firefox)
             let font = if tag == "br" { cf } else { cf.of_no_height() };
             let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift, &font)?;
-            if tag == "br" {
+            // (…none in a ruby, whose bases and annotations are one line each: CSS Ruby 1 §2.2)
+            if tag == "br" && !cs.flags.contains(ComputedValueFlags::SHOULD_SUPPRESS_LINEBREAK) {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
             } else {
@@ -6597,7 +6712,12 @@ impl<'a> Walk<'a> {
         let outer_rel = std::mem::replace(&mut g.rel, rel);
         let outer_isolated = g.isolated;
         g.isolated |= isolates(cs);
-        let gathered = on_deep_stack(|| self.gather(&kids, cs, &cf, c_ws, c_wrap, c_shift, g));
+        let around = ruby::Around { container: c, style: cs, font: &cf, ws_mode: c_ws, wrap: c_wrap, shift: c_shift };
+        let gathered = on_deep_stack(|| match self.ruby_segment.take() {
+            Some(segment) => self.units(segment, around, g),
+            None if matches!(cs.get_box().clone_display().inside(), DisplayInside::Ruby) => self.gather_ruby(&kids, around, g),
+            None => self.gather(&kids, cs, &cf, c_ws, c_wrap, c_shift, g),
+        });
         g.rel = outer_rel;
         g.isolated = outer_isolated;
         gathered?;
@@ -6763,13 +6883,13 @@ impl<'a> Walk<'a> {
         let font = style.get_font();
         let styling = styling_of(font);
         if let Some((.., face)) = self.last_faces.iter().find(|(family, of, _)| *of == styling && *family == font.font_family) {
-            return Ok(face.setting(font));
+            return Ok(face.setting(style));
         }
         match self.faces.with(|faces| faces.for_walk(face_key(font))) {
             Some(Some(face)) => {
                 self.last_faces.truncate(LAST_FACES - 1);
                 self.last_faces.insert(0, (font.font_family.clone(), styling, face));
-                Ok(face.setting(font))
+                Ok(face.setting(style))
             }
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
@@ -6943,7 +7063,7 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let b = style.get_box();
         let d = self.laid_display(id, b);
-        if d.is_none() || matches!(b.clone_position(), Position::Absolute | Position::Fixed) || b.clone_float() != Float::None {
+        if d.is_none() || matches!(b.clone_position(), Position::Absolute | Position::Fixed) || b.clone_float() != Float::None || self.is_inline_table_part(id, d) {
             return Ok(false);
         }
         if matches!(d.outside(), DisplayOutside::Inline) {
@@ -7271,6 +7391,7 @@ pub(crate) fn fresh_record() -> Input {
         control_line_h: 0.0,
         control_line_asc: 0.0,
         text_overflows: false,
+        cuts_lines: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
         cb_index: -1,
@@ -7361,6 +7482,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         isolated: false,
         block_level: false,
         central: false,
+        marked: [false; 2],
     }
 }
 // Two runs' fonts one run can hold.
@@ -7469,8 +7591,10 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     let d = b.walk_display(node.rendering_tag());
     // (…a block-holding inline among the inline boxes they do not apply to: it is one, broken around the block)
     let transformable = !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !replaced_or_control(arena, id, node))
-        && !matches!(d.inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup);
-    // (…the rest only of a box they apply to: not a non-replaced inline, not a table column — `isTransformable`)
+        && !matches!(d.inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup)
+        && !is_ruby_internal(b.clone_display().inside());
+    // (…the rest only of a box they apply to: not a non-replaced inline, not a table column, not a ruby's base or annotation —
+    // `isTransformable`)
     if !transformable {
         return false;
     }

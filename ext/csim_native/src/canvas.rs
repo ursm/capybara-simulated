@@ -1036,8 +1036,11 @@ impl Draw<'_> {
         let whole = self.op.whole_canvas();
         let paint_px = |buf: &mut [u8], idx: usize, px: usize, py: usize, cov: f64| {
             let (ux, uy) = if paint.sampled() { self.user(px, py) } else { (0.0, 0.0) };
-            if let Some((col, a)) = paint.sample(ux, uy, whole) {
-                composite(buf, idx * 4, col, clamp01(a * self.alpha * cov), self.op);
+            match paint.sample(ux, uy, whole) {
+                Some((col, a)) => composite(buf, idx * 4, col, clamp01(a * self.alpha * cov), self.op),
+                // (…a point it gives no colour is one of the shape's that is clear)
+                None if whole => buf[idx * 4..idx * 4 + 4].fill(0),
+                None => {}
             }
         };
         if !whole {
@@ -1389,13 +1392,14 @@ fn stops_of(flat: &[f64], to: Space) -> Vec<Stop> {
 const CLEAR: [f64; 1] = [1.0];
 const FOCUS_RING_PAINT: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 1.0];
 
-// What `canvasRect` draws, and whether it draws at all: no rectangle with an argument that is not finite, nor a fill or a
-// clear of one with no area — a stroke's is the line it is, as long as it has a width or a height.
+// What `canvasRect` draws, and whether it draws at all: no rectangle with an argument that is not finite, nor a clear of one
+// with no area — a stroke's is the line it is, as long as it has a width or a height, and so is a fill's, of which a
+// whole-canvas operator leaves nothing (Chrome and Firefox, where HTML has it do nothing).
 pub(crate) const FILL_RECT: u32 = 0;
 const CLEAR_RECT: u32 = 1;
 const STROKE_RECT: u32 = 2;
 fn rect_draws(how: u32, [x, y, w, h]: [f64; 4]) -> bool {
-    [x, y, w, h].iter().all(|v| v.is_finite()) && if how == STROKE_RECT { w != 0.0 || h != 0.0 } else { w != 0.0 && h != 0.0 }
+    [x, y, w, h].iter().all(|v| v.is_finite()) && if how == CLEAR_RECT { w != 0.0 && h != 0.0 } else { w != 0.0 || h != 0.0 }
 }
 // …the shape a user-space rectangle fills: its device box where the CTM keeps it axis-aligned (no rotation or shear), its
 // corners' ring otherwise.
@@ -1486,19 +1490,21 @@ pub(crate) fn draw_style(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
 }
 // …and a line of text's masks, each over the last, and all of them over the shadows of all (Chrome and Firefox).
 // — but to an operator that clears what is outside of a shape the line is one source, its glyphs in it each over the last:
-// Firefox's, and Chrome's but that it has `globalAlpha` thin each glyph, and `copy` keep one shape of them.
+// Firefox's, and Chrome's but that it has `globalAlpha` thin each glyph, and `copy` keep one shape of them. And so it is to any
+// but `source-over` where it casts a shadow, each glyph thinned by `globalAlpha` first (both).
 pub(crate) fn draw_text(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, masks: &[Mask]) {
-    if masks.len() > 1 && Op::parse(crate::canvas_state::COMPOSITE_OPS[usize::from(h.state().composite)]).whole_canvas() {
-        return draw_as_one(scope, h, slot, masks);
+    let (op, casts) = (h.state().op(), h.state().shadow.a > 0.0);
+    if masks.len() > 1 && (op.whole_canvas() || casts && !matches!(op, Op::SourceOver)) {
+        return draw_as_one(scope, h, slot, masks, casts);
     }
-    let parts: &[Part] = if masks.len() > 1 && h.state().shadow.a > 0.0 { &[Part::Shadow, Part::Shape] } else { &[Part::Whole] };
+    let parts: &[Part] = if masks.len() > 1 && casts { &[Part::Shadow, Part::Shape] } else { &[Part::Whole] };
     for &part in parts {
         for mask in masks {
             draw_mask(scope, h, slot, mask, part);
         }
     }
 }
-fn draw_as_one(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, masks: &[Mask]) {
+fn draw_as_one(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, masks: &[Mask], thinned: bool) {
     // (…as far as its glyphs go: one off the canvas has its shadow on it)
     let left = masks.iter().map(|mask| mask.x).min().unwrap_or(0);
     let top = masks.iter().map(|mask| mask.y).min().unwrap_or(0);
@@ -1509,8 +1515,9 @@ fn draw_as_one(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: us
     let Ok(mut px) = zeroed(w * hgt * 4, 0u8) else { return throw_oom(scope) };
     let (data, own) = style_data(scope, h, slot);
     let ctm = h.state().m;
-    let to = Target { own: Space::of_code(h.color_space_code()), written: None, ctm, alpha: 1.0, op: Op::SourceOver };
-    let draw = Draw { cw: w, ch: hgt, clip: None, alpha: 1.0, op: Op::SourceOver, inv: invert(&ctm), corner: (l, t) };
+    let alpha = if thinned { h.state().alpha } else { 1.0 };
+    let to = Target { own: Space::of_code(h.color_space_code()), written: None, ctm, alpha, op: Op::SourceOver };
+    let draw = Draw { cw: w, ch: hgt, clip: None, alpha, op: Op::SourceOver, inv: invert(&ctm), corner: (l, t) };
     for mask in masks {
         let Some(paint) = mask.paint(&to, &data, own) else { continue };
         if draw.run(&mut px, &mask.shape(&mask.covered()), &paint, None).is_err() {
@@ -1520,7 +1527,7 @@ fn draw_as_one(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: us
     // (…a tile of the canvas's own pixels)
     let inv = [ctm[0], ctm[1], ctm[2], ctm[3], ctm[4] - l, ctm[5] - t];
     let line = Paint::Pattern { px: px.into(), w, h: hgt, rep_x: false, rep_y: false, inv };
-    draw_with(scope, h, Part::Whole, &Shape::Box([l, t, r, b]), |_| Some(line));
+    draw_with(scope, h, if thinned { Part::Thinned } else { Part::Whole }, &Shape::Box([l, t, r, b]), |_| Some(line));
 }
 fn draw_mask(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, mask: &Mask, part: Part) {
     let (data, own) = style_data(scope, h, slot);
@@ -1558,11 +1565,12 @@ fn style_data<'s>(scope: &mut v8::PinScope<'s, '_>, h: &CanvasStateHandle, slot:
     (vec![0.0, f64::from(c.rgb[0]), f64::from(c.rgb[1]), f64::from(c.rgb[2]), c.a], v8::null(scope).into())
 }
 
-// What of a drawing operation is drawn: the shape over its shadow, one of them alone, or the shape as if the state had no more
-// than its clip and its CTM.
+// What of a drawing operation is drawn: the shape over its shadow, `globalAlpha` in its paint already or not, one of them
+// alone, or the shape as if the state had no more than its clip and its CTM.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Whole,
+    Thinned,
     Shadow,
     Shape,
     Plain,
@@ -1585,25 +1593,27 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, part: 
     let own = Space::of_code(h.color_space_code());
     let plain = part == Part::Plain;
     // (…copied out of the state: none of its strings or its dash list, on an op a draw loop makes by the thousand)
-    let (ctm, alpha, composite, shadow_color, shadow_a, shadow_blur, shadow_offset, filter) = {
+    let (ctm, alpha, op, shadow_color, shadow_a, shadow_blur, shadow_offset, filter) = {
         let s = h.state();
-        (s.m, s.alpha, s.composite, s.shadow.rgb, s.shadow.a, s.shadow_blur, (s.shadow_x, s.shadow_y), s.filter.clone().filter(|f| !plain && f.applies()))
+        (s.m, s.alpha, s.op(), s.shadow.rgb, s.shadow.a, s.shadow_blur, (s.shadow_x, s.shadow_y), s.filter.clone().filter(|f| !plain && f.applies()))
     };
-    let alpha = if plain { 1.0 } else { alpha };
+    let alpha = if plain || part == Part::Thinned { 1.0 } else { alpha };
     let shadow_a = if matches!(part, Part::Plain | Part::Shape) { 0.0 } else { shadow_a };
-    let op = Op::parse(if plain { "source-over" } else { crate::canvas_state::COMPOSITE_OPS[composite as usize] });
+    let op = if plain { Op::SourceOver } else { op };
     let clip_object = h.object(scope, crate::canvas_state::CLIP);
     // (…a transform past what a double holds — `scale(1e200)` twice — maps everything off any canvas: nothing is drawn)
+    // — and so nothing is under one that maps the plane onto a line, not even what a whole-canvas operator clears (Chrome and
+    // Firefox)
     if !ctm.iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let inv = invert(&ctm);
+    if inv.is_none() {
         return;
     }
     let written = bytes_span(bitmap);
     let clip = clip_object.and_then(|c| bytes_read(c.into(), written));
     let Some(paint) = paint(&Target { own, written, ctm, alpha, op }) else { return };
-    let inv = invert(&ctm);
-    if paint.sampled() && inv.is_none() {
-        return;
-    }
     // (…a filter's picture of the shape, which is what is composited then: `globalAlpha` in it already)
     let whole;
     let (shape, paint, alpha, inv) = match filter.filter(|_| !matches!(paint, Paint::Clear)) {
@@ -1718,9 +1728,9 @@ impl Target {
                     _ => return None,
                 };
                 let stops = stops_of(rest, self.own);
-                // (…no stops, or a linear one of zero length, paints nothing)
+                // (…no stops, or a linear one of zero length, paints nothing, as a transparent colour does)
                 if stops.is_empty() || matches!(kind, Gradient::Linear { len2, .. } if len2 == 0.0) {
-                    return None;
+                    return self.op.whole_canvas().then_some(Paint::Solid { col: Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 0.0 });
                 }
                 Paint::Gradient { kind, stops, blending: Blending::Canvas }
             }
@@ -2499,7 +2509,7 @@ mod tests {
             assert!(!rect_draws(how, [0.0, 0.0, 0.0, 0.0]));
             assert!(!rect_draws(how, [0.0, 0.0, -0.0, 0.0]));
         }
-        assert!(!rect_draws(FILL_RECT, [0.0, 0.0, 0.0, 1.0]));
+        assert!(rect_draws(FILL_RECT, [0.0, 0.0, 0.0, 1.0]));
         assert!(!rect_draws(CLEAR_RECT, [0.0, 0.0, 1.0, 0.0]));
         assert!(rect_draws(STROKE_RECT, [0.0, 0.0, 0.0, 1.0]));
         assert!(rect_draws(STROKE_RECT, [0.0, 0.0, 1.0, 0.0]));

@@ -563,6 +563,7 @@ impl<'a> Writer<'a> {
             let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != id);
             let faded: f32 = inside.filter_map(|at| geometry::style(arena, at)).map(|s| s.get_effects().opacity).product();
             let faded = if faded == 1.0 { String::new() } else { format!(r#" opacity="{faded}""#) };
+            self.text_shadows(fragment, &s, rings_path(&rings, scale, &map), space, at, &faded);
             self.decorate(fragment, space, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, &faded);
             if coloured.is_empty() {
                 let _ = write!(self.out, r#"<path d="{}"{fill}{paint}{line}{hints}{faded}/>"#, rings_path(&rings, scale, &map));
@@ -591,6 +592,39 @@ impl<'a> Writer<'a> {
             self.decorate(fragment, space, TextDecorationLine::LINE_THROUGH, &faded);
         }
     }
+    // The shadows of a fragment of style `s`, the last its style names under the others: its glyphs' outlines `d` and the lines
+    // that decorate it, in the shadow's colour where they are painted in any. What a shadow is off by and is blurred by is in CSS
+    // pixels whatever scales the text, along the axes the text is transformed to and its glyphs are turned to by `rotate`
+    // (Chrome and Firefox) — but not by its writing mode (Firefox's: an offset is physical, CSS Text Decoration 3 §4).
+    // (…none of a glyph of colours of its own.)
+    fn text_shadows(&mut self, fragment: &Fragment, s: &ComputedValues, d: String, space: Space, at: At, faded: &str) {
+        let shadows = &s.get_inherited_text().text_shadow.0;
+        if shadows.is_empty() {
+            return;
+        }
+        let scale = geometry::scale_of(&at.m);
+        let (sin, cos) = (fragment.rotate - crate::svg_text_layout::line_turn(s)).to_radians().sin_cos();
+        for shadow in shadows.iter().rev() {
+            let [x, y] = [&shadow.horizontal, &shadow.vertical].map(|v| f64::from(v.px()) / scale);
+            let (color, alpha) = color(s, &shadow.color);
+            let sigma = f64::from(shadow.blur.0.px()) / 2.0 / scale;
+            let blur = if sigma > 0.0 { self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{sigma}" color-interpolation-filters="sRGB"/>"#), &at.m, at.reach + 3.0 * sigma * scale) } else { None };
+            let moved = transform("transform", &[1.0, 0.0, 0.0, 1.0, cos * x - sin * y, sin * x + cos * y]);
+            let _ = write!(self.out, r#"<g opacity="{alpha}"{}><g{moved}{faded}>"#, blur.unwrap_or_default());
+            let cast = |w: &mut Self, s: &ComputedValues, d: &str| {
+                let svg = s.get_inherited_svg();
+                let fill = if matches!(svg.fill.kind, style::values::generics::svg::GenericSVGPaintKind::None) { r#" fill="none""#.to_owned() } else { format!(r#" fill="{color}""#) };
+                let (paint, line) = w.stroke(s, space, 1.0);
+                let paint = if paint == NO_STROKE { paint } else { format!(r#" stroke="{color}""#) };
+                let _ = write!(w.out, r#"<path d="{d}"{fill}{paint}{line}/>"#);
+            };
+            cast(self, s, &d);
+            for (s, d) in self.lines(fragment, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE | TextDecorationLine::LINE_THROUGH) {
+                cast(self, &s, &d);
+            }
+            self.out.push_str("</g></g>");
+        }
+    }
     // A glyph's picture, on a line `map` maps from `scale` times the text's size, as opaque as `alpha`.
     fn glyph_picture(&mut self, picture: &crate::text::GlyphPicture, alpha: f64, scale: f64, map: &Affine) {
         let Some(Picture::Pixels(png)) = png(picture.size, &picture.rgba) else { return };
@@ -602,7 +636,14 @@ impl<'a> Writer<'a> {
     // The lines among `which` that decorate a fragment, the outermost element's first, each filled and stroked as the element
     // that declares it is (SVG 2 §11.13). (Each a whole one, whatever its `text-decoration-style`, that skips no ink.)
     fn decorate(&mut self, fragment: &Fragment, space: Space, which: TextDecorationLine, faded: &str) {
+        for (s, d) in self.lines(fragment, which) {
+            let (fill, (paint, stroke)) = (self.fill(&s, space), self.stroke(&s, space, 1.0));
+            let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{stroke}{faded}/>"#);
+        }
+    }
+    fn lines(&self, fragment: &Fragment, which: TextDecorationLine) -> Vec<(Arc<ComputedValues>, String)> {
         let arena = self.arena;
+        let mut out = Vec::new();
         let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != self.svg);
         let styles: Vec<Arc<ComputedValues>> = inside.filter_map(|at| geometry::style(arena, at)).filter(|s| s.get_text().text_decoration_line.intersects(which)).collect();
         for s in styles.iter().rev() {
@@ -610,10 +651,10 @@ impl<'a> Writer<'a> {
                 // (…its figures those of the font as it is zoomed, where the text's space is not)
                 let [top, bottom] = [line.top, line.top + line.thickness].map(|y| y / f64::from(s.effective_zoom.value()));
                 let rect = Ring::from([(0.0, top), (fragment.advance, top), (fragment.advance, bottom), (0.0, bottom)]);
-                let (d, fill, (paint, stroke)) = (rings_path(&[rect], 1.0, &fragment.map()), self.fill(s, space), self.stroke(s, space, 1.0));
-                let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{stroke}{faded}/>"#);
+                out.push((s.clone(), rings_path(&[rect], 1.0, &fragment.map())));
             }
         }
+        out
     }
 
     // ── what an element is painted with ─────────────────────────────────────────────────────────────────────────────
@@ -1390,8 +1431,8 @@ fn drawn<R>(fragment: &Fragment, scale: f64, draw: impl FnOnce(&str, &crate::tex
     let [letter, word] = fragment.spacing.map(|v| v * scale);
     let set = crate::text::Set { handle: fragment.face.handle, size: fragment.size * scale, kerning: true, rtl: fragment.rtl, letter, word };
     // (…as wide as its glyphs are: one upright in a vertical line, whose advance is down it, has a width of its own)
-    let own = |m: &crate::font::FontMetrics| m.measure_run(&fragment.chars, fragment.size, 0.0, 0.0, 0.0, 0.0, 0.0);
-    let width = if fragment.upright { crate::font::with_font(fragment.face.handle, own)? } else { fragment.advance / fragment.stretch };
+    let across = || crate::font::width_across(fragment.face.handle, &fragment.chars, fragment.size);
+    let width = if fragment.upright { across()? } else { fragment.advance / fragment.stretch };
     let draw = std::panic::AssertUnwindSafe(|| draw(&text, &set, width * scale));
     let drawn = crate::font::probing(|| std::panic::catch_unwind(draw)).ok()?;
     let mut map = geometry::then(&fragment.map(), &[fragment.stretch, 0.0, 0.0, 1.0, 0.0, 0.0]);

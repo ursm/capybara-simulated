@@ -1836,8 +1836,6 @@ css/css-break/relpos-inline.html:
 - "== css/css-break/relpos-inline-ref.html"
 css/css-break/ruby-000.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/ruby-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/ruby-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/ruby-003.html:
@@ -3295,6 +3293,17 @@ css/css-pseudo/first-line-line-height-003.html:
 - "== css/css-pseudo/first-line-line-height-003-ref.html"
 css/css-pseudo/first-line-with-inline-block-before.html:
 - "== css/css-pseudo/first-line-with-inline-block-before-ref.html"
+# What an annotation reaches past its block's last line goes into the block's padding in Chrome, which css-ruby-1 leaves to
+# the author ("Authors should ensure appropriate 'line-height' and 'padding'"): Firefox passes by an inline-block making an
+# annotation's box no taller.
+css/css-ruby/br-clear-all-001.html:
+- "#container 1"
+css/css-ruby/br-clear-all-002.html:
+- "#container 1"
+# (…Chrome passes, Firefox fails: the half-leading beside a line whose text has emphasis marks as well as ruby)
+css/css-ruby/line-spacing.html:
+- Don't Consume half-leading of the next line with text-emphasis
+- Don't Consume half-leading of the previous line with text-emphasis
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:
@@ -8641,8 +8650,6 @@ html/rendering/widgets/button-layout/inline-level.html:
 - "== html/rendering/widgets/button-layout/inline-level-ref.html"
 html/rendering/widgets/button-layout/propagate-text-decoration.html:
 - "== html/rendering/widgets/button-layout/propagate-text-decoration-ref.html"
-html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
-- "!= html/rendering/widgets/placeholder-text-overflow-ellipsis-notref.html"
 html/rendering/widgets/shadow-dom.html:
 - <select multiple=""></select> has a shadow tree with slot
 - <select size="4"></select> has a shadow tree with slot

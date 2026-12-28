@@ -84148,6 +84148,19 @@ html/interaction/focus/setSequentialFocusStartingPoint.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/rendering/bidi-rendering/unicode-bidi-ua-rules.html:
+- name: UA stylesheet rule for unicode-bidi, for <rt>
+  reason: 'The test has every element of no `unicode-bidi: isolate` in HTML''s UA sheet compute to `normal`; CSS Ruby 1
+    §3.5 says the opposite of this one: "Bidi isolation is forced on all internal ruby boxes and the ruby container:
+    the normal and embed values of unicode-bidi compute to isolate" (and its Appendix A, "ruby, rb, rt, rbc, rtc { unicode-bidi:
+    isolate; }"). Chrome 159 answers `normal`, Firefox 162 `isolate`: the engines differ, so the text decides (CLAUDE.md
+    rule 1).'
+- name: UA stylesheet rule for unicode-bidi, for <ruby>
+  reason: 'The test has every element of no `unicode-bidi: isolate` in HTML''s UA sheet compute to `normal`; CSS Ruby 1
+    §3.5 says the opposite of this one: "Bidi isolation is forced on all internal ruby boxes and the ruby container:
+    the normal and embed values of unicode-bidi compute to isolate" (and its Appendix A, "ruby, rb, rt, rbc, rtc { unicode-bidi:
+    isolate; }"). Chrome 159 answers `normal`, Firefox 162 `isolate`: the engines differ, so the text decides (CLAUDE.md
+    rule 1).'
 html/rendering/non-replaced-elements/flow-content-0/slot-element-tabbable.tentative.html:
 - name: slot element with default style should be focusable
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

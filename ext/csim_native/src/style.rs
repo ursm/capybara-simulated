@@ -2991,6 +2991,21 @@ impl StyleEngine {
         false
     }
 
+    // What a hundredth of the viewport and of the query containers of element `el`, styled so, is.
+    pub(crate) fn area_units(&self, arena: &RealmArena, el: NodeId, style: &ComputedValues) -> crate::cssom_decl::AreaUnits {
+        use style::values::computed::ToComputedValue;
+        use style::values::specified::length::{LengthUnit::*, NoCalcLength};
+        in_arena(arena, self, || {
+            let builder = StyleBuilder::for_derived_style(self.stylist.device(), Some(&self.stylist), style, None);
+            let mut conditions = RuleCacheConditions::default();
+            let mut counting = TreeCountingCaches::default();
+            let sizes = ContainerSizeQuery::for_element(StyleNode::new(arena, el), None, false);
+            let context = Context::new(builder, self.quirks, &mut conditions, sizes, RuleCascadeFlags::empty(), &DummyElementContext, &mut counting);
+            let px = |unit| f64::from(NoCalcLength::new(unit, 100.0).to_computed_value(&context).px()) / 100.0;
+            crate::cssom_decl::AreaUnits { viewport: [Vw, Vh, Vi, Vb].map(px), container: [Cqw, Cqh, Cqi, Cqb].map(px) }
+        })
+    }
+
     // An effect's keyframes as values of its target (web-animations §5.3.3 "computing property values"): computed
     // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
     // element — but for what its animations give it that a value goes by: its font, for its `em`s (§5.3.2's example;
@@ -4960,7 +4975,9 @@ pub(crate) fn in_line(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> boo
     use style::values::specified::box_::{DisplayInside, DisplayOutside};
     arena.get(id).is_some_and(|n| {
         let display = s.get_box().walk_display(n.rendering_tag());
-        display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow || display.inside() == DisplayInside::Contents
+        // (…a ruby's bases and annotations on the lines the ruby is on)
+        let on_lines = || display.inside() == DisplayInside::Flow || crate::walk::is_ruby_internal(s.get_box().clone_display().inside());
+        display.outside() == DisplayOutside::Inline && on_lines() || display.inside() == DisplayInside::Contents
     })
 }
 // The style of the `::first-letter` box `id`, as the walk made it.

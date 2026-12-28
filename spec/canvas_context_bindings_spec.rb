@@ -202,9 +202,10 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
     ])
   end
 
-  # fillRect, clearRect and strokeRect return early on an argument that is not finite, the first two on no area and
-  # strokeRect on neither a width nor a height (which, with just one, strokes the line it is) — and, returning, do not
-  # disturb a whole-canvas operator's destination, which a draw of no coverage would clear.
+  # fillRect, clearRect and strokeRect return early on an argument that is not finite, clearRect on no area and strokeRect
+  # on neither a width nor a height (which, with just one, strokes the line it is) — and, returning, do not disturb a
+  # whole-canvas operator's destination, which a draw of no coverage clears: a fillRect of no area is one (Chrome and
+  # Firefox, where HTML has it return too).
   it 'keeps the early returns of its rectangle operations' do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -229,7 +230,7 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
         ];
       })()
     JS
-    expect(got).to eq([255, 255, 255, 255, 255, 255, 0, 0])
+    expect(got).to eq([0, 255, 255, 255, 255, 255, 0, 0])
   end
 
   # A canvas of another realm is a source like any: its size, its bitmap and its colour space are its context's, drawn

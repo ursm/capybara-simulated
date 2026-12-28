@@ -57,6 +57,41 @@ RSpec.describe 'canvas rasterizer' do
     expect(corner).to eq([0, 0, 0, 0])                                          # `copy` leaves nothing it did not draw
   end
 
+  # Chrome 159 and Firefox 162 — but a fill of neither width nor height, which Firefox clears by and Chrome, as HTML ("If either
+  # w or h are zero, this method has no effect"), does nothing for.
+  it 'clears the canvas by what covers nothing under a whole-canvas operator, but for a transform onto a line' do
+    s = simulated_session(app)
+    s.visit '/'
+    left = s.evaluate_script(<<~JS)
+      ((cone) => Object.entries({
+        'a fill of no width':     (x) => x.fillRect(10, 10, 0, 20),
+        'a fill of no height':    (x) => x.fillRect(10, 10, 20, 0),
+        'a fill of neither':      (x) => x.fillRect(10, 10, 0, 0),
+        'a clear of no width':    (x) => x.clearRect(10, 10, 0, 20),
+        'a path of no width':     (x) => { x.rect(1, 1, 0, 5); x.fill(); },
+        'a gradient of no stops': (x) => { x.fillStyle = x.createLinearGradient(0, 0, 9, 0); x.fillRect(0, 0, 40, 20); },
+        'a gradient off a cone':  (x) => { x.fillStyle = cone(x, [5, 10, 1], [0, 10, 2]); x.fillRect(0, 0, 40, 20); },
+        'a gradient of no cone':  (x) => { x.fillStyle = cone(x, [5, 10, 0], [5, 10, 0]); x.fillRect(0, 0, 40, 20); },
+        'a fill on a line':       (x) => { x.scale(0, 1); x.fillRect(10, 10, 5, 5); },
+        'a path on a line':       (x) => { x.rect(1, 1, 5, 5); x.scale(0, 1); x.fill(); },
+        'a stroke on a line':     (x) => { x.rect(1, 1, 5, 5); x.scale(0, 1); x.stroke(); },
+        'a text on a line':       (x) => { x.scale(0, 1); x.fillText('x', 10, 10); }
+      }).filter(([, draw]) => {
+        const x = new OffscreenCanvas(40, 20).getContext('2d');
+        x.fillRect(0, 0, 40, 20);
+        x.globalCompositeOperation = 'copy';
+        draw(x);
+        return x.getImageData(30, 10, 1, 1).data[3] === 255;
+      }).map(([name]) => name))((x, from, to) => {
+        const gradient = x.createRadialGradient(...from, ...to);
+        gradient.addColorStop(0, 'red');
+        gradient.addColorStop(1, 'red');
+        return gradient;
+      })
+    JS
+    expect(left).to eq(['a fill of neither', 'a clear of no width', 'a fill on a line', 'a path on a line', 'a stroke on a line', 'a text on a line'])
+  end
+
   # A canvas whose bitmap cannot be allocated has none: a clip or a fill of it does nothing, rather than abort the
   # isolate or throw (Chrome: no throw for either).
   it 'clips and fills nothing on a canvas too large for a bitmap, rather than abort' do

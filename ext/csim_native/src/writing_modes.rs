@@ -32,10 +32,9 @@
 //   (`physical_rect`), so a box's border box, its inline fragments, its text pieces and its edges are read by
 //   getBoundingClientRect, the hit test and the painter exactly as a horizontal page's are.
 //
-// What is not modelled yet (each a staged gap, not an exclusion): the vertical metrics of an UPRIGHT glyph (`vmtx`; a
-// run's advance is its horizontal one, which is what a `sideways` / rotated glyph advances by, and what an upright CJK
-// glyph's 1em advance usually equals), the `text-combine-upright`
-// box, an inline box of another writing mode (an inline-block in Chrome), insets of an out-of-flow box whose
+// What is not modelled yet (each a staged gap, not an exclusion): the vertical metrics of a glyph upright in a line of
+// `text-orientation: mixed` (its advance is its horizontal one, which is what a rotated glyph advances by, and what an upright
+// CJK glyph's 1em advance usually equals), the `text-combine-upright` box, an inline box of another writing mode (an inline-block in Chrome), insets of an out-of-flow box whose
 // containing block's frame is not its parent's, and percentages of an orthogonal box's margins (against its parent's
 // inline size, which is the spec's).
 
@@ -168,5 +167,7 @@ pub(crate) fn logical_view(device: &style::device::Device, raw: &Arc<ComputedVal
     }
     b.mutate_inherited_box().writing_mode = WritingMode::HorizontalTb;
     b.writing_mode = style::logical_geometry::WritingMode::new(b.get_inherited_box());
+    // (…its characters standing upright in its lines, as they do on the page: `Face::setting`)
+    b.writing_mode.set(style::logical_geometry::WritingMode::UPRIGHT, raw.writing_mode.is_upright());
     b.build()
 }

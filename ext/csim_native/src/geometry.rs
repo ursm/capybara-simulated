@@ -1150,7 +1150,7 @@ pub(crate) fn own_plane(arena: &RealmArena, id: NodeId) -> bool {
     boxed_parent(arena, id).is_some_and(|up| shares_context(arena, up)) && box_style(arena, id).is_some_and(|style| {
         let b = style.get_box();
         (has_transform(b) || b.transform_style == TransformStyle::Preserve3d || b.will_change.bits.intersects(WillChangeBits::TRANSFORM))
-            && !non_replaced_inline(arena, id, &style)
+            && takes_transforms(arena, id, &style)
     })
 }
 // Whether `id` is `backface-visibility: hidden` and its back is to the viewer: whether the normal of its plane points away
@@ -1158,7 +1158,7 @@ pub(crate) fn own_plane(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn turned_away(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::backface_visibility::T as Backface;
     // (…a transformable element's alone: no non-replaced inline's)
-    if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden || non_replaced_inline(arena, id, &s)) {
+    if box_style(arena, id).is_none_or(|s| s.get_box().backface_visibility != Backface::Hidden || !takes_transforms(arena, id, &s)) {
         return false;
     }
     scene_map(arena, id).is_some_and(|m| {
@@ -1204,7 +1204,7 @@ fn declares_transform(arena: &RealmArena, node: NodeId) -> bool {
     let Some(style) = box_style(arena, node) else { return false };
     has_transform(style.get_box())
         && !is_boxless(arena, node, &style)
-        && !non_replaced_inline(arena, node, &style)
+        && takes_transforms(arena, node, &style)
 }
 fn cross_into(arena: &RealmArena, node: NodeId, m: Option<M4>, frame: Frame) -> Option<M4> {
     let mut m = m?;
@@ -1222,7 +1222,7 @@ pub(crate) fn shares_context(arena: &RealmArena, node: NodeId) -> bool {
     use style::computed_values::transform_style::T as TransformStyle;
     let Some(style) = box_style(arena, node) else { return false };
     let b = style.get_box();
-    b.transform_style == TransformStyle::Preserve3d && !groups(&style) && !non_replaced_inline(arena, node, &style)
+    b.transform_style == TransformStyle::Preserve3d && !groups(&style) && takes_transforms(arena, node, &style)
 }
 fn groups(style: &ComputedValues) -> bool {
     use style::computed_values::isolation::T as Isolation;
@@ -1291,7 +1291,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if !has_transform(b) {
         return None;
     }
-    if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
+    if is_boxless(arena, node, &style) || !takes_transforms(arena, node, &style) {
         return None;
     }
     let [x, y, w, h] = frame.of(arena, node, reference_box(arena, node, &style)?);
@@ -1400,6 +1400,10 @@ pub(crate) fn is_boxless(arena: &RealmArena, node: NodeId, style: &ComputedValue
 // — or one by its display (a used display, no computed one — a rendered `<legend>` is a block whatever it declares).
 pub(crate) fn non_replaced_inline(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
     arena.get(node).is_some_and(|n| line_frags(arena, n).is_some() && !atomic(arena, node, n)) || inline_by_display(arena, node, style)
+}
+// Whether a transform applies to `node`'s box: to no non-replaced inline one, nor a ruby's base or annotation (Chrome, Firefox).
+pub(crate) fn takes_transforms(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
+    !non_replaced_inline(arena, node, style) && !crate::walk::is_ruby_internal(style.get_box().clone_display().inside())
 }
 // …or one by its computed display alone, which says so before anything is laid out.
 pub(crate) fn inline_by_display(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {

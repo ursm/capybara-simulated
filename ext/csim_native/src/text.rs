@@ -110,6 +110,15 @@ impl Face {
         let units = font.glyph_metrics(Size::unscaled(), self.at()).advance_width(glyph)?;
         Some(f64::from(units) / self.upem())
     }
+    // …and how far down a vertical line it goes, upright in it: its `vmtx` advance, or in a face with none its ascent and descent
+    // (HarfBuzz's, and so Chrome's and Firefox's).
+    fn descends(&self, c: char) -> Option<f64> {
+        use skrifa::raw::TableProvider;
+        let font = self.font();
+        let glyph = font.charmap().map(c)?;
+        let units = font.vmtx().ok().and_then(|vmtx| vmtx.advance(glyph));
+        units.map(|units| f64::from(units) / self.upem()).or_else(|| self.vertical.map(|v| v.asc + v.desc))
+    }
     // …and of `text` shaped with `features` on.
     fn shaped(&self, text: &str, features: &[[u8; 4]]) -> f64 {
         let font = self.font();
@@ -251,6 +260,17 @@ pub(crate) fn advance(name: &str, scale: f64, adjust: Option<Adjust>, caps: crat
     }
     let (text, size, features) = set_as(&caps_plan(&face, caps), c);
     Some(face.shaped(&text, features) * size * scale)
+}
+
+// …and how far down a vertical line it goes, upright in it.
+pub(crate) fn descends(name: &str, scale: f64, adjust: Option<Adjust>, caps: crate::font::Caps, c: char, presentation: &str) -> Option<f64> {
+    let own = face(name)?;
+    let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| f.adjusted(adjust));
+    if caps == crate::font::Caps::Normal {
+        return Some(face.descends(c)? * scale);
+    }
+    let (text, size, _) = set_as(&caps_plan(&face, caps), c);
+    text.chars().map(|c| face.descends(c)).sum::<Option<f64>>().map(|down| down * size * scale)
 }
 
 // The vertical metrics of the face the one character `c` is set in where the face `name` does not map it, in the

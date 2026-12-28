@@ -869,7 +869,7 @@ mod tests {
         let texts: Vec<RunText> = vec![Some(text.encode_utf16().collect::<Vec<u16>>().into())];
         let run = Run {
             kind: RUN_TEXT, font: 0, size: 16.0, ls: 0.0, ws: 0.0, line_height: 18.0, asc: 14.0, other_faces: None, metric: 0.0, ws_mode, tab_px: 0.0, tab_min: 0.0,
-            line_mode: 0, lands: false, plain: 0.0, isolated: false, block_level: false, central: false,
+            line_mode: 0, lands: false, plain: 0.0, isolated: false, block_level: false, central: false, marked: [false; 2],
         };
         Levels::new(&[run], &texts, rtl, code, &|_| (BIDI_NORMAL, false))
     }
