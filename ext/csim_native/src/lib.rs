@@ -101,6 +101,8 @@ mod focus_update;
 // (`font::register_path`) to the handle a family's face is (font_resolve.rs `family_face`).
 mod first_letter;
 mod font;
+// …and whether a web font is one browsers use.
+mod font_check;
 mod writing_modes;
 mod font_faces;
 mod form_entries;

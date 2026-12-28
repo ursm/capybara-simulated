@@ -314,6 +314,8 @@
 - A `<textarea>` with nothing in it has a `scrollHeight` of a line, as a script that fits one to its text reads it.
 - A table row is as much of the table's height as the percentage height of one of its cells asks for, and a `<form>` among
   a table's rows takes no room.
+- **A damaged web font is refused**, as in Chrome and Firefox: one with a WOFF header that doesn't add up, a table every font
+  needs missing, or one of those that doesn't parse. `load()` rejects, and an `@font-face` goes on to its next source.
 - A length in `ex`, `ch`, `cap` or `lh` follows a web font that arrives after another style sheet has.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
