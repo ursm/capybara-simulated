@@ -63,6 +63,13 @@ RSpec.describe 'colour fonts' do
     })
   end
 
+  # (P's 20 clips in one another and the 41 paintings of Q, each pair of them of the pair after it, are 2²⁰ steps to skrifa:
+  # neither is drawn, where Chrome and Firefox draw P, and Chrome leaves Q out)
+  it 'draws no glyph whose graph takes too many steps' do
+    image = screenshot('<div>NPQX</div>')
+    expect([50, 150, 250, 350].map {|x| image[x, 20].first(3) }).to eq([blue, white, white, text])
+  end
+
   it 'draws gradients along a line, out of a circle and about a point' do
     near   = ->(color) { match(color.map {|c| be_within(6).of(c) }) }
     drawn  = colours('ABC', [2, 40], [50, 40], [97, 40], [70, 20], [30, 20], [30, 60])

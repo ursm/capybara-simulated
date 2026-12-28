@@ -631,7 +631,7 @@ impl<'a> Coloured<'a> {
             let painting = crate::colour_glyph::of(&font, g.glyph)?;
             let k = g.scale as f32;
             let to = to.pre_concat(tiny_skia::Transform::from_row(k, 0.0, skew * k, -k, g.x as f32, -g.y as f32));
-            crate::colour_glyph::paint(&font, g.face.at(), &painting, foreground, to, &mut own);
+            crate::colour_glyph::paint(&font, g.face.at(), &painting, g.glyph, foreground, to, &mut own);
         }
         onto.draw_pixmap(left as i32, top as i32, own.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
         let stride = onto.width() as usize;
@@ -658,7 +658,7 @@ fn layers(g: &Placed, font: &FontRef, painting: &skrifa::color::ColorGlyph) -> V
         pen.rings.iter_mut().flatten().for_each(|p| *p = (xx * p.0 - xy * p.1 + dx, yx * p.0 - yy * p.1 + dy));
         pen.rings
     };
-    g.set(crate::colour_glyph::outlines(g.face.at(), painting).into_iter().flat_map(outline).collect())
+    g.set(crate::colour_glyph::outlines(font, g.face.at(), painting, g.glyph).into_iter().flat_map(outline).collect())
 }
 
 // The box round `rings` once `to` maps them: None where there is nothing in it.

@@ -36,10 +36,14 @@ def line(extend='pad', *stops):
     return {'Extend': extend, 'ColorStop': [{'StopOffset': at, 'PaletteIndex': index, 'Alpha': 1.0} for at, index in stops]}
 
 
+def clipped(depth, paint):
+    return glyph('whole', clipped(depth - 1, paint)) if depth else paint
+
+
 ENDS = line('pad', (0, RED), (1, BLUE))
 OUTLINES = {
     '.notdef': box(0, 0, 1000, 800), 'space': TTGlyphPen(None).glyph(), 'whole': box(0, 0, 1000, 800), 'left': box(0, 0, 500, 800), 'low': box(0, 0, 1000, 400), 'corner': box(0, 0, 200, 200),
-    **{c: box(0, 0, 1000, 800) for c in 'LMABCDEFGHSX'},
+    **{c: box(0, 0, 1000, 800) for c in 'LMABCDEFGHNPQSX'},
 }
 PAINTS = {
     # Version 0: red, its left half in the text's colour; and M red alone, its lower half in half-clear black.
@@ -58,11 +62,15 @@ PAINTS = {
     'H': glyph('whole', solid(BLUE)),
     # Half out of its cell, over the next one.
     'S': {'Format': ot.PaintFormat.PaintTranslate, 'Paint': glyph('whole', solid(LIME)), 'dx': 500, 'dy': 0},
+    # Clips in one another, a few and many; and what is painted twice in what is painted twice, and so on, below.
+    'N': clipped(4, solid(BLUE)),
+    'P': clipped(20, solid(BLUE)),
+    'Q': {'Format': ot.PaintFormat.PaintColrLayers, 'Layers': [solid(RED), solid(RED)]},
 }
 
 font = FontBuilder(1000, isTTF=True)
 font.setupGlyphOrder(list(OUTLINES))
-font.setupCharacterMap({ord(c): c for c in 'LMABCDEFGHSX'} | {ord(' '): 'space'})
+font.setupCharacterMap({ord(c): c for c in 'LMABCDEFGHNPQSX'} | {ord(' '): 'space'})
 font.setupGlyf(OUTLINES)
 font.setupHorizontalMetrics({name: (1000, 0) for name in OUTLINES})
 font.setupHorizontalHeader(ascent=800, descent=-200)
@@ -70,5 +78,20 @@ font.setupNameTable({'familyName': 'Csim Colour', 'styleName': 'Regular', 'uniqu
 font.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200, sxHeight=500, sCapHeight=800)
 font.setupPost()
 font.font['COLR'] = buildCOLR(PAINTS, clipBoxes={'H': (250, 0, 750, 800)})
+
+
+# (…the builder shares no layers so: each pair of them is of the pair after it)
+def pair(first):
+    paint = ot.Paint()
+    paint.Format, paint.NumLayers, paint.FirstLayerIndex = ot.PaintFormat.PaintColrLayers, 2, first
+    return paint
+
+
+table = font.font['COLR'].table
+twice = next(record.Paint for record in table.BaseGlyphList.BaseGlyphPaintRecord if record.BaseGlyph == 'Q')
+leaves, layers = twice.FirstLayerIndex, table.LayerList.Paint
+twice.FirstLayerIndex = len(layers)
+layers += [pair(len(layers) + 2 * (level + 1)) for level in range(19) for _ in range(2)] + layers[leaves:leaves + 2]
+table.LayerList.LayerCount = len(layers)
 font.font['CPAL'] = buildCPAL([[(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 0.5)], [(1, 1, 0, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)]])
 font.font.save(Path(__file__).parent / 'colour.ttf')

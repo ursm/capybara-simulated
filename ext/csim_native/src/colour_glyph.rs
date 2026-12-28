@@ -2,10 +2,13 @@
 // colour) or 1 (a graph of fills, gradients, transformations, clips and blended groups), in the colours of its `CPAL`'s first
 // palette, `font-palette`'s `normal`. skrifa walks the graph, tiny-skia draws it (text.rs `Coloured`).
 use resvg::tiny_skia;
-use skrifa::color::{Brush, ColorGlyph, ColorPainter, ColorPalettes, ColorStop, CompositeMode, Extend, PaintCachedColorGlyph, PaintError, Transform as FontTransform};
+use rustc_hash::FxHashMap;
+use skrifa::color::{Brush, ColorGlyph, ColorPainter, ColorPalettes, ColorStop, CompositeMode, Extend, Transform as FontTransform};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::BoundingBox;
 use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::raw::tables::colr::Colr;
+use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia::{BlendMode, FillRule, GradientStop, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point, Rect, Shader, SpreadMode, Transform};
 
@@ -16,9 +19,9 @@ pub(crate) fn of<'a>(font: &FontRef<'a>, glyph: u32) -> Option<ColorGlyph<'a>> {
     font.color_glyphs().get(GlyphId::new(glyph))
 }
 
-// Paint the glyph onto `onto`, `to` mapping the font's units, y up, to its pixels; what is painted in the text's colour in
-// `foreground`.
-pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, foreground: [u8; 3], to: Transform, onto: &mut Pixmap) {
+// Paint the glyph, the font's `id`, onto `onto`, `to` mapping the font's units, y up, to its pixels; what is painted in the
+// text's colour in `foreground`.
+pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, id: u32, foreground: [u8; 3], to: Transform, onto: &mut Pixmap) {
     let palettes = ColorPalettes::new(font);
     let palette = palettes.get(0);
     let colors = palette.iter().flat_map(|p| p.colors()).map(|c| [c.red, c.green, c.blue, c.alpha]).collect();
@@ -31,11 +34,8 @@ pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, f
         transforms: vec![to],
         clips: vec![None],
         layers: vec![(layer, BlendMode::SourceOver)],
-        referred: 0,
     };
-    // (…a graph that fails part of the way, a cyclic one's say, is painted as far as it went, as Chrome has a glyph with a clip
-    // box — it leaves out one with none, and Firefox leaves out what failed and goes on)
-    let _ = glyph.paint(location, &mut painter);
+    walk(font, location, glyph, id, &mut painter);
     painter.clips.truncate(1);
     while painter.layers.len() > 1 {
         painter.pop_layer();
@@ -43,12 +43,82 @@ pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, f
     painter.pop_layer_onto(onto);
 }
 
-// How many glyphs a graph may refer to on its way: a small font's, each referring twice to the next, is of 2ⁿ. (One that doubles
-// by its lists of layers is not counted: skrifa tells a painter nothing of those.)
-const REFERENCES: u32 = 4096;
-fn refer(referred: &mut u32) -> Result<PaintCachedColorGlyph, PaintError> {
-    *referred += 1;
-    if *referred > REFERENCES { Err(PaintError::DepthLimitExceeded) } else { Ok(PaintCachedColorGlyph::Unimplemented) }
+// Walk the glyph's graph, unless that would take more than `VISITS` steps, which a font of a few kilobytes can make 2ⁿ: by
+// lists of layers, or references to glyphs, that each name the next twice, and by n `PaintGlyph`s in one another, as skrifa
+// walks what is in one a second time where that is no plain fill. It tells a painter of neither, nor lets one stop it, so the
+// steps are counted beforehand, and such a glyph is not drawn at all. (Chrome draws none of the first kind either; the second
+// it draws, and so does Firefox.)
+const VISITS: u64 = 1 << 14;
+fn walk(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, id: u32, painter: &mut impl ColorPainter) {
+    if visits(font, id) <= VISITS {
+        // (…a graph that fails part of the way, a cyclic one's say, is painted as far as it went, as Chrome has a glyph with a
+        // clip box — it leaves out one with none, and Firefox leaves out what failed and goes on)
+        let _ = glyph.paint(location, painter);
+    }
+}
+// How many steps the walk of the graph of `glyph` takes, at the most: 0 for one of version 0, a list.
+fn visits(font: &FontRef, glyph: u32) -> u64 {
+    let Ok(colr) = font.colr() else { return 0 };
+    let Ok(Some((_, root))) = colr.v1_base_glyph(GlyphId::new(glyph)) else { return 0 };
+    let start = colr.offset_data().as_bytes().as_ptr() as usize;
+    Graph { colr, start, known: FxHashMap::default() }.visits(root - start, 0).0
+}
+struct Graph<'a> {
+    colr: Colr<'a>,
+    start: usize,
+    // What each paint table asked about came to, by its place in the `COLR` table: 1 for one a cycle comes back to, where the
+    // walk ends.
+    known: FxHashMap<usize, (u64, bool)>,
+}
+impl Graph<'_> {
+    // The steps from the paint table at `at`, `depth` down, and whether it is but a fill, or fills, however transformed.
+    fn visits(&mut self, at: usize, depth: usize) -> (u64, bool) {
+        // (skrifa's own limit)
+        const DEPTH: usize = 64;
+        if depth >= DEPTH {
+            return (u64::MAX, false);
+        }
+        if let Some(&known) = self.known.get(&at) {
+            return known;
+        }
+        self.known.insert(at, (1, true));
+        let found = self.steps(at, depth + 1).unwrap_or((1, true));
+        self.known.insert(at, found);
+        found
+    }
+    // (…by the formats of the specification: each that has a paint has the offset to it, of 24 bits, right after its format)
+    fn steps(&mut self, at: usize, depth: usize) -> Option<(u64, bool)> {
+        let bytes = self.colr.offset_data().as_bytes();
+        let number = |from: usize, len: usize| Some(bytes.get(at + from..at + from + len)?.iter().fold(0, |n, &b| n << 8 | usize::from(b)));
+        let (steps, plain) = match number(0, 1)? {
+            // PaintColrLayers
+            1 => {
+                let first = number(2, 4)?;
+                let mut all = (0u64, true);
+                for layer in first..first + number(1, 1)? {
+                    let (steps, plain) = self.visits(self.colr.v1_layer(layer).ok()?.1 - self.start, depth);
+                    all = (all.0.saturating_add(steps), all.1 && plain);
+                }
+                all
+            }
+            // PaintGlyph
+            10 => {
+                let (steps, plain) = self.visits(at + number(1, 3)?, depth);
+                (steps.saturating_mul(if plain { 1 } else { 2 }), false)
+            }
+            // PaintColrGlyph
+            11 => {
+                let (_, glyph) = self.colr.v1_base_glyph(GlyphId::new(number(1, 2)? as u32)).ok()??;
+                (self.visits(glyph - self.start, depth).0, false)
+            }
+            // The transformations
+            12..=31 => self.visits(at + number(1, 3)?, depth),
+            // PaintComposite
+            32 => (self.visits(at + number(1, 3)?, depth).0.saturating_add(self.visits(at + number(5, 3)?, depth).0), false),
+            _ => (0, true),
+        };
+        Some((steps.saturating_add(1), plain))
+    }
 }
 
 // The box a glyph is painted within, where a version 1 one has one.
@@ -56,15 +126,14 @@ pub(crate) fn clip_box(location: LocationRef, glyph: &ColorGlyph) -> Option<Boun
     glyph.bounding_box(location, Size::unscaled())
 }
 // The outlines it is painted in, each with where its units go in the glyph's.
-pub(crate) fn outlines(location: LocationRef, glyph: &ColorGlyph) -> Vec<(GlyphId, Transform)> {
-    let mut gathered = Gathered { transforms: vec![Transform::identity()], outlines: Vec::new(), referred: 0 };
-    let _ = glyph.paint(location, &mut gathered);
+pub(crate) fn outlines(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, id: u32) -> Vec<(GlyphId, Transform)> {
+    let mut gathered = Gathered { transforms: vec![Transform::identity()], outlines: Vec::new() };
+    walk(font, location, glyph, id, &mut gathered);
     gathered.outlines
 }
 struct Gathered {
     transforms: Vec<Transform>,
     outlines: Vec<(GlyphId, Transform)>,
-    referred: u32,
 }
 impl ColorPainter for Gathered {
     fn push_transform(&mut self, transform: FontTransform) {
@@ -80,9 +149,6 @@ impl ColorPainter for Gathered {
     fn pop_clip(&mut self) {}
     fn fill(&mut self, _: Brush<'_>) {}
     fn push_layer(&mut self, _: CompositeMode) {}
-    fn paint_cached_color_glyph(&mut self, _: GlyphId) -> Result<PaintCachedColorGlyph, PaintError> {
-        refer(&mut self.referred)
-    }
 }
 
 fn last(transforms: &[Transform]) -> Transform {
@@ -106,7 +172,6 @@ struct Painter<'a> {
     clips: Vec<Option<Mask>>,
     // The groups open, each with how it goes onto the one under it.
     layers: Vec<(Pixmap, BlendMode)>,
-    referred: u32,
 }
 
 impl Painter<'_> {
@@ -212,9 +277,6 @@ fn gradient(stops: Vec<Stop>) -> Vec<GradientStop> {
 }
 
 impl ColorPainter for Painter<'_> {
-    fn paint_cached_color_glyph(&mut self, _: GlyphId) -> Result<PaintCachedColorGlyph, PaintError> {
-        refer(&mut self.referred)
-    }
     fn push_transform(&mut self, transform: FontTransform) {
         push(&mut self.transforms, transform);
     }
