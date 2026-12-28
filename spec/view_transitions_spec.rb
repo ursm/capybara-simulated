@@ -365,7 +365,8 @@ RSpec.describe 'View transitions' do
           document.body.innerHTML = Array.from({length: #{count}}, (_, i) => `<i style="display: block; view-transition-name: n${i}"></i>`).join('');
         JS
         started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
-        run('await document.startViewTransition().finished;')
+        # (…its CPU time is what is held here: a busy machine may take its time)
+        Capybara.using_wait_time(30) { run('await document.startViewTransition().finished;') }
         Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
       }
       time.(100)
