@@ -8,11 +8,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, COMPOSITE_OPS, FILL, KERNINGS, STROKE};
+use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, FILL, KERNINGS, STROKE};
 use crate::font::{Caps, Synthesis};
 use crate::canvas_path::Pen;
 use crate::canvas::Op;
 use crate::text::{line, Baseline, Placement, Set};
+
+// How far off the canvas a text larger than that is drawn, at most, for a filter to bring onto it, in px: its pixels are as many
+// as its ink there.
+const MOST_PAST: f64 = 2048.0;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "canvasMeasureText", canvas_measure_text);
@@ -37,17 +41,18 @@ impl Setting {
         Setting { set, align: 0.0, baseline: Baseline::Alphabetic, stroke: stroke.map(Pen::lettering) }
     }
     // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
-    // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
-    // only then — drawn with `face` in the style in `slot`, setting the capitals of its `fontVariantCaps`, else of its font's `small-caps`, and
+    // letter or word spacing is in `rem`, and its viewport and containers where one is of theirs (canvas_state.rs
+    // `inherited_rtl`, `root_font_size`, `area_units`), each a style read asked only then — drawn with `face` in the style in `slot`, setting the capitals of its `fontVariantCaps`, else of its font's `small-caps`, and
     // drawing the bold and the slant its face lacks.
     fn of(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, face: i32, canvas: v8::Local<'_, v8::Value>) -> Setting {
-        let (inherits, rem) = {
+        let (inherits, rem, area) = {
             let s = h.state();
-            let rem = |v: &str| v.to_ascii_lowercase().contains("rem");
-            (crate::canvas_state::DIRECTIONS[s.direction as usize] == "inherit", rem(&s.letter_spacing) || rem(&s.word_spacing))
+            let spaced_in = |units: &[&str]| [&s.letter_spacing, &s.word_spacing].iter().any(|v| units.iter().any(|unit| v.contains(unit)));
+            (crate::canvas_state::DIRECTIONS[s.direction as usize] == "inherit", spaced_in(&["rem"]), spaced_in(&["v", "cq"]))
         };
         let inherited_rtl = inherits && crate::canvas_state::inherited_rtl(scope, h, canvas);
         let root_size = if rem { crate::canvas_state::root_font_size(scope, canvas) } else { 16.0 };
+        let area = area.then(|| crate::canvas_state::area_units(scope, canvas)).flatten();
         let s = h.state();
         let rtl = match s.direction {
             0 => false,
@@ -60,7 +65,7 @@ impl Setting {
             ("right", _) | ("start", true) | ("end", false) => 1.0,
             _ => 0.0,
         };
-        let spacing = |v: &str| if v == "0px" { 0.0 } else { crate::cssom_decl::canvas_spacing(v, s.font.px, root_size).map_or(0.0, |(_, px)| px) };
+        let spacing = |v: &str| if v == "0px" { 0.0 } else { crate::cssom_decl::canvas_spacing(v, s.font.px, root_size, area.as_ref()).map_or(0.0, |(_, px)| px) };
         let caps = match s.variant_caps {
             0 if s.font.small_caps => Caps::SmallCaps,
             k => Caps::ALL.get(usize::from(k)).copied().unwrap_or_default(),
@@ -190,24 +195,25 @@ pub(crate) fn draw_text(
 }
 
 // A line drawn: its anchor (x, y) through the CTM — at the CTM's scale, the larger of its two axes', so it stays sharp in
-// device pixels, and turned, slanted, stretched or mirrored as the CTM has it — within the window the canvas and its shadow's
-// offset make; each glyph over the one before where that shows through it, as Chrome and Firefox draw them. A line with no
+// device pixels, and turned, slanted, stretched or mirrored as the CTM has it — within the window the canvas, its shadow's
+// offset and its filter's reach make; each glyph over the one before where that shows through it, as Chrome and Firefox draw them. A line with no
 // ink on the canvas composites all the same: a transparent source clears what a whole-canvas operator (copy, source-in, …)
 // clears outside a shape.
 fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, s: &Setting, text: &str, [x, y]: [f64; 2], max_width: Option<f64>) {
     let plain = h.object(scope, slot).is_none();
-    let (m, shadow, foreground, translucent) = {
+    let (m, shadow, past, foreground, translucent) = {
         let st = h.state();
         // (…black in a gradient or a pattern)
         let color = if slot == FILL { &st.fill } else { &st.stroke };
         // (…through its style alone where the line is composited as one: canvas.rs `draw_text`)
-        let op = Op::parse(COMPOSITE_OPS[usize::from(st.composite)]);
-        let translucent = !plain || color.a < 1.0 || !op.whole_canvas() && (st.alpha < 1.0 || !matches!(op, Op::SourceOver));
+        let op = st.op();
+        let translucent = !plain || color.a < 1.0 || (st.shadow.a > 0.0 || !op.whole_canvas()) && (st.alpha < 1.0 || !matches!(op, Op::SourceOver));
         let shadow = (st.shadow.a > 0.0).then_some((st.shadow_x, st.shadow_y, st.shadow_blur));
-        (st.m, shadow, if plain { color.rgb } else { [0; 3] }, translucent)
+        (st.m, shadow, st.filter.as_ref().map_or(0.0, |filter| filter.reach().0), if plain { color.rgb } else { [0; 3] }, translucent)
     };
     let scale = m[0].hypot(m[1]).max(m[2].hypot(m[3]));
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    let past = if s.set.size * scale > MOST_PAST { past.min(MOST_PAST) } else { past };
     let (ox, oy, blur) = shadow.unwrap_or((0.0, 0.0, 0.0));
     let [w, hgt] = h.size().map(|v| v as f64);
     let place = Placement {
@@ -216,7 +222,7 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
         align: s.align,
         baseline: s.baseline,
         max_width: max_width.map_or(0.0, |mw| mw * scale),
-        window: [(-ox).min(0.0), (-oy).min(0.0), w.max(w - ox), hgt.max(hgt - oy)],
+        window: [(-ox).min(0.0) - past, (-oy).min(0.0) - past, w.max(w - ox) + past, hgt.max(hgt - oy) + past],
         shadow_blur: blur,
         foreground,
         stroke: s.stroke.as_ref().map(|pen| pen.scaled(scale, 0.0)),

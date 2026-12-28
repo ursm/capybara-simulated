@@ -583,10 +583,40 @@ impl FontBase {
         }
     }
 }
-// …the canvas element's (`em`, `ex`, `ch`, `cap`, `ic`, `lh`, a percentage) and its root element's (`rem`, `rex`, …).
+// …the canvas element's (`em`, `ex`, `ch`, `cap`, `ic`, `lh`, a percentage), its root element's (`rem`, `rex`, …) and the units of
+// the areas it is in.
 pub(crate) struct FontBases {
     pub(crate) own: FontBase,
     pub(crate) root: FontBase,
+    pub(crate) area: Option<AreaUnits>,
+}
+// What a hundredth of an element's viewport and of its query containers is in px: its width, its height, its inline size and its
+// block size.
+pub(crate) struct AreaUnits {
+    pub(crate) viewport: [f64; 4],
+    pub(crate) container: [f64; 4],
+}
+impl AreaUnits {
+    // One of `unit` in px, None for a unit of no area.
+    fn px(&self, unit: style::values::specified::length::LengthUnit) -> Option<f64> {
+        use style::values::specified::length::LengthUnit::*;
+        let ([vw, vh, vi, vb], [cqw, cqh, cqi, cqb]) = (self.viewport, self.container);
+        Some(match unit {
+            Vw | Svw | Lvw | Dvw => vw,
+            Vh | Svh | Lvh | Dvh => vh,
+            Vi | Svi | Lvi | Dvi => vi,
+            Vb | Svb | Lvb | Dvb => vb,
+            Vmin | Svmin | Lvmin | Dvmin => vw.min(vh),
+            Vmax | Svmax | Lvmax | Dvmax => vw.max(vh),
+            Cqw => cqw,
+            Cqh => cqh,
+            Cqi => cqi,
+            Cqb => cqb,
+            Cqmin => cqi.min(cqb),
+            Cqmax => cqi.max(cqb),
+            _ => return None,
+        })
+    }
 }
 
 // A canvas's `font` of `text`, its size in a relative unit resolved against `bases` — asked only for such a size.
@@ -601,7 +631,7 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
     let length = |l: &NoCalcLength| match l.to_px_if_absolute() {
         Some(px) => Some(f64::from(px)),
         None => {
-            let FontBases { own, root } = &*bases;
+            let FontBases { own, root, area } = &*bases;
             let base = match l.length_unit() {
                 LengthUnit::Em => own.size,
                 LengthUnit::Ex => own.ex,
@@ -615,7 +645,7 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
                 LengthUnit::Rcap => root.cap,
                 LengthUnit::Ric => root.ic,
                 LengthUnit::Rlh => root.line,
-                _ => return None,
+                unit => area.as_ref()?.px(unit)?,
             };
             Some(f64::from(l.unitless_value()) * base)
         }
@@ -696,9 +726,9 @@ fn family_name(f: &style::values::computed::font::SingleFontFamily) -> String {
 
 // A canvas's `letterSpacing` / `wordSpacing` (HTML §4.12.5.1.11): the CSS `<length>` `text`, serialized, and in px —
 // a font-relative one of the current font's size `em` (`ex` and `ch` half of it, `ic` all of it, absent the glyphs
-// that would say), `rem` of the root's; one that needs what a canvas has not (a viewport, a container, a line height)
-// 0. None where it is no length, or a `calc()` that is not of absolute lengths.
-pub(crate) fn canvas_spacing(text: &str, em: f64, rem: f64) -> Option<(String, f64)> {
+// that would say), `rem` of the root's, one of a viewport or a container of the element's `area`; one that needs what a canvas
+// has not (a line height, an area for none) 0. None where it is no length, or a `calc()` that is not of absolute lengths.
+pub(crate) fn canvas_spacing(text: &str, em: f64, rem: f64, area: Option<&AreaUnits>) -> Option<(String, f64)> {
     use style::parser::Parse;
     use style::values::specified::length::LengthUnit;
     use style::values::specified::{Length, LengthPercentage};
@@ -715,7 +745,7 @@ pub(crate) fn canvas_spacing(text: &str, em: f64, rem: f64) -> Option<(String, f
                 LengthUnit::Em | LengthUnit::Ic => v * em,
                 LengthUnit::Ex | LengthUnit::Ch => v * 0.5 * em,
                 LengthUnit::Rem => v * rem,
-                _ => l.to_px_if_absolute().map_or(0.0, f64::from),
+                unit => l.to_px_if_absolute().map(f64::from).or_else(|| Some(area?.px(unit)? * v)).unwrap_or(0.0),
             }
         }
         // (…a `calc()` of absolute lengths only: one of the font's is refused, as Chrome refuses every `calc()`, rather

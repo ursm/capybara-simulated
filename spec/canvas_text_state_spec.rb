@@ -91,4 +91,46 @@ RSpec.describe 'canvas text state' do
     JS
     expect(got).to eq(%w[20px 20px 15px 12px])
   end
+
+  # A size in a unit of the viewport is of the document's, and one of a query container's of the canvas's containers — the viewport
+  # where it is in none, or in no document (Chrome; Firefox has the viewport for a container). An OffscreenCanvas has neither:
+  # refused, as Firefox does. (`vi` goes by the canvas's own writing mode, as a page's does here and in Firefox.)
+  it 'resolves a size and a spacing of the viewport and of a query container' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <canvas></canvas>
+      <div style="container-type: size; width: 300px; height: 200px"><canvas></canvas></div>
+      <div style="container-type: inline-size; width: 300px; height: 120px; writing-mode: vertical-rl"><canvas></canvas></div>
+    HTML
+    s.current_window.resize_to(1000, 600)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [...document.querySelectorAll('canvas'), document.createElement('canvas'), new OffscreenCanvas(1, 1)].map((canvas) => {
+        const context = canvas.getContext('2d');
+        return ['5vw', '5vh', '5vi', '5svmin', '5vmax', '5cqw', '5cqh', '5cqi', '5cqb', '5cqmin', 'calc(1vw + 1px)'].map((size) => {
+          context.font = '7px serif';
+          context.font = `${size} serif`;
+          return parseFloat(context.font);
+        });
+      })
+    JS
+    expect(got).to eq([
+      [50, 30, 50, 30, 50, 50, 30, 50, 30, 30, 11],
+      [50, 30, 50, 30, 50, 15, 10, 15, 10, 10, 11],
+      [50, 30, 30, 30, 50, 50, 6, 6, 50, 6, 11],
+      [50, 30, 50, 30, 50, 50, 30, 50, 30, 30, 11],
+      [7] * 11
+    ])
+    # (…Firefox, where Chrome spaces by nothing)
+    spaced = s.evaluate_script(<<~JS)
+      [...document.querySelectorAll('canvas')].map((canvas) => {
+        const context = canvas.getContext('2d'), width = () => context.measureText('ab').width, unspaced = width();
+        return ['1vw', '1cqw'].map((spacing) => {
+          context.letterSpacing = spacing;
+          return Math.round(width() - unspaced);
+        });
+      })
+    JS
+    expect(spaced).to eq([[20, 20], [20, 6], [20, 20]])
+  end
 end

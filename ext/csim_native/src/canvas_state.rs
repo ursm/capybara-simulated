@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use crate::dom::NodeId;
 use style::properties::ComputedValues;
 
-use crate::cssom_decl::{FontBase, FontBases};
+use crate::cssom_decl::{AreaUnits, FontBase, FontBases};
 use crate::dom::RealmArena;
 use crate::style::StyleEngine;
 use v8::cppgc::{GarbageCollected, Visitor};
@@ -211,6 +211,12 @@ pub(crate) struct State {
     stretch: u8,
     pub(crate) variant_caps: u8,
     rendering: u8,
+}
+
+impl State {
+    pub(crate) fn op(&self) -> crate::canvas::Op {
+        crate::canvas::Op::parse(COMPOSITE_OPS[usize::from(self.composite)])
+    }
 }
 
 impl Default for State {
@@ -887,6 +893,24 @@ pub(crate) fn root_font_size(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local
     read_style(scope, canvas, true, |_, _, s| f64::from(s.get_font().font_size.computed_size().px())).unwrap_or(10.0)
 }
 
+// …and its viewport's and containers' units, its document's viewport for the container of an element of no style: None for an
+// OffscreenCanvas (Firefox; Chrome's are of nothing).
+pub(crate) fn area_units(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> Option<AreaUnits> {
+    let el = styled_element(scope, canvas, false)?;
+    let read = |scope: &mut v8::PinScope<'_, '_>| read_style(scope, canvas, false, |engine, arena, style| engine.area_units(arena, el, style));
+    // (…its containers as the page is laid out now, and laid out for them where nothing had asked one its size)
+    let cid = crate::dom::dom(scope).arena.get(el)?.realm;
+    crate::container_queries::settle(scope, cid);
+    let mut units = read(scope);
+    if crate::container_queries::settle_read(scope, cid) {
+        units = read(scope);
+    }
+    Some(units.unwrap_or_else(|| {
+        let [w, h] = crate::viewport::here(scope).map(|px| px / 100.0);
+        AreaUnits { viewport: [w, h, w, h], container: [w, h, w, h] }
+    }))
+}
+
 // A colour of `text` as a canvas style takes it (style.rs `parse_color`), `currentColor` resolving to `current`; None
 // for no colour.
 pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str, current: &str) -> Option<Color> {
@@ -941,13 +965,14 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             let parsed = crate::cssom_decl::canvas_font(text.trim(), || FontBases {
                 own: font_base(scope, canvas, false),
                 root: font_base(scope, canvas, true),
+                area: area_units(scope, canvas),
             });
             if let Some(f) = parsed {
                 h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family };
             }
         }
         LETTER_SPACING | WORD_SPACING => {
-            let Some((css, _)) = crate::cssom_decl::canvas_spacing(&text(), f64::NAN, f64::NAN) else { return };
+            let Some((css, _)) = crate::cssom_decl::canvas_spacing(&text(), f64::NAN, f64::NAN, None) else { return };
             let mut s = h.state.borrow_mut();
             if which == LETTER_SPACING { s.letter_spacing = css } else { s.word_spacing = css }
         }

@@ -31,6 +31,11 @@
   override's order; and a `font` of `0px`, or of a `calc()` size, is taken.
 - A shape with a shadow under `source-in`, `source-out`, `destination-in` or `destination-atop` is composited after its shadow, by
   what that leaves of the canvas.
+- A `fillRect` of no area under an operator that applies to the whole canvas (`copy`, `source-in`, …) clears it, and what is drawn
+  under a transform that flattens it does nothing.
+- `filter: blur()` takes in the ink of a text just off the canvas.
+- A text's overlapping glyphs cast one shadow under any operator but `source-over`.
+- A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 
 ### Navigation
 

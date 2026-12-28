@@ -100,6 +100,15 @@ RSpec.describe 'the filter of a canvas context' do
     expect(drawn("context.filter = 'drop-shadow(300px 0 0 blue)'; context.fillRect(-290, 10, 10, 20)", [12, 20], [25, 20])).to eq([blue, nought])
   end
 
+  # (…text too, whose glyphs are made as far as they show: Chrome and Firefox)
+  it 'blurs the ink just off the canvas onto it' do
+    expect(drawn("context.filter = 'blur(6px)'; context.fillRect(-12, 0, 10, 40)", [0, 20])).to match([[255, 0, 0, a_value_between(60, 110)]])
+    expect(drawn(<<~JS, [0, 20])).to match([[255, 0, 0, a_value_between(60, 110)]])
+      context.font = '40px sans-serif'; context.filter = 'blur(6px)';
+      context.fillText('█', -2 - context.measureText('█').width, 30)
+    JS
+  end
+
   it 'takes the region of a <filter> of the whole canvas' do
     expect(drawn("context.filter = 'url(#half)'; square()", [5, 5], [15, 35], [25, 25])).to match(near(blue, blue, nought))
   end
