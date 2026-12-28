@@ -8980,7 +8980,7 @@ module Capybara
         {source: source, base: base}
       end
       # …and a font's download (CSS Font Loading "load()", font_files.rs): made now — a slot as a script's, its server's
-      # sleeps counted in it — and taken as it lands, the face's file `{path, meta, ok}` (`web_font_fetch`); answered at
+      # sleeps counted in it — and taken as it lands, the face's file `{path, meta}` (`web_font_fetch`); answered at
       # once, no slot, where the font cache has the file (another visit fetched it) or this session found none there.
       def font_fetch_start(url, realm, referrer, policy, id)
         known = font_file_known(url, realm, referrer, policy)
@@ -9288,28 +9288,21 @@ module Capybara
       end
 
       # A downloaded face (an `@font-face` src), fetched through the HTTP layer like any resource: its decoded SFNT
-      # file (nil when the bytes are no font the decoder reads — a 404, a broken file), with the fetch's facts for its
-      # Resource Timing entry and `ok`, whether bytes arrived (a data: face has no fetch facts; an unreadable
-      # container still loads, measured with the fallback family).
+      # file (nil when the bytes are no font — a 404, a damaged file: font_check.rs), with the fetch's facts for its
+      # Resource Timing entry (a data: face has none).
       # (…fetched, where no cache has it, as the document of realm `realm` requests it — referred by `referrer` where its
       # face has one: `font_file_and_meta_for`)
       def web_font_fetch(url, realm = 0, referrer = nil, policy = nil)
         web_font_answer(*font_file_and_meta_for(url, realm, referrer, policy))
       end
       private def web_font_answer(file, meta)
-        {'path' => file, 'meta' => meta, 'ok' => !file.nil? || (meta && meta['status'].to_i.between?(200, 399)) == true}
+        {'path' => file, 'meta' => meta}
       end
 
       # A face's own bytes (a `FontFace` built from a buffer, a `blob:` src): decoded like a downloaded file to an SFNT
-      # file. `ok` is whether the bytes are a recognised font container at all; `path` nil where it decodes to nothing.
-      # Content-addressed so identical bytes reuse one temp file, not one per call.
-      FONT_MAGIC = ["\x00\x01\x00\x00".b, 'OTTO'.b, 'true'.b, 'ttcf'.b, 'wOFF'.b, 'wOF2'.b].freeze
-      def font_file_from_bytes(bytes)
-        bytes = bytes.to_s.b
-        ok    = bytes.bytesize >= 4 && FONT_MAGIC.include?(bytes[0, 4])
-        return {'path' => nil, 'ok' => ok} unless ok
-        {'path' => font_file_of(bytes, '.bin'), 'ok' => true}
-      end
+      # file — nil where they are no font, or a damaged one (font_check.rs). Content-addressed so identical bytes reuse one
+      # temp file, not one per call.
+      def font_file_from_bytes(bytes) = font_file_of(bytes.to_s.b, '.bin')
 
       def reset_workers
         # Ask first, and stop the JS half in the same pass: the `:terminate` message is only read

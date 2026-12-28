@@ -209,5 +209,18 @@ RSpec.describe 'document focus state' do
       session.execute_script('w.close()')
       expect(session.evaluate_script('document.hasFocus()')).to be(true)
     end
+
+    # (…an element of its own keeping it, one in a frame of it not: Chrome 159 and Firefox 162, 2026-12-28)
+    it "comes to a window's own document as a script focuses the window" do
+      session.execute_script('window.w = open(""); w.document.body.innerHTML = "<input id=p><iframe id=q></iframe>"; w.frames[0].document.body.innerHTML = "<input id=r>"')
+      active = 'w.document.activeElement.id || w.document.activeElement.nodeName'
+      session.execute_script('w.frames[0].document.getElementById("r").focus()')
+      expect(session.evaluate_script(active)).to eq('q')
+      session.execute_script('w.focus()')
+      expect(session.evaluate_script(active)).to eq('BODY')
+      expect(session.evaluate_script(active.gsub('w.document', 'w.frames[0].document'))).to eq('BODY')
+      session.execute_script('w.document.getElementById("p").focus(); window.focus(); w.focus()')
+      expect(session.evaluate_script(active)).to eq('p')
+    end
   end
 end

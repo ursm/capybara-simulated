@@ -36,6 +36,23 @@ RSpec.describe 'content codings' do
     }
   }
 
+  # A body that is no whole stream, by how much of one it is: as Chrome 159 and Firefox 162 have it (2026-12-28).
+  it 'fails a body by the bytes that are wrong in it, however few come' do
+    raw    = Zlib::Deflate.new(Zlib::DEFAULT_COMPRESSION, -Zlib::MAX_WBITS).deflate('hello', Zlib::FINISH)
+    bodies = {
+      'gzip'    => {"\x1F" => '', "\x1F\x8B" => '', "\x1F\x8B\x08" => '', "\0" => nil, "\x1F\x8B\x07" => nil, "\x1F\x8B\x07\0" => nil, "\x1F\x8B\0\0" => nil},
+      # (…raw DEFLATE, which both read as a zlib stream that lacks its header: four bytes after it are its checksum)
+      'deflate' => {raw => 'hello', "#{raw}abc" => 'hello', "#{raw}abcd" => nil, "#{raw}garbage" => nil, "#{Zlib.deflate('hello')}garbage" => 'hello'}
+    }.flat_map {|coding, cases| cases.map {|bytes, text| [coding, bytes.b, text] } }
+    session = simulated_session(lambda {|env|
+      coding, bytes, = bodies[env['PATH_INFO'].delete_prefix('/').to_i] if env['PATH_INFO'].match?(/\d/)
+      coding ? [200, {'content-type' => 'text/plain', 'content-encoding' => coding}, [bytes]] : [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html>']]
+    })
+    session.visit '/'
+    got = session.evaluate_script("Promise.all([...Array(#{bodies.size}).keys()].map((n) => fetch('/' + n).then((r) => r.text()).catch((e) => e.name)))")
+    expect(got).to eq(bodies.map {|_, _, text| text || 'TypeError' })
+  end
+
   it 'decodes every coding a browser takes, leaves another as it came, and fails a body that does not decode' do
     session = simulated_session(app)
     session.visit '/'

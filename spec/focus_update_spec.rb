@@ -34,7 +34,7 @@ RSpec.describe 'Focus update steps' do
   # HTML runs the focus fixup in "update the rendering" — "It might also happen to an input element when the element gets
   # disabled" — and so does Chrome for an input's own `disabled`: the element stays the active one until then.
   it 'blurs a control disabled under the focus at the rendering update' do
-    expect(session.evaluate_script("a.focus(); log.length = 0; a.disabled = true; [document.activeElement.id, log.join()]")).to eq(['a', ''])
+    expect(session.evaluate_script("(a.focus(), log.length = 0, a.disabled = true, [document.activeElement.id, log.join()])")).to eq(['a', ''])
     raf(session)
     expect(session.evaluate_script('[document.activeElement.tagName, log.join()]')).to eq(%w[BODY a:blur])
   end
@@ -57,7 +57,7 @@ RSpec.describe 'Focus update steps' do
 
   # A text control focused puts its document's selection before it (Firefox likewise since bug 2032191).
   it "moves the document's selection before a text control focused" do
-    expect(session.evaluate_script("getSelection().collapse(document.body, 0); a.focus(); const r = getSelection().getRangeAt(0); [r.startContainer.nodeName, r.startOffset === [...document.body.childNodes].indexOf(a), r.collapsed]")).to eq(['BODY', true, true])
+    expect(session.evaluate_script("(() => { getSelection().collapse(document.body, 0); a.focus(); const r = getSelection().getRangeAt(0); return [r.startContainer.nodeName, r.startOffset === [...document.body.childNodes].indexOf(a), r.collapsed] })()")).to eq(['BODY', true, true])
   end
 
   # Tab past the last stop of the page — in its frame — leaves it, and the next Tab comes back in at its start (HTML
@@ -134,9 +134,9 @@ RSpec.describe 'Focus update steps' do
   # Firefox), as one after a click on a button shows none.
   it "shows the ring of a script's focus after a click on the page's background" do
     session.find(:css, '#t').click
-    expect(session.evaluate_script("b.focus(); b.matches(':focus-visible')")).to be(true)
+    expect(session.evaluate_script("(b.focus(), b.matches(':focus-visible'))")).to be(true)
     session.click_button('b')
-    expect(session.evaluate_script("before.focus(); before.matches(':focus-visible')")).to be(false)
+    expect(session.evaluate_script("(before.focus(), before.matches(':focus-visible'))")).to be(false)
   end
 
   # A pop-up a user's click opens takes the system focus — the page's Window blurred — and gives it back as it closes,
@@ -207,8 +207,8 @@ RSpec.describe 'Focus update steps' do
       [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{body}"]]
     })
     tall.visit '/'
-    expect(tall.evaluate_script("fr.contentDocument.getElementById('x').focus(); scrollY > 2000")).to be(true)
-    expect(tall.evaluate_script("scrollTo(0, 0); fr.contentDocument.getElementById('y').scrollIntoView(); scrollY > 2000")).to be(true)
+    expect(tall.evaluate_script("(fr.contentDocument.getElementById('x').focus(), scrollY > 2000)")).to be(true)
+    expect(tall.evaluate_script("(scrollTo(0, 0), fr.contentDocument.getElementById('y').scrollIntoView(), scrollY > 2000)")).to be(true)
   end
 
   # `focus()` of the element focused already updates no focus, which HTML then neither indicates nor scrolls to ("If

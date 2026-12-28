@@ -275,7 +275,7 @@ RSpec.describe 'Sandboxing' do
       [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
     })
     s.visit '/'
-    try = ->(code) { "try { #{code}; 'navigated' } catch (e) { e.name }" }
+    try = ->(code) { "(() => { try { #{code}; return 'navigated' } catch (e) { return e.name } })()" }
     expect(s.within_frame('a') { [s.evaluate_script(try.(%(top.location.href = "/x"))), s.evaluate_script(try.(%(parent.frames[2].location = "/y")))] }).to eq(%w[SecurityError SecurityError])
     s.evaluate_script('1')
     expect(s.current_path).to eq('/')

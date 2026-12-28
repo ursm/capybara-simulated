@@ -94,7 +94,7 @@ RSpec.describe 'a navigation, a close and beforeunload' do
     session.execute_script("window.w = window.open('/c')")
     session.execute_script("window.w2 = w.open('/d'); w2.focus()")
     expect(session.evaluate_script('[document.hasFocus(), w.document.hasFocus(), w2.document.hasFocus()]')).to eq([false, false, true])
-    expect(session.evaluate_script('w2.close(); [w2.closed, w2.document.hasFocus()]')).to eq([true, true])
+    expect(session.evaluate_script('(w2.close(), [w2.closed, w2.document.hasFocus()])')).to eq([true, true])
     expect(session.evaluate_script('[document.hasFocus(), w.document.hasFocus()]')).to eq([false, true])
   end
 

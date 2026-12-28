@@ -291,6 +291,8 @@ pub(crate) struct Keyframe {
 // A keyframe's value of one property, computed against the target's style (§5.3.3 "computing property values").
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ComputedFrame {
+    // Which of the effect's keyframes it is of.
+    pub(crate) keyframe: usize,
     pub(crate) offset: f64,
     pub(crate) easing: Option<ComputedTimingFunction>,
     pub(crate) composite: CompositeOperation,
@@ -303,6 +305,13 @@ pub(crate) struct ComputedFrame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComputedKeyframes {
     pub(crate) properties: Vec<(OwnedPropertyDeclarationId, Vec<ComputedFrame>, Option<AnimationValue>)>,
+}
+impl ComputedKeyframes {
+    // The value the effect's keyframe `keyframe` has of `property`.
+    pub(crate) fn value_of(&self, keyframe: usize, property: style::properties::PropertyDeclarationId<'_>) -> Option<&AnimationValue> {
+        let (_, frames, _) = self.properties.iter().find(|(id, ..)| id.as_borrowed() == property)?;
+        frames.iter().find(|frame| frame.keyframe == keyframe).map(|frame| &frame.value)
+    }
 }
 
 // What an effect's keyframes were computed from: its target's style as it then was, the style it inherits from (the
@@ -1462,9 +1471,10 @@ impl Animations {
 
     // How long (ms) until an animation next needs a frame: at once for one waiting on one (a pending task), and at
     // the end a running one reaches next (its effect's end going forwards, zero going backwards) — the moment its
-    // finished state moves, which the page's event loop is to reach rather than fast-forward past. None: nothing
-    // runs.
-    pub(crate) fn next_frame_delay(&self) -> Option<f64> {
+    // finished state moves — or, of a CSS animation or transition, where its active interval begins or ends on the way, its
+    // start and end events there, or, `iterations`, the iteration it is in: what the page's event loop is to reach rather
+    // than fast-forward past. None: nothing runs.
+    pub(crate) fn next_frame_delay(&self, iterations: bool) -> Option<f64> {
         // (…at once where events are queued for the next rendering update to send — a script's `cancel()` of the last
         // animation running leaves no other frame to send them in: Web Animations "update animations and send events")
         // …and where something is still to be told its handle: a promise settled, a finish to notify, of an animation
@@ -1478,8 +1488,8 @@ impl Animations {
                 Some(0.0)
             } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 {
                 let current = self.current_time(id).unwrap_or(0.0);
-                let until = if a.playback_rate > 0.0 { self.effect_end(id) - current } else { current };
-                Some(until / a.playback_rate.abs()).filter(|d| d.is_finite())
+                let until = self.next_boundary(a, id, current, iterations) - current;
+                Some(until / a.playback_rate).filter(|d| d.is_finite())
             } else {
                 None
             };
@@ -1488,6 +1498,33 @@ impl Animations {
             }
         }
         best
+    }
+
+    // …the time of animation `id`, `a`, that it is to reach from `current`, whichever way it goes.
+    fn next_boundary(&self, a: &Animation, id: AnimationId, current: f64, iterations: bool) -> f64 {
+        let backwards = a.playback_rate < 0.0;
+        let end = if backwards { 0.0 } else { self.effect_end(id) };
+        let Some(timing) = a.css.as_ref().and(a.effect).and_then(|e| self.effects.get(&e)).map(|e| &e.timing) else { return end };
+        let iterations = iterations && timing.duration > 0.0;
+        // (…which iteration it is in, and where one starts)
+        let iteration = ((current - timing.delay) / timing.duration + timing.iteration_start).floor();
+        let start_of = |iteration: f64| timing.delay + (iteration - timing.iteration_start) * timing.duration;
+        if !backwards {
+            return match current {
+                _ if current < timing.delay => timing.delay,
+                _ if iterations => end.min(start_of(iteration + 1.0)),
+                _ => end,
+            };
+        }
+        let active_end = (timing.delay + timing.active_duration()).min(timing.end_time());
+        let boundary = match current {
+            _ if current > active_end => active_end,
+            _ if current <= timing.delay => end,
+            // (…past the start of the iteration, which is in it: the least step back into the one before)
+            _ if iterations => timing.delay.max(start_of(iteration) - 0.001),
+            _ => timing.delay,
+        };
+        boundary.max(end)
     }
 
     // Is animation `id` one `getAnimations()` reports (§5.3 "relevant")? Not idle, and current or in effect: before its

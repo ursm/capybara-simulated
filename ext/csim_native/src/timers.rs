@@ -448,7 +448,7 @@ impl RealmArena {
     }
     // The realms whose tasks the event loop runs: the agent's (navigables.rs `agent_realms_unordered`), and those whose
     // contexts a task of their own disposed during the step under way, which run on to its end (`Timers::in_task`).
-    fn event_loop_realms(&self) -> Vec<i32> {
+    pub(crate) fn event_loop_realms(&self) -> Vec<i32> {
         let mut realms = Vec::new();
         self.each_event_loop_realm(|r| realms.push(r));
         realms
@@ -1790,23 +1790,41 @@ fn render_ends(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
     set_in_update(scope, &done, false);
 }
 
-// __dom.stepRenderOwed(limit, animations) -> whether a rendering update is owed ahead of the next task, which falls due
-// later than it (within `limit`) — an animation frame callback queued, or, with `animations`, an animation needing a
-// frame now (pending, or with events queued to send), in any document of the event loop — at the next rendering
-// opportunity, which the clock is moved on to. The step takes it before it moves the clock on to the task: what a task
-// — or a rendering update's own callbacks — queued for the next frame, an animation frame callback, the events of an
-// animation it cancelled, is never put off behind a timer due later than that frame.
+// __dom.stepRenderOwed(limit, animations) -> whether the step takes a rendering update before the next task, one due later
+// within `limit`: at the first rendering opportunity one is owed at (`update_owed_at`), where that comes before the task, the
+// clock moved on to it. What a task — or a rendering update's own callbacks — queued for the next frame, an animation frame
+// callback, the events of an animation it cancelled, or of one the style it changed starts, is never put off behind a
+// timer due later than that frame; nor is what a running animation comes to on the way there.
 fn step_render_owed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
     let animations = args.get(1).is_true();
     let arena = &dom(scope).arena;
     let Some(((Due(due), ..), _)) = arena.agent_first() else { return };
-    let at = arena.event_loop.clock.max(arena.event_loop.next_frame());
-    if due <= at || due > limit || !frames_owed(scope, animations) {
+    let opportunity = arena.event_loop.clock.max(arena.event_loop.next_frame());
+    if due <= opportunity || due > limit {
         return rv.set_bool(false);
     }
+    let Some(at) = update_owed_at(scope, opportunity, animations).filter(|&at| at < due) else { return rv.set_bool(false) };
     move_clock(scope, at);
     rv.set_bool(true);
+}
+// The time of the first rendering update owed at `opportunity` or later: there for what waits on a frame (`frames_owed`)
+// and — `animations`, where the style engine runs them — for a style change no flush has seen, which may start one; else
+// where a running animation has an event to send or ends.
+fn update_owed_at(scope: &mut v8::PinScope<'_, '_>, opportunity: f64, animations: bool) -> Option<f64> {
+    if frames_owed(scope, false) {
+        return Some(opportunity);
+    }
+    if !animations {
+        return None;
+    }
+    let mut realms = dom(scope).arena.event_loop_realms().into_iter();
+    let restyles = |d: &crate::dom::Dom, realm: i32| !d.arena.rendering_suppressed(realm) && d.styles.get(&realm).is_some_and(|engine| engine.changed_since_styled(&d.arena));
+    if realms.any(|realm| restyles(dom(scope), realm)) {
+        return Some(opportunity);
+    }
+    let delay = crate::animation_ops::next_frame_delay(scope)?;
+    Some(opportunity.max(dom(scope).arena.event_loop.clock + delay))
 }
 
 // __dom.stepRenderAt(limit) -> whether the step takes a rendering update where it has no task due within `limit`: at the
@@ -1842,8 +1860,7 @@ fn step_anim_frame_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     if frames_owed(scope, false) {
         return rv.set_bool(false);
     }
-    let realms = dom(scope).arena.event_loop_realms();
-    let delay = realms.into_iter().filter_map(|r| crate::animation_ops::next_frame_delay_of(scope, r)).reduce(f64::min);
+    let delay = crate::animation_ops::next_frame_delay(scope);
     let now = dom(scope).arena.event_loop.clock;
     let Some(delay) = delay.filter(|&d| d > 0.0 && now + d <= limit) else { return rv.set_bool(false) };
     move_clock(scope, now + delay);

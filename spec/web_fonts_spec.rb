@@ -816,6 +816,200 @@ RSpec.describe 'web fonts', engine_global: true do
     expect(width(s, 'buf')).to eq(80)
   end
 
+  # What a browser's font sanitizer refuses, and what it lets pass (font_check.rs): each as Chrome 159 and Firefox 162 have it
+  # (2026-12-28), `load()` rejecting with a SyntaxError.
+  describe 'a damaged font' do
+    let(:woff) { woff_of(AHEM) }
+
+    # The status of a FontFace of each file of `files`, by its name.
+    def statuses(files)
+      files.each_value {|bytes| expect(bytes.encoding).to eq(Encoding::BINARY) }
+      session.evaluate_script(<<~JS)
+        (async () => {
+          const statuses = {};
+          for (const [name, bytes] of Object.entries(#{files.transform_values {|bytes| [bytes].pack('m0') }.to_json})) {
+            const face = new FontFace('Damaged', Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer);
+            await face.load().catch((e) => { if (e.name !== 'SyntaxError') throw e; });
+            statuses[name] = face.status;
+          }
+          return statuses;
+        })()
+      JS
+    end
+
+    # `bytes` with `value` written at `at`.
+    def patched(bytes, at, value) = bytes.b.tap {|copy| copy[at, value.bytesize] = value.b }
+    def long(number) = [number].pack('N')
+
+    # Ahem's tables by their tags, and an SFNT of the tables `tables`.
+    let(:tables) { (0...AHEM[4, 2].unpack1('n')).to_h {|i| AHEM[12 + i * 16, 16].unpack('a4x4NN').then {|tag, at, length| [tag, AHEM[at, length]] } } }
+    def padded(data) = data + "\0" * (-data.bytesize % 4)
+    def sfnt_of(tables)
+      at = 12 + 16 * tables.size
+      directory = tables.map {|tag, data| [tag, 0, at, data.bytesize].pack('a4NNN').tap { at += padded(data).bytesize } }
+      ["\0\1\0\0", [tables.size, 0, 0, 0].pack('n4'), *directory, *tables.values.map {|data| padded(data) }].join.b
+    end
+
+    it 'is refused for a WOFF header or directory that does not add up' do
+      expect(statuses(
+        'whole'       => woff,
+        'version'     => patched(woff, 20, "\0\x09\0\x09"),
+        'checksum'    => patched(woff, 44 + 16, long(0)),
+        'flavor'      => patched(woff, 4, 'abcd'),
+        'length'      => patched(woff, 8, long(woff.bytesize + 4)),
+        'reserved'    => patched(woff, 14, "\0\1"),
+        'total'       => patched(woff, 16, long(woff[16, 4].unpack1('N') + 4)),
+        'offset'      => patched(woff, 44 + 4, long(woff[48, 4].unpack1('N') + 1)),
+        'cut'         => woff[0...-4].b,
+        'trailed'     => patched("#{woff}junk", 8, long(woff.bytesize + 4)),
+        'metadata'    => patched(woff, 24, long(1 << 20) + long(10) + long(10)),
+        'zlib stream' => patched(woff, woff[48, 4].unpack1('N') + 2, "\xFF\xFF\xFF\xFF"),
+        'WOFF2'       => AHEM_WOFF2.b,
+        'WOFF2 cut'   => AHEM_WOFF2[0...-4].b,
+        'WOFF2 total' => patched(AHEM_WOFF2, 16, long(AHEM_WOFF2.bytesize - 1))
+      )).to eq(
+        'whole' => 'loaded', 'version' => 'loaded', 'checksum' => 'loaded', 'flavor' => 'error', 'length' => 'error', 'reserved' => 'error',
+        'total' => 'error', 'offset' => 'error', 'cut' => 'error', 'trailed' => 'error', 'metadata' => 'error', 'zlib stream' => 'error',
+        'WOFF2' => 'loaded', 'WOFF2 cut' => 'error', 'WOFF2 total' => 'error'
+      )
+    end
+
+    it 'is refused for a table every font needs that is missing or empty, and for no other' do
+      optional = tables.keys - %w[OS/2 cmap glyf head hhea hmtx loca maxp name post]
+      expect(optional).to eq(%w[gasp])
+      expect(statuses(tables.keys.to_h {|tag| [tag, sfnt_of(tables.except(tag))] })).to eq(tables.keys.to_h {|tag| [tag, optional.include?(tag) ? 'loaded' : 'error'] })
+      expect(statuses(tables.keys.to_h {|tag| [tag, sfnt_of(tables.merge(tag => ''))] }).values).to all(eq('error'))
+    end
+
+    it 'is refused for a table that does not parse' do
+      filled = ->(byte) { tables.to_h {|tag, data| [tag, sfnt_of(tables.merge(tag => (byte * data.bytesize).b))] } }
+      loaded = ->(files) { statuses(files).select {|_, status| status == 'loaded' }.keys }
+      expect(loaded.call(tables.to_h {|tag, data| [tag, sfnt_of(tables.merge(tag => data[0, data.bytesize / 2]))] })).to eq(%w[name])
+      expect(loaded.call(filled.call("\xFF"))).to eq(%w[gasp hmtx loca])
+      expect(loaded.call(filled.call("\0"))).to eq(%w[OS/2 gasp glyf hmtx loca])
+    end
+
+    # (…a table no browser reads, `ZZZZ`, may be damaged in the file round it)
+    it 'is refused for a stream of a WOFF only where the table is read' do
+      damaged = ->(tag) {
+        woff_of(sfnt_of(tables.merge(tag => "\0\1\0\0" * 64))).tap {|woff|
+          entry      = (44...woff.bytesize).step(20).find {|at| woff[at, 4] == tag }
+          at, length = woff[entry + 4, 8].unpack('NN')
+          woff.setbyte(at + length - 1, woff.getbyte(at + length - 1) ^ 1)
+        }.b
+      }
+      expect(statuses(%w[ZZZZ DSIG GSUB vmtx].to_h {|tag| [tag, damaged.call(tag)] })).to eq('ZZZZ' => 'loaded', 'DSIG' => 'loaded', 'GSUB' => 'error', 'vmtx' => 'error')
+    end
+
+    it 'is refused for an OS/2 table by the fields of its version' do
+      os2   = tables['OS/2'].ljust(96, "\0").b
+      sized = ->(version, length) { sfnt_of(tables.merge('OS/2' => patched(os2, 0, [version].pack('n'))[0, length])) }
+      expect(statuses(
+        'version 1 of 77' => sized.call(1, 77),
+        'version 1 of 78' => sized.call(1, 78),
+        'version 1 of 83' => sized.call(1, 83),
+        'version 2 of 95' => sized.call(2, 95)
+      )).to eq('version 1 of 77' => 'error', 'version 1 of 78' => 'loaded', 'version 1 of 83' => 'loaded', 'version 2 of 95' => 'loaded')
+    end
+
+    it 'is refused for a collection of no font' do
+      size       = 12 + 4
+      moved      = AHEM.b.tap {|font| font[4, 2].unpack1('n').times {|i| font[12 + 16 * i + 8, 4] = long(font[12 + 16 * i + 8, 4].unpack1('N') + size) } }
+      collection = ->(count) { ('ttcf'.b + long(0x10000) + long(count) + long(size) + moved).b }
+      expect(statuses('one' => collection.call(1), 'none' => collection.call(0))).to eq('one' => 'loaded', 'none' => 'error')
+    end
+
+    describe 'of CFF outlines' do
+      let(:glyphs) { tables['maxp'][4, 2].unpack1('n') }
+
+      def index(objects)
+        return "\0\0".b if objects.empty?
+
+        ends = objects.reduce([1]) {|offsets, object| [*offsets, offsets.last + object.bytesize] }
+        ([objects.size, 4].pack('nC') + ends.pack('N*') + objects.join).b
+      end
+      # An operator with its operands, integers by themselves and real numbers as they are encoded.
+      def entry(operator, *operands) = (operands.map {|n| n.is_a?(Integer) ? [29, n].pack('CN') : n }.join + operator).b
+      let(:one) { "\x1E\x1F".b }
+
+      # Ahem's tables with a CFF one of blank glyphs for its outlines, its Top DICT having the entries `top` too, and `repeated`
+      # those operators twice.
+      def cff_of(top: '', private: '', repeated: [], names: nil, outlines: ["\x0E"] * glyphs)
+        names  ||= [0, *1...glyphs].pack('Cn*')
+        start    = [1, 0, 4, 4].pack('C4') + index(['Blank'])
+        rest     = index([]) * 2
+        entries  = ->(at) {
+          offsets = {"\x0F" => [at], "\x11" => [at + names.bytesize], "\x12" => [private.bytesize, at + names.bytesize + index(outlines).bytesize]}
+          index([top + [*offsets.keys, *repeated].map {|operator| entry(operator, *offsets[operator]) }.join])
+        }
+        (start + entries.call(start.bytesize + entries.call(0).bytesize + rest.bytesize) + rest + names + index(outlines) + private).b
+      end
+      def cff_statuses(cffs) = statuses(cffs.transform_values {|cff| sfnt_of(tables.except('glyf', 'loca').merge('CFF ' => cff)) })
+
+      it 'is refused for a real number only where a DICT needs an integer' do
+        expect(cff_statuses(
+          'whole'         => cff_of,
+          'LanguageGroup' => cff_of(private: entry("\x0C\x11", one)),
+          'random seed'   => cff_of(private: entry("\x0C\x13", one)),
+          'UniqueID'      => cff_of(top: entry("\x0D", one)),
+          'PaintType'     => cff_of(top: entry("\x0C\x05", one)),
+          'ForceBold'     => cff_of(private: entry("\x0C\x0E", one)),
+          'isFixedPitch'  => cff_of(top: entry("\x0C\x01", one)),
+          'Weight'        => cff_of(top: entry("\x04", one))
+        )).to eq(
+          'whole' => 'loaded', 'LanguageGroup' => 'loaded', 'random seed' => 'loaded', 'UniqueID' => 'loaded', 'PaintType' => 'loaded',
+          'ForceBold' => 'error', 'isFixedPitch' => 'error', 'Weight' => 'error'
+        )
+      end
+
+      it 'is refused for a DICT that has a table twice, or one that is not there' do
+        expect(cff_statuses(
+          'Private twice'     => cff_of(repeated: ["\x12"]),
+          'CharStrings twice' => cff_of(repeated: ["\x11"]),
+          'charset twice'     => cff_of(repeated: ["\x0F"]),
+          'Encoding past it'  => cff_of(top: entry("\x10", 1 << 20)),
+          'Type 1 outlines'   => cff_of(top: entry("\x0C\x06", 1)),
+          'unknown name'      => cff_of(names: [0, *[391] * (glyphs - 1)].pack('Cn*')),
+          'empty outline'     => cff_of(outlines: [*["\x0E"] * (glyphs - 1), ''])
+        )).to eq(
+          'Private twice' => 'loaded', 'CharStrings twice' => 'error', 'charset twice' => 'error', 'Encoding past it' => 'error',
+          'Type 1 outlines' => 'error', 'unknown name' => 'error', 'empty outline' => 'error'
+        )
+      end
+
+      it 'is refused for them where it has TrueType outlines too' do
+        expect(statuses(
+          'both'    => sfnt_of(tables.merge('CFF ' => cff_of)),
+          'damaged' => sfnt_of(tables.merge('CFF ' => cff_of[0...-8].b))
+        )).to eq('both' => 'loaded', 'damaged' => 'error')
+      end
+    end
+
+    it 'has a face go on to its next source' do
+      damaged = sfnt_of(tables.except('name'))
+      s = simulated_session(->(env) {
+        case env['PATH_INFO']
+        when '/damaged.ttf' then [200, {'content-type' => 'font/ttf'}, [damaged]]
+        when '/ahem.ttf'    then [200, {'content-type' => 'font/ttf'}, [AHEM]]
+        else                     [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><span id="t" style="font: 20px A">abcd</span>']]
+        end
+      })
+      s.visit '/'
+      s.execute_script(<<~JS)
+        document.head.insertAdjacentHTML('beforeend', '<style>@font-face { font-family: A; src: url(/damaged.ttf), url(/ahem.ttf) }</style>');
+      JS
+      expect(s.evaluate_async_script(<<~JS)).to eq(['loaded', 80, 'NetworkError'])
+        const done = arguments[0];
+        (async () => {
+          t.offsetWidth;
+          await document.fonts.ready;
+          const alone = await new FontFace('B', 'url(/damaged.ttf)').load().catch((e) => e.name);
+          return [[...document.fonts][0].status, t.offsetWidth, alone];
+        })().then(done);
+      JS
+    end
+  end
+
   # ── metric descriptors reach layout ──
   it 'drives the line box height from the metric override descriptors' do
     s = session
@@ -866,7 +1060,7 @@ RSpec.describe 'web fonts', engine_global: true do
     # still grow to the 40px face, as Chrome raises a line for its tallest glyph.
     s = session
     s.execute_script("var e = document.createElement('div'); e.id = 'np'; e.style.cssText = 'display: inline-block; font: 20px Low, Scoped'; e.textContent = 'aB'; document.body.appendChild(e);")
-    r = s.evaluate_script("var b = document.getElementById('np').getBoundingClientRect(); [b.width, b.height]")
+    r = s.evaluate_script("(() => { var b = document.getElementById('np').getBoundingClientRect(); return [b.width, b.height] })()")
     expect(r).to eq([60, 40])                                              # a(20) + B(40) wide; line box 40 tall
   end
 

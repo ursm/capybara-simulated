@@ -52,10 +52,12 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
     # A batch of DETACHED elements: each eager-creates an arena node, none is ever inserted, so once
     # we drop the refs nothing keeps them alive. Record the arena's index high-water via their nids.
     high_water = session.evaluate_script(<<~JS)
-      #{IDX_OF}
-      globalThis.__probe = [];
-      for (let i = 0; i < 300; i++) __probe.push(document.createElement('div'));
-      Math.max(...__probe.map(el => __dom.nidOf(el) % IDX_BITS));
+      (() => {
+  #{IDX_OF}
+        globalThis.__probe = [];
+        for (let i = 0; i < 300; i++) __probe.push(document.createElement('div'));
+        return Math.max(...__probe.map(el => __dom.nidOf(el) % IDX_BITS));
+      })()
     JS
 
     session.evaluate_script('globalThis.__probe = null;')
@@ -64,8 +66,10 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
     # A fresh element must now REUSE one of the freed slots — its index falls at or below the prior
     # high-water. Append-only (no reclamation) would push it strictly higher.
     reused_idx = session.evaluate_script(<<~JS)
-      #{IDX_OF}
-      __dom.nidOf(document.createElement('div')) % IDX_BITS;
+      (() => {
+  #{IDX_OF}
+        return __dom.nidOf(document.createElement('div')) % IDX_BITS;
+      })()
     JS
 
     expect(reused_idx).to be <= high_water
@@ -76,7 +80,7 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
     # to reclaim), pumping between rounds, then style a SURVIVING element via a class rule. If a reused
     # slot had aliased a stale edge, native cascade matching over the arena would resolve the wrong
     # element; getComputedStyle reads the cascade, so a correct colour proves the arena stayed sound.
-    session.evaluate_script(<<~JS)
+    session.execute_script(<<~JS)
       const root = document.getElementById('root');
       for (let round = 0; round < 20; round++) {
         const holder = document.createElement('div');
@@ -93,9 +97,11 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
     gc_and_pump
 
     color = session.evaluate_script(<<~JS)
-      const el = document.querySelector('#root .tag');
-      el.classList.add('hot');
-      getComputedStyle(el).color;
+      (() => {
+        const el = document.querySelector('#root .tag');
+        el.classList.add('hot');
+        return getComputedStyle(el).color;
+      })()
     JS
     expect(color).to eq('rgb(1, 2, 3)')
 

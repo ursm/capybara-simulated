@@ -121,11 +121,11 @@ RSpec.describe 'XPath' do
         const i = root.querySelector('i');
         return [
           document.evaluate('count(id("droot"))', i, null, XPathResult.NUMBER_TYPE, null).numberValue,
-          document.evaluate('1 div round(-0.5)', document, null, XPathResult.NUMBER_TYPE, null).numberValue
+          document.evaluate('1 div round(-0.5)', document, null, XPathResult.NUMBER_TYPE, null).numberValue === -Infinity
         ];
       })()
     JS
-    expect(got).to eq([1, -Float::INFINITY])
+    expect(got).to eq([1, true])
   end
 
   # An unprefixed test in an HTML document names the HTML namespace, ASCII-lowercased and then compared exactly (HTML

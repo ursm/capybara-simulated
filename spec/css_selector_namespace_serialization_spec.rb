@@ -21,10 +21,10 @@ RSpec.describe 'CSSOM namespaced type-selector serialization' do
   # selectorText. `prelude` supplies the @namespace context.
   def serialize(session, selector, prelude = '')
     session.evaluate_script(<<~JS)
-      const el = document.getElementById('t');
-      el.textContent = #{(prelude + selector + ' { color: red }').inspect};
-      const sheet = el.sheet;
-      sheet.cssRules[sheet.cssRules.length - 1].selectorText;
+      (() => {
+        const {sheet} = Object.assign(document.getElementById('t'), {textContent: #{(prelude + selector + ' { color: red }').inspect}});
+        return sheet.cssRules[sheet.cssRules.length - 1].selectorText;
+      })()
     JS
   end
 

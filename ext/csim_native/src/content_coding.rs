@@ -2,10 +2,11 @@
 // consumer reads (the header stays; Resource Timing's `encodedBodySize` is the size before). The codings decoded here
 // (`gzip` and its `x-gzip` alias, `deflate`, `br`, `zstd`; `identity` none) are applied in the order the header lists
 // them, so undone last first; a body of any other is left as it came (Fetch: "if codings are not supported, return
-// bytes"). The spec says no more; Chrome (measured 2026-12-10) is lenient past a stream's end and before it: what
-// follows a gzip member or a Brotli stream is ignored (a second gzip member too), a stream cut short gives what it
-// decoded so far, and only bytes that are no stream of the coding fail — a network error as its body is read
-// (`ERR_CONTENT_DECODING_FAILED`: fetch() rejects). Zstandard (RFC 8878, its content coding RFC 9659) is stricter in
+// bytes"). The spec says no more; Chrome and Firefox (159 and 162 measured 2026-12-28) are lenient past a stream's end and
+// before it: what follows a gzip member, a zlib stream or a Brotli one is ignored (a second gzip member too), a stream cut
+// short gives what it decoded so far — one cut in a gzip member's header, or before it, nothing — and only bytes that are
+// no stream of the coding fail, as they come: a network error as its body is read (`ERR_CONTENT_DECODING_FAILED`: fetch()
+// rejects). Zstandard (RFC 8878, its content coding RFC 9659) is stricter in
 // both, Chrome and Firefox alike (measured 2026-12-11): its frames one after another, skippable ones among them, decode
 // in turn, but bytes after a frame that begin none fail, as a frame's wrong checksum does, and one whose window is
 // above the 8 MB RFC 9659 has decoders support — while one cut short still gives what it decoded.
@@ -25,9 +26,7 @@ pub(crate) fn decode<'a>(header: &str, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>>
     if decoder.stages.is_empty() {
         return Some(Cow::Borrowed(bytes));
     }
-    let mut body = decoder.feed(bytes)?;
-    body.extend(decoder.end()?);
-    Some(Cow::Owned(body))
+    decoder.feed(bytes).map(Cow::Owned)
 }
 
 // A body decoded as it comes, chunk by chunk — an event stream's, whose events are dispatched as its bytes arrive: each
@@ -36,23 +35,17 @@ pub(crate) fn decode<'a>(header: &str, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>>
 pub(crate) struct Decoder {
     stages: Vec<Stage>,
 }
-// A coding's stage: its first two bytes awaited where they decide what it is (a gzip member's magic number, a zlib
-// header or raw DEFLATE), then its decoder; one whose stream ended takes nothing more (what follows a gzip member or a
-// Brotli stream is ignored — a second gzip member too: Chrome's). A gzip member's CRC and length are not checked,
-// as Chrome checks neither: a footer cut short or wrong leaves what decoded.
+// A coding's stage: the bytes that decide what it is awaited (a gzip member's header, the first two of a DEFLATE body),
+// then its decoder; one whose stream ended takes nothing more. A gzip member's CRC and length are not checked, nor its
+// header's CRC, as neither browser checks them: a footer cut short or wrong leaves what decoded.
 enum Stage {
-    Sniff(Sniffed, Vec<u8>),
-    Gzip(flate2::write::GzDecoder<Vec<u8>>),
-    Zlib(flate2::write::ZlibDecoder<Vec<u8>>),
+    GzipHeader(Vec<u8>),
+    DeflateHeader(Vec<u8>),
     Deflate(flate2::write::DeflateDecoder<Vec<u8>>),
+    Zlib(flate2::write::ZlibDecoder<Vec<u8>>),
     Brotli(Box<Brotli>),
     Zstd(Box<Zstd>),
     Ended,
-}
-#[derive(Clone, Copy)]
-enum Sniffed {
-    Gzip,
-    Deflate,
 }
 impl Decoder {
     pub(crate) fn new(header: &str) -> Self {
@@ -64,8 +57,8 @@ impl Decoder {
             .iter()
             .rev()
             .filter_map(|c| match c.as_str() {
-                "gzip" | "x-gzip" => Some(Stage::Sniff(Sniffed::Gzip, Vec::new())),
-                "deflate" => Some(Stage::Sniff(Sniffed::Deflate, Vec::new())),
+                "gzip" | "x-gzip" => Some(Stage::GzipHeader(Vec::new())),
+                "deflate" => Some(Stage::DeflateHeader(Vec::new())),
                 "br" => Some(Stage::Brotli(Box::default())),
                 "zstd" => Some(Stage::Zstd(Box::default())),
                 _ => None,
@@ -81,50 +74,44 @@ impl Decoder {
         }
         Some(data)
     }
-    // …and what is left at the body's end: none, but where a stage that still awaits its first two bytes has one — a
-    // body too short to be a gzip member, a failure; a single byte of DEFLATE, nothing (Chrome, Firefox).
-    pub(crate) fn end(&mut self) -> Option<Vec<u8>> {
-        let mut data = Vec::new();
-        for stage in &mut self.stages {
-            let mut out = stage.feed(&data)?;
-            out.extend(stage.end()?);
-            data = out;
-        }
-        Some(data)
-    }
 }
 impl Stage {
     fn feed(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         if bytes.is_empty() {
             return Some(Vec::new());
         }
-        if let Stage::Sniff(kind, head) = self {
-            head.extend_from_slice(bytes);
-            if head.len() < 2 {
-                return Some(Vec::new());
+        match self {
+            Stage::GzipHeader(head) => {
+                head.extend_from_slice(bytes);
+                let Some(end) = gzip_header_end(head)? else { return Some(Vec::new()) };
+                let body = head.split_off(end);
+                *self = Stage::Deflate(flate2::write::DeflateDecoder::new(Vec::new()));
+                return self.feed(&body);
             }
-            let (kind, head) = (*kind, std::mem::take(head));
-            *self = match kind {
-                // (…a body that does not begin as a gzip member does is none)
-                Sniffed::Gzip if !head.starts_with(&[0x1f, 0x8b]) => return None,
-                Sniffed::Gzip => Stage::Gzip(flate2::write::GzDecoder::new(Vec::new())),
-                // (…a zlib stream, as RFC 9110 names it — or the raw DEFLATE some servers send instead, which browsers
-                // take too: a zlib header's method 8 and its check bits)
-                Sniffed::Deflate if head[0] & 0x0f == 8 && (u16::from(head[0]) << 8 | u16::from(head[1])) % 31 == 0 => Stage::Zlib(flate2::write::ZlibDecoder::new(Vec::new())),
-                Sniffed::Deflate => Stage::Deflate(flate2::write::DeflateDecoder::new(Vec::new())),
-            };
-            return self.feed(&head);
+            Stage::DeflateHeader(head) => {
+                head.extend_from_slice(bytes);
+                let &[first, second, ..] = &head[..] else { return Some(Vec::new()) };
+                let mut body = std::mem::take(head);
+                // (…a zlib stream, as RFC 9110 names it: its header's method 8 and its check bits — or the raw DEFLATE some
+                // servers send instead, which both browsers read by giving it the header it lacks: the four bytes after it,
+                // where that many come, are its checksum then, and fail it)
+                if first & 0x0f != 8 || u16::from_be_bytes([first, second]) % 31 != 0 {
+                    body.splice(..0, [0x78, 0x01]);
+                }
+                *self = Stage::Zlib(flate2::write::ZlibDecoder::new(Vec::new()));
+                return self.feed(&body);
+            }
+            _ => {}
         }
         let out = match self {
-            Stage::Gzip(d) => written(d, bytes, |d| d.get_mut()),
-            Stage::Zlib(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Deflate(d) => written(d, bytes, |d| d.get_mut()),
+            Stage::Zlib(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Brotli(b) => {
                 let mut out = Vec::new();
                 b.feed(bytes, |more| out.extend_from_slice(more)).map(|left| (out, left.is_some()))
             }
             Stage::Zstd(z) => return z.feed(bytes),
-            Stage::Sniff(..) | Stage::Ended => return Some(Vec::new()),
+            Stage::GzipHeader(_) | Stage::DeflateHeader(_) | Stage::Ended => return Some(Vec::new()),
         };
         let (out, ended) = out?;
         if ended {
@@ -132,12 +119,36 @@ impl Stage {
         }
         Some(out)
     }
-    fn end(&mut self) -> Option<Vec<u8>> {
-        match std::mem::replace(self, Stage::Ended) {
-            Stage::Sniff(Sniffed::Gzip, head) if !head.is_empty() => None,
-            _ => Some(Vec::new()),
-        }
+}
+// Where the header `head` begins with ends (RFC 1952 §2.3), None within it where that is still to come, and None for no
+// gzip member, known as soon as a byte is wrong: its magic number, its method — and a reserved flag, which "must give an
+// error" (Firefox's; Chrome reads past them).
+fn gzip_header_end(head: &[u8]) -> Option<Option<usize>> {
+    const HCRC: u8 = 2;
+    const EXTRA: u8 = 4;
+    const NAME: u8 = 8;
+    const COMMENT: u8 = 16;
+    const RESERVED: u8 = 0xe0;
+    if head.iter().zip([0x1f, 0x8b, 8]).any(|(&byte, must)| byte != must) {
+        return None;
     }
+    let Some(&flags) = head.get(3) else { return Some(None) };
+    if flags & RESERVED != 0 {
+        return None;
+    }
+    let past_fields = || {
+        let mut at = 10;
+        if flags & EXTRA != 0 {
+            at += 2 + usize::from(u16::from_le_bytes(head.get(at..at + 2)?.try_into().ok()?));
+        }
+        for text in [NAME, COMMENT] {
+            if flags & text != 0 {
+                at += 1 + head.get(at..)?.iter().position(|&byte| byte == 0)?;
+            }
+        }
+        Some(if flags & HCRC != 0 { at + 2 } else { at })
+    };
+    Some(past_fields().filter(|&end| end <= head.len()))
 }
 // `bytes` written to a decoder, what it decoded of them taken out of it (`inner`) — and whether its stream ended, after
 // which nothing more is written; None where they are no stream.
@@ -305,7 +316,7 @@ mod tests {
         assert_eq!(decode("br", &[0x0b, 0x02, 0x80, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x03]).unwrap().as_ref(), b"hello");
     }
 
-    // (…the shapes Chrome measured: a stream's trailing bytes and a second gzip member ignored, one cut short what it
+    // (…the shapes both measured: a stream's trailing bytes and a second gzip member ignored, one cut short what it
     // decoded)
     #[test]
     fn what_follows_a_stream_is_ignored_and_one_cut_short_gives_what_it_decoded() {
@@ -335,6 +346,40 @@ mod tests {
             assert!(decode(header, &[before, &[0x4b, 0x04, 0xa2, 0, 0]].concat()).is_none());
         }
         assert!(decode("deflate", &[7]).unwrap().is_empty());
+    }
+
+    // (…each as Chrome 159 and Firefox 162 answer, 2026-12-28, but for the reserved flag)
+    #[test]
+    fn a_gzip_header_is_judged_as_far_as_it_comes() {
+        let body = deflate(b"hello", false);
+        let member = |header: &[u8]| decode("gzip", &[header, &body].concat()).map(Cow::into_owned);
+        for cut in 0..10 {
+            assert_eq!(decode("gzip", &gzip(b"hello")[..cut]).unwrap().as_ref(), b"", "{cut}");
+        }
+        for wrong in [&[0][..], &[0x1f, 0], &[0x1f, 0x8b, 7], &[0x1f, 0x8b, 0, 0], &[0x1f, 0x8b, 8, 0x20]] {
+            assert!(decode("gzip", wrong).is_none(), "{wrong:?}");
+        }
+        let fields: [(u8, &[u8]); 5] = [(0, b""), (4, b"\x03\0abc"), (8, b"name\0"), (16, b"comment\0"), (31, b"\x01\0xname\0comment\0??")];
+        for (flags, fields) in fields {
+            let header = [&[0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 3], fields].concat();
+            assert_eq!(member(&header).as_deref(), Some(&b"hello"[..]), "{flags}");
+            assert_eq!(decode("gzip", &header[..header.len() - 1]).unwrap().as_ref(), b"", "{flags}");
+        }
+    }
+
+    // (…the zlib stream both browsers make of it: nothing of its end checked until four bytes follow it)
+    #[test]
+    fn four_bytes_after_raw_deflate_are_its_checksum() {
+        let raw = deflate(b"hello", false);
+        let checksum = &deflate(b"hello", true)[..];
+        let checksum = &checksum[checksum.len() - 4..];
+        for after in [&b"g"[..], b"\0\0\0", checksum, &[checksum, b"garbage"].concat()] {
+            assert_eq!(decode("deflate", &[&raw, after].concat()).unwrap().as_ref(), b"hello", "{after:?}");
+        }
+        for after in [&b"garb"[..], b"garbage", &[0; 4]] {
+            assert!(decode("deflate", &[&raw, after].concat()).is_none(), "{after:?}");
+        }
+        assert_eq!(decode("deflate", &[&deflate(b"hello", true)[..], b"garbage"].concat()).unwrap().as_ref(), b"hello");
     }
 
     fn zstd(bytes: &[u8]) -> Vec<u8> {
@@ -414,7 +459,6 @@ mod tests {
                 for chunk in body.chunks(size) {
                     out.extend(d.feed(chunk).unwrap());
                 }
-                out.extend(d.end().unwrap());
                 assert_eq!(out, want, "{header} by {size}");
             }
         }
@@ -430,9 +474,5 @@ mod tests {
         assert!(d.feed(&frame[..frame.len() / 2]).unwrap().starts_with(b"data: 0\n\n"));
         // (…bytes that are no stream fail as they come)
         assert!(Decoder::new("gzip").feed(b"no").is_none());
-        assert!(Decoder::new("gzip").end().unwrap().is_empty());
-        let mut short = Decoder::new("gzip");
-        assert_eq!(short.feed(b"\x1f"), Some(Vec::new()));
-        assert!(short.end().is_none());
     }
 }

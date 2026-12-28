@@ -37,6 +37,8 @@
   `brotli` (Firefox's, not Chrome's), with the bytes the browsers make of a small text and their errors for corrupt, cut
   short and trailing input. A `gzip` or `deflate` response that refers to bytes before its start fails to load too, where it
   had zeros for them.
+- A `deflate` response with no zlib header and more than three bytes after its data fails to load, and so does a `gzip` one
+  of a wrong header however short it is; one of the first byte alone is empty.
 - **`navigator.storage`**: `estimate()` counts what the origin's IndexedDB databases, caches and `localStorage` hold, against a
   quota of 10 GiB; `persist()` and `persisted()` answer `false`, as a headless Chrome does.
 
@@ -312,6 +314,8 @@
 - A `<textarea>` with nothing in it has a `scrollHeight` of a line, as a script that fits one to its text reads it.
 - A table row is as much of the table's height as the percentage height of one of its cells asks for, and a `<form>` among
   a table's rows takes no room.
+- **A damaged web font is refused**, as in Chrome and Firefox: one with a WOFF header that doesn't add up, a table every font
+  needs missing, or one of those that doesn't parse. `load()` rejects, and an `@font-face` goes on to its next source.
 - A length in `ex`, `ch`, `cap` or `lh` follows a web font that arrives after another style sheet has.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
@@ -483,7 +487,8 @@
 
 ### Page APIs
 
-- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, as in Chrome and Firefox.
+- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, and the value a `var()`
+  comes to in place of it, as in Chrome and Firefox.
 - **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
   a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,
@@ -570,6 +575,10 @@
 - `commitStyles()` writes a length in `em` by the font the animation's own effect stack gives, and adds in no animation below it
   that is over.
 - A CSS animation ends when its element is moved to where no rule names it.
+- A transition paused, reversed or given another playback rate as it runs sends no second `transitionstart` and
+  `transitionend`.
+- A CSS animation or transition starts, and sends its events, while a `setTimeout` is still to come: a page that gives an
+  `animationstart` or a `transitionend` 100 ms to arrive has it by then.
 - `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
   `:fullscreen`, in a frame too (`allowfullscreen`).
@@ -603,6 +612,15 @@
   never settles raises `ScriptTimeoutError` after 30 seconds, and one whose document is navigated away from raises at once. A
   test that called something for its effect alone waits for that now, and sees it fail; `execute_script` without a `return`
   does not. The answer of any script is taken once its microtasks have run.
+- **`evaluate_script` takes an expression**, as Capybara's Selenium driver, Cuprite and the Playwright driver do:
+  `evaluate_script('var a = 1; a + 1')` is a syntax error, where it answered 2. Give it
+  `(() => { var a = 1; return a + 1 })()`, or use `execute_script` where no answer is wanted. Of `foo(); bar()` only `foo()`
+  runs, as there.
+- **A script's answer is WebDriver's**, as Selenium has it from Chrome and Firefox: nil for `NaN` and the infinities, `{}` for
+  a function, a Symbol, a BigInt and a Map, an Integer for a whole number, an array for a `classList` or `files`, and a
+  reference to its handle for a window (`evaluate_script('open("/x")')` raised). Where the two part it is what WebDriver's
+  text says: a Date is `{}`, as from Chrome, where it was a Time (ask for its `toISOString()`), and a DOMRectList or a typed
+  array a hash by index, as from Firefox (spread one, `[...list]`, for an array).
 - `evaluate_async_script` takes a promise its callback is given for what that comes to, and raises where the promise the
   script returns is rejected.
 - **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,
@@ -672,10 +690,10 @@ A page that works in every browser is to work here, so what both engines do goes
 - **As the focus goes into a frame, the page's `window` hears `blur`, and `focus` as it comes back**; the `<iframe>` hears
   nothing, unless `iframe.focus()` brought the focus there. Pages that count the clicks into a frame ask
   `document.activeElement` in that `blur`: it is the `<iframe>`.
-- `window.focus()` takes the focus out of a frame of the page. A frame of another origin takes the focus with no click in it
-  (`focus()`, a dialog, a popover), unless its `allow` denies it `focus-without-user-activation`, but never by `autofocus`; and a
-  navigation a frame or the page round it intercepts leaves the focus where it is, unless its document has something with
-  `autofocus`.
+- `window.focus()` takes the focus out of a frame of the page, and out of one of a pop-up's called from its opener. A frame of
+  another origin takes the focus with no click in it (`focus()`, a dialog, a popover), unless its `allow` denies it
+  `focus-without-user-activation`, but never by `autofocus`; and a navigation a frame or the page round it intercepts leaves
+  the focus where it is, unless its document has something with `autofocus`.
 - `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
   the image is in the viewport.
 - `scrollIntoView` reads `block` and `inline` in the writing mode of the element, not of its scroller.

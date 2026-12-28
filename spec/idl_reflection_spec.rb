@@ -20,17 +20,19 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'ARIAMixin reflection' do
     it 'maps camelCase IDL to the hyphen-free aria-* attribute and round-trips' do
       result = session.evaluate_script(<<~JS)
-        const el = document.createElement('div');
-        el.ariaLabel = 'Close';
-        el.ariaColCount = '3';
-        el.ariaRoleDescription = 'slide';
-        ({
-          label_attr: el.getAttribute('aria-label'),
-          colcount_attr: el.getAttribute('aria-colcount'),
-          roledesc_attr: el.getAttribute('aria-roledescription'),
-          label_idl: el.ariaLabel,
-          absent_is_null: el.ariaChecked === null
-        })
+        (() => {
+          const el = document.createElement('div');
+          el.ariaLabel = 'Close';
+          el.ariaColCount = '3';
+          el.ariaRoleDescription = 'slide';
+          return {
+            label_attr: el.getAttribute('aria-label'),
+            colcount_attr: el.getAttribute('aria-colcount'),
+            roledesc_attr: el.getAttribute('aria-roledescription'),
+            label_idl: el.ariaLabel,
+            absent_is_null: el.ariaChecked === null
+          }
+        })()
       JS
       expect(result).to eq(
         'label_attr'      => 'Close',
@@ -42,25 +44,27 @@ RSpec.describe 'WebIDL reflection behaviour' do
     end
 
     it 'reflects role via the role attribute' do
-      v = session.evaluate_script("const e=document.createElement('div'); e.setAttribute('role','button'); e.role")
+      v = session.evaluate_script("(() => { const e=document.createElement('div'); e.setAttribute('role','button'); return e.role })()")
       expect(v).to eq('button')
     end
 
     it 'resolves element-reference ARIA (single + IDREF-list) by id' do
       result = session.evaluate_script(<<~JS)
-        const a = document.createElement('div'); a.id = 'a';
-        const b = document.createElement('div'); b.id = 'b';
-        const host = document.createElement('div');
-        host.setAttribute('aria-controls', 'a b missing');
-        host.setAttribute('aria-activedescendant', 'b');
-        document.body.appendChild(a);
-        document.body.appendChild(b);
-        document.body.appendChild(host);
-        ({
-          controls_ids: host.ariaControlsElements.map(e => e.id),
-          active_id: host.ariaActiveDescendantElement && host.ariaActiveDescendantElement.id,
-          empty_is_null: document.createElement('div').ariaControlsElements
-        })
+        (() => {
+          const a = document.createElement('div'); a.id = 'a';
+          const b = document.createElement('div'); b.id = 'b';
+          const host = document.createElement('div');
+          host.setAttribute('aria-controls', 'a b missing');
+          host.setAttribute('aria-activedescendant', 'b');
+          document.body.appendChild(a);
+          document.body.appendChild(b);
+          document.body.appendChild(host);
+          return {
+            controls_ids: host.ariaControlsElements.map(e => e.id),
+            active_id: host.ariaActiveDescendantElement && host.ariaActiveDescendantElement.id,
+            empty_is_null: document.createElement('div').ariaControlsElements
+          }
+        })()
       JS
       expect(result).to eq(
         'controls_ids'  => %w[a b],   # 'missing' (no element) dropped
@@ -77,17 +81,19 @@ RSpec.describe 'WebIDL reflection behaviour' do
       # scope (same tree as the host) to be read back; a reference into another
       # tree is dropped by the getter, so the elements are attached first.
       result = session.evaluate_script(<<~JS)
-        const x = document.createElement('div'); x.id = 'x';
-        const y = document.createElement('div'); y.id = 'y';
-        const host = document.createElement('div');
-        document.body.append(x, y, host);
-        host.ariaControlsElements = [x, y];
-        ({
-          attr:         host.getAttribute('aria-controls'),
-          has:          host.hasAttribute('aria-controls'),
-          readback_ids: host.ariaControlsElements.map(e => e.id),
-          frozen:       Object.isFrozen(host.ariaControlsElements)
-        })
+        (() => {
+          const x = document.createElement('div'); x.id = 'x';
+          const y = document.createElement('div'); y.id = 'y';
+          const host = document.createElement('div');
+          document.body.append(x, y, host);
+          host.ariaControlsElements = [x, y];
+          return {
+            attr:         host.getAttribute('aria-controls'),
+            has:          host.hasAttribute('aria-controls'),
+            readback_ids: host.ariaControlsElements.map(e => e.id),
+            frozen:       Object.isFrozen(host.ariaControlsElements)
+          }
+        })()
       JS
       expect(result).to eq(
         'attr'         => '',
@@ -112,33 +118,39 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'HTMLElement enumerated reflection' do
     it 'draggable defaults true for img and a[href], false for div' do
       result = session.evaluate_script(<<~JS)
-        const a = document.createElement('a'); a.setAttribute('href', '/x');
-        ({
-          img: document.createElement('img').draggable,
-          div: document.createElement('div').draggable,
-          anchor: a.draggable
-        })
+        (() => {
+          const a = document.createElement('a'); a.setAttribute('href', '/x');
+          return {
+            img: document.createElement('img').draggable,
+            div: document.createElement('div').draggable,
+            anchor: a.draggable
+          }
+        })()
       JS
       expect(result).to eq('img' => true, 'div' => false, 'anchor' => true)
     end
 
     it 'translate inherits from the nearest ancestor with the attribute' do
       result = session.evaluate_script(<<~JS)
-        const outer = document.createElement('div');
-        outer.setAttribute('translate', 'no');
-        const span = document.createElement('span');
-        outer.appendChild(span);
-        ({ span: span.translate, bare: document.createElement('p').translate })
+        (() => {
+          const outer = document.createElement('div');
+          outer.setAttribute('translate', 'no');
+          const span = document.createElement('span');
+          outer.appendChild(span);
+          return { span: span.translate, bare: document.createElement('p').translate }
+        })()
       JS
       expect(result).to eq('span' => false, 'bare' => true)
     end
 
     it 'contentEditable is the enumerated string, distinct from isContentEditable' do
       result = session.evaluate_script(<<~JS)
-        const e = document.createElement('div');
-        const before = e.contentEditable;
-        e.setAttribute('contenteditable', '');
-        ({ before: before, empty_attr: e.contentEditable })
+        (() => {
+          const e = document.createElement('div');
+          const before = e.contentEditable;
+          e.setAttribute('contenteditable', '');
+          return { before: before, empty_attr: e.contentEditable }
+        })()
       JS
       expect(result).to eq('before' => 'inherit', 'empty_attr' => 'true')
     end
@@ -147,12 +159,14 @@ RSpec.describe 'WebIDL reflection behaviour' do
     # element with no parent has nothing to be replaced in.
     it 'outerText setter replaces the element, and throws for one with no parent' do
       result = session.evaluate_script(<<~JS)
-        const p = document.createElement('p');
-        p.innerHTML = 'a<b>x</b>c';
-        p.children[0].outerText = 'hello';
-        let orphan;
-        try { document.createElement('div').outerText = 'x'; } catch (e) { orphan = e.name; }
-        ({ html: p.innerHTML, nodes: p.childNodes.length, orphan: orphan })
+        (() => {
+          const p = document.createElement('p');
+          p.innerHTML = 'a<b>x</b>c';
+          p.children[0].outerText = 'hello';
+          let orphan;
+          try { document.createElement('div').outerText = 'x'; } catch (e) { orphan = e.name; }
+          return { html: p.innerHTML, nodes: p.childNodes.length, orphan: orphan }
+        })()
       JS
       expect(result).to eq('html' => 'ahelloc', 'nodes' => 1, 'orphan' => 'NoModificationAllowedError')
     end
@@ -161,12 +175,14 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'HTMLAnchorElement URL decomposition' do
     it 'decomposes href into components with correct separators' do
       result = session.evaluate_script(<<~JS)
-        const a = document.createElement('a');
-        a.setAttribute('href', 'https://example.test:8443/p/q?x=1#frag');
-        ({
-          protocol: a.protocol, host: a.host, hostname: a.hostname, port: a.port,
-          pathname: a.pathname, search: a.search, hash: a.hash, origin: a.origin
-        })
+        (() => {
+          const a = document.createElement('a');
+          a.setAttribute('href', 'https://example.test:8443/p/q?x=1#frag');
+          return {
+            protocol: a.protocol, host: a.host, hostname: a.hostname, port: a.port,
+            pathname: a.pathname, search: a.search, hash: a.hash, origin: a.origin
+          }
+        })()
       JS
       expect(result).to eq(
         'protocol' => 'https:', 'host' => 'example.test:8443', 'hostname' => 'example.test',
@@ -180,16 +196,20 @@ RSpec.describe 'WebIDL reflection behaviour' do
       # decompose `user:pw@` — the whatwg-url-backed parser preserves userinfo
       # (the earlier Ruby `URI` shape stripped it).
       kinds = session.evaluate_script(<<~JS)
-        const a = document.createElement('a');
-        a.setAttribute('href', '/local');
-        ({ u: typeof a.username, p: typeof a.password })
+        (() => {
+          const a = document.createElement('a');
+          a.setAttribute('href', '/local');
+          return { u: typeof a.username, p: typeof a.password }
+        })()
       JS
       expect(kinds).to eq('u' => 'string', 'p' => 'string')
 
       withinfo = session.evaluate_script(<<~JS)
-        const a = document.createElement('a');
-        a.setAttribute('href', 'https://user:pw@example.test/');
-        ({ u: a.username, p: a.password })
+        (() => {
+          const a = document.createElement('a');
+          a.setAttribute('href', 'https://user:pw@example.test/');
+          return { u: a.username, p: a.password }
+        })()
       JS
       expect(withinfo).to eq('u' => 'user', 'p' => 'pw')
     end
@@ -200,14 +220,16 @@ RSpec.describe 'WebIDL reflection behaviour' do
       # `document.createElement('a').protocol === ':'`); every other component
       # returns ''.
       result = session.evaluate_script(<<~JS)
-        const a = document.createElement('a');
-        ({ protocol: a.protocol, hash: a.hash, search: a.search, host: a.host })
+        (() => {
+          const a = document.createElement('a');
+          return { protocol: a.protocol, hash: a.hash, search: a.search, host: a.host }
+        })()
       JS
       expect(result).to eq('protocol' => ':', 'hash' => '', 'search' => '', 'host' => '')
     end
 
     it 'omits default ports' do
-      v = session.evaluate_script("const a=document.createElement('a'); a.setAttribute('href','https://e.test:443/'); a.port")
+      v = session.evaluate_script("(() => { const a=document.createElement('a'); a.setAttribute('href','https://e.test:443/'); return a.port })()")
       expect(v).to eq('')
     end
   end
@@ -215,47 +237,53 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'HTMLFormElement.reset' do
     it 'restores a typed text input to its default value' do
       result = session.evaluate_script(<<~JS)
-        const f = document.createElement('form');
-        const i = document.createElement('input');
-        i.setAttribute('type', 'text');
-        i.setAttribute('value', 'foo');
-        f.appendChild(i);
-        document.body.appendChild(f);
-        i.value = 'bar';
-        const dirty = i.value;
-        f.reset();
-        ({ dirty: dirty, after_reset: i.value })
+        (() => {
+          const f = document.createElement('form');
+          const i = document.createElement('input');
+          i.setAttribute('type', 'text');
+          i.setAttribute('value', 'foo');
+          f.appendChild(i);
+          document.body.appendChild(f);
+          i.value = 'bar';
+          const dirty = i.value;
+          f.reset();
+          return { dirty: dirty, after_reset: i.value }
+        })()
       JS
       expect(result).to eq('dirty' => 'bar', 'after_reset' => 'foo')
     end
 
     it 'restores checkbox checkedness to its default' do
       result = session.evaluate_script(<<~JS)
-        const f = document.createElement('form');
-        const c = document.createElement('input');
-        c.setAttribute('type', 'checkbox');
-        c.setAttribute('checked', '');
-        f.appendChild(c);
-        document.body.appendChild(f);
-        c.checked = false;
-        const dirty = c.checked;
-        f.reset();
-        ({ dirty: dirty, after_reset: c.checked })
+        (() => {
+          const f = document.createElement('form');
+          const c = document.createElement('input');
+          c.setAttribute('type', 'checkbox');
+          c.setAttribute('checked', '');
+          f.appendChild(c);
+          document.body.appendChild(f);
+          c.checked = false;
+          const dirty = c.checked;
+          f.reset();
+          return { dirty: dirty, after_reset: c.checked }
+        })()
       JS
       expect(result).to eq('dirty' => false, 'after_reset' => true)
     end
 
     it 'restores a typed textarea to its default content' do
       result = session.evaluate_script(<<~JS)
-        const f = document.createElement('form');
-        const t = document.createElement('textarea');
-        t.appendChild(document.createTextNode('default'));
-        f.appendChild(t);
-        document.body.appendChild(f);
-        t.value = 'edited';
-        const dirty = t.value;
-        f.reset();
-        ({ dirty: dirty, after_reset: t.value })
+        (() => {
+          const f = document.createElement('form');
+          const t = document.createElement('textarea');
+          t.appendChild(document.createTextNode('default'));
+          f.appendChild(t);
+          document.body.appendChild(f);
+          t.value = 'edited';
+          const dirty = t.value;
+          f.reset();
+          return { dirty: dirty, after_reset: t.value }
+        })()
       JS
       expect(result).to eq('dirty' => 'edited', 'after_reset' => 'default')
     end
@@ -264,20 +292,22 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'Node.normalize' do
     it 'coalesces adjacent text nodes and emits observer records' do
       result = session.evaluate_script(<<~JS)
-        const host = document.createElement('div');
-        const a = document.createTextNode('foo');
-        const b = document.createTextNode('bar');
-        host.appendChild(a); host.appendChild(b);
-        const obs = new MutationObserver(() => {});
-        obs.observe(host, {childList: true, characterData: true, subtree: true});
-        host.normalize();
-        const recs = obs.takeRecords();
-        ({
-          child_count: host.childNodes.length,
-          text: host.textContent,
-          dropped_disconnected: b.isConnected === false,
-          got_records: recs.length > 0
-        })
+        (() => {
+          const host = document.createElement('div');
+          const a = document.createTextNode('foo');
+          const b = document.createTextNode('bar');
+          host.appendChild(a); host.appendChild(b);
+          const obs = new MutationObserver(() => {});
+          obs.observe(host, {childList: true, characterData: true, subtree: true});
+          host.normalize();
+          const recs = obs.takeRecords();
+          return {
+            child_count: host.childNodes.length,
+            text: host.textContent,
+            dropped_disconnected: b.isConnected === false,
+            got_records: recs.length > 0
+          }
+        })()
       JS
       expect(result).to eq(
         'child_count' => 1, 'text' => 'foobar',
@@ -289,19 +319,23 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'Event legacy aliases' do
     it 'returnValue mirrors defaultPrevented and false triggers preventDefault' do
       result = session.evaluate_script(<<~JS)
-        const e = new Event('x', {cancelable: true});
-        const initial = e.returnValue;
-        e.returnValue = false;
-        ({ initial: initial, after: e.returnValue, prevented: e.defaultPrevented })
+        (() => {
+          const e = new Event('x', {cancelable: true});
+          const initial = e.returnValue;
+          e.returnValue = false;
+          return { initial: initial, after: e.returnValue, prevented: e.defaultPrevented }
+        })()
       JS
       expect(result).to eq('initial' => true, 'after' => false, 'prevented' => true)
     end
 
     it 'initCustomEvent sets type and detail' do
       result = session.evaluate_script(<<~JS)
-        const e = document.createEvent ? new CustomEvent('placeholder') : new CustomEvent('placeholder');
-        e.initCustomEvent('ready', true, false, {n: 7});
-        ({ type: e.type, detail_n: e.detail && e.detail.n, bubbles: e.bubbles })
+        (() => {
+          const e = document.createEvent ? new CustomEvent('placeholder') : new CustomEvent('placeholder');
+          e.initCustomEvent('ready', true, false, {n: 7});
+          return { type: e.type, detail_n: e.detail && e.detail.n, bubbles: e.bubbles }
+        })()
       JS
       expect(result).to eq('type' => 'ready', 'detail_n' => 7, 'bubbles' => true)
     end
@@ -344,19 +378,21 @@ RSpec.describe 'WebIDL reflection behaviour' do
   describe 'HTMLInputElement reflection' do
     it 'reflects string/boolean/unsigned-long attributes with correct defaults' do
       result = session.evaluate_script(<<~JS)
-        const mk = (attrs) => {
-          const i = document.createElement('input');
-          for (const k in attrs) i.setAttribute(k, attrs[k]);
-          return i;
-        };
-        const m = mk({}); m.multiple = true;
-        ({
-          accept: mk({accept: 'image/*'}).accept,
-          max: mk({max: '9'}).max,
-          size_default: mk({}).size,
-          multiple: m.multiple,
-          multiple_attr: m.getAttribute('multiple')
-        })
+        (() => {
+          const mk = (attrs) => {
+            const i = document.createElement('input');
+            for (const k in attrs) i.setAttribute(k, attrs[k]);
+            return i;
+          };
+          const m = mk({}); m.multiple = true;
+          return {
+            accept: mk({accept: 'image/*'}).accept,
+            max: mk({max: '9'}).max,
+            size_default: mk({}).size,
+            multiple: m.multiple,
+            multiple_attr: m.getAttribute('multiple')
+          }
+        })()
       JS
       expect(result).to eq(
         'accept' => 'image/*', 'max' => '9', 'size_default' => 20,
@@ -366,21 +402,25 @@ RSpec.describe 'WebIDL reflection behaviour' do
 
     it 'defaultValue reflects the content attribute, independent of the live value' do
       result = session.evaluate_script(<<~JS)
-        const i = document.createElement('input');
-        i.setAttribute('value', 'foo');
-        const before = i.defaultValue;
-        i.value = 'bar';
-        ({ before: before, default_after: i.defaultValue, live: i.value })
+        (() => {
+          const i = document.createElement('input');
+          i.setAttribute('value', 'foo');
+          const before = i.defaultValue;
+          i.value = 'bar';
+          return { before: before, default_after: i.defaultValue, live: i.value }
+        })()
       JS
       expect(result).to eq('before' => 'foo', 'default_after' => 'foo', 'live' => 'bar')
     end
 
     it 'indeterminate is an instance flag, not attribute-backed' do
       result = session.evaluate_script(<<~JS)
-        const i = document.createElement('input');
-        i.setAttribute('type', 'checkbox');
-        i.indeterminate = true;
-        ({ flag: i.indeterminate, no_attr: i.hasAttribute('indeterminate') })
+        (() => {
+          const i = document.createElement('input');
+          i.setAttribute('type', 'checkbox');
+          i.indeterminate = true;
+          return { flag: i.indeterminate, no_attr: i.hasAttribute('indeterminate') }
+        })()
       JS
       expect(result).to eq('flag' => true, 'no_attr' => false)
     end
@@ -398,26 +438,30 @@ RSpec.describe 'WebIDL reflection behaviour' do
 
     it 'valueAsNumber parses numeric input and stepUp/stepDown adjust by step' do
       result = session.evaluate_script(<<~JS)
-        const n = document.createElement('input'); n.setAttribute('type', 'number'); n.value = '42';
-        const s = document.createElement('input');
-        s.setAttribute('type', 'number'); s.setAttribute('step', '5'); s.value = '10';
-        s.stepUp(2);
-        const after_up = s.value;
-        s.stepDown(1);
-        ({ asNumber: n.valueAsNumber, after_up: after_up, after_down: s.value })
+        (() => {
+          const n = document.createElement('input'); n.setAttribute('type', 'number'); n.value = '42';
+          const s = document.createElement('input');
+          s.setAttribute('type', 'number'); s.setAttribute('step', '5'); s.value = '10';
+          s.stepUp(2);
+          const after_up = s.value;
+          s.stepDown(1);
+          return { asNumber: n.valueAsNumber, after_up: after_up, after_down: s.value }
+        })()
       JS
       expect(result).to eq('asNumber' => 42, 'after_up' => '20', 'after_down' => '15')
     end
 
     it 'labels collects label[for=id] plus ancestor labels' do
       len = session.evaluate_script(<<~JS)
-        const i = document.createElement('input');
-        i.id = 'fld';
-        const lab = document.createElement('label');
-        lab.setAttribute('for', 'fld');
-        document.body.appendChild(lab);
-        document.body.appendChild(i);
-        i.labels.length
+        (() => {
+          const i = document.createElement('input');
+          i.id = 'fld';
+          const lab = document.createElement('label');
+          lab.setAttribute('for', 'fld');
+          document.body.appendChild(lab);
+          document.body.appendChild(i);
+          return i.labels.length
+        })()
       JS
       expect(len).to eq(1)
     end

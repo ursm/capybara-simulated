@@ -96,6 +96,22 @@ impl RealmArena {
         kept.map_or(Entry::Viewport(at), Entry::Element)
     }
 
+    // …and as its window's `focus()` finds it: an element of its own, else its viewport, the focus kept in a frame of it let go
+    // of by each document down to there.
+    fn own_area(&mut self, realm: i32) -> Entry {
+        let kept = self.kept_area(realm);
+        if self.entry_realm(kept) == Some(realm) {
+            return kept;
+        }
+        let mut at = Some(realm);
+        while let Some(document) = at {
+            let focus = self.realm_state(document).and_then(|st| st.focus);
+            at = focus.and_then(|f| crate::focus::child_document_realm(self, f));
+            self.designate(document, None);
+        }
+        Entry::Viewport(realm)
+    }
+
     // The realm of the document `entry` is of.
     fn entry_realm(&self, entry: Entry) -> Option<i32> {
         match entry {
@@ -648,12 +664,12 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
 
 // `window.focus()` of realm `realm`'s window: HTML "run the focusing steps with current" (its navigable) — its document's
 // viewport, taken out of a frame of it that has the focus (Chrome 159, Firefox 162); but where the focus is not within it,
-// what its document kept focused, its viewport where it kept nothing (a browser's window regaining the focus refocuses
-// what had it). (HTML would designate the viewport there too, and blur a focused input of a page that calls
-// `window.focus()` on itself, which no browser does.) Nothing in the `blur` its Window is told as the focus goes into a
-// frame of it, which keeps the focus (Chrome, Firefox); nor, for the top-level window the focus stays within, in the
-// `blur` of any Window (both — a document between the two takes the focus as the text has it and Firefox does, Chrome's
-// going on to where it was bound).
+// the element of its own its document kept focused, its viewport where it kept none or the focus was in a frame of it (a
+// pop-up's `focus()` from its opener; Chrome 159, Firefox 162, 2026-12-28). (HTML would designate the viewport there too,
+// and blur a focused input of a page that calls `window.focus()` on itself, which no browser does.) Nothing in the `blur`
+// its Window is told as the focus goes into a frame of it, which keeps the focus (Chrome, Firefox); nor, for the top-level
+// window the focus stays within, in the `blur` of any Window (both — a document between the two takes the focus as the
+// text has it and Firefox does, Chrome's going on to where it was bound).
 fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     if arena.realm_document(realm).is_none() || !crate::focus::allow_focus_steps(arena, realm) {
@@ -666,7 +682,7 @@ fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     if chain.last() == Some(&realm) || going {
         return Some(());
     }
-    let area = if within { Entry::Viewport(realm) } else { arena.kept_area(realm) };
+    let area = if within { Entry::Viewport(realm) } else { arena.own_area(realm) };
     if arena.currently_focused_area(top) == Some(area) {
         return Some(());
     }

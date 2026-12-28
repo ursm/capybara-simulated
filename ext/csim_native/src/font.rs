@@ -817,35 +817,22 @@ pub(crate) fn forget_wanted(cid: i32) {
     WANTED.with(|w| w.borrow_mut().retain(|&((realm, _, _), _)| realm != cid));
 }
 
-// The SFNT a font file holds: a WOFF 1.0 container's tables inflated, a WOFF 2.0 one's Brotli stream decompressed
+// The SFNT a web font's file holds: a WOFF 1.0 container's tables inflated, a WOFF 2.0 one's Brotli stream decompressed
 // and its transformed glyf / loca (and hmtx) rebuilt, anything else as it is. None for a container that does not
-// decode, which a face then treats as no font at all.
+// decode, and for a font browsers refuse (font_check.rs), which a face then treats as no font at all.
 // A container whose header promises more than `MAX_SFNT` bytes is refused before anything is allocated for it, as
-// Chrome's font sanitiser (OTS) refuses a font past 30 MB — and a WOFF 1.0's tables must fit what its header promises.
+// Chrome's font sanitiser (OTS) refuses a font past 30 MB.
 pub(crate) fn sfnt(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
-    const MAX_SFNT: u64 = 30 << 20;
-    let u16_at = |at: usize| Some(u64::from(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?)));
-    let u32_at = |at: usize| Some(u64::from(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?)));
-    let total = u32_at(16).filter(|&t| t <= MAX_SFNT);
-    let unwrapped = match bytes.get(..4) {
-        Some(b"wOFF") => {
-            let (total, tables) = (total?, u16_at(12)?);
-            let mut size = 12 + 16 * tables;
-            for i in 0..tables as usize {
-                size += u32_at(44 + 20 * i + 12)?.next_multiple_of(4);
-            }
-            if size > total {
-                return None;
-            }
-            wuff::decompress_woff1(bytes)
-        }
-        Some(b"wOF2") => {
-            total?;
-            wuff::decompress_woff2(bytes)
-        }
-        _ => return Some(bytes.into()),
+    const MAX_SFNT: u32 = 30 << 20;
+    let total = bytes.get(16..20).map(|total| u32::from_be_bytes(total.try_into().unwrap()));
+    let fits = total.is_some_and(|total| total <= MAX_SFNT);
+    let sfnt = match bytes.get(..4)? {
+        b"wOFF" => fits.then(|| crate::font_check::woff1(bytes))??.into(),
+        // (…one said to hold less than it is itself refused: Chrome 159, Firefox 162)
+        b"wOF2" => total.filter(|&total| fits && total as usize >= bytes.len()).and_then(|_| wuff::decompress_woff2(bytes).ok())?.into(),
+        _ => std::borrow::Cow::from(bytes),
     };
-    unwrapped.ok().map(Into::into)
+    crate::font_check::is_font(&sfnt).then_some(sfnt)
 }
 // Capybara::Simulated::Native.font_sfnt(bytes) -> the SFNT `bytes` holds (`sfnt`), or nil.
 pub(crate) fn sfnt_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString) -> Result<Option<magnus::RString>, magnus::Error> {

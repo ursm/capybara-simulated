@@ -111,7 +111,7 @@ RSpec.describe 'a customizable select', :engine_global do
     end
 
     it 'reads as a line of text of each option, whatever boxes are in one' do
-      js("a.innerHTML = '<span>*</span><span>Apple</span>'; b.innerHTML = '<b>B</b> tail'; [c, g].map((e) => e.remove())")
+      js("(a.innerHTML = '<span>*</span><span>Apple</span>', b.innerHTML = '<b>B</b> tail', [c, g].map((e) => e.remove()))")
       expect(js('s.innerText')).to eq("*Apple\nB tail")
       click 's'
       expect(js('[s.innerText, a.innerText, b.innerText]')).to eq(["*Apple\nB tail", '*Apple', 'B tail'])
@@ -221,7 +221,7 @@ RSpec.describe 'a customizable select', :engine_global do
       expect_rect 'a', 301, 49, 91.17, 24
       expect_rect 's', 300, 20, 77.47, 28, within: 1.5
       keys :escape
-      js("st.textContent = '::picker(select) { display: grid }'; s.focus()")
+      js("(st.textContent = '::picker(select) { display: grid }', s.focus())")
       keys :enter
       expect_rect 'a', 301, 49, 91.17, 24
     end
@@ -290,7 +290,7 @@ RSpec.describe 'a customizable select', :engine_global do
       js('x.focus()')
       press 's'
       expect([open?, active]).to eq([false, 's'])
-      js("s.blur(); s.addEventListener('mousedown', () => { s.style.appearance = 'none'; })")
+      js("(s.blur(), s.addEventListener('mousedown', () => { s.style.appearance = 'none'; }))")
       press 's'
       expect(active).to eq('s')
     end
@@ -299,7 +299,7 @@ RSpec.describe 'a customizable select', :engine_global do
       js("s.addEventListener('mousedown', (e) => { if (e.target === s) e.preventDefault(); })")
       press 's'
       expect(open?).to be(false)
-      js("s.outerHTML = s.outerHTML; b.addEventListener('mouseup', (e) => e.preventDefault(), {once: true})")
+      js("(s.outerHTML = s.outerHTML, b.addEventListener('mouseup', (e) => e.preventDefault(), {once: true}))")
       press 's'
       press 'b'
       expect([open?, js('s.value')]).to eq([true, 'Apple'])
@@ -379,7 +379,7 @@ RSpec.describe 'a customizable select', :engine_global do
 
     it 'begins at the first option shown, the one selected being hidden' do
       ['hidden', 'style="visibility: hidden"'].each do |hidden|
-        js("s.innerHTML = '<option selected #{hidden}>Choose<option id=b>Banana<option id=d>Date'; s.focus()")
+        js("(s.innerHTML = '<option selected #{hidden}>Choose<option id=b>Banana<option id=d>Date', s.focus())")
         keys :enter
         expect(active).to eq('b')
         keys :down
@@ -417,7 +417,7 @@ RSpec.describe 'a customizable select', :engine_global do
     end
 
     it 'submits no form with Enter' do
-      js("s.outerHTML = '<form action=/go>' + s.outerHTML + '<button>go</button></form>'; s.focus()")
+      js("(s.outerHTML = '<form action=/go>' + s.outerHTML + '<button>go</button></form>', s.focus())")
       keys :enter
       expect([open?, session.current_path]).to eq([true, '/'])
     end
@@ -453,11 +453,11 @@ RSpec.describe 'a customizable select', :engine_global do
     end
 
     it 'closes the popovers it is not in, and is closed before the dialog it is in' do
-      js("document.body.insertAdjacentHTML('beforeend', '<div popover id=p>p</div><dialog id=dg></dialog>'); p.showPopover()")
+      js("(document.body.insertAdjacentHTML('beforeend', '<div popover id=p>p</div><dialog id=dg></dialog>'), p.showPopover())")
       press 's'
       expect(js("p.matches(':popover-open')")).to be(false)
       keys :escape
-      js('dg.append(s); dg.showModal()')
+      js('(dg.append(s), dg.showModal())')
       press 's'
       keys :escape
       expect([open?, js('dg.open')]).to eq([false, true])

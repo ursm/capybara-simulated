@@ -25,28 +25,30 @@ RSpec.describe 'adoptedStyleSheets ObservableArray + shadow encapsulation' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const cs = getComputedStyle(document.getElementById('target'));
-      const bg = () => cs.backgroundColor;
-      const s1 = new CSSStyleSheet(); s1.replaceSync('#target { background-color: lime !important }');
-      const s2 = new CSSStyleSheet(); s2.replaceSync('#target { background-color: blue !important }');
-      const nonc = document.createElement('style');
-      document.head.appendChild(nonc); nonc.sheet.insertRule('.x {}', 0);
-      const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-      document.adoptedStyleSheets = [s1];
-      const afterAssign = bg();
-      document.adoptedStyleSheets.push(s2);   // in-place: s2 last → wins
-      const afterPush = bg();
-      document.adoptedStyleSheets.pop();       // back to [s1]
-      const afterPop = bg();
-      JSON.stringify({
-        isArray:      Array.isArray(document.adoptedStyleSheets),
-        afterAssign,
-        afterPush,
-        afterPop,
-        nonConstructed: err(() => document.adoptedStyleSheets.push(nonc.sheet)),   // NotAllowedError
-        notASheet:      err(() => document.adoptedStyleSheets.push('foo')),        // TypeError
-        finalLen:       document.adoptedStyleSheets.length,                        // unchanged by the throws
-      });
+      (() => {
+        const cs = getComputedStyle(document.getElementById('target'));
+        const bg = () => cs.backgroundColor;
+        const s1 = new CSSStyleSheet(); s1.replaceSync('#target { background-color: lime !important }');
+        const s2 = new CSSStyleSheet(); s2.replaceSync('#target { background-color: blue !important }');
+        const nonc = document.createElement('style');
+        document.head.appendChild(nonc); nonc.sheet.insertRule('.x {}', 0);
+        const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
+        document.adoptedStyleSheets = [s1];
+        const afterAssign = bg();
+        document.adoptedStyleSheets.push(s2);   // in-place: s2 last → wins
+        const afterPush = bg();
+        document.adoptedStyleSheets.pop();       // back to [s1]
+        const afterPop = bg();
+        return JSON.stringify({
+          isArray:      Array.isArray(document.adoptedStyleSheets),
+          afterAssign,
+          afterPush,
+          afterPop,
+          nonConstructed: err(() => document.adoptedStyleSheets.push(nonc.sheet)),   // NotAllowedError
+          notASheet:      err(() => document.adoptedStyleSheets.push('foo')),        // TypeError
+          finalLen:       document.adoptedStyleSheets.length,                        // unchanged by the throws
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['isArray']).to be true
@@ -62,25 +64,27 @@ RSpec.describe 'adoptedStyleSheets ObservableArray + shadow encapsulation' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      // An !important document rule that would otherwise win the cascade everywhere.
-      const docSheet = new CSSStyleSheet();
-      docSheet.replaceSync('#target { background-color: lime !important }');
-      document.adoptedStyleSheets = [docSheet];
+      (() => {
+        // An !important document rule that would otherwise win the cascade everywhere.
+        const docSheet = new CSSStyleSheet();
+        docSheet.replaceSync('#target { background-color: lime !important }');
+        document.adoptedStyleSheets = [docSheet];
 
-      const host = document.createElement('div');
-      document.body.appendChild(host);
-      const shadow = host.attachShadow({mode: 'open'});
-      shadow.innerHTML = '<span id="target">y</span><style>#target { background-color: red }</style>';
-      const shadowTarget = getComputedStyle(shadow.querySelector('#target')).backgroundColor;
-      const docTarget    = getComputedStyle(document.getElementById('target')).backgroundColor;
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const shadow = host.attachShadow({mode: 'open'});
+        shadow.innerHTML = '<span id="target">y</span><style>#target { background-color: red }</style>';
+        const shadowTarget = getComputedStyle(shadow.querySelector('#target')).backgroundColor;
+        const docTarget    = getComputedStyle(document.getElementById('target')).backgroundColor;
 
-      // Adopt a sheet into the shadow tree; it must not affect the document's #target.
-      const shSheet = new CSSStyleSheet();
-      shSheet.replaceSync('#target { background-color: blue !important }');
-      shadow.adoptedStyleSheets.push(shSheet);
-      const shadowAfter = getComputedStyle(shadow.querySelector('#target')).backgroundColor;
-      const docAfter    = getComputedStyle(document.getElementById('target')).backgroundColor;
-      JSON.stringify({ shadowTarget, docTarget, shadowAfter, docAfter });
+        // Adopt a sheet into the shadow tree; it must not affect the document's #target.
+        const shSheet = new CSSStyleSheet();
+        shSheet.replaceSync('#target { background-color: blue !important }');
+        shadow.adoptedStyleSheets.push(shSheet);
+        const shadowAfter = getComputedStyle(shadow.querySelector('#target')).backgroundColor;
+        const docAfter    = getComputedStyle(document.getElementById('target')).backgroundColor;
+        return JSON.stringify({ shadowTarget, docTarget, shadowAfter, docAfter });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['shadowTarget']).to eq('rgb(255, 0, 0)')   # shadow rule wins; document !important doesn't leak in

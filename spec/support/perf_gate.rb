@@ -291,7 +291,7 @@ module PerfGate
 
   # A pure-V8 arithmetic loop — no DOM, no driver code. Its wall is the machine's
   # raw JS throughput this run, the denominator that normalizes the workload wall.
-  CALIB_JS = 'let s = 0; for (let i = 0; i < 3000000; i++) { s += (i * 7) % 13; } s'
+  CALIB_JS = '(() => { let s = 0; for (let i = 0; i < 3000000; i++) { s += (i * 7) % 13; } return s; })()'
 
   # The counters the hard gate holds — deliberately only the LAYOUT/REUSE hot-path
   # signals. The parser's tree generation (essentially a node count) and the

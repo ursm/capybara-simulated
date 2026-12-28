@@ -196,11 +196,13 @@ impl Animations {
     // pending is in the pending phase (css-transitions-2), owing `transitionrun` from idle and `transitionstart` only once
     // its start time commits, after the animation frame callbacks of the update that saw it (`commit_pending`) — the
     // before phase's events, which are a pending one's: from its hold time it read as running, its `transitionstart` sent
-    // ahead of the callbacks. A cancel from it owes `transitionrun` then `transitioncancel`, as Firefox sends them.
+    // ahead of the callbacks. (…one that has started and is pending again, paused or reversed, is where its hold time has it:
+    // it ends once, Chrome 159 and Firefox 162, 2026-12-28.) A cancel from it owes `transitionrun` then `transitioncancel`, as
+    // Firefox sends them.
     fn css_phase(&self, id: AnimationId, canceling: bool) -> (Phase, Option<f64>) {
         let Some(a) = self.animations.get(&id) else { return (Phase::Idle, None) };
-        let transition = a.css.as_ref().is_some_and(|c| matches!(c.kind, CssKind::Transition(_)));
-        if !canceling && transition && a.pending.is_some() {
+        let starting = a.css.as_ref().is_some_and(|c| matches!(c.kind, CssKind::Transition(_)) && matches!(c.previous.0, Phase::Idle | Phase::Before));
+        if !canceling && starting && a.pending.is_some() {
             return (Phase::Before, None);
         }
         match a.effect.and_then(|e| self.effects.get(&e)).map(|e| &e.timing) {

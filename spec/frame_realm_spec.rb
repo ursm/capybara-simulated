@@ -272,7 +272,7 @@ RSpec.describe 'cross-origin WindowProxy same-origin policy' do
   # life. (A cross-origin-aware API like showPicker detects the embedding via the
   # driver-internal raw-window unwrap, not web `top.origin`.)
   it 'gives a cross-origin child SecurityError on top.origin / parent.document, not its own origin', :every_host_local do
-    session.evaluate_script(<<~JS)
+    session.execute_script(<<~JS)
       window.__r = 'none';
       window.addEventListener('message', (e) => { window.__r = e.data; });
       const f = document.createElement('iframe');
@@ -306,7 +306,7 @@ RSpec.describe 'postMessage cross-document origin' do
   before { session.visit '/' }
 
   it 'delivers only matching-targetOrigin messages and sets event.origin to the sender' do
-    session.evaluate_script(<<~JS)
+    session.execute_script(<<~JS)
       window.__msgs = [];
       window.addEventListener('message', (e) => { window.__msgs.push(e.data + '@' + e.origin); });
       const f = document.createElement('iframe');
@@ -349,7 +349,7 @@ RSpec.describe 'postMessage cross-document origin' do
   # `setTimeout(0)` chain has finished, not after the whole chain drains. (Same
   # contract as settimeout-detached-iframe's attached half.)
   it "an attached child frame's 0ms timer fires within the parent's nested timer chain" do
-    session.evaluate_script(<<~JS)
+    session.execute_script(<<~JS)
       window.__attachedRan = false;
       const f = document.createElement('iframe');
       document.body.appendChild(f);

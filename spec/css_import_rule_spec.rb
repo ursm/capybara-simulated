@@ -35,19 +35,21 @@ RSpec.describe 'CSSImportRule + stylesheet removal' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const sheet = document.styleSheets[0];
-      const rule  = sheet.cssRules[0];
-      const child = rule.styleSheet;
-      const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-      JSON.stringify({
-        isImport:      rule instanceof CSSImportRule,
-        href:          rule.href,
-        supports:      rule.supportsText,
-        childIsSheet:  child instanceof CSSStyleSheet,
-        childParent:   child && child.parentStyleSheet === sheet,
-        childOwner:    child && child.ownerRule === rule,
-        childReplace:  err(() => child.replaceSync('.x{}')),   // NotAllowedError (non-constructed)
-      });
+      (() => {
+        const sheet = document.styleSheets[0];
+        const rule  = sheet.cssRules[0];
+        const child = rule.styleSheet;
+        const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
+        return JSON.stringify({
+          isImport:      rule instanceof CSSImportRule,
+          href:          rule.href,
+          supports:      rule.supportsText,
+          childIsSheet:  child instanceof CSSStyleSheet,
+          childParent:   child && child.parentStyleSheet === sheet,
+          childOwner:    child && child.ownerRule === rule,
+          childReplace:  err(() => child.replaceSync('.x{}')),   // NotAllowedError (non-constructed)
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['isImport']).to be true
@@ -63,10 +65,12 @@ RSpec.describe 'CSSImportRule + stylesheet removal' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const before = getComputedStyle(document.documentElement).backgroundColor;
-      document.getElementById('style').remove();
-      const after = getComputedStyle(document.documentElement).backgroundColor;
-      JSON.stringify({ before, after });
+      (() => {
+        const before = getComputedStyle(document.documentElement).backgroundColor;
+        document.getElementById('style').remove();
+        const after = getComputedStyle(document.documentElement).backgroundColor;
+        return JSON.stringify({ before, after });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['before']).to eq('rgb(0, 255, 0)')    # lime, from the <style> rule
