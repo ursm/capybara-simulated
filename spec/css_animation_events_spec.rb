@@ -432,6 +432,26 @@ RSpec.describe 'CSS animation and transition events' do
     ])
   end
 
+  # (Chrome 159 and Firefox 162, 2026-12-28)
+  it 'starts and ends a transition once, however often it is played again' do
+    s = page('<style>.fade { transition: opacity 200ms linear }</style><div id="b" class="fade"></div>')
+    told = ->(change) {
+      s.evaluate_async_script(<<~JS)
+        const done = arguments[0], log = [], listening = new AbortController();
+        for (const t of ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel']) b.addEventListener(t, (e) => log.push(t), {signal: listening.signal});
+        b.style.opacity = b.style.opacity === '0' ? 1 : 0;
+        const [transition] = b.getAnimations();
+        setTimeout(() => { #{change} }, 90);
+        setTimeout(() => { listening.abort(); done(log); }, 700);
+      JS
+    }
+    expect([
+      'transition.pause(); setTimeout(() => transition.play(), 100);',
+      'transition.updatePlaybackRate(2);',
+      'transition.reverse();'
+    ].map(&told)).to eq([%w[transitionrun transitionstart transitionend]] * 3)
+  end
+
   # The rendering updates a browser makes while a timer of the page's is still to come (Chrome 159, Firefox 162, 2026-12-28): the
   # style a script changed starts its animation in the next one, and its events are sent as it comes to them.
   describe 'ahead of a timer due later' do

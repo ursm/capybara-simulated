@@ -575,6 +575,8 @@
 - `commitStyles()` writes a length in `em` by the font the animation's own effect stack gives, and adds in no animation below it
   that is over.
 - A CSS animation ends when its element is moved to where no rule names it.
+- A transition paused, reversed or given another playback rate as it runs sends no second `transitionstart` and
+  `transitionend`.
 - A CSS animation or transition starts, and sends its events, while a `setTimeout` is still to come: a page that gives an
   `animationstart` or a `transitionend` 100 ms to arrive has it by then.
 - `getKeyframes()` reports each value serialized (`matrix(2, 0, 0, 2, 0, 0)`, `red`), as CSSOM does, not as it was written.
