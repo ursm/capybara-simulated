@@ -292,6 +292,8 @@
   numbers with a space between them (`12 34`) too.
 - A `matrix()` or a `matrix3d()` under `zoom` is moved as far as the zoom has it, and a `zoom` between an element and the parent it
   inherits a length from is counted, as in Chrome. `computedStyleMap()` tells lengths unzoomed, as `getComputedStyle` does.
+- `polygon(round 10px, …)` rounds the corners of a `clip-path` or an `offset-path`, as in Chrome, and an `offset-path` takes a fill rule
+  in its `polygon()` and `shape()`.
 - `CSS.supports('at-rule(@layer)')`, `font-format(woff2)` and `font-tech(variations)`, and `@supports` of them, answer as in a browser, and
   a `src` of an `@font-face` whose `format()` or `tech()` is of none of those is passed over with no request.
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
