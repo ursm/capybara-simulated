@@ -455,6 +455,18 @@ RSpec.describe "a text's ink" do
     expect(red.(100...210, 0...150)).to match([be_within(2).of(177), be_within(2).of(204)])
   end
 
+  # (…where the font has no such mark, but has the letter with it: Chrome and Firefox)
+  it 'draws a letter and a mark as the one character they make' do
+    decomposed = ['n&#x303;', 'e&#x302;', 'A&#x30A;']
+    composed   = %w[ñ ê Å]
+    cells      = (decomposed + composed).map.with_index {|c, i| %(<p style="left: #{(i % 3) * 100}px; top: #{(i / 3) * 100}px; font: 40px/100px monospace">#{c}</p>) }
+    image      = screenshot(page(cells.join))
+    ink        = ->(top) { (0...300).to_a.product((0...100).to_a).select {|x, y| image[x, top + y][0] < 128 } }
+
+    expect(ink.(0)).to eq(ink.(100))
+    expect(ink.(0)).not_to be_empty
+  end
+
   # (…a stroke down the line, the corner of a bracket and the dot of a comma: Chrome and Firefox, within 2px)
   it 'draws an upright character in its vertical form' do
     chars  = %w[ー 「 、]

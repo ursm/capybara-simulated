@@ -34,7 +34,7 @@ pub(crate) mod grid;
 pub(crate) mod justify;
 pub(crate) mod ruby;
 pub(crate) use justify::{Justify, LineAlign};
-use justify::{ALIGN_END, ALIGN_JUSTIFY, ALIGN_MIDDLE, ALIGN_RIGHT, ALIGN_START, GapKind, LineGap, LineGaps, Stretch};
+use justify::{ALIGN_END, ALIGN_JUSTIFY, ALIGN_MIDDLE, ALIGN_RIGHT, ALIGN_START, GapKind, LineGap, LineGaps};
 use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
@@ -3712,45 +3712,61 @@ fn line_layout(
                 let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|g| g.kind == GapKind::Space && g.x >= x + w - 0.01));
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if space_after { BESIDE_AFTER } else { 0 } | if space_after && !spreads { BESIDE_PLAIN } else { 0 };
                 let beside = beside | if styles_line(line_no) { ON_FIRST_LINE } else { 0 } | if white { WHITE_ALONE } else { 0 };
-                let several;
-                let whole = [Stretch { start, end, pen: 0.0, left: 0.0, width: w + inside.len() as f64 * extra, spaces: inside.len(), room: [0.0; 2] }];
-                let stretches = if inside.iter().all(|g| g.kind == GapKind::Space) {
-                    &whole[..]
-                } else {
-                    several = justify::stretches(start, end, x, w, inside, extra, level % 2 == 1, line_rtl.get());
-                    &several[..]
+                let spaces = match &order {
+                    Some(o) => o.spaces(item),
+                    None => [white_from - x, 0.0],
                 };
-                for (k, stretch) in stretches.iter().enumerate() {
-                    let on_line = (texts.len() - line_rows) as f64;
-                    let beside = beside | if k > 0 { BESIDE_BEFORE } else { 0 };
-                    let beside = if k + 1 < stretches.len() { beside & !BESIDE_PLAIN | BESIDE_AFTER } else { beside };
-                    let left = left + stretch.left;
-                    let justify = if stretch.spaces > 0 { extra } else { 0.0 };
-                    let mut row = [0.0; TEXT_ROW_LEN];
-                    row[..16].copy_from_slice(&[ri as f64, stretch.start as f64, stretch.end as f64, left + rx, total + ry, total + over_of(hung) + ry, stretch.width + stretch.room[1], justify, x + stretch.pen, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(if k > 0 { level } else { before }), f64::from(if k + 1 < stretches.len() { level } else { after })]);
-                    row[TEXT_ROW_SPREAD] = if runs[ri].justify == Justify::Never { 0.0 } else { extra };
-                    let spaces = match &order {
-                        Some(o) => o.spaces(item),
-                        None => [white_from - x, 0.0],
-                    };
-                    // (…the white space on either side of the piece, beside its first cell and its last)
-                    row[TEXT_ROW_SPACES] = if k == 0 { spaces[0] - stretch.left } else { 0.0 };
-                    row[TEXT_ROW_SPACES + 1] = if k + 1 == stretches.len() { spaces[1] - if order.is_some() { stretch.left } else { 0.0 } } else { 0.0 };
-                    row[TEXT_ROW_ROOM..TEXT_ROW_MARKS].copy_from_slice(&stretch.room);
+                // A word goes on in the row of the one before it where nothing parts the two but a space of their own run — of one
+                // level, and never a right-to-left one, whose next piece is on its left; where no room is spread over the line.
+                if extra == 0.0 && !white && this_line && level % 2 == 0 {
                     // (…a `break-spaces` run's spaces are text on the line, as its words are)
-                    let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
-                    let spaced = |at: f64| unspaced == 0.0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
-                    // (…of one level, and never a right-to-left one, whose next piece is on its left)
-                    match texts.last_mut().filter(|l| !white && this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
-                        Some(last) => {
-                            last[2] = end as f64;
-                            last[6] = row[3] + row[6] - last[3];
-                            last[10] = f64::from(last[10] as u8 & (BESIDE_BEFORE | ON_FIRST_LINE) | beside & (BESIDE_AFTER | BESIDE_PLAIN));
-                            last[15] = row[15];
-                            last[TEXT_ROW_SPACES + 1] = row[3] + row[TEXT_ROW_SPACES + 1] - last[3];
-                        }
-                        None => texts.push(row),
+                    let unspaced = usize::from(!breaks_spaces(runs[ri].ws_mode));
+                    let spaced = |at: usize| unspaced == 0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at)) == Some(&0x20);
+                    let (y, level) = (total + over_of(hung) + ry, f64::from(level));
+                    if let Some(last) = texts.last_mut().filter(|l| l[2] as usize + unspaced == start && l[0] == ri as f64 && l[5] == y && l[13] == level && l[15] == level && spaced(l[2] as usize)) {
+                        last[2] = end as f64;
+                        last[6] = left + rx + w - last[3];
+                        last[10] = f64::from(last[10] as u8 & (BESIDE_BEFORE | ON_FIRST_LINE) | beside & (BESIDE_AFTER | BESIDE_PLAIN));
+                        last[15] = f64::from(after);
+                        last[TEXT_ROW_SPACES + 1] = left + rx + spaces[1] - last[3];
+                        continue;
                     }
+                }
+                // …else in one of its own, the white space on either side of it beside it.
+                let on_line = texts.len() - line_rows;
+                let mut row = [0.0; TEXT_ROW_LEN];
+                row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, w + inside.len() as f64 * extra, if inside.is_empty() { 0.0 } else { extra }, x, line_h, f64::from(beside), on_line as f64, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
+                row[TEXT_ROW_SPREAD] = if runs[ri].justify == Justify::Never { 0.0 } else { extra };
+                row[TEXT_ROW_SPACES..TEXT_ROW_ROOM].copy_from_slice(&spaces);
+                if inside.iter().all(|g| g.kind == GapKind::Space) {
+                    texts.push(row);
+                    continue;
+                }
+                // (…or in one for each stretch no room goes in within but at its spaces)
+                let stretches = justify::stretches(start, end, x, w, inside, extra, level % 2 == 1, line_rtl.get());
+                let last = stretches.len() - 1;
+                for (k, stretch) in stretches.iter().enumerate() {
+                    let mut row = row;
+                    [row[1], row[2]] = [stretch.start as f64, stretch.end as f64];
+                    row[3] += stretch.left;
+                    row[6] = stretch.width + stretch.room[1];
+                    row[7] = if stretch.spaces > 0 { extra } else { 0.0 };
+                    row[8] += stretch.pen;
+                    row[11] = (on_line + k) as f64;
+                    row[TEXT_ROW_SPACES] = if k == 0 { spaces[0] - stretch.left } else { 0.0 };
+                    row[TEXT_ROW_SPACES + 1] = if k == last { spaces[1] - if order.is_some() { stretch.left } else { 0.0 } } else { 0.0 };
+                    row[TEXT_ROW_ROOM..TEXT_ROW_MARKS].copy_from_slice(&stretch.room);
+                    let mut beside = beside;
+                    if k > 0 {
+                        beside |= BESIDE_BEFORE;
+                        row[14] = row[13];
+                    }
+                    if k < last {
+                        beside = beside & !BESIDE_PLAIN | BESIDE_AFTER;
+                        row[15] = row[13];
+                    }
+                    row[10] = f64::from(beside);
+                    texts.push(row);
                 }
             }
             // …and the room it has, where what is past that is cut, after the inline boxes on it.
@@ -6265,6 +6281,9 @@ pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -
 }
 // Whether the conjoining jamo `next` is in the syllable of the jamo or the syllable `last` (UAX #29 GB6-GB8, UAX #14 LB26).
 fn is_one_syllable(last: u32, next: u32) -> bool {
+    if !matches!(next, 0x1100..=0x11FF | 0xA960..=0xD7FB) {
+        return false;
+    }
     let of = |cp: u32| match cp {
         0x1100..=0x115F | 0xA960..=0xA97C => 'L',
         0x1160..=0x11A7 | 0xD7B0..=0xD7C6 => 'V',

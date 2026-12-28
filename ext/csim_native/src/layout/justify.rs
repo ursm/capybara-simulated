@@ -136,7 +136,13 @@ impl LineGaps {
         }
     }
     // A space goes down at `x`.
+    #[inline]
     pub(super) fn space(&mut self, x: f64, justify: Justify) {
+        if self.on {
+            self.widen(x, justify);
+        }
+    }
+    fn widen(&mut self, x: f64, justify: Justify) {
         self.settle_character();
         if self.takes_space(justify) {
             if justify == Justify::Characters && self.plain {
@@ -163,10 +169,11 @@ impl LineGaps {
         (self.plain, self.solid) = (true, self.placed.len());
     }
     // The word `text[start..end]` of `run` goes down at `at`, what is held before it settled.
+    #[inline]
     pub(super) fn word(&mut self, run: &Run, text: &[u16], start: usize, end: usize, at: f64) -> Option<()> {
-        if !self.on {
-            return Some(());
-        }
+        if self.on { self.spread(run, text, start, end, at) } else { Some(()) }
+    }
+    fn spread(&mut self, run: &Run, text: &[u16], start: usize, end: usize, at: f64) -> Option<()> {
         self.filled = true;
         let before = self.placed.len() + self.held.len();
         let word = &text[start..end];
@@ -225,7 +232,7 @@ impl LineGaps {
                 self.settle_character();
                 self.hold_space(pen(k)?, justify);
             } else if crate::font::zero_width(c) {
-                self.settle();
+                // (…nothing of the line: a ZERO WIDTH SPACE it ends in leaves what is before it at its end)
             } else if characters && !crate::unicode::is_cursive(c) || justify == Justify::Auto && crate::unicode::is_spread(c) {
                 self.settle();
                 if self.plain {

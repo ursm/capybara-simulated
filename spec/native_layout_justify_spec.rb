@@ -131,6 +131,12 @@ RSpec.describe 'native layout justification' do
     expect(places('<div style="width: 200px; text-align-last: justify; white-space: break-spaces"> </div>')).to eq([[0, 6]])
   end
 
+  # (Chrome and Firefox: `語` ends flush with the line's edge.)
+  it 'has none before a ZERO WIDTH SPACE its line ends in' do
+    line = '<div style="width: 60px; font: 16px/24px Noto Sans CJK JP; text-align: justify">日本 語&#8203;漢字かなカナ</div>'
+    expect(places(line)[3]).to eq([44, 16])
+  end
+
   # (Each character's place and width; Chrome's, within a pixel, whose spaces go on after the room of the character before them.)
   it "has each character's room after it" do
     line = '<div style="width: 200px; font-family: Noto Sans CJK JP; text-align-last: justify; text-justify: inter-character">aaa bbb cc</div>'

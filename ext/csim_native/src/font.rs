@@ -765,7 +765,7 @@ impl FontMetrics {
     // Whether its own face sets every character of `text` itself, ASCII all of them (`ascii_own`).
     fn sets_whole(&self, text: &[u16]) -> bool {
         let own = self.ascii_own;
-        text.iter().all(|&u| u < 0x80) && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
+        text.iter().fold(0, |any, &u| any | u) < 0x80 && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
     }
     // …its characters each by the advance it has (`measured`), or as this face sets it.
     #[allow(clippy::too_many_arguments)]
@@ -948,7 +948,12 @@ fn flag(cp: u32, prev: i64) -> bool {
 // What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
 // comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph, or an emoji
 // variation selector after nothing that has such a presentation.
+#[inline]
 fn after(cp: u32, prev: i64) -> i64 {
+    // (…a character that goes on no sequence, as nearly every one is: a letter of Latin, an ideograph)
+    if cp < 0xA0 || (0x2E80..0xFE00).contains(&cp) && prev != 0x200D { i64::from(cp) } else { after_sequence(cp, prev) }
+}
+fn after_sequence(cp: u32, prev: i64) -> i64 {
     match () {
         _ if flag(cp, prev) || cp == 0x200D && !ends_pictograph(prev) => -1,
         _ if cp == 0xFE0F && !ends_pictograph(prev) && !is_keycap_base(prev) => -1,

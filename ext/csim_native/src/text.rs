@@ -295,6 +295,16 @@ struct Run {
     synthesis: Synthesis,
     palette: Option<Arc<Palette>>,
 }
+impl Run {
+    // Whether the letter it ends in and the marks on it make one character its face has with the mark `c` after them (NFC).
+    fn composes(&self, c: char) -> bool {
+        let is_mark = |c: char| crate::unicode::is_combining_mark(c.into());
+        let Some((from, _)) = self.text.char_indices().rfind(|&(_, c)| !is_mark(c)) else { return false };
+        let letter = self.text[from..].chars().chain([c]);
+        let mut composed = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize_iter(letter);
+        matches!((composed.next(), composed.next()), (Some(one), None) if self.face.maps(one))
+    }
+}
 
 // A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
 // 0.8, and CSS Fonts 4 §6.6 says only "scaled").
@@ -474,6 +484,12 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
         let sequence = sequence_after(c, &mut chars);
         let next = sequence.chars().next().map(u32::from);
+        // (…a mark whose letter's face has the two as one character, which the shaper sets: `n\u{303}` is the face's own `ñ`)
+        if let Some(run) = out.last_mut().filter(|run| crate::unicode::is_combining_mark(c.into()) && run.composes(c)) {
+            run.text.push(c);
+            run.text.push_str(&sequence);
+            continue;
+        }
         let Some((own, scale, synthesis, palette)) = face_of_handle(handle, c, next) else { continue };
         let (face, scale, synthesis) = match fallback_for(&own, c, presentation(next)) {
             Some(fallback) => {
