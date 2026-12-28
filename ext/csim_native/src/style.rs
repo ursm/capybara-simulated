@@ -6234,6 +6234,9 @@ fn font_face_src(src: &style::font_face::SourceList) -> String {
             if let Some(hint) = &u.format_hint {
                 text.push_str(&format!(" format({})", hint.to_css_string()));
             }
+            if !u.tech_flags.is_empty() {
+                text.push_str(&format!(" tech({})", u.tech_flags.to_css_string()));
+            }
             text
         }
         Source::Local(name) => format!("local({})", name.to_css_string()),
