@@ -10,6 +10,11 @@
 - An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
   sets next.
 
+### Network
+
+- A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
+  refused or not whatever the app's speed.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content

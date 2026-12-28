@@ -6014,11 +6014,13 @@ module Capybara
         end
         id
       end
-      # …its answer come (`r`, rack_fetch's, nil a network error), its reservation let go: a worker's into its inbox, a
-      # realm's for the window's next drain — none of a request let go meanwhile (a reset's, a page's document gone).
+      # …its answer come (`r`, rack_fetch's, nil a network error): a worker's into its inbox, a realm's for the window's
+      # next drain — none of a request let go meanwhile (a reset's, a page's document gone). Its reservation is let go as its
+      # client takes the answer, on its own event loop, not here on the request's thread: a script that begins two fetches
+      # in one task finds the first one's bytes in flight still, however soon the app answered it.
       private def keepalive_answered(id, r)
         @keepalive_lock.synchronize do
-          group = Native.keepalive_release(id) or return
+          group = Native.keepalive_answered(id) or return
           if group.negative?
             ask_worker(-group, {kind: 'keepalive', id: id, response: r})
           else
@@ -6037,7 +6039,8 @@ module Capybara
         group.positive? ? @runtime.frame_realm_present?(group) : @workers.key?(-group)
       end
       # …and the answers come, each to its realm on a task of its own (fetch.js `deliverKeepalive`) — one of a frame still
-      # loading kept until its document is there to take it, one of a realm gone dropped: how many delivered.
+      # loading kept until its document is there to take it, one of a realm gone, or let go meanwhile, dropped: how many
+      # delivered.
       def deliver_keepalives
         return 0 if @keepalive_done.empty?
 
@@ -6045,6 +6048,8 @@ module Capybara
         later, done = done.partition {|_, realm, _| !realm.zero? && !@runtime.frame_realm_alive?(realm) && @runtime.frame_realm_present?(realm) }
         @keepalive_lock.synchronize { @keepalive_done.unshift(*later) } unless later.empty?
         done.each do |id, realm, r|
+          next unless Native.keepalive_release(id)
+
           @runtime.realm_call(realm, 'deliverKeepalive', id, r) if realm.zero? || @runtime.frame_realm_alive?(realm)
         end
         done.size
@@ -10191,7 +10196,8 @@ module Capybara
               rt.call('swClientNavigateResult', msg[:nav_id], msg[:url], msg[:client], msg[:error])
             elsif msg.is_a?(Hash) && msg[:kind] == 'keepalive'
               # A keepalive request of this worker's answered (`keepalive_answered`): its fetch's promise settled on a task
-              # of its own (fetch.js `deliverKeepalive`).
+              # of its own (fetch.js `deliverKeepalive`), its bytes in flight no more.
+              Native.keepalive_release msg[:id]
               rt.call('deliverKeepalive', msg[:id], msg[:response])
             elsif msg.is_a?(Hash) && msg[:kind] == 'sw_client_settled'
               # A reserved client execution ready, or discarded: the `clients.get` of it this worker waits on settled
@@ -10308,6 +10314,8 @@ module Capybara
         # registry's worker shares — and its holds let go: a release a successor parked at Try Activate waits for, its
         # wakeup posted below)
         @worker_host.worker_ended(handle)
+        # (…its keepalive requests go on, answering no one)
+        Native.keepalive_retire_worker @keepalive_session, handle
         # A service worker exiting with a lifecycle event still to come or OPEN — a raise on this
         # thread, `self.close()` during a parked install waitUntil, a terminate — can
         # never settle it itself, and the client timeline parked on its marker
