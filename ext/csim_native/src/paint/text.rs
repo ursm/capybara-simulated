@@ -368,7 +368,7 @@ impl Painter<'_> {
 
     // Which of the characters of `text`, written in `owner`, stand upright in its line — empty for a horizontal line: none in
     // a sideways one, all of them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
-    fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
+    pub(super) fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
         let Some(style) = self.style(owner.element, owner.pseudo) else { return Vec::new() };
         let mode = style.writing_mode;
         if !mode.is_vertical() {

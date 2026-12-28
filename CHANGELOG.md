@@ -18,6 +18,8 @@
 - Bold or italic text in a script its font lacks is bold or slanted, and no longer drawn plain.
 - A line cut by `text-overflow: ellipsis`, or by another string, ends in it, and so does the last line `-webkit-line-clamp` shows:
   the text was cut off at the box's edge.
+- An image or an inline-block that leaves the ellipsis no room is hidden by it, the lines of a vertical block have one, so has a line
+  whose padding alone goes past its box, and `text-overflow` takes two values, one for each side.
 
 ### Layout
 

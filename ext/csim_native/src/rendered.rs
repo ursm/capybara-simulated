@@ -94,6 +94,10 @@ impl RealmArena {
     }
 }
 impl Skipped {
+    // Box `id` hidden too, with all it holds.
+    pub(crate) fn hide(&mut self, id: NodeId) {
+        self.0.insert(id, true);
+    }
     // Whether `id` — an element, a generated box, a text — is in skipped contents, or a box hidden for where its anchor is.
     pub(crate) fn node(&mut self, arena: &RealmArena, id: NodeId) -> bool {
         if let Some(&skipped) = self.0.get(&id) {

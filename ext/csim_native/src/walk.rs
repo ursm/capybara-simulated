@@ -104,9 +104,15 @@ pub(crate) fn line_clamp(style: &ComputedValues) -> u32 {
 
 // Whether the lines of a block container of this style are cut at their end (CSS Overflow 4 §4.1).
 fn cuts_lines(style: &ComputedValues) -> bool {
-    !matches!(style.get_text().text_overflow.second, style::values::specified::text::TextOverflowSide::Clip)
-        && style.get_box().overflow_x != style::computed_values::overflow_x::T::Visible
-        && !style.writing_mode.is_vertical()
+    let sides = &style.get_text().text_overflow;
+    [&sides.first, &sides.second].iter().any(|side| !matches!(side, style::values::specified::text::TextOverflowSide::Clip)) && clips_lines(style)
+}
+// …which what goes past it shows past where its overflow along its lines is visible.
+pub(crate) fn clips_lines(style: &ComputedValues) -> bool {
+    use style::computed_values::overflow_x::T as Overflow;
+    let own = style.get_box();
+    let along = if style.writing_mode.is_vertical() { own.overflow_y } else { own.overflow_x };
+    along != Overflow::Visible
 }
 
 // Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
@@ -1324,7 +1330,7 @@ enum Kw {
     Other,
 }
 // Whether the lines of a box of writing mode `wm` and style `style` align on the central baseline (`Walk::central_baseline`).
-fn central_lines(wm: u8, style: &ComputedValues) -> bool {
+pub(crate) fn central_lines(wm: u8, style: &ComputedValues) -> bool {
     use crate::writing_modes::{WM_VERTICAL_LR, WM_VERTICAL_RL};
     use style::computed_values::text_orientation::T as TextOrientation;
     matches!(wm, WM_VERTICAL_RL | WM_VERTICAL_LR) && style.get_inherited_box().text_orientation != TextOrientation::Sideways

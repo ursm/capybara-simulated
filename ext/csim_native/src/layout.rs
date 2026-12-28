@@ -2118,14 +2118,17 @@ pub(crate) const LINE_ITSELF: u8 = 32;
 // (`Input::cuts_lines`) or are clamped: how far into it the line's content starts and ends for its characters, and 1 for its
 // `justify` on the last line a clamped one shows (`CutLine`).
 const LINE_ROOM: u8 = 64;
+// …and that it is a box on such a line: an atomic inline, by its margin box, or an inline box, 1 for its `justify` — its run's.
+const LINE_BOX: u8 = 128;
 // A row that is no piece of text.
-const NO_PIECE: u8 = WHITE_ALONE | LINE_ITSELF | LINE_ROOM;
-// A line that may be cut: its block's record, which of the pass's pieces and of its rows of white space are on it, and the row
-// of its room (`LINE_ROOM`).
+const NO_PIECE: u8 = WHITE_ALONE | LINE_ITSELF | LINE_ROOM | LINE_BOX;
+// A line that may be cut: its block's record, which of the pass's pieces and of its rows of white space are on it, its boxes'
+// rows (`LINE_BOX`), and that of its room (`LINE_ROOM`).
 pub(crate) struct CutLine {
     pub(crate) record: usize,
     pub(crate) texts: std::ops::Range<usize>,
     pub(crate) whites: std::ops::Range<usize>,
+    pub(crate) boxes: Vec<TextRow>,
     pub(crate) room: TextRow,
 }
 impl CutLine {
@@ -2347,13 +2350,15 @@ impl FragStore {
             let mut out = LaidLines { frags: p.rows.iter_mut().flat_map(std::mem::take).collect(), texts: Vec::with_capacity(pieces), ..LaidLines::default() };
             for (record, rows) in p.texts.iter_mut().flatten().enumerate() {
                 let mut from = [out.texts.len(), out.whites.len()];
+                let mut on_line = Vec::new();
                 for row in std::mem::take(rows) {
                     match row[10] as u8 {
                         is if is & LINE_ITSELF != 0 => out.first_lines.push(row),
                         is if is & WHITE_ALONE != 0 => out.whites.push((out.texts.len(), row)),
+                        is if is & LINE_BOX != 0 => on_line.push(row),
                         is if is & LINE_ROOM != 0 => {
                             let to = [out.texts.len(), out.whites.len()];
-                            out.cut_lines.push(CutLine { record, texts: from[0]..to[0], whites: from[1]..to[1], room: row });
+                            out.cut_lines.push(CutLine { record, texts: from[0]..to[0], whites: from[1]..to[1], boxes: std::mem::take(&mut on_line), room: row });
                             from = to;
                         }
                         _ => out.texts.push(row),
@@ -3621,6 +3626,11 @@ fn line_layout(
                     None => x + shift_box(before),
                 };
                 let asc = now[run].asc;
+                if cuts && recording {
+                    let mut row = [0.0; TEXT_ROW_LEN];
+                    [row[0], row[3], row[6], row[10]] = [run as f64, x, now[run].metric, f64::from(LINE_BOX)];
+                    texts.push(row);
+                }
                 atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h, on_first_line: styles_line(line_no) });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
@@ -3731,11 +3741,18 @@ fn line_layout(
                     }
                 }
             }
-            // …and the room it has, where what is past that is cut.
+            // …and the room it has, where what is past that is cut, after the inline boxes on it.
             if cuts && on_line && recording {
+                for &fi in &line_frags {
+                    let mut row = [0.0; TEXT_ROW_LEN];
+                    [row[0], row[7], row[10]] = [frags[fi].run as f64, 1.0, f64::from(LINE_BOX)];
+                    texts.push(row);
+                }
                 let mut row = [0.0; TEXT_ROW_LEN];
-                let left = band_l!(total) + lead;
-                row[1..7].copy_from_slice(&[shown[0] - left, shown[1] - left, left, total, total + line_asc, line_w(total)]);
+                // (…its indent with it, which moves what is on the line and not its edge)
+                let indent = indent_now.get();
+                let left = band_l!(total) + lead - if line_rtl.get() { 0.0 } else { indent };
+                row[1..7].copy_from_slice(&[shown[0] - left, shown[1] - left, left, total, total + line_asc, line_w(total) + indent]);
                 (row[9], row[10]) = (line_h, f64::from(LINE_ROOM));
                 texts.push(row);
             }
