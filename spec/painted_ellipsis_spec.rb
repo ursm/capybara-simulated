@@ -248,6 +248,16 @@ RSpec.describe 'an ellipsis, painted' do
     ])
   end
 
+  # (Chrome's and Firefox's: four letters before it)
+  it 'takes an emoji and its skin tone for one glyph along a vertical line' do
+    body  = %w[👍 👍🏽].map.with_index {|mark, i| %(<section style="top: 0; left: #{i * 50}px; width: 50px; height: 80px"><div style="writing-mode: vertical-rl; width: 30px; height: 80px; font: 20px/24px Arial; text-overflow: '#{mark}'">aaaaaaaaaa</div></section>) }.join
+    image = self.class.shot(shown(ELLIPSIS_PAGE + body, 90))
+    # (…the last row of a letter, which is black, where the emoji is not)
+    ends  = [0, 1].map {|i| (0...80).to_a.reverse.find {|y| (0...50).any? {|x| image[(i * 50) + x, y].first(3).max < 40 } } }
+
+    expect(ends).to all(be_between(42, 45))
+  end
+
   it 'is under no line of its text, and in no field being edited' do
     session = shown("#{ELLIPSIS_PAGE}<div style='text-decoration: underline'>HHHHHHHHHH</div><input value=HHHHHHHHHH>", 100)
     # (…the rows under the baseline, where the underline is, and those of the field's letters)

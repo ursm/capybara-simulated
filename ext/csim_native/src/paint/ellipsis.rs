@@ -240,9 +240,12 @@ impl Painter<'_> {
         let font = self.font(owner)?;
         let units: Vec<u16> = mark.encode_utf16().collect();
         let mut steps = Vec::new();
-        for (c, stands) in mark.chars().zip(self.upright(owner, mark)) {
-            let face = if stands { crate::font::register_upright(font.face) } else { font.face };
-            steps.extend(crate::font::with_font(face, |fm| fm.pen_steps(c.encode_utf16(&mut [0; 2]), font.size, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))?);
+        // (…what stands alike together, as an emoji and its skin tone are one glyph)
+        let characters: Vec<(char, bool)> = mark.chars().zip(self.upright(owner, mark)).collect();
+        for alike in characters.chunk_by(|a, b| a.1 == b.1) {
+            let face = if alike[0].1 { crate::font::register_upright(font.face) } else { font.face };
+            let units: Vec<u16> = alike.iter().map(|&(c, _)| c).collect::<String>().encode_utf16().collect();
+            steps.extend(crate::font::with_font(face, |fm| fm.pen_steps(&units, font.size, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))?);
         }
         Some(Mark { text: mark.to_owned(), room: room_of(font, &units, &steps), steps })
     }
