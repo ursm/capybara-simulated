@@ -52,4 +52,26 @@ RSpec.describe 'the time a Referer is taken' do
       expect(referers.fetch('/x')).to eq(referer)
     end
   end
+
+  # A form's submission into a frame, or of a frame's document into any navigable, is a task of its own too: a policy set in the
+  # one that submits it is its Referer's, one a timer sets after isn't; and what goes on past its document has the policy that
+  # document had (both, 2026-12-28).
+  frames = '<iframe name=g src=/page></iframe><iframe name=h src=/page></iframe><form action=/x target=g></form>'
+  within = "frames[0].document.head.insertAdjacentHTML('beforeend', '<meta name=referrer content=no-referrer>')"
+  {
+    "f.submit(); #{policy}"                                                 => nil,
+    "f.submit(); setTimeout(() => #{policy}, 0)"                            => '/page',
+    "g.submit(); #{within}"                                                 => nil,
+    "g.target = '_top'; g.submit(); #{within}"                              => nil,
+    "g.target = 'h'; g.submit(); frames[0].location.href = '/y'; #{within}" => nil
+  }.each do |run, referer|
+    it "sends #{referer.inspect} for #{run.sub(policy, '(policy)').sub(within, '(policy)')}, f into a frame and g of one" do
+      session.visit '/page'
+      session.execute_script("document.body.insertAdjacentHTML('beforeend', '#{frames}')")
+      session.evaluate_async_script('setTimeout(arguments[0], 200)')
+      session.execute_script("const f = document.forms[1], g = frames[0].document.forms[0]; #{run}")
+      session.has_no_css?('absent')
+      expect(referers.fetch('/x')).to eq(referer)
+    end
+  end
 end

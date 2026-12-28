@@ -64,13 +64,61 @@ pub(crate) struct Location {
 
 // A form's submission another document made that navigates a top-level document — the page from a frame of its (its target
 // `_top`, or a `_parent` that is it), a window of this isolate from any document, its own among them: the form document's
-// realm, the request as it was submitted, and the Referer it sends — that document's under its policy, `no-referrer` for its
-// `rel=noreferrer` — taken as it was planned. The navigable's navigation planned last, as its own are (Chrome:
+// realm, the request as it was submitted, and the Referer it sends. The navigable's navigation planned last, as its own are (Chrome:
 // `location.href = …; frames[0].f.submit()` submits, the other order navigates).
 pub(crate) struct FrameSubmission {
     realm: i32,
     request: v8::Global<v8::Value>,
+    referrer: FormReferrer,
+}
+
+// The Referer a form's submission sends: its document's under its policy, `no-referrer` for its `rel=noreferrer`. HTML
+// "submit" plans the navigation, a task, and "navigate" takes the document's policy as that runs: what the task that submits
+// does to it after is in it — a `<meta name=referrer>`, a `pushState()` — and what a later one does isn't (Chrome 159 and
+// Firefox 162, 2026-12-28). So it is as it was submitted until that task comes (`settleSubmissions`), the host takes it or its
+// document goes on to another, whichever is first (`settle`).
+pub(crate) struct FormReferrer {
     referrer: (String, String),
+    noreferrer: bool,
+    settled: bool,
+}
+impl FormReferrer {
+    // …of a form of realm `realm`'s document with link types `rel`, submitted now.
+    fn submitted(arena: &mut crate::dom::RealmArena, realm: i32, rel: &str) -> Self {
+        let noreferrer = crate::token_list::link_types(rel) & crate::token_list::LINK_NOREFERRER != 0;
+        let policy = if noreferrer { "no-referrer" } else { "" };
+        FormReferrer { referrer: crate::referrer::navigation_referrer(arena, realm, policy), noreferrer, settled: false }
+    }
+    // …its document's `own` now, unless it was settled before.
+    pub(crate) fn settle(&mut self, own: &(String, String)) {
+        if !std::mem::replace(&mut self.settled, true) {
+            self.referrer.0.clone_from(&own.0);
+            if !self.noreferrer {
+                self.referrer.1.clone_from(&own.1);
+            }
+        }
+    }
+    // …as the submission of realm `source`'s document is taken. (…as it was submitted where that document is gone)
+    fn taken(mut self, arena: &mut crate::dom::RealmArena, source: i32) -> (String, String) {
+        if !self.settled && arena.navigables.fully_active(source) {
+            self.settle(&crate::referrer::navigation_referrer(arena, source, ""));
+        }
+        self.referrer
+    }
+}
+// __dom.settleSubmissions(): the task the calling realm's document's form's submission queued — but its navigation itself, which
+// the host makes at the event loop's navigation turn, behind whatever else is due.
+fn settle_submissions(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let source = realm_id(scope);
+    let arena = &mut crate::dom::dom(scope).arena;
+    let own = crate::referrer::navigation_referrer(arena, source, "");
+    arena.frame_navigations.submissions_of(source).for_each(|(_, referrer)| referrer.settle(&own));
+    arena.routed_submissions.of(source).for_each(|e| e.referrer.settle(&own));
+    for top in std::iter::once(0).chain(arena.stepped_windows()).collect::<Vec<_>>() {
+        if let Some(submission) = arena.enter(top).navigation_plan.own.submission.as_mut().filter(|s| s.realm == source) {
+            submission.referrer.settle(&own);
+        }
+    }
 }
 
 // A top-level document's location navigation, reload and a submission to it (`FrameSubmission`), and a traversal of its
@@ -197,7 +245,7 @@ struct RoutedSubmission {
     form: crate::dom::NodeId,
     request: v8::Global<v8::Value>,
     route: Route,
-    referrer: (String, String),
+    referrer: FormReferrer,
 }
 impl RoutedSubmissions {
     // The order the first of them was planned in, none for none: the host takes them as the event loop's navigation turn
@@ -205,11 +253,15 @@ impl RoutedSubmissions {
     pub(crate) fn first_planned(&self) -> Option<u64> {
         self.entries.iter().map(|e| e.planned).min()
     }
-    // Those realm `source`'s document planned going on past it (`FrameNavigations::hold_planned_of`).
-    pub(crate) fn hold_of(&mut self, source: i32) {
-        for e in self.entries.iter_mut().filter(|e| e.source == source) {
+    // Those realm `source`'s document planned going on past it, whose Referer is `own` (`FrameNavigations::hold_planned_of`).
+    pub(crate) fn hold_of(&mut self, source: i32, own: &(String, String)) {
+        for e in self.of(source) {
             e.held = true;
+            e.referrer.settle(own);
         }
+    }
+    fn of(&mut self, source: i32) -> impl Iterator<Item = &mut RoutedSubmission> {
+        self.entries.iter_mut().filter(move |e| e.source == source)
     }
 }
 
@@ -246,17 +298,6 @@ fn route(arena: &crate::dom::RealmArena, realm: i32, target: &[u16]) -> Route {
         Choice::New => Route::NewWindow(target.to_vec()),
         Choice::Blocked => Route::Blocked,
     }
-}
-// The Referer a form of realm `realm`'s document with link types `rel` sends: that document's, `no-referrer` for its
-// `rel=noreferrer`.
-fn form_referrer(arena: &mut crate::dom::RealmArena, realm: i32, rel: &str) -> (String, String) {
-    let policy = if crate::token_list::link_types(rel) & crate::token_list::LINK_NOREFERRER != 0 { "no-referrer" } else { "" };
-    crate::referrer::navigation_referrer(arena, realm, policy)
-}
-// …and where it goes, with target `target`.
-fn target_route(arena: &mut crate::dom::RealmArena, realm: i32, target: &[u16], rel: &str) -> (Route, (String, String)) {
-    let referrer = form_referrer(arena, realm, rel);
-    (route(arena, realm, target), referrer)
 }
 impl Own {
     // What a flush planned, `flushed`, put back where nothing was planned since — whether any was.
@@ -372,6 +413,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "planFormSubmission", plan_form_submission);
     register(scope, ns, "planWindowSubmission", plan_window_submission);
     register(scope, ns, "takeRoutedSubmission", take_routed_submission);
+    register(scope, ns, "settleSubmissions", settle_submissions);
     register(scope, ns, "submissionRoute", submission_route);
     register(scope, ns, "takeFrameSubmission", take_frame_submission);
     register(scope, ns, "ownPlanned", own_planned);
@@ -783,6 +825,7 @@ fn take_window_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         if let Some(FrameSubmission { realm: source, request, referrer }) = own.submission.filter(|_| own.location.is_none() && own.reload.is_none()) {
             // (…a form's: `[window, "submit", formRealm, request, …route_items]`, its own document's or another's)
             let route = if source == w { Route::SelfTarget } else { Route::Window(w) };
+            let referrer = referrer.taken(&mut crate::dom::dom(scope).arena, source);
             let item = [[realm, v8::String::new(scope, "submit").unwrap().into()].as_slice(), &routed_items(scope, source, &request, route, &referrer, false)].concat();
             items.push(v8::Array::new_with_elements(scope, &item).into());
             continue;
@@ -965,7 +1008,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     // (…replacing the session history entry of a document not completely loaded yet, where the navigable it navigates is
     // its own: HTML "plan to navigate" of "submit" — the host applies it to that navigable alone)
     let replace = arena.realm_document(cid).is_some_and(|doc| !arena.document_states.lifecycle(doc).completely_loaded);
-    let (route, referrer) = target_route(&mut crate::dom::dom(scope).arena, cid, &target, &rel);
+    let route = route(arena, cid, &target);
     if matches!(route, Route::Blocked) {
         return;
     }
@@ -1013,6 +1056,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     }
     let request = v8::Global::new(scope, args.get(1));
     let arena = &mut crate::dom::dom(scope).arena;
+    let referrer = FormReferrer::submitted(arena, cid, &rel);
     let nested = arena.top_level_realm(cid) != cid;
     let frame = match route {
         Route::Frame(c) => Some(c),
@@ -1059,7 +1103,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 }
 // …into top-level realm `top`'s navigable, planned in its plan in place of what that planned.
 // (…none while a traversal of it is planned: HTML "navigate" ignores it)
-fn plan_top_level_submission(scope: &mut v8::PinScope<'_, '_>, top: i32, source: i32, request: v8::Global<v8::Value>, referrer: (String, String)) {
+fn plan_top_level_submission(scope: &mut v8::PinScope<'_, '_>, top: i32, source: i32, request: v8::Global<v8::Value>, referrer: FormReferrer) {
     let arena = realm(scope, top);
     if arena.navigation_plan.traversal_planned() {
         return;
@@ -1077,7 +1121,7 @@ fn plan_window_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(window) = args.get(0).int32_value(scope) else { return };
     let rel = crate::dom::member(scope, object, "rel").map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
     let cid = realm_id(scope);
-    let referrer = form_referrer(&mut crate::dom::dom(scope).arena, cid, &rel);
+    let referrer = FormReferrer::submitted(&mut crate::dom::dom(scope).arena, cid, &rel);
     let request = v8::Global::new(scope, args.get(1));
     plan_top_level_submission(scope, window, cid, request, referrer);
 }
@@ -1092,7 +1136,7 @@ fn plan_window_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // document's own navigable — whose session history entry a submission of a document not completely loaded replaces
 // (`planFormSubmission`) — `script` whether its action is a `javascript:` URL, whose script the document it navigates
 // runs, no request made of it (HTML "navigate to a javascript: URL"), and its Referer the form document's, under its
-// policy or `noreferrer`'s (`form_referrer`).
+// policy or `noreferrer`'s (`FormReferrer`).
 fn route_items<'s>(scope: &mut v8::PinScope<'s, '_>, source: i32, route: Route, action: &str, referrer: &(String, String)) -> [v8::Local<'s, v8::Value>; 7] {
     let arena = &crate::dom::dom(scope).arena;
     let own = match route {
@@ -1155,7 +1199,8 @@ fn submission_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let rel = args.get(2).to_rust_string_lossy(scope);
     let action = args.get(3).to_rust_string_lossy(scope);
     let arena = &mut crate::dom::dom(scope).arena;
-    let (route, referrer) = target_route(arena, realm, &target, &rel);
+    let referrer = FormReferrer::submitted(arena, realm, &rel).referrer;
+    let route = route(arena, realm, &target);
     let items = route_items(scope, realm, route, &action, &referrer);
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
@@ -1176,6 +1221,7 @@ fn take_routed_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
                 continue;
             }
             crate::frame_navigation::FrameNavigations::begin_submission(arena, container);
+            let referrer = referrer.taken(arena, source);
             return rv.set(routed_item(scope, source, &request, Route::Frame(container), referrer, true));
         }
         let Some(at) = routed else { return };
@@ -1185,7 +1231,8 @@ fn take_routed_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
         if !e.held && !arena.navigables.fully_active(e.source) {
             continue;
         }
-        return rv.set(routed_item(scope, e.source, &e.request, e.route, e.referrer, true));
+        let referrer = e.referrer.taken(arena, e.source);
+        return rv.set(routed_item(scope, e.source, &e.request, e.route, referrer, true));
     }
 }
 // `[realm, request, …route_items]` of a submission of realm `source`'s document — but its container, where `container` is
@@ -1204,7 +1251,8 @@ fn routed_items<'s>(scope: &mut v8::PinScope<'s, '_>, source: i32, request: &v8:
 fn take_frame_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(s) = plan(scope).own.submission.take() else { return };
-    rv.set(routed_item(scope, s.realm, &s.request, Route::Top, s.referrer, false));
+    let referrer = s.referrer.taken(&mut crate::dom::dom(scope).arena, s.realm);
+    rv.set(routed_item(scope, s.realm, &s.request, Route::Top, referrer, false));
 }
 // __dom.stopOwnLoading(byStop) -> whether a top-level document had a navigation of it planned, let go now: HTML "stop loading"
 // its navigable where its unload counter is 0 (a frame's are its container's: frame_navigation.rs `stop_frame`) — its

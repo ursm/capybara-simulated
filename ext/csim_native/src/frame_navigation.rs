@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::document_lifecycle::Lifecycle;
 use crate::dom::{nid_arg, realm_id, utf16_arg, utf16_value, NodeId, RealmArena};
+use crate::navigation_plan::FormReferrer;
 use crate::session_history::{Data as EntryData, FramePlace};
 
 // The flags (`__dom.frameNav`) are the bindings' (`frame-nav.js`, which says what each means): a word this side keeps
@@ -281,7 +282,7 @@ pub(crate) enum HostNavigation {
     // load waits for it: HTML "plan to navigate" queues it with no navigation begun, so that one the frame's own document
     // submits as its `DOMContentLoaded` or its `load` is fired comes after the page's `load` (Chrome 159, Firefox 162) —
     // submitted as it is parsed, ahead of its own load, and the page's waits: Chrome, and the text; not Firefox)
-    Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool, delays: bool },
+    Submit { request: v8::Global<v8::Value>, source: i32, referrer: FormReferrer, held: bool, delays: bool },
 }
 
 type Hosted = FxHashMap<NodeId, (u64, HostNavigation)>;
@@ -349,8 +350,12 @@ impl FrameNavigations {
     // …and the submissions realm `source`'s document planned so far going on past it (`held`): its navigation taken now,
     // their tasks — queued before its response, its document still there for them — ahead of what it makes.
     pub(crate) fn hold_planned_of(arena: &mut crate::dom::RealmArena, source: i32) {
-        arena.frame_navigations.hold_submissions_of(source);
-        arena.routed_submissions.hold_of(source);
+        let referrer = crate::referrer::navigation_referrer(arena, source, "");
+        for (held, submitted) in arena.frame_navigations.submissions_of(source) {
+            *held = true;
+            submitted.settle(&referrer);
+        }
+        arena.routed_submissions.hold_of(source, &referrer);
     }
     // The forms' submissions realm `source`'s document made let go: its reload (Chrome and Firefox send none, measured
     // 2026-11-07), its `stop()`. Whether it had one.
@@ -385,7 +390,7 @@ impl FrameNavigations {
         self.0.values().filter_map(|n| n.host.as_ref().filter(|(_, h)| matches!(h, HostNavigation::Submit { .. })).map(|&(at, _)| at)).min()
     }
     // …and it taken, with the container it navigates.
-    pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, (String, String), bool)> {
+    pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, FormReferrer, bool)> {
         let (&c, nav) = self.0.iter_mut().find(|(_, n)| n.host.as_ref().is_some_and(|&(planned, _)| planned == at))?;
         let Some((_, HostNavigation::Submit { request, source, referrer, held, delays })) = nav.host.take() else { return None };
         nav.taken = Some(delays);
@@ -407,13 +412,12 @@ impl FrameNavigations {
             }
         }
     }
-    // …those realm `source`'s document made going on past it (`held`).
-    pub(crate) fn hold_submissions_of(&mut self, source: i32) {
-        for nav in self.0.values_mut() {
-            if let Some((_, HostNavigation::Submit { source: s, held, .. })) = &mut nav.host {
-                *held |= *s == source;
-            }
-        }
+    // …those realm `source`'s document made: whether each goes on past it (`held`), and its Referer.
+    pub(crate) fn submissions_of(&mut self, source: i32) -> impl Iterator<Item = (&mut bool, &mut FormReferrer)> {
+        self.0.values_mut().filter_map(move |nav| match &mut nav.host {
+            Some((_, HostNavigation::Submit { source: s, held, referrer, .. })) if *s == source => Some((held, referrer)),
+            _ => None,
+        })
     }
     fn take_hosted(&mut self) -> Hosted {
         self.0.iter_mut().filter_map(|(&c, n)| n.host.take().map(|h| (c, h))).collect()
@@ -1013,7 +1017,7 @@ pub(crate) fn plan_frame_submission(
     container: NodeId,
     form: NodeId,
     request: v8::Global<v8::Value>,
-    referrer: (String, String),
+    referrer: FormReferrer,
     interactive: bool,
     mails: bool,
 ) -> bool {
