@@ -31047,16 +31047,6 @@ css/css-animations/KeyframeEffect-getKeyframes.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    CSS variables as keyframe values
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
-    CSS variables as keyframe values in a shorthand property
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected values for animations with
     a CSS variable which is overriden by the value in keyframe
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative

@@ -291,6 +291,8 @@ pub(crate) struct Keyframe {
 // A keyframe's value of one property, computed against the target's style (§5.3.3 "computing property values").
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ComputedFrame {
+    // Which of the effect's keyframes it is of.
+    pub(crate) keyframe: usize,
     pub(crate) offset: f64,
     pub(crate) easing: Option<ComputedTimingFunction>,
     pub(crate) composite: CompositeOperation,
@@ -303,6 +305,13 @@ pub(crate) struct ComputedFrame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComputedKeyframes {
     pub(crate) properties: Vec<(OwnedPropertyDeclarationId, Vec<ComputedFrame>, Option<AnimationValue>)>,
+}
+impl ComputedKeyframes {
+    // The value the effect's keyframe `keyframe` has of `property`.
+    pub(crate) fn value_of(&self, keyframe: usize, property: style::properties::PropertyDeclarationId<'_>) -> Option<&AnimationValue> {
+        let (_, frames, _) = self.properties.iter().find(|(id, ..)| id.as_borrowed() == property)?;
+        frames.iter().find(|frame| frame.keyframe == keyframe).map(|frame| &frame.value)
+    }
 }
 
 // What an effect's keyframes were computed from: its target's style as it then was, the style it inherits from (the

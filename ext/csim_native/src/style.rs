@@ -2496,7 +2496,9 @@ impl StyleEngine {
     }
 
     // An effect's keyframes as `getKeyframes()` reports them: each one's offset, easing and composite (None: the
-    // effect's), and its declarations serialized.
+    // effect's), and its declarations serialized — a CSS animation's as the rule has them, but one of a `var()`, an `attr()`
+    // or an `env()` by what it comes to on the target (Chrome 159 and Firefox 162, 2026-12-28: Chrome's the computed value of
+    // every one, Firefox's of none, only the references replaced), but a custom property's (Firefox's, Chrome leaving it out).
     pub(crate) fn keyframes_text(&self, arena: &RealmArena, effect: waapi::EffectId) -> Vec<KeyframeText> {
         let Some(effect) = self.web_animations.effects.get(&effect) else { return Vec::new() };
         let style = effect.target.as_ref().and_then(|target| self.effect_target_style(arena, target));
@@ -2505,7 +2507,8 @@ impl StyleEngine {
         let mut frames: Vec<KeyframeText> = effect
             .keyframes
             .iter()
-            .map(|k| {
+            .enumerate()
+            .map(|(index, k)| {
                 // (…a script's keyframe as it wrote it, each value serialized as a declaration's is)
                 if let Some(w) = &k.written {
                     let easing = w.easing.clone().unwrap_or_else(|| "linear".to_owned());
@@ -2526,7 +2529,9 @@ impl StyleEngine {
                 for declaration in keyframe_declarations(k.block.read_with(&guard), writing_mode) {
                     let name = declaration.id().name().to_string();
                     declarations.retain(|(declared, _)| *declared != name);
-                    declarations.push((name, declaration_text(&declaration)));
+                    let referring = matches!(declaration, PropertyDeclaration::WithVariables(_));
+                    let value = effect.computed.as_ref().filter(|_| referring && style.is_some()).and_then(|computed| computed.value_of(index, declaration.id()));
+                    declarations.push((name, declaration_text(value.map(AnimationValue::uncompute).as_ref().unwrap_or(&declaration))));
                 }
                 (Some(k.offset), k.offset, easing, composite, declarations)
             })
@@ -2965,7 +2970,7 @@ impl StyleEngine {
             let mut refers = KeyframeReferences::default();
             let animated = std::cell::OnceCell::new();
             let element = StyleNode::new(arena, target.node);
-            for keyframe in &effect.keyframes {
+            for (index, keyframe) in effect.keyframes.iter().enumerate() {
                 let block = keyframe.block.read_with(&guard);
                 block.declarations().iter().for_each(|declaration| refers.add_those_of(declaration, block));
                 for value in refers.attributed.drain(..) {
@@ -2993,6 +2998,7 @@ impl StyleEngine {
                 for value in values {
                     let id = value.id().to_owned();
                     let frame = waapi::ComputedFrame {
+                        keyframe: index,
                         offset: keyframe.offset,
                         easing: keyframe.easing.clone(),
                         composite: keyframe.composite.unwrap_or(effect.composite),

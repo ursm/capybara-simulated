@@ -645,6 +645,32 @@ RSpec.describe 'style engine animations', engine_global: true do
     ])
   end
 
+  # …a `var()` replaced by what it comes to on the element, a shorthand's in each of its longhands, and one of nothing by what
+  # the property then is; a custom property's own left as it is (Chrome 159 and Firefox 162, 2026-12-28, but Chrome has no
+  # custom property there).
+  it 'reports what the variables of a keyframe come to' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes k {
+          from { color: var(--c); margin: var(--w); opacity: var(--none, .5); --own: var(--c) }
+          to { color: rgb(1, 2, 3); margin: 1em; opacity: var(--none); --own: 1 }
+        }
+        #a { --c: rgb(4, 5, 6); --w: 7px; animation: k 100s }
+      </style>
+      <div id="a"></div>
+    HTML
+    expect(s.evaluate_script(<<~JS)).to eq([['rgb(4, 5, 6)', '7px', '0.5', 'var(--c)'], ['rgb(1, 2, 3)', '1em', '1', '1'], 'rgb(7, 8, 9)'])
+      (() => {
+        const frames = () => a.getAnimations()[0].effect.getKeyframes();
+        const told = frames().map((k) => [k.color, k.marginLeft, k.opacity, k['--own']]);
+        a.style.setProperty('--c', 'rgb(7, 8, 9)');
+        return [...told, frames()[0].color];
+      })()
+    JS
+    # (…none, of an element taken out of the document: as they were written, Chrome 159 and Firefox 162, 2026-12-28)
+    expect(s.evaluate_script('(() => { const effect = a.getAnimations()[0].effect; a.remove(); return effect.getKeyframes()[0].color; })()')).to eq('var(--c)')
+  end
+
   # …each a physical property's, in the element's writing mode, and what cannot be animated none's.
   it 'reports the physical properties of a keyframe' do
     s = page(<<~HTML)

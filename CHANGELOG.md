@@ -487,7 +487,8 @@
 
 ### Page APIs
 
-- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, as in Chrome and Firefox.
+- `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, and the value a `var()`
+  comes to in place of it, as in Chrome and Firefox.
 - **A strict script's assignment to a name declared nowhere is a `ReferenceError`** at the script's top level too (`'use strict'`,
   a module, `execute_script`), where it defined a global.
 - **A `<video>` or an `<audio>` that plays moves on**, on the virtual clock: `currentTime` goes up at the `playbackRate`,

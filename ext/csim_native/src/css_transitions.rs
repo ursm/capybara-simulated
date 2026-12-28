@@ -270,7 +270,8 @@ impl Animations {
             block.push(value.uncompute(), style::properties::Importance::Normal);
             Arc::new(lock.wrap(block))
         };
-        let frame = |offset: f64, easing: Option<ComputedTimingFunction>, value: &AnimationValue| ComputedFrame {
+        let frame = |keyframe: usize, offset: f64, easing: Option<ComputedTimingFunction>, value: &AnimationValue| ComputedFrame {
+            keyframe,
             offset,
             easing,
             composite: CompositeOperation::Replace,
@@ -285,7 +286,7 @@ impl Animations {
         e.computed = Some(ComputedKeyframes {
             properties: vec![(
                 change.property.clone(),
-                vec![frame(0.0, Some(change.easing.clone()), &from), frame(1.0, None, &to)],
+                vec![frame(0, 0.0, Some(change.easing.clone()), &from), frame(1, 1.0, None, &to)],
                 None,
             )],
         });
