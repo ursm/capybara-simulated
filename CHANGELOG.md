@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-12-28)
+
+Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content
+security policies, bidirectional text, what an editor does with a user's keys, and screenshots nearer to a browser's. Actions and scripts answer as Capybara's Selenium driver does in more places; see "Upgrading from 1.0" at the end
+for what an existing suite may have to change.
 
 ### Installation
 
@@ -774,6 +778,19 @@ A page that works in every browser is to work here, so what both engines do goes
 - MathML's `mathcolor`, `mathbackground`, `mathsize`, `displaystyle` and `scriptlevel` are presentational hints.
 - A frame removed by its own `pagehide` or `visibilitychange` handler as it navigates has no `unload`; and
   `location.reload()` of a frame whose `src` is still loading leaves that navigation to go on.
+
+### Upgrading from 1.0
+
+Each is told in full above, under Actions.
+
+- **`evaluate_script` takes an expression**, no statements: `var a = 1; a + 1` is a syntax error. It waits for a promise and
+  raises where that is rejected, and a Date is `{}` (ask for its `toISOString()`).
+- **`execute_script` waits for a promise it returns**, and raises where that is rejected.
+- **`set` and `send_keys` raise `ElementNotInteractable`** for a field that is hidden, disabled or inert. Set the value of a
+  hidden one by `execute_script`.
+- **`send_keys` after `click` types where the click placed the caret**, which may be amid a field's text: send `:end` first, or
+  leave the click out.
+- **`select` clicks the select**: it gets the focus and the events of the mouse beside `input` and `change`.
 
 ## 1.0.0 (2026-12-20)
 
