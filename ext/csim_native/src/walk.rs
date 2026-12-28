@@ -21,6 +21,7 @@ mod grid;
 use crate::casing::{Cased, Language};
 use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
+use crate::unicode::Strictness;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ use style::values::computed::{Length, LengthPercentage};
 use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
+use style::values::specified::text::LineBreak;
 
 // The display the walk lays a box out by: the style engine's, with a `-webkit-box` / `-webkit-inline-box` a FLEX /
 // `inline-flex` container — the legacy box Chrome and Firefox lay out with their flex layout, by its own properties
@@ -4661,7 +4663,7 @@ impl<'a> Walk<'a> {
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { cased_from, ..Source::whole(id, CONTROL_VALUE) }]);
-        let run = Pending::Text { font, text, first: None, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
+        let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
@@ -6185,6 +6187,7 @@ impl<'a> Walk<'a> {
                         (Some(ps), Some(pf)) => (&**ps, pf, ws_mode_of(ps)?, wrap_mode(ps)),
                         _ => (owner, font, ws_mode, wrap),
                     };
+                    let wrap = self.parent_of(c).map_or(wrap, |p| in_language(wrap, self.arena, p));
                     let preserve = preserving(ws_mode);
                     let no_shy = owner.get_inherited_text().hyphens == Hyphens::None;
                     let owner_wraps = ws_mode != WS_NOWRAP && ws_mode != WS_PRE;
@@ -7950,23 +7953,41 @@ fn isolates(style: &ComputedValues) -> bool {
     matches!(style.get_text().unicode_bidi, UnicodeBidi::Isolate | UnicodeBidi::IsolateOverride | UnicodeBidi::Plaintext)
 }
 // The in-word break mode: 0 none, 1 break-all, 2 break-word, 3 anywhere, 4 break-all + break-word,
-// 5 break-all + anywhere — with `KEEP_ALL` under `keep-all`, whose words the last two of the others may cut.
+// 5 break-all + anywhere — with `KEEP_ALL` under `keep-all`, whose words the last two of the others may cut, and the strictness
+// `line-break` asks for (`strictness_bits`), whose `anywhere` breaks between any two characters whatever the other two say.
 fn wrap_mode(style: &ComputedValues) -> u8 {
+    use crate::layout::strictness_bits;
     let t = style.get_inherited_text();
+    let strictness = match t.line_break {
+        LineBreak::Auto => 0,
+        LineBreak::Loose => strictness_bits(Strictness::Loose),
+        LineBreak::Normal => strictness_bits(Strictness::Normal),
+        LineBreak::Strict => strictness_bits(Strictness::Strict),
+        LineBreak::Anywhere => return 5 | strictness_bits(Strictness::Anywhere),
+    };
     let break_all = t.word_break == WordBreak::BreakAll;
     // (…`word-break: break-word` is `anywhere`, whatever `overflow-wrap` says: CSS Text 3 §5.2)
     let wrap = if t.word_break == WordBreak::BreakWord { OverflowWrap::Anywhere } else { t.overflow_wrap };
     let keep_all = if t.word_break == WordBreak::KeepAll { crate::layout::KEEP_ALL } else { 0 };
     if !(break_all || wrap != OverflowWrap::Normal) {
-        return keep_all;
+        return strictness | keep_all;
     }
-    keep_all | match (break_all, wrap) {
+    strictness | keep_all | match (break_all, wrap) {
         (true, OverflowWrap::Normal) => 1,
         (true, OverflowWrap::Anywhere) => 5,
         (true, _) => 4,
         (false, OverflowWrap::Anywhere) => 3,
         _ => 2,
     }
+}
+// …of a text whose language is that of `id`.
+fn in_language(wrap: u8, arena: &RealmArena, id: NodeId) -> u8 {
+    use crate::layout::{strictness_bits, strictness_of};
+    let strictness = strictness_of(wrap);
+    if strictness.in_cjk() == strictness || !arena.in_chinese_or_japanese(crate::geometry::originating_element(arena, id)) {
+        return wrap;
+    }
+    wrap & !strictness_bits(strictness) | strictness_bits(strictness.in_cjk())
 }
 // Whether some characters of a text node are set in faces other than its font's own — a split's other
 // members, a face a character none of them maps falls back to — that need more of the line than its own face gives it,

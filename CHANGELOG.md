@@ -290,6 +290,8 @@
   would have been in a block container, as in Chrome (Firefox leaves it at the start).
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`),
   numbers with a space between them (`12 34`) too.
+- **`line-break`**: `anywhere` breaks a line between any two characters, and `strict`, `normal` and `loose` before a small kana, an
+  iteration mark, a `〜` or, in Chinese and Japanese, a `・` or a `％`, by the text's language.
 - **The system fonts of the `font` shorthand** (`font: caption`, `menu`, `status-bar` and the rest), each `16px Arial`, as Chrome's are
   with no desktop to ask. A canvas's `font` takes them for the same.
 - A `matrix()` or a `matrix3d()` under `zoom` is moved as far as the zoom has it, and a `zoom` between an element and the parent it

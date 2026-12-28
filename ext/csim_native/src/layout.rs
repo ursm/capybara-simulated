@@ -24,6 +24,7 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::NaturalSize;
+use crate::unicode::Strictness;
 use std::cell::Cell;
 
 pub(crate) mod columns;
@@ -4103,7 +4104,7 @@ fn line_layout(
                 let within = Within::of(run);
                 let boundary = boundary_wraps!();
                 // Whether the line may break before it, where white space gives no opportunity of its own.
-                let mut opens = after.breaks_before(run_texts[ri].as_deref()?, within, boundary);
+                let mut opens = after.breaks_before(run_texts[ri].as_deref()?, within, strictness(run), boundary);
                 if !opens {
                     shy_pending = None;
                 }
@@ -4570,7 +4571,7 @@ fn line_layout(
                                 collapse_space!(run_start, i);
                             } else if !break_nl {
                                 // (…removed, and what is either side of it side by side)
-                                opens = after.breaks_before(&text[i..], within, if run_start == 0 { boundary } else { !no_wrap });
+                                opens = after.breaks_before(&text[i..], within, strictness(run), if run_start == 0 { boundary } else { !no_wrap });
                             }
                             if break_nl && nl > 0 {
                                 // …and a `pre-line` newline ends its line the same way a preserved one does,
@@ -4675,7 +4676,7 @@ fn line_layout(
                         // hyphenated word breaks at its hyphen instead of moving whole. Not under `nowrap`, which
                         // soft-wraps nowhere.
                         // Nor under `word-break: break-all`, where it is one between two characters like any other.
-                        let word_cut = run_has_cut && !break_all && cuts_word(text, start, i);
+                        let word_cut = run_has_cut && !break_all && cuts_word(text, start, i, units.strictness);
                         // …and a SOFT hyphen likewise (`piece_end` cuts after one), whose piece shows a hyphen
                         // only where the line breaks at it (below).
                         let word_shy = run_has_shy && text[start..i].contains(&SOFT_HYPHEN);
@@ -4703,7 +4704,7 @@ fn line_layout(
                         // break-all, the `break-spaces` space after it, which only an emergency break falls before: an
                         // `overflow-wrap`'s, taken there and not in a word that fits. Chrome and Firefox)
                         // (…but for one after an ideographic space, which may break before it)
-                        let space_after = if spaces_break && i < text.len() && text[i] != 0x0A { space_w } else { 0.0 };
+                        let space_after = if spaces_break && units.strictness != Strictness::Anywhere && i < text.len() && text[i] != 0x0A { space_w } else { 0.0 };
                         let glued_tail = if units.ends_at(text[i - 1].into()) {
                             0.0
                         } else if i == text.len() && !no_wrap && wrap_mode != 0 {
@@ -4742,7 +4743,7 @@ fn line_layout(
                                 // mode cuts inside one only where that piece alone does not fit the band, which is
                                 // how `super-cali-fragilistic` breaks at its hyphens and only `fragilistic` breaks
                                 // between characters under `overflow-wrap`.
-                                let pend = if word_cut || word_shy { piece_end(text, u, i, break_all) } else { i };
+                                let pend = if word_cut || word_shy { piece_end(text, u, i, break_all, units.strictness) } else { i };
                                 let piece_wide = has_wide && text[u..pend].iter().any(|&c| is_wide_unit(c));
                                 let piece_w = if u == start && pend == i { width } else { measure_word(run, &text[u..pend])? };
                                 let tail_w = if pend == i { glued_tail } else { 0.0 };
@@ -4806,7 +4807,7 @@ fn line_layout(
                                         true if break_all || per_char => glued_tail,
                                         true => glued!(ri, after.text(text, within, !no_wrap), None),
                                         // (…which takes no mark along that no line starts with)
-                                        false if u + ulen == i && (break_all || !per_char && !(u > start && glues_after(text, u))) => space_after,
+                                        false if u + ulen == i && (break_all || !per_char && !(u > start && glues_after(text, u, units.strictness))) => space_after,
                                         false => 0.0,
                                     };
                                     // A unit boundary is always an opportunity (`u > start`); the first unit breaks only
@@ -4832,7 +4833,7 @@ fn line_layout(
                                             held = Some(glued!(ri, after.text(&[SOFT_HYPHEN], within, !no_wrap), None));
                                         }
                                         let next_w = if pend < i {
-                                            let npend = piece_end(text, pend, i, break_all);
+                                            let npend = piece_end(text, pend, i, break_all, units.strictness);
                                             let n_wide = has_wide && text[pend..npend].iter().any(|&c| is_wide_unit(c));
                                             let npw = measure_word(run, &text[pend..npend])?;
                                             let n_per = if break_all { over } else { wrap_mode != 0 && !n_wide && overflows(npw, avail) };
@@ -5346,8 +5347,8 @@ fn awaits_content(open: &[OpenBox], runs: &[Run], run_texts: &[RunText]) -> bool
 }
 // Where the words of a text break beside the opportunities every text has: nowhere — nor at those between two letters, one of
 // them wide (`word-break: keep-all`, `unicode::keeps_together`) — between any two characters but where one
-// glues to the other (`word-break: break-all`), or between any two — `overflow-wrap: anywhere`, to the min-content measure;
-// the line layout takes its emergency breaks as it fills a line.
+// glues to the other (`word-break: break-all`), or between any two — `line-break: anywhere`, and to the
+// min-content measure `overflow-wrap: anywhere`, whose emergency breaks the line layout takes as it fills a line.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum Within {
     Kept,
@@ -5358,6 +5359,7 @@ enum Within {
 impl Within {
     fn of(run: &Run) -> Within {
         match word_mode(run) {
+            _ if strictness(run) == Strictness::Anywhere => Within::Anywhere,
             _ if breaks_all(run) => Within::Unglued,
             _ if keeps_all(run) => Within::Kept,
             _ => Within::Nowhere,
@@ -5416,7 +5418,8 @@ impl After {
     // (`punctuation_breaks`) or as either text's words break — but not before white space (UAX #14 LB7), a fixed-width space
     // (LB21) or what glues to the last character (`line_break_glues`). After an atomic before anything but a zero-width space
     // (LB20), and at a `<wbr>`.
-    fn breaks_before(self, text: &[u16], within: Within, wraps: bool) -> bool {
+    // (`strictness` the text's; which of the two texts' CSS Text 3 §5.1 leaves open)
+    fn breaks_before(self, text: &[u16], within: Within, strictness: Strictness, wraps: bool) -> bool {
         let Some(&unit) = text.first() else { return false };
         match self {
             After::Nothing => false,
@@ -5425,7 +5428,7 @@ impl After {
             After::Text { last, marked, before, within: ended, .. } => {
                 let first = code_point(text, 0, text.len());
                 let opens = || match is_dash(last) {
-                    true if !is_wide_unit(unit) => hyphen_breaks(before, last, first),
+                    true if !is_wide_unit(unit) => hyphen_breaks(before, last, first, strictness),
                     true => true,
                     false => (ends_word(first_unit(last)) || is_wide_unit(unit) && unit != IDEOGRAPHIC_SPACE) && !crate::unicode::sign_joins(last, first),
                 };
@@ -5434,11 +5437,11 @@ impl After {
                     && match if ended > within { ended } else { within } {
                         Within::Anywhere => !attaches(first),
                         within => {
-                            if marked && mark_holds(before, last, first) {
+                            if marked && mark_holds(before, last, first, strictness) {
                                 return false;
                             }
-                            let glues = || crate::unicode::line_break_glues(last, first) || within == Within::Kept && crate::unicode::keeps_together(last, first);
-                            punctuation_breaks(last, first) || (within == Within::Unglued || opens()) && !joins_spaces(last, unit) && !glues()
+                            let glues = || crate::unicode::line_break_glues(last, first, strictness) || within == Within::Kept && crate::unicode::keeps_together(last, first);
+                            punctuation_breaks(last, first, strictness) || (within == Within::Unglued || opens()) && !joins_spaces(last, unit) && !glues()
                         }
                     }
             }
@@ -5467,15 +5470,16 @@ struct Glue<'a> {
     // (…and whether the line reorders, where an rtl box's opening edges are its right ones: `InlineBox::oriented`)
     reorders: bool,
 }
-// Whether the text that goes on in the runs after the character `last` starts with what glues to it (`line_break_glues`).
+// Whether the text that goes on in the runs after the character `last` starts with what glues to it (`line_break_glues`), by
+// the strictness of that text, as `After::breaks_before` has it.
 fn next_glues(runs: &[Run], run_texts: &[RunText], last: u16) -> bool {
     let content = runs.iter().zip(run_texts).find(|(run, text)| match run.kind {
         RUN_OPEN | RUN_CLOSE | RUN_OOF | RUN_FLOAT => false,
         RUN_TEXT => text.as_deref().is_some_and(|text| !text.is_empty()),
         _ => true,
     });
-    let first = content.and_then(|(_, text)| crate::font::code_points(text.as_deref()?).next());
-    first.is_some_and(|first| crate::unicode::line_break_glues(last.into(), first))
+    let first = content.and_then(|(run, text)| Some((run, crate::font::code_points(text.as_deref()?).next()?)));
+    first.is_some_and(|(run, first)| crate::unicode::line_break_glues(last.into(), first, strictness(run)))
 }
 // How far the runs after a word, `runs` on, go on with no break opportunity: the rest of a word an inline box, a comment or
 // another font splits — `body text<!-- -->more` wraps before `text` — with the edges of the inline boxes between, a run that
@@ -5536,7 +5540,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     continue;
                 }
                 let within = Within::of(run);
-                if gap.is_none() && after.breaks_before(text, within, wraps(&opened, base, boundary)?) {
+                if gap.is_none() && after.breaks_before(text, within, strictness(run), wraps(&opened, base, boundary)?) {
                     return Some(furthest.max(width - hang - lead));
                 }
                 boundary = depth;
@@ -5582,16 +5586,16 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     width += space_at(0)?;
                     break;
                 }
-                let end = match within == Within::Unglued {
+                let end = match within >= Within::Unglued {
                     true => break_unit_len(text, 0, end, true, false, Units::of(run)),
-                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false, Units::of(run)), false),
-                    false => piece_end(text, 0, end, false),
+                    false if text[..end].iter().any(|&u| is_wide_unit(u)) => piece_end(text, 0, break_unit_len(text, 0, end, false, false, Units::of(run)), false, strictness(run)),
+                    false => piece_end(text, 0, end, false, strictness(run)),
                 };
                 // (…and past a soft hyphen the hyphen it shows, or what it does not break before)
                 let past = match text[end - 1] == SOFT_HYPHEN && text.get(end).is_some_and(|&u| !is_ws_u16(u)) {
                     true => {
                         let word_end = text[end..].iter().position(|&u| is_ws_u16(u)).map_or(text.len(), |at| end + at);
-                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false), within == Within::Unglued, false, Units::of(run));
+                        let next = break_unit_len(text, end, piece_end(text, end, word_end, false, strictness(run)), within >= Within::Unglued, false, Units::of(run));
                         soft_hyphen_width(run)?.min(measure_word(run, &text[end..end + next])?)
                     }
                     false => 0.0,
@@ -5729,8 +5733,8 @@ fn is_dash(cp: u32) -> bool {
 }
 // Is there a line-break opportunity between the dash `here` and `next`, with `before` before it? UAX #14 as Chrome applies
 // it: it breaks AFTER itself when it joins two words (or opens one, as in `-leading`).
-fn hyphen_breaks(before: Option<char>, here: u32, next: u32) -> bool {
-    if next > 0x7F && crate::unicode::line_break_glues(here, next) {
+fn hyphen_breaks(before: Option<char>, here: u32, next: u32, strictness: Strictness) -> bool {
+    if next > 0x7F && crate::unicode::line_break_glues(here, next, strictness) {
         return false;
     }
     // (…of a lone surrogate none: it is no letter)
@@ -5762,15 +5766,16 @@ fn hyphen_breaks(before: Option<char>, here: u32, next: u32) -> bool {
 // `f(a)(b)`, `a,[b]` — before a letter, a number or a symbol after a question mark (`/search?q=a`), a symbol after a hyphen,
 // all three after an ellipsis, and what is no ASCII after a slash (`日/€5`), a bar or either mark, but only a
 // letter or a number after a closing brace; on both sides of an em dash, but between
-// two; and after a hyphen before another (`a--b`: Chrome; Firefox keeps the two together, UAX #14 LB21).
-fn punctuation_breaks(here: u32, next: u32) -> bool {
+// two; and after a hyphen before another (`a--b`: Chrome; Firefox keeps the two together, UAX #14 LB21). (Between two ellipses
+// where `line-break: loose` has one: CSS Text 3 §5.3 and Chrome; Firefox breaks before the first alone.)
+fn punctuation_breaks(here: u32, next: u32, strictness: Strictness) -> bool {
     const EM_DASH: u32 = 0x2014;
     if here == EM_DASH || next == EM_DASH {
-        return !crate::unicode::line_break_glues(here, next);
+        return !crate::unicode::line_break_glues(here, next, strictness);
     }
     let is = |set: &[u8]| u8::try_from(next).is_ok_and(|next| set.contains(&next));
     let word = || u8::try_from(next).is_ok_and(|next| next.is_ascii_alphanumeric());
-    let beyond_ascii = || next > 0x7F && !crate::unicode::line_break_glues(here, next);
+    let beyond_ascii = || next > 0x7F && !crate::unicode::line_break_glues(here, next, strictness);
     match u8::try_from(here) {
         Ok(b')' | b',' | b'.' | b':' | b';' | b']') => is(b"([{"),
         Ok(b'!' | b'|') => is(b"([{<") || beyond_ascii(),
@@ -5778,7 +5783,7 @@ fn punctuation_breaks(here: u32, next: u32) -> bool {
         Ok(b'?') => is(b"([{<=>#$%&*+@\\^_`~|") || word() || beyond_ascii(),
         Ok(b'-') => is(b"-([{<=>#%&*+@\\^_`~|"),
         Ok(b'/') => beyond_ascii(),
-        _ => is_ellipsis(here) && (is(b"([{<=>#$%&*+@\\^_`~") || word() || beyond_ascii()),
+        _ => is_ellipsis(here) && (is(b"([{<=>#$%&*+@\\^_`~") || word() || beyond_ascii() || strictness.is_loose() && is_ellipsis(next)),
     }
 }
 // The code point that ENDS just before `i` (a surrogate pair decoded, a lone surrogate `None`).
@@ -5831,7 +5836,7 @@ fn is_cut_unit(u: u16) -> bool {
 // Where the line-break opportunity after the character `text[i]` is, that there is whatever the mode: at a hyphen or a dash,
 // between the punctuation that has one, or after a space of `is_spacing_unit` — none before one, so a row of them is one
 // opportunity, nor before what no line starts with.
-fn cuts_after(text: &[u16], i: usize, end: usize) -> Option<usize> {
+fn cuts_after(text: &[u16], i: usize, end: usize, strictness: Strictness) -> Option<usize> {
     let here = text[i];
     // (…a mark's the character's it is on)
     if i > 0 && attaches(here.into()) {
@@ -5845,24 +5850,24 @@ fn cuts_after(text: &[u16], i: usize, end: usize) -> Option<usize> {
         return None;
     }
     let (here, next) = (u32::from(here), code_point(text, at, end));
-    if marked && mark_holds(cp_back(text, i), here, next) {
+    if marked && mark_holds(cp_back(text, i), here, next, strictness) {
         return None;
     }
-    let cuts = is_spacing_unit(text[i]) && !crate::unicode::line_break_glues(here, next)
-        || is_dash(here) && hyphen_breaks(cp_back(text, i), here, next)
-        || punctuation_breaks(here, next);
+    let cuts = is_spacing_unit(text[i]) && !crate::unicode::line_break_glues(here, next, strictness)
+        || is_dash(here) && hyphen_breaks(cp_back(text, i), here, next, strictness)
+        || punctuation_breaks(here, next, strictness);
     cuts.then_some(at)
 }
 // Whether `here`, with a mark on it and `before` before it, holds on to `next` where the bare character does not: a hyphen before
 // another (Chrome and Firefox), or that starts a word before its letter (UAX #14 LB20a).
-fn mark_holds(before: Option<char>, here: u32, next: u32) -> bool {
+fn mark_holds(before: Option<char>, here: u32, next: u32, strictness: Strictness) -> bool {
     let letter = || crate::unicode::is_letter(next) && !crate::font::is_wide_char(next);
-    crate::unicode::line_break_glues(here, next) || is_dash(here) && before.is_none_or(|c| c.is_ascii_whitespace()) && letter()
+    crate::unicode::line_break_glues(here, next, strictness) || is_dash(here) && before.is_none_or(|c| c.is_ascii_whitespace()) && letter()
 }
 // Whether the word `text[start..end]` has such an opportunity in it — a word with none of the characters one is beside asked no
 // further.
-fn cuts_word(text: &[u16], start: usize, end: usize) -> bool {
-    text[start..end].iter().any(|&u| is_cut_unit(u)) && (start..end).any(|k| cuts_after(text, k, end).is_some())
+fn cuts_word(text: &[u16], start: usize, end: usize, strictness: Strictness) -> bool {
+    text[start..end].iter().any(|&u| is_cut_unit(u)) && (start..end).any(|k| cuts_after(text, k, end, strictness).is_some())
 }
 // Whether the white space of `text` from `at` on collapses to nothing and not to a space, a newline in it and a ZERO WIDTH
 // SPACE beside it: a segment break there is removed (CSS Text 3 §4.1.3), with the spaces around it.
@@ -5872,9 +5877,9 @@ pub(crate) fn break_removed(text: &[u16], at: usize) -> bool {
     beside && text[at..end].contains(&0x0A)
 }
 // Whether no line may start with the character at `text[u]`, for the one before it there (`unicode::line_break_glues`).
-fn glues_after(text: &[u16], u: usize) -> bool {
+fn glues_after(text: &[u16], u: usize, strictness: Strictness) -> bool {
     let next = crate::font::code_points(&text[u..]).next();
-    cp_back(text, u).zip(next).is_some_and(|(prev, next)| crate::unicode::line_break_glues(prev.into(), next))
+    cp_back(text, u).zip(next).is_some_and(|(prev, next)| crate::unicode::line_break_glues(prev.into(), next, strictness))
 }
 // Whether a run's `white-space` is `break-spaces`.
 fn breaks_spaces(ws_mode: u8) -> bool {
@@ -5884,7 +5889,18 @@ fn breaks_spaces(ws_mode: u8) -> bool {
 // (`word-break: break-all`), and not between two letters (`keep-all`).
 pub(crate) const KEEP_ALL: u8 = 8;
 fn word_mode(run: &Run) -> u8 {
-    run.metric as u8 & !KEEP_ALL
+    run.metric as u8 & (KEEP_ALL - 1)
+}
+// …and by how strict rules, in the bits above those.
+const STRICTNESS_SHIFT: u32 = 4;
+pub(crate) const fn strictness_bits(strictness: Strictness) -> u8 {
+    (strictness as u8) << STRICTNESS_SHIFT
+}
+pub(crate) fn strictness_of(mode: u8) -> Strictness {
+    Strictness::ALL[usize::from(mode >> STRICTNESS_SHIFT)]
+}
+fn strictness(run: &Run) -> Strictness {
+    strictness_of(run.metric as u8)
 }
 fn breaks_all(run: &Run) -> bool {
     matches!(word_mode(run), 1 | 4 | 5)
@@ -5946,17 +5962,17 @@ fn ends_word(u: u16) -> bool {
 // nothing (Chrome: 88 tall where that cut gives 66) — and none before what glues to it (`&shy;!`, UAX #14 LB13: Chrome;
 // Firefox breaks there). `soft`: at soft hyphens alone — `word-break: break-all` breaks at the rest as between any two
 // characters.
-fn piece_end(text: &[u16], u: usize, end: usize, soft: bool) -> usize {
+fn piece_end(text: &[u16], u: usize, end: usize, soft: bool, strictness: Strictness) -> usize {
     let mut k = u;
     while k < end {
         if text[k] == SOFT_HYPHEN {
             k += text[k..end].iter().take_while(|&&c| c == SOFT_HYPHEN).count();
-            if k == end || !crate::unicode::line_break_glues(SOFT_HYPHEN.into(), code_point(text, k, end)) {
+            if k == end || !crate::unicode::line_break_glues(SOFT_HYPHEN.into(), code_point(text, k, end), strictness) {
                 return k;
             }
             continue;
         }
-        if let Some(cut) = if soft { None } else { cuts_after(text, k, end) } {
+        if let Some(cut) = if soft { None } else { cuts_after(text, k, end, strictness) } {
             return cut;
         }
         k += 1;
@@ -5992,16 +6008,17 @@ const SOFT_HYPHEN: u16 = 0xAD;
 fn soft_hyphen_width(run: &Run) -> Option<f64> {
     measure_word(&Run { ls: 0.0, ws: 0.0, ..*run }, &[0x2D])
 }
-// What of a run's style decides where its words come apart into units: `word-break: keep-all`, and `white-space:
+// What of a run's style decides where its words come apart into units: `word-break: keep-all`, `line-break`, and `white-space:
 // break-spaces`, whose lines may break after every ideographic space (CSS Text 3 §3).
 #[derive(Clone, Copy)]
 struct Units {
     keep_all: bool,
+    strictness: Strictness,
     spaces_break: bool,
 }
 impl Units {
     fn of(run: &Run) -> Units {
-        Units { keep_all: keeps_all(run), spaces_break: breaks_spaces(run.ws_mode) }
+        Units { keep_all: keeps_all(run), strictness: strictness(run), spaces_break: breaks_spaces(run.ws_mode) }
     }
     fn ends_at(self, last: u32) -> bool {
         self.spaces_break && last == u32::from(IDEOGRAPHIC_SPACE)
@@ -6021,7 +6038,8 @@ impl Units {
 //   (GB11): `🏳️‍🌈` and `👩🏽‍💻` stay whole there, `c‍d` breaks.
 // An ideographic space ends one in a `break-spaces` text, whatever comes after it.
 fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool, units: Units) -> usize {
-    let cluster = |at: usize| cluster_end(text, at, end, grapheme);
+    let anywhere = units.strictness == Strictness::Anywhere;
+    let cluster = |at: usize| cluster_end(text, at, end, grapheme || anywhere);
     let first = cluster(u);
     // (…what the next is beside: the character a joiner took in, of a cluster it did)
     let base = |at: usize, to: usize| if to - at > 2 { last_base(&text[at..to]).map_or(0x20, |(_, cp)| cp) } else { code_point(text, at, end) };
@@ -6029,9 +6047,9 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         // …and under `word-break: break-all` (a per-character LINE break, not an emergency one) a unit runs on through
         // whatever the punctuation's own rules glue to it: `c.` is one unit, and so is `(c` (`line_break_glues`).
         let mut e = first;
-        if !grapheme {
+        if !(grapheme || anywhere) {
             let mut last = u;
-            while e < end && !units.ends_at(base(last, e)) && crate::unicode::line_break_glues(base(last, e), code_point(text, e, end)) {
+            while e < end && !units.ends_at(base(last, e)) && crate::unicode::line_break_glues(base(last, e), code_point(text, e, end), units.strictness) {
                 (last, e) = (e, cluster(e));
             }
         }
@@ -6044,7 +6062,7 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         if beside {
             let next = code_point(text, e, end);
             let joined = !units.ends_at(before)
-                && (crate::unicode::line_break_glues(before, next)
+                && (crate::unicode::line_break_glues(before, next, units.strictness)
                     || !is_wide_unit(text[e]) && crate::unicode::sign_joins(before, next)
                     || units.keep_all && crate::unicode::keeps_together(before, next));
             if !joined {
@@ -12322,7 +12340,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                     3 | 5 if wraps => Within::Anywhere,
                     _ => Within::of(run),
                 };
-                let opened = after.breaks_before(text, within, boundary_wraps!());
+                let opened = after.breaks_before(text, within, strictness(run), boundary_wraps!());
                 awaits |= opened;
                 shared = std::mem::replace(&mut boundary, open_ws.len());
                 // Per-character breaking is the OWNER's mode (the run's `metric`), never conditioned on what the run
@@ -12427,7 +12445,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                         // A HYPHEN or a zero-width space is an opportunity here too, or min-content would be the whole
                         // hyphenated word where the flow can break it (`well-known` measures `known`, not both halves glued) —
                         // but where the mode cuts it between its characters, which is finer.
-                        let word_cut = run_has_cut && !per_char && cuts_word(text, start, i);
+                        let word_cut = run_has_cut && !per_char && cuts_word(text, start, i, units.strictness);
                         // …and a SOFT hyphen, whose piece counts the hyphen it would show at the break (the word so
                         // far plus `soft_hyphen_width` is a min-content candidate for every such piece) — there too.
                         let word_shy = run_has_shy && !per_char && text[start..i].contains(&SOFT_HYPHEN);
@@ -12435,7 +12453,7 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                             let (mut u, mut pend) = (start, start);
                             while u < i {
                                 if u == pend {
-                                    pend = if word_cut || word_shy { piece_end(text, u, i, false) } else { i };
+                                    pend = if word_cut || word_shy { piece_end(text, u, i, false, units.strictness) } else { i };
                                 }
                                 // Under a per-character mode every code point is a unit, a wide-bearing word included
                                 // (grouping its Latin tail back into one measures 58.63 where Chrome says 50);

@@ -3709,16 +3709,18 @@ impl StyleEngine {
             None => self.first_lines.remove(&node),
         };
         if match (&old, &new) {
-            (Some(old), Some(new)) => layout_relevant_change(old, new) || self.recases(new),
+            (Some(old), Some(new)) => layout_relevant_change(old, new) || self.relays_language(new),
             (None, None) => false,
             _ => true,
         } {
             arena.note_restyled(node);
         }
     }
-    // Whether the text of `style` may be in another case now, for its language.
-    fn recases(&self, style: &ComputedValues) -> bool {
-        self.lang_written && crate::casing::changes_case(style.get_inherited_text().text_transform)
+    // Whether the text of `style` may be in another case now, or break elsewhere, for its language.
+    fn relays_language(&self, style: &ComputedValues) -> bool {
+        use style::values::specified::text::LineBreak;
+        let text = style.get_inherited_text();
+        self.lang_written && (crate::casing::changes_case(text.text_transform) || matches!(text.line_break, LineBreak::Loose | LineBreak::Normal))
     }
     // …and its `::first-letter`, whose box the walk makes in that line (walk.rs `place_letter`) — of the style it had then, so
     // walked again whatever of it changed, or of what language the text is, which says what letter it is.
@@ -5231,7 +5233,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 // (…one of other rules and the same values may differ on a first line or in a first letter, where it inherits others: `inheriting`)
                 let elsewhere = |o: &ComputedValues, n: &ComputedValues| (engine.first_line_ruled || engine.first_letter_ruled) && o.rules() != n.rules();
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
-                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n) || engine.recases(n)),
+                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n) || engine.relays_language(n)),
                     (None, None) => false,
                     _ => true,
                 });
