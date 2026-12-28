@@ -86,6 +86,22 @@ RSpec.describe 'font family fallback' do
     ])
   end
 
+  # Past the list, a character is asked of the standard font (Times New Roman, in the text's own weight and slant) before
+  # the system's fonts: the letters of a script no family of the list has, and the symbols it does have.
+  it 'sets a character the list lacks in the standard font before any other installed one' do
+    got = boxes(<<~HTML, css: "div { font: 20px/30px 'Noto Sans CJK JP' }")
+      <div><span>שלום</span></div>
+      <div><span>αβγδ</span></div>
+      <div><span>ẠƏǼ</span></div>
+      <div style="font-weight: bold"><span>αβγ</span></div>
+      <div style="font-weight: bold; font-style: italic"><span>αβγ</span></div>
+      <div style="font-family: 'Noto Sans Symbols'"><span>жук</span></div>
+      <div style="font-family: 'Noto Sans Thai'"><span>→⇒∀</span></div>
+    HTML
+    # (…the last 46 in Firefox)
+    expect(got.map {|_, width| width.round(1) }).to eq([41.1, 38.9, 46.7, 31.1, 29.6, 33.5, 44.0])
+  end
+
   # Past more members than a byte counts: 130 faces scoped to code points no text uses, before the family that sets Thai.
   it 'finds the family that has a character past any number of faces before it' do
     many = (0...130).map {|i| "@font-face { font-family: Many; src: url(/latin.ttf); unicode-range: U+#{format('%X', 0xE000 + i)} }" }.join("\n")

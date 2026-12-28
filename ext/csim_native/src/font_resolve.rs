@@ -177,8 +177,8 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
     // The faces a run's characters pick from, family by family of the list (CSS Fonts 4 §5): each `@font-face` of a family
     // that has some, best match first, each character the FIRST whose range covers it and that has a glyph for it — so a
     // `size-adjust` face scoped to A–Z reshapes only those glyphs, and a face that lacks one passes it to the next family —
-    // and the installed face of a family of none; the standard font the last resort where none is installed: Chrome
-    // never renders a code point through a face that excludes it. A face other than the stack's own that no character has
+    // and the installed face of a family of none; the standard font the last: Chrome never renders a code point through a face
+    // that excludes it. A face other than the stack's own that no character has
     // asked for yet is loaded only once one does: one whose `unicode-range` covers none of the text ("if the
     // unicode-range of a font face does not cover any of the characters … it is not downloaded", Chrome and Firefox
     // csim-bench font7 `f10`, `u2`), and one of a family after the first available font's that no character falls back
@@ -203,8 +203,10 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
             candidates.push((Some(k), Some(path), false));
         }
     }
-    if !candidates.iter().any(|(k, _, _)| k.is_none()) {
-        if let Some(path) = crate::system_fonts::standard(styling).filter(|p| crate::font::register_path(p) >= 0) {
+    // (…a character none of them sets asked of the standard font before the system, as Chrome and Firefox ask it: the Hebrew
+    // of a CJK family is Times New Roman's, whatever face fontconfig answers first)
+    if let Some(path) = crate::system_fonts::standard(styling).filter(|p| crate::font::register_path(p) >= 0) {
+        if !candidates.iter().any(|(k, c, _)| k.is_none() && c.as_ref() == Some(&path)) {
             candidates.push((None, Some(path), false));
         }
     }

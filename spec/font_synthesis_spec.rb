@@ -24,11 +24,11 @@ RSpec.describe 'font synthesis' do
     'font-size: 12px; font-weight: bold'
   ].freeze
 
-  def rows
+  def rows(styles, char: 'X')
     html = <<~HTML
       <!doctype html><meta charset=utf-8>
       <style>@font-face { font-family: A; src: url(/ahem.ttf); } body { margin: 0; background: #fff; color: #000; } div { font: 40px/60px A; padding-left: 20px; height: 60px; }</style>
-      #{SYNTHESIS_STYLES.map {|css| %(<div style="#{css}">X</div>) }.join}
+      #{styles.map {|css| %(<div style="#{css}">#{char}</div>) }.join}
     HTML
     Capybara.register_driver(:sim_synthesis) {|app| Capybara::Simulated::Driver.new(app, viewport: [120, 360]) }
     session = simulated_session(->(env) {
@@ -41,7 +41,7 @@ RSpec.describe 'font synthesis' do
     img = Raster.read(path)
     # (…each row's ink: a pixel's coverage of black, and its inked rows top to bottom)
     coverage = ->(x, y) { ((255 - img[x, y][0]) / 255.0).round(2) }
-    SYNTHESIS_STYLES.each_index.map {|i|
+    styles.each_index.map {|i|
       inked = (i * 60...(i + 1) * 60).select {|y| (0...img.width).any? {|x| img[x, y][0] < 128 } }
       [inked, coverage]
     }
@@ -56,7 +56,7 @@ RSpec.describe 'font synthesis' do
   end
 
   it 'draws a face without a bold or a slant emboldened and sheared, as the style allows' do
-    (plain, cov), (bold, _), (italic, _), (oblique, _), (none, _), (small, _) = rows
+    (plain, cov), (bold, _), (italic, _), (oblique, _), (none, _), (small, _) = rows(SYNTHESIS_STYLES)
     mid = ->(inked) { (inked.first + inked.last) / 2 }
 
     expect(span(cov, mid.(plain))).to eq([20, 59])
@@ -70,5 +70,15 @@ RSpec.describe 'font synthesis' do
     expect([oblique.first + 1, mid.(oblique), oblique.last - 1].map {|y| span(cov, y).first }).to eq([37, 27, 16])
     expect(span(cov, mid.(none))).to eq([20, 59])
     expect(none.size).to eq(plain.size)
+  end
+
+  # 日 in Arial, which a CJK face with neither a bold nor a slant sets: its ink, and where it starts at the top, the middle
+  # and the bottom. (Chrome 159: 388, 535 and 380, Firefox 162: 382, 484 and 377; the starts alike.)
+  it 'draws a face text falls back to with the bold and the slant it lacks' do
+    got = rows(['font-family: Arial', 'font-family: Arial; font-weight: bold', 'font-family: Arial; font-style: italic'], char: '日').map {|inked, cov|
+      ink = (inked.first - 2..inked.last + 2).sum {|y| (0...120).sum {|x| cov.(x, y) } }
+      [ink.round(-1), [inked.first + 6, (inked.first + inked.last) / 2, inked.last - 6].map {|y| (0...120).find {|x| cov.(x, y) > 0.5 } }]
+    }
+    expect(got).to eq([[380, [27, 27, 27]], [520, [27, 27, 27]], [380, [33, 31, 28]]])
   end
 end

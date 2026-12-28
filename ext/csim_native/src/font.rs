@@ -90,6 +90,8 @@ pub(crate) struct FontMetrics {
     weight: f64,
     slanted: bool,
     synthesis: Synthesis,
+    // …and what the style asks for of those, which a face it falls back to is drawn by (text.rs `runs`).
+    wanted: Synthesis,
     // Whether its file is a variable font's, and what the text's own style sets of one an `@font-face` gives
     // (`register_varying`) — none of an installed one, which is set at the named instance fontconfig answers with.
     variable: bool,
@@ -202,6 +204,17 @@ impl Figures {
     }
 }
 
+// The weight of the face `name` that `font` is — its weight class — and whether it is slanted: whether its OS/2 or `head` calls
+// it italic or oblique (fsSelection's bits 0 and 9, macStyle's bit 1); a named instance's its own coordinates.
+pub(crate) fn weight_and_slant(font: &FontRef, name: &str) -> (f64, bool) {
+    use skrifa::raw::TableProvider;
+    let instance = named_instance(font, name);
+    let coordinate = |axis: Tag| instance.iter().find(|&&(tag, _)| tag == axis).map(|&(_, value)| f64::from(value));
+    let weight = coordinate(WEIGHT).or_else(|| font.os2().ok().map(|os2| f64::from(os2.us_weight_class()))).unwrap_or(400.0);
+    let slanted = [SLANT, ITALIC].into_iter().filter_map(coordinate).any(|value| value != 0.0);
+    (weight, slanted || font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0))
+}
+
 // A bold and a slant a face draws without having them (CSS Fonts 4 §5.2, `font-synthesis`): its outlines emboldened, and
 // sheared by `skew` — the tangent of the oblique angle, positive leaning right.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -226,6 +239,10 @@ impl Synthesis {
             bold: font.font_weight.value() >= 600.0 && font.font_synthesis_weight == FontSynthesis::Auto,
             skew: if slants { slant.degrees().to_radians().tan() } else { 0.0 },
         }
+    }
+    // …what of it a face of that weight, slanted or not, has to draw.
+    pub(crate) fn of(self, weight: f64, slanted: bool) -> Synthesis {
+        Synthesis { bold: self.bold && weight < 600.0, skew: if slanted { 0.0 } else { self.skew } }
     }
 }
 
@@ -639,13 +656,7 @@ impl FontMetrics {
         let vertical = vertical_metrics(&font, location);
         let Figures { x_height, cap_height, ideographic, .. } = Figures::of(&font, location);
         let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
-        // (…its weight class, and whether OS/2 or `head` calls it italic or oblique — fsSelection's bits 0 and 9, macStyle's
-        // bit 1; a named instance's its own coordinates)
-        let instance = named_instance(&font, name);
-        let coordinate = |axis: Tag| instance.iter().find(|&&(tag, _)| tag == axis).map(|&(_, value)| f64::from(value));
-        let weight = coordinate(WEIGHT).or_else(|| font.os2().ok().map(|os2| f64::from(os2.us_weight_class()))).unwrap_or(400.0);
-        let slanted = [SLANT, ITALIC].into_iter().filter_map(coordinate).any(|value| value != 0.0);
-        let slanted = slanted || font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0);
+        let (weight, slanted) = weight_and_slant(&font, name);
         let avg = total / count as f64;
         let char_widths = [
             font.os2().ok().map(|os2| f64::from(os2.x_avg_char_width()) / upem).filter(|&w| w > 0.0).unwrap_or(avg),
@@ -674,6 +685,7 @@ impl FontMetrics {
             weight,
             slanted,
             synthesis: Synthesis::default(),
+            wanted: Synthesis::default(),
             variable: font.fvar().is_ok(),
             varying: None,
             adjust: None,
@@ -1383,9 +1395,8 @@ fn varied(handle: i32, size: Option<f32>, settings: &[Axis], adjust: Option<Adju
 // The face `handle` drawing the bold and the slant a style asks for (`Synthesis::wanted`) where it has none of its own
 // (CSS Fonts 4 §5.2: "user agents may synthesize bold faces for families that lack bold faces", an oblique "by
 // artificially sloping the glyphs of the regular face"): a face of a weight under 600 drawn bold, an upright one
-// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself. Its own handle, shared
-// per (face, what is wanted) — a split's members are what tells two asks apart that the face itself answers alike —
-// the face's own where it synthesizes nothing.
+// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself, as does a face it falls
+// back to. Its own handle, shared per (face, what is wanted).
 pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
     if wanted == Synthesis::default() || handle < 0 {
         return handle;
@@ -1396,12 +1407,8 @@ pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
     }
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split: Option<Vec<StackMember>> = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_synthesis(m.handle, wanted), ..m.clone() }).collect());
-    let synthesis = Synthesis { bold: wanted.bold && fm.weight < 600.0, skew: if fm.slanted { 0.0 } else { wanted.skew } };
-    if synthesis == fm.synthesis && split == fm.split {
-        FONT_IDX.with(|m| m.borrow_mut().insert(key, handle));
-        return handle;
-    }
-    keep(key, Some(FontMetrics { split, synthesis, ..fm }))
+    let synthesis = wanted.of(fm.weight, fm.slanted);
+    keep(key, Some(FontMetrics { split, synthesis, wanted, ..fm }))
 }
 
 // The face `handle` setting the capitals `caps` (`register_caps`) and drawing what it lacks of `wanted`
@@ -1506,6 +1513,10 @@ impl FontMetrics {
     // …and the bold and slant it synthesizes (`register_synthesis`).
     pub(crate) fn synthesis(&self) -> Synthesis {
         self.synthesis
+    }
+    // …and what of those was asked for, which a face it falls back to draws as it lacks it.
+    pub(crate) fn wanted(&self) -> Synthesis {
+        self.wanted
     }
 }
 

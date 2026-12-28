@@ -15,6 +15,7 @@
 - A `@font-face` with an empty family name is used by a `font-family` of `''`.
 - A keycap emoji (`1️⃣`) stays whole under `letter-spacing`.
 - An SVG text has its `text-shadow`.
+- Bold or italic text in a script its font lacks is bold or slanted, and no longer drawn plain.
 - A line cut by `text-overflow: ellipsis`, or by another string, ends in it, and so does the last line `-webkit-line-clamp` shows:
   the text was cut off at the box's edge.
 
@@ -31,6 +32,8 @@
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
 - **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
+- **A character none of its `font-family` has is set in Times New Roman where that has it**, as in Chrome and Firefox, and only then in
+  another installed font: Hebrew, Greek and Cyrillic in a CJK font were as wide as a monospace font's.
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.

@@ -28,6 +28,9 @@ struct Face {
     location: Location,
     instance: ShaperInstance,
     vertical: Option<crate::font::VerticalMetrics>,
+    // Its weight, and whether it is slanted (font.rs `weight_and_slant`), which what it synthesizes as text falls back to it goes by.
+    weight: f64,
+    slanted: bool,
     // Whether the shaper sets a character by another glyph than the one mapped there (its GSUB's `FeatureVariations`).
     substitutes: bool,
     // The figures a `font-size-adjust` goes by, found as one falls back to it.
@@ -64,14 +67,14 @@ impl FontFile {
 impl Face {
     // The face `name` (`font::face_name`) of `file`.
     fn of(file: Arc<FontFile>, name: &str) -> Option<Face> {
-        let (location, instance, vertical, substitutes) = {
+        let (location, instance, vertical, (weight, slanted), substitutes) = {
             let (font, location) = crate::font::font_in(&file.data, name)?;
             let instance = ShaperInstance::from_coords(&font, location.coords().iter().copied());
             let substitutes = !LocationRef::from(&location).is_default() && varies_glyphs(&font);
             let vertical = crate::font::vertical_metrics(&font, (&location).into());
-            (location, instance, vertical, substitutes)
+            (location, instance, vertical, crate::font::weight_and_slant(&font, name), substitutes)
         };
-        Some(Face { file, location, instance, vertical, substitutes, figures: OnceLock::new() })
+        Some(Face { file, location, instance, vertical, weight, slanted, substitutes, figures: OnceLock::new() })
     }
     fn font(&self) -> FontRef<'_> {
         self.file.font()
@@ -462,7 +465,7 @@ fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> S
 // fontconfig), else the line's own still (its `.notdef`); and by how that face sets it under the capitals the handle
 // sets (`caps_plan`): with its features, or a letter as its capital at `SMALL_CAPS_SIZE`.
 fn runs(text: &str, handle: i32) -> Vec<Run> {
-    let (caps, adjust) = crate::font::with_font(handle, |fm| (fm.caps(), fm.adjust())).unwrap_or_default();
+    let (caps, adjust, wanted) = crate::font::with_font(handle, |fm| (fm.caps(), fm.adjust(), fm.wanted())).unwrap_or_default();
     let mut out: Vec<Run> = Vec::new();
     // (…the plan asked again only as the face changes, which within a run it rarely does)
     let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
@@ -472,7 +475,14 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         let sequence = sequence_after(c, &mut chars);
         let next = sequence.chars().next().map(u32::from);
         let Some((own, scale, synthesis, palette)) = face_of_handle(handle, c, next) else { continue };
-        let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| f.adjusted(adjust));
+        let (face, scale, synthesis) = match fallback_for(&own, c, presentation(next)) {
+            Some(fallback) => {
+                let (face, scale) = fallback.adjusted(adjust);
+                let synthesis = wanted.of(face.weight, face.slanted);
+                (face, scale, synthesis)
+            }
+            None => (own, scale, synthesis),
+        };
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }
