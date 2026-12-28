@@ -252,6 +252,10 @@ impl Painter<'_> {
             }
         }
         glyphs.retain(|g| g.advance > 0.0 && !g.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')));
+        // (…from left to right, each over the one before)
+        if rtl {
+            glyphs.reverse();
+        }
         glyphs
     }
     fn paint_glyphs(&mut self, piece: &Words, color: usize, m: [f64; 6]) {

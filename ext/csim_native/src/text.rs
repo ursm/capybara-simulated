@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use resvg::tiny_skia;
 use harfrust::{Direction, Feature, ShapeOptions, Shaper, ShaperData, ShaperInstance, Tag, UnicodeBuffer};
 use skrifa::instance::{Location, LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -456,6 +457,13 @@ struct Placed {
     begins: bool,
     space: bool,
 }
+impl Placed {
+    // `rings` in its font's units, y up, on the line: a synthesized slant's leant.
+    fn set(&self, rings: Vec<Ring>) -> Vec<Ring> {
+        let place = |(x, y): (f64, f64)| (self.x + (x + self.synthesis.skew * y) * self.scale, -self.y - y * self.scale);
+        rings.into_iter().map(|ring| ring.into_iter().map(place).collect()).collect()
+    }
+}
 
 // The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
 // `size-adjust`; the capitals the handle sets turn a face's features on, or synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional
@@ -502,6 +510,7 @@ fn shape(text: &str, handle: i32, size: f64, off: &[&[u8; 4]], rtl: bool) -> (Ve
 }
 
 // A glyph's outline as rings in px, y down from the baseline: its curves flattened.
+#[derive(Default)]
 struct Rings {
     rings: Vec<Ring>,
     cur: Ring,
@@ -566,94 +575,240 @@ impl OutlinePen for Rings {
     }
 }
 
-// A glyph a face has as a bitmap and no outline (a CBDT colour emoji): its box in px (left, top from the baseline,
-// width, height) and the image's alpha, which covers as an outline's area does — its colours are not drawn (the line
-// is one coverage mask, filled with the fill style).
-struct Sprite {
-    left: f64,
-    top: f64,
-    width: f64,
-    height: f64,
-    image: image::GrayImage,
+// A glyph drawn in colours of its own, not in the text's: a painting (its font's `COLR`: colour_glyph.rs) or a picture (its
+// `CBDT` or `sbix`, an emoji's). `shape` is what its ink is taken for, a ring or more in px: a painting's outlines or its
+// box, a picture's box. `after` is how many of the line's rings are of the glyphs before it.
+struct Coloured<'a> {
+    glyph: &'a Placed,
+    shape: Vec<Ring>,
+    after: usize,
+    picture: Option<Picture<'a>>,
+}
+// …its box (left, top from the baseline, width, height; a synthesized slant's not leant) and its file.
+struct Picture<'a> {
+    at: [f64; 4],
+    png: &'a [u8],
 }
 
-impl Sprite {
-    // Its alpha at a point of the line, 0 outside its box.
-    fn alpha(&self, (x, y): (f64, f64)) -> u8 {
-        let (u, v) = ((x - self.left) / self.width, (y - self.top) / self.height);
-        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-            return 0;
+impl<'a> Coloured<'a> {
+    // …None for a glyph that has no colours: the line's to fill.
+    fn of(g: &'a Placed, font: &FontRef<'a>, upem: f64, after: usize) -> Option<Coloured<'a>> {
+        if !g.face.file.colour {
+            return None;
         }
-        self.image.get_pixel((u * f64::from(self.image.width())) as u32, (v * f64::from(self.image.height())) as u32)[0]
+        let rect = |l: f64, t: f64, r: f64, b: f64| vec![(l, t), (r, t), (r, b), (l, b)];
+        if let Some(painting) = crate::colour_glyph::of(font, g.glyph) {
+            let shape = match crate::colour_glyph::clip_box(g.face.at(), &painting) {
+                Some(b) => g.set(vec![rect(f64::from(b.x_min), f64::from(b.y_min), f64::from(b.x_max), f64::from(b.y_max))]),
+                None => layers(g, font, &painting),
+            };
+            return Some(Coloured { glyph: g, shape, after, picture: None });
+        }
+        let picture = Picture::of(g, font, upem)?;
+        let [l, t, w, h] = picture.at;
+        let lean = |(x, y): (f64, f64)| (x - g.synthesis.skew * (y + g.y), y);
+        Some(Coloured { glyph: g, shape: vec![rect(l, t, l + w, t + h).into_iter().map(lean).collect()], after, picture: Some(picture) })
+    }
+    // The outlines of a painting's layers — none of a picture.
+    fn outlines(&self) -> Vec<Ring> {
+        let font = self.glyph.face.font();
+        crate::colour_glyph::of(&font, self.glyph.glyph).map_or(Vec::new(), |painting| layers(self.glyph, &font, &painting))
+    }
+    // Draw it onto `onto`, `to` mapping the line's px to its pixels, what is in the text's own colour in `foreground`, and
+    // over the ink in `over` — on a pixmap no larger than what is seen of it, which is where its pixels are: none for one out
+    // of sight.
+    fn paint(&self, foreground: [u8; 3], to: tiny_skia::Transform, onto: &mut tiny_skia::Pixmap, over: &mut tiny_skia::Mask) -> Option<Bounds> {
+        let seen = bounds(&self.shape, to)?.intersect(&Bounds::from_xywh(0.0, 0.0, onto.width() as f32, onto.height() as f32)?)?;
+        let (left, top) = (seen.left().floor(), seen.top().floor());
+        let mut own = tiny_skia::Pixmap::new((seen.right().ceil() - left) as u32, (seen.bottom().ceil() - top) as u32)?;
+        let to = to.post_translate(-left, -top);
+        let g = self.glyph;
+        let skew = g.synthesis.skew as f32;
+        if let Some(picture) = &self.picture {
+            picture.paint(to.pre_concat(tiny_skia::Transform::from_row(1.0, 0.0, -skew, 1.0, -skew * g.y as f32, 0.0)), &mut own);
+        } else {
+            let font = g.face.font();
+            let painting = crate::colour_glyph::of(&font, g.glyph)?;
+            let k = g.scale as f32;
+            let to = to.pre_concat(tiny_skia::Transform::from_row(k, 0.0, skew * k, -k, g.x as f32, -g.y as f32));
+            crate::colour_glyph::paint(&font, g.face.at(), &painting, foreground, to, &mut own);
+        }
+        onto.draw_pixmap(left as i32, top as i32, own.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        let stride = onto.width() as usize;
+        let rows = over.data_mut().chunks_exact_mut(stride).skip(top as usize);
+        for (row, drawn) in rows.zip(own.pixels().chunks_exact(own.width() as usize)) {
+            for (ink, px) in row[left as usize..].iter_mut().zip(drawn) {
+                *ink = (u16::from(*ink) * u16::from(255 - px.alpha()) / 255) as u8;
+            }
+        }
+        Some(seen)
     }
 }
 
-// The glyph `g`'s bitmap at its size, as a sprite — None where its face has none for it.
-fn sprite(font: &FontRef, g: &Placed, upem: f64) -> Option<Sprite> {
-    let strikes = skrifa::bitmap::BitmapStrikes::new(font);
-    let glyph = strikes.glyph_for_size(Size::new((g.scale * upem) as f32), skrifa::GlyphId::new(g.glyph))?;
-    let skrifa::bitmap::BitmapData::Png(png) = glyph.data else { return None };
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
-    let alpha = image::GrayImage::from_fn(image.width(), image.height(), |x, y| image::Luma([image.get_pixel(x, y)[3]]));
-    let k = g.scale * upem / f64::from(glyph.ppem_y);
-    let (w, h) = (f64::from(image.width()) * k, f64::from(image.height()) * k);
-    let top = match glyph.placement_origin {
-        skrifa::bitmap::Origin::TopLeft => -f64::from(glyph.inner_bearing_y) * k,
-        skrifa::bitmap::Origin::BottomLeft => -f64::from(glyph.inner_bearing_y) * k - h,
-    };
-    Some(Sprite { left: g.x + f64::from(glyph.inner_bearing_x) * k, top: top - g.y, width: w, height: h, image: alpha })
-}
-
-// The line's glyph outlines, as rings in px (y down from the baseline, x from the pen's start) — a synthesized slant's
-// sheared about the baseline, a synthesized bold's stroked as well (`embolden`) — its bitmap glyphs, and its ink box's
-// left and right edges: each glyph's own rounded out to whole pixels from its origin, as Skia bounds a glyph (Chrome's
-// actualBoundingBoxLeft / Right, measured) — None for a line with no ink.
-fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
-    let mut pen = Rings { rings: Vec::new(), cur: Vec::new(), at: (0.0, 0.0), origin: (0.0, 0.0) };
-    let mut sprites = Vec::new();
-    let mut edges: Option<(f64, f64)> = None;
-    let widen = |edges: &mut Option<(f64, f64)>, l: f64, r: f64| *edges = Some(edges.map_or((l, r), |(el, er)| (el.min(l), er.max(r))));
-    for g in placed {
-        let (font, upem) = (g.face.font(), g.face.upem());
-        let Some(outline) = font.outline_glyphs().get(skrifa::GlyphId::new(g.glyph)) else {
-            if let Some(s) = sprite(&font, g, upem) {
-                widen(&mut edges, g.x + (s.left - g.x).floor(), g.x + (s.left + s.width - g.x).ceil());
-                sprites.push(s);
-            }
-            continue;
-        };
-        pen.origin = (g.x, -g.y);
-        let first = pen.rings.len();
-        let settings = DrawSettings::unhinted(Size::new((g.scale * upem) as f32), g.face.at());
-        if outline.draw(settings, &mut pen).is_ok() {
+// The outlines the glyph `g`'s `painting` is made of, on its line.
+fn layers(g: &Placed, font: &FontRef, painting: &skrifa::color::ColorGlyph) -> Vec<Ring> {
+    let outline = |(glyph, to): (skrifa::GlyphId, tiny_skia::Transform)| {
+        let mut pen = Rings::default();
+        if let Some(outline) = font.outline_glyphs().get(glyph) {
+            let _ = outline.draw(DrawSettings::unhinted(Size::unscaled(), g.face.at()), &mut pen);
             pen.close();
         }
-        if g.synthesis.skew != 0.0 {
-            for p in pen.rings[first..].iter_mut().flatten() {
-                p.0 -= g.synthesis.skew * p.1;
+        // (…a pen's y is down, a font's up)
+        let [xx, yx, xy, yy, dx, dy] = [to.sx, to.ky, to.kx, to.sy, to.tx, to.ty].map(f64::from);
+        pen.rings.iter_mut().flatten().for_each(|p| *p = (xx * p.0 - xy * p.1 + dx, yx * p.0 - yy * p.1 + dy));
+        pen.rings
+    };
+    g.set(crate::colour_glyph::outlines(g.face.at(), painting).into_iter().flat_map(outline).collect())
+}
+
+// The box round `rings` once `to` maps them: None where there is nothing in it.
+type Bounds = tiny_skia::Rect;
+fn bounds<'r>(rings: impl IntoIterator<Item = &'r Ring>, to: tiny_skia::Transform) -> Option<Bounds> {
+    let points = rings.into_iter().flatten().map(|&(x, y)| {
+        let mut p = tiny_skia::Point::from_xy(x as f32, y as f32);
+        to.map_point(&mut p);
+        p
+    });
+    let none = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    let [l, t, r, b] = points.fold(none, |[l, t, r, b], p| [l.min(p.x), t.min(p.y), r.max(p.x), b.max(p.y)]);
+    tiny_skia::Rect::from_ltrb(l, t, r, b)
+}
+
+impl<'a> Picture<'a> {
+    // The glyph `g`'s bitmap at its size — None where its face has none for it.
+    fn of(g: &Placed, font: &FontRef<'a>, upem: f64) -> Option<Picture<'a>> {
+        let strikes = skrifa::bitmap::BitmapStrikes::new(font);
+        let glyph = strikes.glyph_for_size(Size::new((g.scale * upem) as f32), skrifa::GlyphId::new(g.glyph))?;
+        let skrifa::bitmap::BitmapData::Png(png) = glyph.data else { return None };
+        // (…its size is in its header, `IHDR` its first chunk: one out of sight is never decoded)
+        let side = |at: usize| Some(f64::from(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?)));
+        let k = g.scale * upem / f64::from(glyph.ppem_y);
+        let (w, h) = (side(16)? * k, side(20)? * k);
+        let top = match glyph.placement_origin {
+            skrifa::bitmap::Origin::TopLeft => -f64::from(glyph.inner_bearing_y) * k,
+            skrifa::bitmap::Origin::BottomLeft => -f64::from(glyph.inner_bearing_y) * k - h,
+        };
+        Some(Picture { at: [g.x + f64::from(glyph.inner_bearing_x) * k, top - g.y, w, h], png })
+    }
+    fn paint(&self, to: tiny_skia::Transform, onto: &mut tiny_skia::Pixmap) {
+        let [left, top, w, h] = self.at;
+        // (…each colour by its alpha, so that none a clear pixel hides runs into what is beside it as it is made smaller)
+        let Ok(image) = image::load_from_memory_with_format(self.png, image::ImageFormat::Png) else { return };
+        let mut image = image.to_rgba8();
+        for px in image.pixels_mut() {
+            let a = u16::from(px[3]);
+            px.0[..3].iter_mut().for_each(|c| *c = ((u16::from(*c) * a + 127) / 255) as u8);
+        }
+        let shown = [w, h].map(|v| v.ceil().max(1.0) as u32);
+        if shown[0] < image.width() && shown[1] < image.height() {
+            image = image::imageops::resize(&image, shown[0], shown[1], image::imageops::FilterType::Triangle);
+        }
+        let (iw, ih) = image.dimensions();
+        let Some(pixels) = tiny_skia::PixmapRef::from_bytes(&image, iw, ih) else { return };
+        let to = to.pre_translate(left as f32, top as f32).pre_scale((w / f64::from(iw)) as f32, (h / f64::from(ih)) as f32);
+        let smooth = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        onto.draw_pixmap(0, 0, pixels, &smooth, to, None);
+    }
+}
+
+// The ink of a line, in px (y down from the baseline, x from the pen's start).
+#[derive(Default)]
+struct Ink<'a> {
+    // Its glyphs' outlines — a synthesized slant's sheared about the baseline, a synthesized bold's stroked as well
+    // (`embolden`)…
+    rings: Vec<Ring>,
+    // …the glyphs that have colours of their own…
+    coloured: Vec<Coloured<'a>>,
+    // …and its left and right edges: each glyph's own rounded out to whole pixels from its origin, as Skia bounds a glyph
+    // (Chrome's actualBoundingBoxLeft / Right, measured) — None for a line with no ink.
+    edges: Option<(f64, f64)>,
+}
+impl<'a> Ink<'a> {
+    fn of(placed: &'a [Placed]) -> Ink<'a> {
+        let mut ink = Ink::default();
+        let mut pen = Rings::default();
+        for g in placed {
+            let (font, upem) = (g.face.font(), g.face.upem());
+            if let Some(coloured) = Coloured::of(g, &font, upem, pen.rings.len()) {
+                ink.widen(g, &coloured.shape);
+                ink.coloured.push(coloured);
+                continue;
             }
+            let Some(outline) = font.outline_glyphs().get(skrifa::GlyphId::new(g.glyph)) else { continue };
+            pen.origin = (g.x, -g.y);
+            let first = pen.rings.len();
+            let settings = DrawSettings::unhinted(Size::new((g.scale * upem) as f32), g.face.at());
+            if outline.draw(settings, &mut pen).is_ok() {
+                pen.close();
+            }
+            if g.synthesis.skew != 0.0 {
+                for p in pen.rings[first..].iter_mut().flatten() {
+                    p.0 -= g.synthesis.skew * p.1;
+                }
+            }
+            if g.synthesis.bold {
+                let mut glyph = pen.rings.split_off(first);
+                embolden(&mut glyph, g.scale * upem);
+                pen.rings.extend(glyph);
+            }
+            ink.widen(g, &pen.rings[first..]);
         }
-        if g.synthesis.bold {
-            let mut glyph = pen.rings.split_off(first);
-            embolden(&mut glyph, g.scale * upem);
-            pen.rings.extend(glyph);
-        }
-        let xs = pen.rings[first..].iter().flatten().map(|p| p.0 - g.x);
+        Ink { rings: pen.rings, ..ink }
+    }
+    // The edges as far as the glyph `g`, whose ink is `rings`, reaches.
+    fn widen(&mut self, g: &Placed, rings: &[Ring]) {
+        let xs = rings.iter().flatten().map(|p| p.0 - g.x);
         let (l, r) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, r), x| (l.min(x), r.max(x)));
         if l.is_finite() {
-            widen(&mut edges, g.x + l.floor(), g.x + r.ceil());
+            let (l, r) = (g.x + l.floor(), g.x + r.ceil());
+            self.edges = Some(self.edges.map_or((l, r), |(el, er)| (el.min(l), er.max(r))));
         }
     }
-    (pen.rings, sprites, edges)
+    // Every ring it is taken for.
+    fn shapes(&self) -> impl Iterator<Item = &Ring> {
+        self.rings.iter().chain(self.coloured.iter().flat_map(|c| &c.shape))
+    }
+    // Its coloured glyphs painted on `width` × `height` pixels, `to` mapping the line's px to them — None where it has none.
+    fn painting(&self, foreground: [u8; 3], to: tiny_skia::Transform, width: usize, height: usize) -> Option<Painting> {
+        if self.coloured.is_empty() {
+            return None;
+        }
+        let mut onto = tiny_skia::Pixmap::new(width as u32, height as u32)?;
+        let mut over = tiny_skia::Mask::new(width as u32, height as u32)?;
+        let mut painted: Option<Bounds> = None;
+        let next = self.coloured.iter().skip(1).map(|glyph| glyph.after).chain([self.rings.len()]);
+        for (glyph, until) in self.coloured.iter().zip(next) {
+            painted = [painted, glyph.paint(foreground, to, &mut onto, &mut over)].into_iter().flatten().reduce(|a, b| a.join(&b).unwrap_or(a));
+            if let Some(painted) = painted {
+                cover(&self.rings[glyph.after..until], painted, to, &mut over);
+            }
+        }
+        Some(Painting { rgba: crate::image_decode::unpremultiplied(&onto), over: over.take() })
+    }
+}
+
+// Add the coverage of `rings`, those that reach `within`, to `mask`, `to` mapping them to its pixels.
+fn cover(rings: &[Ring], within: Bounds, to: tiny_skia::Transform, mask: &mut tiny_skia::Mask) {
+    let mut path = tiny_skia::PathBuilder::new();
+    for ring in rings.iter().filter(|ring| bounds([*ring], to).is_some_and(|b| b.intersect(&within).is_some())) {
+        let mut points = ring.iter().map(|p| (p.0 as f32, p.1 as f32));
+        if let Some((x, y)) = points.next() {
+            path.move_to(x, y);
+            points.for_each(|(x, y)| path.line_to(x, y));
+            path.close();
+        }
+    }
+    let Some(path) = path.finish() else { return };
+    mask.fill_path(&path, tiny_skia::FillRule::Winding, true, to);
 }
 
 // Where the glyphs of `text`, of one bidi level, set in the face `handle` at `size` px from the pen's start — condensed to
 // `width` where the shaped line is wider — ink the band from `top` to `bottom` px below the baseline: from where to where
-// each contour, and each bitmap glyph, is in it (paint/text.rs, a line that skips the ink).
+// each contour is in it (paint/text.rs, a line that skips the ink).
 pub(crate) fn ink_across(text: &str, handle: i32, size: f64, rtl: bool, width: f64, [top, bottom]: [f64; 2]) -> Vec<[f64; 2]> {
     let (placed, advance) = shape(text, handle, size, &[], rtl);
     let squeeze = if width > 0.0 && advance > width { width / advance } else { 1.0 };
-    let (rings, sprites, _) = outlines(&placed);
+    let ink = Ink::of(&placed);
     let of_ring = |ring: &Ring| {
         let (mut l, mut r) = (f64::INFINITY, f64::NEG_INFINITY);
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
@@ -666,8 +821,9 @@ pub(crate) fn ink_across(text: &str, handle: i32, size: f64, rtl: bool, width: f
         }
         (l <= r).then_some([l, r])
     };
-    let of_sprite = |s: &Sprite| (s.top < bottom && s.top + s.height > top).then_some([s.left, s.left + s.width]);
-    rings.iter().filter_map(of_ring).chain(sprites.iter().filter_map(of_sprite)).map(|span| span.map(|x| x * squeeze)).collect()
+    // (…a picture, an emoji's, is not skipped: Chrome and Firefox)
+    let painted = ink.coloured.iter().filter(|glyph| glyph.picture.is_none()).flat_map(|glyph| &glyph.shape);
+    ink.rings.iter().chain(painted).filter_map(of_ring).map(|span| span.map(|x| x * squeeze)).collect()
 }
 
 // A face's own underline, per em: how far below the baseline its top is, and its thickness (its `post` table's).
@@ -683,7 +839,7 @@ pub(crate) fn own_underline(handle: i32) -> Option<[f64; 2]> {
     (thickness > 0.0).then(|| [of(-position), of(thickness)])
 }
 
-// The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `outlines` has
+// The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `Ink` has
 // them — each character's `spacing` [letter, word] px after it on the line, none of them a ligature then (CSS Text 3 §7.2)
 // — condensed to `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured
 // (svg_paint.rs).
@@ -710,7 +866,10 @@ pub(crate) fn rings(text: &str, handle: i32, size: f64, rtl: bool, spacing: [f64
         advance += shift + after;
     }
     let squeeze = if advance > width && width > 0.0 { width / advance } else { 1.0 };
-    let mut rings = outlines(&placed).0;
+    // (…a painted glyph as its layers' outlines, in the one colour: an SVG text is a path)
+    let ink = Ink::of(&placed);
+    let painted = ink.coloured.iter().flat_map(Coloured::outlines).collect::<Vec<_>>();
+    let mut rings: Vec<Ring> = ink.rings.into_iter().chain(painted).collect();
     rings.iter_mut().flatten().for_each(|p| p.0 *= squeeze);
     rings
 }
@@ -747,14 +906,22 @@ pub(crate) struct Mask {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) bytes: Vec<u8>,
+    // …and the glyphs that have colours of their own, as large: None where no glyph has.
+    pub(crate) painting: Option<Painting>,
+}
+// The glyphs of a line that have colours of their own: their pixels, RGBA, over the line's ink, and a byte a pixel of how
+// much of that ink is over them, of the glyphs that come after.
+pub(crate) struct Painting {
+    pub(crate) rgba: Vec<u8>,
+    pub(crate) over: Vec<u8>,
 }
 
 // Where a line is drawn (HTML §4.12.5.1.4, the text preparation algorithm's anchor point), in device pixels: its anchor
 // (fillText's x, y through the CTM), the CTM's linear part where the line is not upright (`turn`: canvas_text.rs), the
-// fraction of its advance `textAlign` puts left of that (0, ½ or 1), its
-// `textBaseline`, the width `maxWidth` condenses it to (0: none), and the window of device pixels that can reach the
-// canvas (left, top, right, bottom) — the canvas's own, and where the shadow's offset brings the rest from — which a
-// shadow's blur (`shadow_blur`, its `shadowBlur`; 0 for none) widens by its reach.
+// fraction of its advance `textAlign` puts left of that (0, ½ or 1), its `textBaseline`, the width `maxWidth` condenses it
+// to (0: none), and the window of device pixels that can reach the canvas (left, top, right, bottom) — the canvas's own,
+// and where the shadow's offset brings the rest from — which a shadow's blur (`shadow_blur`, its `shadowBlur`; 0 for none)
+// widens by its reach. And the colour of the text, which a glyph of several can be in part.
 pub(crate) struct Placement {
     pub(crate) anchor: (f64, f64),
     pub(crate) turn: Option<[f64; 4]>,
@@ -763,6 +930,7 @@ pub(crate) struct Placement {
     pub(crate) max_width: f64,
     pub(crate) window: [f64; 4],
     pub(crate) shadow_blur: f64,
+    pub(crate) foreground: [u8; 3],
 }
 
 // `textBaseline`, in the IDL enumeration's order.
@@ -816,18 +984,17 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
             placed.iter_mut().for_each(|g| g.x = ((origin + g.x) * 4.0).round() / 4.0 - origin);
         }
     }
-    let (rings, sprites, edges) = outlines(&placed);
+    let ink = Ink::of(&placed);
     let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);
-    for (x, y) in rings.iter().flatten().copied().chain(corners) {
+    for &(x, y) in ink.shapes().flatten() {
         (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
     }
     // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
-    line.ink = edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
+    line.ink = ink.edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
     if let Some(place) = place.filter(|_| l.is_finite()) {
         line.mask = match place.turn {
-            None => line.draw(place, (l, t, r, b), &rings, &sprites),
-            Some(turn) => line.draw_turned(place, turn, rings, &sprites),
+            None => line.draw(place, (l, t, r, b), &ink),
+            Some(turn) => line.draw_turned(place, turn, &ink),
         };
     }
     Some(line)
@@ -859,21 +1026,18 @@ impl Line {
     }
     // The coverage of the line's ink turned, slanted, stretched or mirrored about its anchor by `turn` — of what lies in the
     // window alone, as `draw`'s. None for one flattened onto a line, or out of the window.
-    fn draw_turned(&self, place: &Placement, [a, b, c, d]: [f64; 4], mut rings: Vec<Ring>, sprites: &[Sprite]) -> Option<Mask> {
-        let det = a * d - b * c;
-        if det == 0.0 {
+    fn draw_turned(&self, place: &Placement, [a, b, c, d]: [f64; 4], ink: &Ink) -> Option<Mask> {
+        if a * d - b * c == 0.0 {
             return None;
         }
         let (squeeze, (x0, y0)) = self.pen(place);
-        let map = |(x, y): (f64, f64)| {
+        let map = |&(x, y): &(f64, f64)| {
             let (x, y) = (x * squeeze + x0, y + y0);
             (a * x + c * y + place.anchor.0, b * x + d * y + place.anchor.1)
         };
-        rings.iter_mut().flatten().for_each(|p| *p = map(*p));
-        let corners = sprites.iter().flat_map(|s| [(0.0, 0.0), (s.width, 0.0), (s.width, s.height), (0.0, s.height)].map(|(x, y)| map((s.left + x, s.top + y))));
         let [wl, wt, wr, wb] = place.shown();
         let (mut l, mut t, mut r, mut b1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for (x, y) in rings.iter().flatten().copied().chain(corners) {
+        for (x, y) in ink.shapes().flatten().map(map) {
             (l, t, r, b1) = (l.min(x), t.min(y), r.max(x), b1.max(y));
         }
         let (left, top, right, bottom) = (l.max(wl).floor(), t.max(wt).floor(), r.min(wr).ceil(), b1.min(wb).ceil());
@@ -881,20 +1045,18 @@ impl Line {
             return None;
         }
         let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+        let rings: Vec<Ring> = ink.rings.iter().map(|ring| ring.iter().map(map).collect()).collect();
         let mut bytes = vec![0u8; width * height];
         let _ = crate::canvas::cover_rings(&rings, false, width, height, (-left, -top), &mut |x, y, c| bytes[y * width + x] = (c * 255.0).round() as u8);
-        // (…a bitmap glyph's alpha, sampled where each pixel's centre comes from)
-        for (at, cell) in bytes.iter_mut().enumerate().filter(|_| !sprites.is_empty()) {
-            let (x, y) = (left + (at % width) as f64 + 0.5 - place.anchor.0, top + (at / width) as f64 + 0.5 - place.anchor.1);
-            let from = (((d * x - c * y) / det - x0) / squeeze, (a * y - b * x) / det - y0);
-            *cell = sprites.iter().fold(*cell, |cell, s| cell.max(s.alpha(from)));
-        }
-        Some(Mask { x: left as i64, y: top as i64, width, height, bytes })
+        let (dx, dy) = map(&(0.0, 0.0));
+        let to = [a * squeeze, b * squeeze, c, d, dx - left, dy - top].map(|v| v as f32);
+        let painting = ink.painting(place.foreground, tiny_skia::Transform::from_row(to[0], to[1], to[2], to[3], to[4], to[5]), width, height);
+        Some(Mask { x: left as i64, y: top as i64, width, height, bytes, painting })
     }
-    // The coverage of the line's ink — `rings` and `sprites`, inside `bounds` (left, top, right, bottom: px from the pen's
-    // start and the baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
+    // The coverage of the line's `ink`, inside `bounds` (left, top, right, bottom: px from the pen's start and the
+    // baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
     // line at 30000px, or far off the canvas, costs the pixels it shows.
-    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), rings: &[Ring], sprites: &[Sprite]) -> Option<Mask> {
+    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), ink: &Ink) -> Option<Mask> {
         let (l, t, r, b) = bounds;
         let (squeeze, (x, y)) = self.pen(place);
         let origin = (place.anchor.0 + x, place.anchor.1 + y);
@@ -920,20 +1082,18 @@ impl Line {
         let (sw, rows) = (s1 - s0, i1 - i0);
         let (left, top) = (x0 + s0 as f64, y0 + i0 as f64);
         let mut bytes = vec![0u8; sw * rows];
-        let _ = crate::canvas::cover_rings(rings, false, sw, rows, (frac - left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
-        // (…a bitmap glyph's alpha, sampled at each pixel's centre, where it covers more)
-        for s in sprites {
-            for (py, row) in bytes.chunks_exact_mut(sw).enumerate() {
-                for (px, cell) in row.iter_mut().enumerate() {
-                    *cell = (*cell).max(s.alpha((left + px as f64 + 0.5 - frac, top + py as f64 + 0.5)));
-                }
-            }
-        }
+        let _ = crate::canvas::cover_rings(&ink.rings, false, sw, rows, (frac - left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
+        let mut painting = ink.painting(place.foreground, tiny_skia::Transform::from_translate((frac - left) as f32, -top as f32), sw, rows);
         // (…condensed: each output column samples the source column it falls in, so a device pixel composites once)
         if squeeze != 1.0 {
-            bytes = (0..rows).flat_map(|y| (j0..j1).map(move |j| (y, j))).map(|(y, j)| bytes[y * sw + source(j) - s0]).collect();
+            let sampled = || (0..rows).flat_map(|y| (j0..j1).map(move |j| (y, j))).map(|(y, j)| y * sw + source(j) - s0);
+            bytes = sampled().map(|at| bytes[at]).collect();
+            painting = painting.map(|p| Painting {
+                rgba: sampled().flat_map(|at| p.rgba[at * 4..at * 4 + 4].to_owned()).collect(),
+                over: sampled().map(|at| p.over[at]).collect(),
+            });
         }
-        Some(Mask { x: ink_x as i64 + j0 as i64, y: ink_y as i64 + i0 as i64, width: j1 - j0, height: rows, bytes })
+        Some(Mask { x: ink_x as i64 + j0 as i64, y: ink_y as i64 + i0 as i64, width: j1 - j0, height: rows, bytes, painting })
     }
 }
 

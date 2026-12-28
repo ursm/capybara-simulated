@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Screenshots
+
+- **An emoji is in its colours**, and so is any glyph of a colour font (`COLR`, version 0 and 1, `CBDT` and `sbix`), in a page's
+  text and a canvas's — not yet an SVG's — where each was a shape in the text's colour. An underline goes on under an emoji.
+
 ### Layout
 
 - **A variable font is measured and drawn at the instance the style asks for**: `font-weight`, `font-stretch`, `font-style` and the
