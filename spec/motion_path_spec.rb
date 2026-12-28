@@ -140,7 +140,7 @@ RSpec.describe 'offset-path' do
   it 'is scrolled to and hit where it is' do
     session = page('<div id="around" style="padding: 0; border: 0; overflow: auto"><div id="box" style=\'offset-path: path("M20 15H300V200"); offset-distance: 100%\'></div></div>')
     expect(session.evaluate_script('(e => [e.scrollWidth, e.scrollHeight])(document.getElementById("around"))')).to eq([315, 220])
-    expect(session.evaluate_script("document.getElementById('box').scrollIntoView(); (({x, y, width, height}) => document.elementFromPoint(x + width / 2, y + height / 2).id)(document.getElementById('box').getBoundingClientRect())")).to eq('box')
+    expect(session.evaluate_script("(document.getElementById('box').scrollIntoView(), (({x, y, width, height}) => document.elementFromPoint(x + width / 2, y + height / 2).id)(document.getElementById('box').getBoundingClientRect()))")).to eq('box')
   end
 
   it 'is painted there' do

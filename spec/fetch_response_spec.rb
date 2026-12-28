@@ -28,15 +28,17 @@ RSpec.describe 'Fetch Response semantics' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-      const locked = new ReadableStream({start(c) { c.enqueue(new Uint8Array([1])); c.close(); }});
-      locked.getReader();                                   // lock it
-      JSON.stringify({
-        lockedStream: err(() => new Response(locked)),      // TypeError
-        okStream:     err(() => new Response(new ReadableStream({start(c) { c.close(); }}))), // no-throw
-        jsonSymbol:   err(() => Response.json(Symbol('x'))), // TypeError (not encodable)
-        jsonObject:   err(() => Response.json({a: 1})),      // no-throw
-      });
+      (() => {
+        const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
+        const locked = new ReadableStream({start(c) { c.enqueue(new Uint8Array([1])); c.close(); }});
+        locked.getReader();                                   // lock it
+        return JSON.stringify({
+          lockedStream: err(() => new Response(locked)),      // TypeError
+          okStream:     err(() => new Response(new ReadableStream({start(c) { c.close(); }}))), // no-throw
+          jsonSymbol:   err(() => Response.json(Symbol('x'))), // TypeError (not encodable)
+          jsonObject:   err(() => Response.json({a: 1})),      // no-throw
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['lockedStream']).to eq('TypeError')

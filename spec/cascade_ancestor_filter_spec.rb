@@ -54,7 +54,7 @@ RSpec.describe 'the ancestor reject filter' do
     # exists.
     s = page_with('.on .c { display: none }', '<div id="host"><i class="c">x</i></div>')
     expect(display_of(s, '.c')).to eq('inline')
-    s.evaluate_script("document.getElementById('host').className = 'on'; 1")
+    s.execute_script("document.getElementById('host').className = 'on'")
     expect(display_of(s, '.c')).to eq('none')
   end
 
@@ -62,7 +62,7 @@ RSpec.describe 'the ancestor reject filter' do
     s = page_with('.on .c { display: none }',
                   '<div class="on" id="a"></div><div id="b"><i class="c">x</i></div>')
     expect(display_of(s, '.c')).to eq('inline')
-    s.evaluate_script("document.getElementById('a').appendChild(document.querySelector('.c')); 1")
+    s.execute_script("document.getElementById('a').appendChild(document.querySelector('.c'))")
     expect(display_of(s, '.c')).to eq('none')
   end
 

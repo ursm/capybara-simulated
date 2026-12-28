@@ -92,7 +92,7 @@ SIZES.each do |n|
   (samples['visit (parse+cascade)'] ||= {})[n] = measure_ms { session.visit('/') }
   session.visit('/')
   PROBES.each do |label, js|
-    (samples[label] ||= {})[n] = measure_ms { session.evaluate_script(js) }
+    (samples[label] ||= {})[n] = measure_ms { session.execute_script(js) }
   end
   session.driver.quit if session.driver.respond_to?(:quit)
 end

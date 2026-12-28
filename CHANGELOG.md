@@ -603,6 +603,15 @@
   never settles raises `ScriptTimeoutError` after 30 seconds, and one whose document is navigated away from raises at once. A
   test that called something for its effect alone waits for that now, and sees it fail; `execute_script` without a `return`
   does not. The answer of any script is taken once its microtasks have run.
+- **`evaluate_script` takes an expression**, as Capybara's Selenium driver, Cuprite and the Playwright driver do:
+  `evaluate_script('var a = 1; a + 1')` is a syntax error, where it answered 2. Give it
+  `(() => { var a = 1; return a + 1 })()`, or use `execute_script` where no answer is wanted. Of `foo(); bar()` only `foo()`
+  runs, as there.
+- **A script's answer is WebDriver's**, as Selenium has it from Chrome and Firefox: nil for `NaN` and the infinities, `{}` for
+  a function, a Symbol, a BigInt and a Map, an Integer for a whole number, an array for a `classList` or `files`, and a
+  reference to its handle for a window (`evaluate_script('open("/x")')` raised). Where the two part it is what WebDriver's
+  text says: a Date is `{}`, as from Chrome, where it was a Time (ask for its `toISOString()`), and a DOMRectList or a typed
+  array a hash by index, as from Firefox (spread one, `[...list]`, for an array).
 - `evaluate_async_script` takes a promise its callback is given for what that comes to, and raises where the promise the
   script returns is rejected.
 - **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,

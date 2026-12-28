@@ -42,17 +42,19 @@ RSpec.describe 'getComputedStyle resolved values' do
                           '<div id="rem"></div><div id="kw"></div>' \
                           '<div id="outer"><div id="child">c</div></div>')
     out = session.evaluate_script(<<~JS)
-      const fs = (id) => getComputedStyle(document.getElementById(id)).fontSize;
-      JSON.stringify({
-        root:  getComputedStyle(document.documentElement).fontSize,
-        body:  getComputedStyle(document.body).fontSize,
-        px:    fs('px'),
-        em:    fs('em'),
-        pct:   fs('pct'),
-        rem:   fs('rem'),
-        kw:    fs('kw'),
-        child: fs('child'),
-      });
+      (() => {
+        const fs = (id) => getComputedStyle(document.getElementById(id)).fontSize;
+        return JSON.stringify({
+          root:  getComputedStyle(document.documentElement).fontSize,
+          body:  getComputedStyle(document.body).fontSize,
+          px:    fs('px'),
+          em:    fs('em'),
+          pct:   fs('pct'),
+          rem:   fs('rem'),
+          kw:    fs('kw'),
+          child: fs('child'),
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['root']).to eq('20px')    # html
@@ -87,12 +89,14 @@ RSpec.describe 'getComputedStyle resolved values' do
       </body></html>
     HTML
     out = session.evaluate_script(<<~JS)
-      const fs = (id) => parseFloat(getComputedStyle(document.getElementById(id)).fontSize);
-      JSON.stringify({
-        vw: fs('vw'), vmin: fs('vmin'), ex: fs('ex'), ch: fs('ch'),
-        w: window.innerWidth, h: window.innerHeight,
-        zero: document.getElementById('probe').getBoundingClientRect().width,
-      });
+      (() => {
+        const fs = (id) => parseFloat(getComputedStyle(document.getElementById(id)).fontSize);
+        return JSON.stringify({
+          vw: fs('vw'), vmin: fs('vmin'), ex: fs('ex'), ch: fs('ch'),
+          w: window.innerWidth, h: window.innerHeight,
+          zero: document.getElementById('probe').getBoundingClientRect().width,
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['vw']).to be_within(0.001).of(r['w'] * 0.05)
@@ -127,19 +131,21 @@ RSpec.describe 'getComputedStyle resolved values' do
       </body></html>
     HTML
     out = session.evaluate_script(<<~JS)
-      const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
-      JSON.stringify({
-        bold:   g('bold', 'font-weight'),      // 700
-        w300:   g('w300', 'font-weight'),      // 300
-        bolder: g('bolder', 'font-weight'),    // 900 (bolder of 600)
-        italic: g('italic', 'font-style'),     // italic
-        lhnum:  g('lhnum', 'line-height'),     // 24px (1.5 * 16)
-        lhpct:  g('lhpct', 'line-height'),     // 10px (50% * 20)
-        lhpx:   g('lhpx', 'line-height'),      // 24px
-        lhnorm: g('lhnorm', 'line-height'),    // normal
-        fam:    g('fam', 'font-family'),       // the list
-        lhinh:  g('lhinherit', 'line-height'), // 64px (number 2 inherited, re-resolved × own 32)
-      });
+      (() => {
+        const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
+        return JSON.stringify({
+          bold:   g('bold', 'font-weight'),      // 700
+          w300:   g('w300', 'font-weight'),      // 300
+          bolder: g('bolder', 'font-weight'),    // 900 (bolder of 600)
+          italic: g('italic', 'font-style'),     // italic
+          lhnum:  g('lhnum', 'line-height'),     // 24px (1.5 * 16)
+          lhpct:  g('lhpct', 'line-height'),     // 10px (50% * 20)
+          lhpx:   g('lhpx', 'line-height'),      // 24px
+          lhnorm: g('lhnorm', 'line-height'),    // normal
+          fam:    g('fam', 'font-family'),       // the list
+          lhinh:  g('lhinherit', 'line-height'), // 64px (number 2 inherited, re-resolved × own 32)
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['bold']).to eq('700')
@@ -169,18 +175,20 @@ RSpec.describe 'getComputedStyle resolved values' do
       </body></html>
     HTML
     out = session.evaluate_script(<<~JS)
-      const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
-      JSON.stringify({
-        hidden:   g('hidden', 'visibility'),        // hidden (from a stylesheet rule)
-        collapse: g('collapse', 'visibility'),      // collapse
-        vchild:   g('vchild', 'visibility'),        // hidden (inherited)
-        half:     g('half', 'opacity'),             // 0.5
-        over:     g('over', 'opacity'),             // 1 (clamped)
-        pctop:    g('pctop', 'opacity'),            // 0.5 (percentage)
-        center:   g('center', 'text-align'),        // center
-        point:    g('point', 'cursor'),             // pointer
-        noev:     g('noev', 'pointer-events'),      // none
-      });
+      (() => {
+        const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
+        return JSON.stringify({
+          hidden:   g('hidden', 'visibility'),        // hidden (from a stylesheet rule)
+          collapse: g('collapse', 'visibility'),      // collapse
+          vchild:   g('vchild', 'visibility'),        // hidden (inherited)
+          half:     g('half', 'opacity'),             // 0.5
+          over:     g('over', 'opacity'),             // 1 (clamped)
+          pctop:    g('pctop', 'opacity'),            // 0.5 (percentage)
+          center:   g('center', 'text-align'),        // center
+          point:    g('point', 'cursor'),             // pointer
+          noev:     g('noev', 'pointer-events'),      // none
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['hidden']).to eq('hidden')
@@ -211,24 +219,26 @@ RSpec.describe 'getComputedStyle resolved values' do
       </body></html>
     HTML
     out = session.evaluate_script(<<~JS)
-      const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
-      JSON.stringify({
-        flex:    g('flex', 'display'),           // flex (from a stylesheet rule)
-        grid:    g('grid', 'display'),           // grid
-        ib:      g('ib', 'display'),             // inline-block
-        inl:     g('inl', 'display'),            // inline
-        none:    g('none', 'display'),           // none
-        unset:   g('unset', 'display'),          // inline (display's CSS initial)
-        inherit: g('inherit', 'display'),        // block (inherits body)
-        jc:      g('flex', 'justify-content'),   // center
-        ai:      g('flex', 'align-items'),       // stretch
-        ac:      g('flex', 'align-content'),     // space-between
-        fd:      g('flex', 'flex-direction'),    // column
-        fw:      g('flex', 'flex-wrap'),         // wrap
-        asInit:  g('grid', 'align-self'),        // auto (initial)
-        ord:     g('ord', 'order'),              // 2
-        jcinit:  g('jcinit', 'justify-content'), // normal (CSS-wide `initial` resolves)
-      });
+      (() => {
+        const g = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p);
+        return JSON.stringify({
+          flex:    g('flex', 'display'),           // flex (from a stylesheet rule)
+          grid:    g('grid', 'display'),           // grid
+          ib:      g('ib', 'display'),             // inline-block
+          inl:     g('inl', 'display'),            // inline
+          none:    g('none', 'display'),           // none
+          unset:   g('unset', 'display'),          // inline (display's CSS initial)
+          inherit: g('inherit', 'display'),        // block (inherits body)
+          jc:      g('flex', 'justify-content'),   // center
+          ai:      g('flex', 'align-items'),       // stretch
+          ac:      g('flex', 'align-content'),     // space-between
+          fd:      g('flex', 'flex-direction'),    // column
+          fw:      g('flex', 'flex-wrap'),         // wrap
+          asInit:  g('grid', 'align-self'),        // auto (initial)
+          ord:     g('ord', 'order'),              // 2
+          jcinit:  g('jcinit', 'justify-content'), // normal (CSS-wide `initial` resolves)
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['flex']).to eq('flex')
@@ -251,12 +261,14 @@ RSpec.describe 'getComputedStyle resolved values' do
   it 'reports a null parentRule and stays read-only for a computed declaration' do
     session = session_for('<div id="px">x</div>')
     out = session.evaluate_script(<<~JS)
-      const cs = getComputedStyle(document.getElementById('px'));
-      const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-      JSON.stringify({
-        parentRule: cs.parentRule === null ? 'null' : String(cs.parentRule),
-        setProp:    err(() => cs.setProperty('color', 'red')),
-      });
+      (() => {
+        const cs = getComputedStyle(document.getElementById('px'));
+        const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
+        return JSON.stringify({
+          parentRule: cs.parentRule === null ? 'null' : String(cs.parentRule),
+          setProp:    err(() => cs.setProperty('color', 'red')),
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['parentRule']).to eq('null')

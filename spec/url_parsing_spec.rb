@@ -33,32 +33,34 @@ RSpec.describe 'URL parsing' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      // Every character class the opaque path treats differently: the plain run the
-      // parser may take in bulk, the space it looks ahead from, and the `%` escape,
-      // `?` and `#` that end it.
-      const tail  = ' plain%20text?q=1#frag';
-      const big   = 'data:text/plain,' + 'A'.repeat(1024 * 1024) + tail;
-      const small = 'data:text/plain,' + 'A'.repeat(64) + tail;
+      (() => {
+        // Every character class the opaque path treats differently: the plain run the
+        // parser may take in bulk, the space it looks ahead from, and the `%` escape,
+        // `?` and `#` that end it.
+        const tail  = ' plain%20text?q=1#frag';
+        const big   = 'data:text/plain,' + 'A'.repeat(1024 * 1024) + tail;
+        const small = 'data:text/plain,' + 'A'.repeat(64) + tail;
 
-      for (let i = 0; i < 200; i++) new URL(small);   // let the parse tier up first
-      const c0 = Date.now();
-      for (let i = 0; i < 2000; i++) new URL(small);
-      const calMs = Date.now() - c0;
+        for (let i = 0; i < 200; i++) new URL(small);   // let the parse tier up first
+        const c0 = Date.now();
+        for (let i = 0; i < 2000; i++) new URL(small);
+        const calMs = Date.now() - c0;
 
-      let u = null, bigMs = Infinity;
-      for (let i = 0; i < 5; i++) {
-        const t0 = Date.now();
-        u = new URL(big);
-        bigMs = Math.min(bigMs, Date.now() - t0);
-      }
+        let u = null, bigMs = Infinity;
+        for (let i = 0; i < 5; i++) {
+          const t0 = Date.now();
+          u = new URL(big);
+          bigMs = Math.min(bigMs, Date.now() - t0);
+        }
 
-      JSON.stringify({
-        ratio:    bigMs / Math.max(calMs, 1),
-        protocol: u.protocol,
-        tail:     u.pathname.slice(-13),
-        search:   u.search,
-        hash:     u.hash
-      });
+        return JSON.stringify({
+          ratio:    bigMs / Math.max(calMs, 1),
+          protocol: u.protocol,
+          tail:     u.pathname.slice(-13),
+          search:   u.search,
+          hash:     u.hash
+        });
+      })()
     JS
     r = JSON.parse(out)
     # Chrome 151 splits it the same way: the opaque path keeps the literal space and

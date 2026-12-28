@@ -81,7 +81,7 @@ RSpec.describe 'native layout web-font', engine_global: true do
     ahem  = [[0, 0, 100, 20], [0, 20, 100, 20], [0, 40, 100, 20], [0, 60, 40, 20]]
     expect(session.evaluate_script(lines)).not_to eq(ahem)
 
-    session.evaluate_script(<<~JS)
+    session.execute_script(<<~JS)
       const s = document.createElement('style');
       s.textContent = "@font-face{font-family:'DynFont';src:url('/f.ttf')}";
       document.head.appendChild(s);

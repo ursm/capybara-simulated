@@ -27,19 +27,21 @@ RSpec.describe 'CSSOM interface completeness' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const sheet  = document.styleSheets[0];
-      const media  = sheet.cssRules[1];
-      const frames = sheet.cssRules[2];
-      const el     = document.getElementById('a');
-      el.style.cssText = 'color: red; font-size: 10px';   // inline decl to iterate
-      media.media = 'speech';                             // [PutForwards=mediaText]
-      frames.name = 'initial';                            // CSS-wide keyword → quoted
-      JSON.stringify({
-        declHasIterator: Symbol.iterator in CSSStyleDeclaration.prototype,
-        iteratedProps:   Array.from(el.style).sort(),
-        mediaText:       media.media.mediaText,
-        keyframesCss:    frames.cssText.replace(/\\s/g, ''),
-      });
+      (() => {
+        const sheet  = document.styleSheets[0];
+        const media  = sheet.cssRules[1];
+        const frames = sheet.cssRules[2];
+        const el     = document.getElementById('a');
+        el.style.cssText = 'color: red; font-size: 10px';   // inline decl to iterate
+        media.media = 'speech';                             // [PutForwards=mediaText]
+        frames.name = 'initial';                            // CSS-wide keyword → quoted
+        return JSON.stringify({
+          declHasIterator: Symbol.iterator in CSSStyleDeclaration.prototype,
+          iteratedProps:   Array.from(el.style).sort(),
+          mediaText:       media.media.mediaText,
+          keyframesCss:    frames.cssText.replace(/\\s/g, ''),
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['declHasIterator']).to be true
@@ -52,14 +54,16 @@ RSpec.describe 'CSSOM interface completeness' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const page = document.styleSheets[0].cssRules[3];
-      const set = (v) => { page.selectorText = v; return { sel: page.selectorText, css: page.cssText }; };
-      JSON.stringify({
-        one:  set('named:first'),
-        two:  set('named:first:first'),          // repeat kept
-        four: set('named:first:left:right:first'),
-        bad:  set('named:bogus'),                // invalid pseudo → unchanged
-      });
+      (() => {
+        const page = document.styleSheets[0].cssRules[3];
+        const set = (v) => { page.selectorText = v; return { sel: page.selectorText, css: page.cssText }; };
+        return JSON.stringify({
+          one:  set('named:first'),
+          two:  set('named:first:first'),          // repeat kept
+          four: set('named:first:left:right:first'),
+          bad:  set('named:bogus'),                // invalid pseudo → unchanged
+        });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['one']).to eq('sel' => 'named:first', 'css' => '@page named:first { }')

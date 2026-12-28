@@ -21,37 +21,39 @@ RSpec.describe 'CSSFontFeatureValuesRule' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const sheet = document.styleSheets[0];
-      sheet.insertRule(`@font-feature-values fam {
-        @annotation { the_first: 6; }
-        @styleset { yo: 7; di: 10 9 4 5; }
-        @character-variant { cv: 3 4; }
-      }`);
-      const rule = sheet.cssRules[0];
-      const before = {
-        type:        rule.type,
-        isRule:      rule instanceof CSSFontFeatureValuesRule,
-        fontFamily:  rule.fontFamily,
-        annotation:  rule.annotation.get('the_first'),
-        di:          rule.styleset.get('di'),
-        cv:          rule.characterVariant.get('cv'),
-        stylistic0:  rule.stylistic.size,          // an absent feature → empty map
-        hasYo:       rule.styleset.has('yo'),
-      };
-      rule.fontFamily = 'renamed';
-      rule.styleset.set('di', 43);                 // bare number → single-element sequence
-      rule.styleset.set('yo', [1, 2]);             // sequence stored as-is
-      rule.annotation.delete('the_first');
-      rule.characterVariant.clear();
-      const after = {
-        fontFamily:  sheet.cssRules[0].fontFamily,
-        diSingle:    sheet.cssRules[0].styleset.get('di'),
-        yoSeq:       sheet.cssRules[0].styleset.get('yo'),
-        stylesetSize: sheet.cssRules[0].styleset.size,
-        annotationSize: sheet.cssRules[0].annotation.size,
-        cvSize:      sheet.cssRules[0].characterVariant.size,
-      };
-      JSON.stringify({ before, after });
+      (() => {
+        const sheet = document.styleSheets[0];
+        sheet.insertRule(`@font-feature-values fam {
+          @annotation { the_first: 6; }
+          @styleset { yo: 7; di: 10 9 4 5; }
+          @character-variant { cv: 3 4; }
+        }`);
+        const rule = sheet.cssRules[0];
+        const before = {
+          type:        rule.type,
+          isRule:      rule instanceof CSSFontFeatureValuesRule,
+          fontFamily:  rule.fontFamily,
+          annotation:  rule.annotation.get('the_first'),
+          di:          rule.styleset.get('di'),
+          cv:          rule.characterVariant.get('cv'),
+          stylistic0:  rule.stylistic.size,          // an absent feature → empty map
+          hasYo:       rule.styleset.has('yo'),
+        };
+        rule.fontFamily = 'renamed';
+        rule.styleset.set('di', 43);                 // bare number → single-element sequence
+        rule.styleset.set('yo', [1, 2]);             // sequence stored as-is
+        rule.annotation.delete('the_first');
+        rule.characterVariant.clear();
+        const after = {
+          fontFamily:  sheet.cssRules[0].fontFamily,
+          diSingle:    sheet.cssRules[0].styleset.get('di'),
+          yoSeq:       sheet.cssRules[0].styleset.get('yo'),
+          stylesetSize: sheet.cssRules[0].styleset.size,
+          annotationSize: sheet.cssRules[0].annotation.size,
+          cvSize:      sheet.cssRules[0].characterVariant.size,
+        };
+        return JSON.stringify({ before, after });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['before']).to eq(

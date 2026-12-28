@@ -51,20 +51,22 @@ RSpec.describe 'Fetch Request semantics' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
-      const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-      // Replacing the body still disturbs the source.
-      const a = new Request('/x', {method: 'POST', body: "a"});
-      const b = new Request(a, {body: "replaced"});
-      const replacedDisturbs = a.bodyUsed;               // true
-      // clone() yields two independently usable requests.
-      const c = new Request('/x', {method: 'POST', body: "c"});
-      const cc = c.clone();
-      const cloneKeepsSource = !c.bodyUsed && !cc.bodyUsed;
-      // A construction that throws must NOT disturb the source.
-      const d = new Request('/x', {method: 'POST', body: "d"});
-      const failThrew = err(() => new Request(d, {method: 'GET'}));   // GET + body -> TypeError
-      const failNoDisturb = !d.bodyUsed;
-      JSON.stringify({ replacedDisturbs, cloneKeepsSource, failThrew, failNoDisturb });
+      (() => {
+        const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
+        // Replacing the body still disturbs the source.
+        const a = new Request('/x', {method: 'POST', body: "a"});
+        const b = new Request(a, {body: "replaced"});
+        const replacedDisturbs = a.bodyUsed;               // true
+        // clone() yields two independently usable requests.
+        const c = new Request('/x', {method: 'POST', body: "c"});
+        const cc = c.clone();
+        const cloneKeepsSource = !c.bodyUsed && !cc.bodyUsed;
+        // A construction that throws must NOT disturb the source.
+        const d = new Request('/x', {method: 'POST', body: "d"});
+        const failThrew = err(() => new Request(d, {method: 'GET'}));   // GET + body -> TypeError
+        const failNoDisturb = !d.bodyUsed;
+        return JSON.stringify({ replacedDisturbs, cloneKeepsSource, failThrew, failNoDisturb });
+      })()
     JS
     r = JSON.parse(out)
     expect(r['replacedDisturbs']).to be true

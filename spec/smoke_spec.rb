@@ -112,21 +112,23 @@ RSpec.describe 'Simulated (V8-resident DOM) — smoke' do
     s.visit 'http://example.test:80/'
 
     result = s.evaluate_script(<<~JS)
-      const http = new URL('http://example.test:80/path');
-      const https = new URL('https://example.test:443/path');
-      ({
-        locationHost: location.host,
-        locationPort: location.port,
-        locationOrigin: location.origin,
-        httpHost: http.host,
-        httpPort: http.port,
-        httpHref: http.href,
-        httpOrigin: http.origin,
-        httpsHost: https.host,
-        httpsPort: https.port,
-        httpsHref: https.href,
-        httpsOrigin: https.origin
-      })
+      (() => {
+        const http = new URL('http://example.test:80/path');
+        const https = new URL('https://example.test:443/path');
+        return {
+          locationHost: location.host,
+          locationPort: location.port,
+          locationOrigin: location.origin,
+          httpHost: http.host,
+          httpPort: http.port,
+          httpHref: http.href,
+          httpOrigin: http.origin,
+          httpsHost: https.host,
+          httpsPort: https.port,
+          httpsHref: https.href,
+          httpsOrigin: https.origin
+        }
+      })()
     JS
 
     expect(result).to eq(
@@ -245,14 +247,16 @@ RSpec.describe 'Simulated (V8-resident DOM) — smoke' do
     s.visit '/'
 
     result = s.evaluate_script(<<~JS)
-      const doc = document.implementation.createHTMLDocument('');
-      doc.documentElement.innerHTML = '<!doctype html><html><head><title>Loaded</title></head><body><main id="page-content"><p>body</p></main></body></html>';
-      ({
-        title: doc.title,
-        hasPageContent: !!doc.getElementById('page-content'),
-        bodyText: doc.body.textContent.trim(),
-        htmlChildTags: Array.from(doc.documentElement.children).map((n) => n.tagName)
-      })
+      (() => {
+        const doc = document.implementation.createHTMLDocument('');
+        doc.documentElement.innerHTML = '<!doctype html><html><head><title>Loaded</title></head><body><main id="page-content"><p>body</p></main></body></html>';
+        return {
+          title: doc.title,
+          hasPageContent: !!doc.getElementById('page-content'),
+          bodyText: doc.body.textContent.trim(),
+          htmlChildTags: Array.from(doc.documentElement.children).map((n) => n.tagName)
+        }
+      })()
     JS
 
     expect(result).to eq(

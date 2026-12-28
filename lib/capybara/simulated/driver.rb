@@ -196,6 +196,9 @@ module Capybara
         # browsing context group of its own (a `noopener` pop-up, the driver's `open_new_window`) — or a pop-up of a
         # Browser's browsing context group, a realm of its isolate (RealmWindow), addressed in its host.
         @aux_windows     = []
+        # (…the handles of the windows `window.open` made in an isolate, by its Browser and their keys, gone ones' too: what a
+        # script's answer names one by)
+        @realm_windows   = {}
         # Browsers whose own window closed while windows `window.open` made in their isolates are open still: those
         # windows' hosts, stepped with them, retired with the last (`reap_closed_windows`).
         @hosts           = []
@@ -711,6 +714,7 @@ module Capybara
           tearing_down { window.is_a?(Browser) ? window.dispose : window.discard! }
         end
         @aux_windows.clear
+        @realm_windows.clear
         @hosts.each {|b| tearing_down { b.dispose } }
         @hosts.clear
         @active_handle = nil
@@ -990,6 +994,7 @@ module Capybara
         window = RealmWindow.new(host, realm)
         window.window_handle = "csim-window-#{@next_window_seq += 1}"
         @aux_windows << {handle: window.window_handle, window: window}
+        @realm_windows[[host, realm]] = window.window_handle
         window
       end
 
@@ -1264,22 +1269,35 @@ module Capybara
         unwrap(current_browser.evaluate_async_script(script, args))
       end
 
-      # A script's answer as Capybara hands it back: element handles as nodes, through hashes and arrays. One that holds
-      # itself (a Window, an object with a reference back to it) has no answer: Capybara walks it as a tree.
-      private def unwrap(value, path = nil)
-        return value unless value.is_a?(Hash) || value.is_a?(Array)
-        return Node.new(self, value['__elementHandle']) if value.is_a?(Hash) && value['__elementHandle']
+      # The keys WebDriver's references to a window and to a frame's have (WebDriver §7 "web window identifier", "web frame
+      # identifier"), as Capybara's Selenium driver hands one back.
+      WINDOW_REFERENCE = 'window-fcc6-11e5-b4f8-330a88ab9d7f'
+      FRAME_REFERENCE  = 'frame-075b-4da1-b6ba-e579c2d3230a'
 
-        # (…the containers on the way down, made at the first one: most answers are scalars)
-        path ||= {}.compare_by_identity
-        raise Capybara::Simulated::CyclicScriptResult, 'cyclic object value' if path.key?(value)
-
-        path[value] = true
-        begin
-          value.is_a?(Hash) ? value.transform_values {|v| unwrap(v, path) } : value.map {|v| unwrap(v, path) }
-        ensure
-          path.delete(value)
+      # A script's answer (bridge.entry.js `jsonClone`) as Capybara hands it back, through hashes and arrays: an element's
+      # handle a node, a window's reference its handle's, and a number JSON writes with no fraction an Integer, as far as 64
+      # bits hold it (Chrome's and Firefox's drivers both; past them a Float).
+      private def unwrap(value)
+        case value
+        when Float then value.abs < INTEGER_LIMIT && value == value.to_i ? value.to_i : value
+        when Array then value.map {|v| unwrap(v) }
+        when Hash
+          if (handle = value['__elementHandle']) then Node.new(self, handle)
+          elsif (key = value[WINDOW_REFERENCE]).is_a?(Integer)  then {WINDOW_REFERENCE => window_handle_of(key)}
+          elsif (realm = value[FRAME_REFERENCE]).is_a?(Integer) then {FRAME_REFERENCE => realm.to_s}
+          else value.transform_values {|v| unwrap(v) }
+          end
+        else value
         end
+      end
+      INTEGER_LIMIT = 2.0**63
+      private_constant :INTEGER_LIMIT
+
+      # The handle of the window known by `key` in the isolate of the current one: its page's own, 0, or a window
+      # `window.open` made in it (RealmWindow#key), closed since or not (Chrome 159 and Firefox 162, 2026-12-28).
+      private def window_handle_of(key)
+        host = host_of(current_browser)
+        key.zero? ? host.window_handle : @realm_windows[[host, key]]
       end
 
       def invalid_element_errors = [

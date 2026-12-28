@@ -217,7 +217,7 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(entry(s, '/a.js')['contentType']).to eq('text/javascript')      # application/x-javascript, minimized
     css = entry(s, '/a.css')
     expect(css['contentType']).to eq('text/css')
-    expect(css['serverTiming']).to eq([{'name' => 'db', 'duration' => 12.5, 'description' => 'query'}, {'name' => 'cache', 'duration' => 0, 'description' => ''}])
+    expect(css['serverTiming'].map {|metric| metric.slice('name', 'duration', 'description') }).to eq([{'name' => 'db', 'duration' => 12.5, 'description' => 'query'}, {'name' => 'cache', 'duration' => 0, 'description' => ''}])
     s.execute_script("fetch('/d.json')")
     expect(entry(s, '/d.json')['contentType']).to eq('application/json')
   end

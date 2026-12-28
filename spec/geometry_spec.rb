@@ -38,22 +38,19 @@ RSpec.describe 'geometry interfaces' do
     expect(got).to eq(['[object DOMRectList]', 1, 30, false])
   end
 
-  # A returned DOMRectList is its rects, read off the list as it was made — and `document.all` its elements — whatever a
-  # page made of their prototypes' `length`.
-  it "marshals a returned DOMRectList and document.all by their items, whatever a page's length getter says" do
+  # `document.all`, returned, is its elements, read off the collection as it was made whatever a page made of its
+  # prototype's `length`.
+  it "marshals a returned document.all by its items, whatever a page's length getter says" do
     s = session
-    s.execute_script(<<~JS)
-      Object.defineProperty(DOMRectList.prototype, 'length', {get: () => 0});
-      Object.defineProperty(HTMLAllCollection.prototype, 'length', {get: () => 0});
-    JS
-    expect(s.evaluate_script("document.getElementById('d').getClientRects()").map {|r| r['width'] }).to eq([30])
+    s.execute_script("Object.defineProperty(HTMLAllCollection.prototype, 'length', {get: () => 0})")
     expect(s.evaluate_script('document.all').map(&:tag_name)).to eq(%w[html head meta body div])
   end
 
-  it 'marshals a returned DOMRect through its toJSON, nested in an array or an object too' do
+  it 'marshals a returned DOMRect with its numbers, nested in an array or an object too' do
     got = session.evaluate_script("(function () { var r = document.getElementById('d').getBoundingClientRect(); return [r, {rect: r}]; })()")
     expect(got[0].values_at('width', 'height', 'right')).to eq([30, 20, 30])
     expect(got[1]['rect']['width']).to eq(30)
+    expect(session.evaluate_async_script("arguments[0](document.getElementById('d').getBoundingClientRect())")['width']).to eq(30)
   end
 
   it 'reads a matrix() at double precision, another function as the f32 the engine holds' do
@@ -70,12 +67,6 @@ RSpec.describe 'geometry interfaces' do
       })()
     JS
     expect(got).to eq([5, 0, 'TypeError'])
-  end
-
-  it "marshals a DOMRect handed to an async script's callback, and a DOMRectList as its rects" do
-    s = session
-    expect(s.evaluate_async_script("arguments[0](document.getElementById('d').getBoundingClientRect())")['width']).to eq(30)
-    expect(s.evaluate_script("document.getElementById('d').getClientRects()").map {|r| r['width'] }).to eq([30])
   end
 
   it 'rotates by no angle from a vector of two zeros, whatever their signs' do

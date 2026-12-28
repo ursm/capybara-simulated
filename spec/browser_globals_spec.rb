@@ -18,18 +18,20 @@ RSpec.describe 'browser global surface', engine_global: true do
   describe 'URL / location' do
     it 'omits default ports from host, port, href, and origin' do
       result = session.evaluate_script(<<~JS)
-        const http = new URL('http://example.test:80/path');
-        const https = new URL('https://example.test:443/path');
-        ({
-          httpHost: http.host,
-          httpPort: http.port,
-          httpHref: http.href,
-          httpOrigin: http.origin,
-          httpsHost: https.host,
-          httpsPort: https.port,
-          httpsHref: https.href,
-          httpsOrigin: https.origin
-        })
+        (() => {
+          const http = new URL('http://example.test:80/path');
+          const https = new URL('https://example.test:443/path');
+          return {
+            httpHost: http.host,
+            httpPort: http.port,
+            httpHref: http.href,
+            httpOrigin: http.origin,
+            httpsHost: https.host,
+            httpsPort: https.port,
+            httpsHref: https.href,
+            httpsOrigin: https.origin
+          }
+        })()
       JS
 
       expect(result).to eq(
@@ -52,7 +54,7 @@ RSpec.describe 'browser global surface', engine_global: true do
     end
 
     it 'reports length and key(i)' do
-      session.evaluate_script("localStorage.setItem('a', '1'); localStorage.setItem('b', '2')")
+      session.execute_script("localStorage.setItem('a', '1'); localStorage.setItem('b', '2')")
       expect(session.evaluate_script('localStorage.length')).to eq(2)
       keys = (0...2).map {|i| session.evaluate_script("localStorage.key(#{i})") }
       expect(keys).to contain_exactly('a', 'b')
@@ -63,7 +65,7 @@ RSpec.describe 'browser global surface', engine_global: true do
     end
 
     it 'sessionStorage is independent of localStorage' do
-      session.evaluate_script("localStorage.setItem('x', 'l'); sessionStorage.setItem('x', 's')")
+      session.execute_script("localStorage.setItem('x', 'l'); sessionStorage.setItem('x', 's')")
       expect(session.evaluate_script("localStorage.getItem('x')")).to eq('l')
       expect(session.evaluate_script("sessionStorage.getItem('x')")).to eq('s')
     end
@@ -80,23 +82,25 @@ RSpec.describe 'browser global surface', engine_global: true do
     it 'records mark / measure entries observable via getEntries* / clearMarks / clearMeasures' do
       expect(session.evaluate_script('typeof performance.timeOrigin')).to eq('number')
       result = session.evaluate_script(<<~JS)
-        performance.clearMarks(); performance.clearMeasures();
-        performance.mark('start');
-        performance.mark('end');
-        performance.measure('span', 'start', 'end');
-        // getEntries() is sorted by startTime — a measure carries its start mark's time, so its
-        // place among later marks depends on the clock; assert per type (insertion order within a
-        // type is deterministic) plus the whole set.
-        ({
-          marks:    performance.getEntriesByType('mark').map(e => e.name),
-          measures: performance.getEntriesByType('measure').map(e => e.name),
-          all:      performance.getEntries().filter(e => e.entryType !== 'navigation').map(e => e.name + ':' + e.entryType).sort()
-        })
+        (() => {
+          performance.clearMarks(); performance.clearMeasures();
+          performance.mark('start');
+          performance.mark('end');
+          performance.measure('span', 'start', 'end');
+          // getEntries() is sorted by startTime — a measure carries its start mark's time, so its
+          // place among later marks depends on the clock; assert per type (insertion order within a
+          // type is deterministic) plus the whole set.
+          return {
+            marks:    performance.getEntriesByType('mark').map(e => e.name),
+            measures: performance.getEntriesByType('measure').map(e => e.name),
+            all:      performance.getEntries().filter(e => e.entryType !== 'navigation').map(e => e.name + ':' + e.entryType).sort()
+          }
+        })()
       JS
       expect(result['marks']).to eq(%w[start end])
       expect(result['measures']).to eq(['span'])
       expect(result['all']).to eq(['end:mark', 'span:measure', 'start:mark'])
-      cleared = session.evaluate_script('performance.clearMarks(); performance.clearMeasures(); performance.getEntries().map(e => e.entryType)')
+      cleared = session.evaluate_script('(performance.clearMarks(), performance.clearMeasures(), performance.getEntries().map(e => e.entryType))')
       expect(cleared).to eq(['navigation'])
     end
   end
@@ -104,11 +108,13 @@ RSpec.describe 'browser global surface', engine_global: true do
   describe 'structuredClone' do
     it 'deep-clones plain objects and arrays' do
       cloned = session.evaluate_script(<<~JS)
-        const orig = {a: 1, b: {c: 2}, d: [3, 4]};
-        const copy = structuredClone(orig);
-        copy.b.c = 99;
-        copy.d.push(5);
-        ({orig: orig, copy: copy})
+        (() => {
+          const orig = {a: 1, b: {c: 2}, d: [3, 4]};
+          const copy = structuredClone(orig);
+          copy.b.c = 99;
+          copy.d.push(5);
+          return {orig: orig, copy: copy}
+        })()
       JS
       expect(cloned['orig']).to eq('a' => 1, 'b' => {'c' => 2}, 'd' => [3, 4])
       expect(cloned['copy']).to eq('a' => 1, 'b' => {'c' => 99}, 'd' => [3, 4, 5])
@@ -123,7 +129,7 @@ RSpec.describe 'browser global surface', engine_global: true do
 
   describe 'requestIdleCallback / cancelIdleCallback' do
     it 'fires the callback after the timer queue drains' do
-      session.evaluate_script(<<~JS)
+      session.execute_script(<<~JS)
         window.__idle = false;
         requestIdleCallback(() => { window.__idle = true });
         RustyRacer.steps.drainTimers(1);
@@ -132,7 +138,7 @@ RSpec.describe 'browser global surface', engine_global: true do
     end
 
     it 'cancelIdleCallback cancels a pending callback' do
-      session.evaluate_script(<<~JS)
+      session.execute_script(<<~JS)
         window.__idle = false;
         const id = requestIdleCallback(() => { window.__idle = true });
         cancelIdleCallback(id);
@@ -149,13 +155,15 @@ RSpec.describe 'browser global surface', engine_global: true do
     # the page body — every call must give a fresh detached body.
     it 'returns a fresh body that is independent of document.body' do
       result = session.evaluate_script(<<~JS)
-        const doc = document.implementation.createHTMLDocument("");
-        doc.body.innerHTML = "<form></form><form></form>";
-        ({
-          fresh_body_count: doc.body.childNodes.length,
-          page_body_count:  document.body.childNodes.length,
-          shares_body:      doc.body === document.body
-        })
+        (() => {
+          const doc = document.implementation.createHTMLDocument("");
+          doc.body.innerHTML = "<form></form><form></form>";
+          return {
+            fresh_body_count: doc.body.childNodes.length,
+            page_body_count:  document.body.childNodes.length,
+            shares_body:      doc.body === document.body
+          }
+        })()
       JS
       expect(result).to eq(
         'fresh_body_count' => 2,
@@ -166,12 +174,14 @@ RSpec.describe 'browser global surface', engine_global: true do
 
     it 'exposes head / documentElement on the new document' do
       shape = session.evaluate_script(<<~JS)
-        const doc = document.implementation.createHTMLDocument("");
-        ({
-          has_head:    doc.head?.tagName === 'HEAD',
-          has_html:    doc.documentElement?.tagName === 'HTML',
-          body_in_html: doc.documentElement?.contains(doc.body)
-        })
+        (() => {
+          const doc = document.implementation.createHTMLDocument("");
+          return {
+            has_head:    doc.head?.tagName === 'HEAD',
+            has_html:    doc.documentElement?.tagName === 'HTML',
+            body_in_html: doc.documentElement?.contains(doc.body)
+          }
+        })()
       JS
       expect(shape).to eq(
         'has_head'     => true,
@@ -184,17 +194,19 @@ RSpec.describe 'browser global surface', engine_global: true do
   describe 'Text#splitText' do
     it 'splits a text node at offset, keeps prefix in-place and inserts the suffix node after it' do
       shape = session.evaluate_script(<<~JS)
-        const host = document.createElement('div');
-        const t = document.createTextNode('hello world');
-        host.appendChild(t);
-        const suffix = t.splitText(5);
-        ({
-          prefix:        t.data,
-          suffix:        suffix.data,
-          siblings:      Array.from(host.childNodes).map(n => n.data),
-          suffixIsText:  suffix.nodeName === '#text',
-          suffixParent:  suffix.parentNode === host
-        })
+        (() => {
+          const host = document.createElement('div');
+          const t = document.createTextNode('hello world');
+          host.appendChild(t);
+          const suffix = t.splitText(5);
+          return {
+            prefix:        t.data,
+            suffix:        suffix.data,
+            siblings:      Array.from(host.childNodes).map(n => n.data),
+            suffixIsText:  suffix.nodeName === '#text',
+            suffixParent:  suffix.parentNode === host
+          }
+        })()
       JS
       expect(shape).to eq(
         'prefix'       => 'hello',
@@ -225,14 +237,16 @@ RSpec.describe 'browser global surface', engine_global: true do
     # whole React tree down with it.
     it 'is an EventTarget and accepts the loading-family listeners' do
       shape = session.evaluate_script(<<~JS)
-        const fonts = document.fonts;
-        ({
-          isEventTarget: fonts instanceof EventTarget,
-          addFn:         typeof fonts.addEventListener,
-          removeFn:      typeof fonts.removeEventListener,
-          dispatchFn:    typeof fonts.dispatchEvent,
-          handlers:      ['onloading', 'onloadingdone', 'onloadingerror'].every(h => h in fonts)
-        })
+        (() => {
+          const fonts = document.fonts;
+          return {
+            isEventTarget: fonts instanceof EventTarget,
+            addFn:         typeof fonts.addEventListener,
+            removeFn:      typeof fonts.removeEventListener,
+            dispatchFn:    typeof fonts.dispatchEvent,
+            handlers:      ['onloading', 'onloadingdone', 'onloadingerror'].every(h => h in fonts)
+          }
+        })()
       JS
 
       expect(shape).to eq(
@@ -278,17 +292,19 @@ RSpec.describe 'browser global surface', engine_global: true do
     # addEventListener. A fixed viewport never rotates, so `change` never fires.
     it 'is an EventTarget carrying the spec surface' do
       shape = session.evaluate_script(<<~JS)
-        const o = screen.orientation;
-        ({
-          isEventTarget: o instanceof EventTarget,
-          addFn:         typeof o.addEventListener,
-          type:          o.type,
-          angle:         o.angle,
-          tag:           Object.prototype.toString.call(o),
-          onchange:      'onchange' in o,
-          unlockFn:      typeof o.unlock,
-          globalCtor:    typeof ScreenOrientation
-        })
+        (() => {
+          const o = screen.orientation;
+          return {
+            isEventTarget: o instanceof EventTarget,
+            addFn:         typeof o.addEventListener,
+            type:          o.type,
+            angle:         o.angle,
+            tag:           Object.prototype.toString.call(o),
+            onchange:      'onchange' in o,
+            unlockFn:      typeof o.unlock,
+            globalCtor:    typeof ScreenOrientation
+          }
+        })()
       JS
 
       expect(shape).to eq(
