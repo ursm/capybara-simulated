@@ -70,6 +70,11 @@ pub(crate) fn is_combining_mark(cp: u32) -> bool {
 pub(crate) fn is_spacing_mark(cp: u32) -> bool {
     in_ranges(&SPACING_MARKS, cp)
 }
+// …or an enclosing one (`\p{Me}`), round what it is on.
+pub(crate) fn is_enclosing_mark(cp: u32) -> bool {
+    use icu_properties::props::GeneralCategory;
+    icu_properties::CodePointMapData::<GeneralCategory>::new().get32(cp) == GeneralCategory::EnclosingMark
+}
 pub(crate) fn is_id_start(cp: u32) -> bool {
     in_ranges(&ID_START, cp)
 }

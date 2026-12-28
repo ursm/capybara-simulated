@@ -8,15 +8,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::canvas_filter::PAST;
 use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, FILL, KERNINGS, STROKE};
 use crate::font::{Caps, Synthesis};
 use crate::canvas_path::Pen;
 use crate::canvas::Op;
 use crate::text::{line, Baseline, Placement, Set};
-
-// How far off the canvas a text larger than that is drawn, at most, for a filter to bring onto it, in px: its pixels are as many
-// as its ink there.
-const MOST_PAST: f64 = 2048.0;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "canvasMeasureText", canvas_measure_text);
@@ -201,7 +198,7 @@ pub(crate) fn draw_text(
 // clears outside a shape.
 fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, s: &Setting, text: &str, [x, y]: [f64; 2], max_width: Option<f64>) {
     let plain = h.object(scope, slot).is_none();
-    let (m, shadow, past, foreground, translucent) = {
+    let (m, shadow, filter, foreground, translucent) = {
         let st = h.state();
         // (…black in a gradient or a pattern)
         let color = if slot == FILL { &st.fill } else { &st.stroke };
@@ -209,11 +206,13 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
         let op = st.op();
         let translucent = !plain || color.a < 1.0 || (st.shadow.a > 0.0 || !op.whole_canvas()) && (st.alpha < 1.0 || !matches!(op, Op::SourceOver));
         let shadow = (st.shadow.a > 0.0).then_some((st.shadow_x, st.shadow_y, st.shadow_blur));
-        (st.m, shadow, st.filter.as_ref().map_or(0.0, |filter| filter.reach().0), if plain { color.rgb } else { [0; 3] }, translucent)
+        (st.m, shadow, st.filter.clone(), if plain { color.rgb } else { [0; 3] }, translucent)
     };
     let scale = m[0].hypot(m[1]).max(m[2].hypot(m[3]));
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let past = if s.set.size * scale > MOST_PAST { past.min(MOST_PAST) } else { past };
+    let past = filter.map_or(0.0, |filter| filter.past(scope, h.size()));
+    // (…a text larger than that no further off the canvas than it, its pixels as many as its ink there)
+    let past = if s.set.size * scale > PAST { past.min(PAST) } else { past };
     let (ox, oy, blur) = shadow.unwrap_or((0.0, 0.0, 0.0));
     let [w, hgt] = h.size().map(|v| v as f64);
     let place = Placement {

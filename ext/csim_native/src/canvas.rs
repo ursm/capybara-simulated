@@ -6,7 +6,7 @@
 //
 use std::borrow::Cow;
 
-use crate::canvas_filter::CanvasFilter;
+use crate::canvas_filter::{CanvasFilter, PAST};
 use crate::canvas_path::{invert, Path, Ring, FOCUS_RING, STROKE};
 use crate::canvas_state::CanvasStateHandle;
 use crate::text::{Mask, Painting};
@@ -1667,13 +1667,20 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, part: 
 // and whether an image in it taints the canvas.
 #[allow(clippy::too_many_arguments)]
 fn filtered(scope: &mut v8::PinScope<'_, '_>, filter: &CanvasFilter, size: [usize; 2], cast: f64, shape: &Shape<'_>, paint: &Paint<'_>, alpha: f64, inv: Option<Matrix>) -> Result<(Image<'static>, bool), Oom> {
-    // (…no further past the canvas than the painter goes past the page)
-    const PAST: f64 = 2048.0;
-    let (reach, anywhere) = filter.reach();
-    let past = (reach + cast).min(PAST);
-    let shown = [-past, -past, size[0] as f64 + past, size[1] as f64 + past];
-    let made = if anywhere { Some(shown) } else { shape.bounds().map(|[l, t, r, b]| [l - reach, t - reach, r + reach, b + reach]) };
-    let made = made.map(|[l, t, r, b]| [l.max(shown[0]).floor(), t.max(shown[1]).floor(), r.min(shown[2]).ceil(), b.min(shown[3]).ceil()]);
+    let reach = filter.reach();
+    let round = |past: f64| [-past, -past, size[0] as f64 + past, size[1] as f64 + past];
+    let shared = |a: [f64; 4], b: [f64; 4]| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    let shown = round((reach + cast).min(PAST));
+    let ink = shape.bounds().map(|[l, t, r, b]| [l - reach, t - reach, r + reach, b + reach]);
+    let made = match filter.region(scope, size) {
+        None => ink.map(|ink| shared(ink, shown)),
+        // (…all that shows, whatever the shape is, and what of it a `<filter>` may bring there)
+        Some(region) => {
+            let brought = ink.map(|ink| shared(shared(ink, region), round(PAST))).filter(|[l, t, r, b]| l < r && t < b);
+            Some(brought.map_or(shown, |[l, t, r, b]| [l.min(shown[0]), t.min(shown[1]), r.max(shown[2]), b.max(shown[3])]))
+        }
+    };
+    let made = made.map(|[l, t, r, b]| [l.floor(), t.floor(), r.ceil(), b.ceil()]);
     let [l, t, r, b] = made.filter(|[l, t, r, b]| l < r && t < b).unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let (w, h) = ((r - l) as usize, (b - t) as usize);
     let mut px = zeroed(w * h * 4, 0u8)?;

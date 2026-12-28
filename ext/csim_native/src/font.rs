@@ -27,6 +27,13 @@ use crate::colour_glyph::Palette;
 pub(crate) fn central_ascent(h: f64) -> f64 {
     h - (h / 2.0).floor()
 }
+// How far above its alphabetic baseline the central one of a text in the face `handle` at `size` px is: the middle of its content
+// box, by which it is on a vertical line.
+pub(crate) fn central_over(handle: i32, size: f64) -> f64 {
+    let face = with_font(handle, |f| f.source().2).flatten();
+    let [over, under] = face.map_or([0.8, 0.2], |face| [face.asc, face.desc]).map(|side| crate::walk::js_round(side * size));
+    over - central_ascent(over + under)
+}
 // The leading over the content box of a line `lh` tall, in whole px as Chrome and Firefox place it. (A line height is the
 // product of two f32s: 13.333333px at 1.2 comes out just under 16, and is 16.)
 pub(crate) fn half_leading(lh: f64, content_h: f64) -> f64 {
@@ -413,10 +420,11 @@ impl FontMetrics {
         self.split_units = ByChar::default();
     }
     // The advance in ems of a character the ASCII table has none for, as the face sets it (text.rs `advance`): its glyph's,
-    // else its fallback face's — none of a format character or a nonspacing mark — and the mean for one of a face not read.
+    // else its fallback face's — none of a format character or a nonspacing mark, where one that encloses goes as far as its face has it:
+    // `1\u{20E3}` is the digit and a colour keycap beside it (Chrome, Firefox) — and the mean for one of a face not read.
     fn advance(&self, cp: u32) -> f64 {
         self.advances.of(cp, || {
-            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) {
+            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) && !crate::unicode::is_enclosing_mark(cp) {
                 return 0.0;
             }
             self.set(cp, "").unwrap_or(self.avg)
@@ -928,10 +936,10 @@ pub(crate) fn takes_spacing(cp: u32, prev: i64) -> bool {
 // Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
 // a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a
 // pictograph — `👍🏽` is one glyph and one letter-spacing (Chrome), where a modifier alone is a swatch of its own — and the
-// second REGIONAL INDICATOR of a flag.
+// second REGIONAL INDICATOR of a flag, and what makes a digit in its emoji presentation a keycap.
 fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
-    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
+    (cp == 0x20E3 && prev.unsigned_abs() == 0xFE0F) || (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
 }
 // (…a pictograph's modifier and its variation selector with it)
 fn ends_pictograph(prev: i64) -> bool {
@@ -1288,6 +1296,9 @@ pub(crate) fn register_upright(handle: i32) -> i32 {
     if handle < 0 {
         return handle;
     }
+    if with_font(handle, FontMetrics::is_upright) == Some(true) {
+        return handle;
+    }
     let key = format!("u:{handle}");
     if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
         return h;
@@ -1505,6 +1516,10 @@ impl FontMetrics {
     }
     fn figures(&self) -> Figures {
         Figures { x_height: Some(self.x_height), cap_height: self.cap_height.or(self.vertical.map(|v| v.asc)), zero: self.ascii[b'0' as usize], ideographic: self.ideographic }
+    }
+    // …whether its characters stand upright in a vertical line (`register_upright`)…
+    pub(crate) fn is_upright(&self) -> bool {
+        self.across.is_some()
     }
     // …and the capitals it sets (`register_caps`).
     pub(crate) fn caps(&self) -> Caps {

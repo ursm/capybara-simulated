@@ -553,6 +553,8 @@ pub(crate) struct Set {
 // laid down from its end; no two letters a ligature where a spacing parts them (CSS Text 3 §8.2).
 fn shape(text: &str, set: &Set) -> (Vec<Placed>, f64) {
     let &Set { handle, size, rtl, .. } = set;
+    // (…upright in a vertical line, as its font has it there)
+    let vertical = crate::font::with_font(handle, |fm| fm.is_upright()).unwrap_or(false);
     let off = [(!set.kerning, b"kern"), (set.letter != 0.0, b"liga"), (set.letter != 0.0, b"clig")].into_iter().filter(|&(off, _)| off).map(|(_, tag)| tag);
     let mut placed = Vec::new();
     let mut pen = 0.0;
@@ -578,7 +580,7 @@ fn shape(text: &str, set: &Set) -> (Vec<Placed>, f64) {
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.guess_segment_properties();
-        let features: Vec<Feature> = off.clone().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
+        let features: Vec<Feature> = off.clone().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().chain(vertical.then_some(b"vert")).map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
         let mut cluster = None;
         // (…what follows the character the pen is in)
@@ -999,6 +1001,12 @@ pub(crate) struct GlyphPicture {
     pub(crate) size: [u32; 2],
     pub(crate) rgba: Vec<u8>,
 }
+impl GlyphPicture {
+    // …its shape in `rgb`, as its shadow is.
+    pub(crate) fn in_colour(&self, rgb: [u8; 3]) -> GlyphPicture {
+        GlyphPicture { rgba: self.rgba.chunks_exact(4).flat_map(|px| [rgb[0], rgb[1], rgb[2], px[3]]).collect(), ..*self }
+    }
+}
 
 // How much wider a glyph drawn at `size` px is, all of it, in a synthesized bold: Skia's fake bold, which Chrome draws — the
 // outline stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them
@@ -1094,7 +1102,7 @@ pub(crate) fn line(text: &str, set: &Set, place: Option<&Placement>) -> Option<L
     // draws at)
     let (asc, desc) = vertical.map_or((0.8 * face_scale, 0.2 * face_scale), |v| (v.asc, v.desc));
     let face_size = size * face_scale;
-    let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r).round(), (face_size * (1.0 - r)).round()));
+    let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r.above).round(), (face_size * (1.0 - r.above)).round()));
     let mut line = Line {
         advance,
         ink: [0.0; 4],
@@ -1240,13 +1248,19 @@ impl Line {
 }
 
 // …of the primary face of `handle`, and the size its em box is drawn at to the font's.
-pub(crate) fn em_box(handle: i32) -> Option<(f64, f64)> {
+pub(crate) fn em_box(handle: i32) -> Option<(EmSplit, f64)> {
     let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
-    Some((em_split(&*face(&name)?).unwrap_or(1.0), scale))
+    Some((em_split(&*face(&name)?).unwrap_or(EmSplit { above: 1.0, whole: true }), scale))
 }
-// The fraction of the em square above the baseline: the face's typographic ascender over its ascender and descender
-// (OS/2, else hhea) — None where they span nothing.
-fn em_split(face: &Face) -> Option<f64> {
+// The fraction of the em square above the baseline — the face's typographic ascender over its ascender and descender (OS/2, else
+// hhea) — and whether those two are the em square as they are.
+#[derive(Clone, Copy)]
+pub(crate) struct EmSplit {
+    pub(crate) above: f64,
+    pub(crate) whole: bool,
+}
+// …None where they span nothing.
+fn em_split(face: &Face) -> Option<EmSplit> {
     use skrifa::raw::TableProvider;
     let font = face.font();
     let (asc, desc) = match font.os2() {
@@ -1255,7 +1269,7 @@ fn em_split(face: &Face) -> Option<f64> {
     };
     let at = |units: i16, tag: &[u8; 4]| f64::from(units) + crate::font::metric_delta(&font, face.at(), tag);
     let (asc, desc) = (at(asc, b"hasc"), at(desc, b"hdsc"));
-    (asc - desc > 0.0).then(|| asc / (asc - desc))
+    (asc - desc > 0.0).then(|| EmSplit { above: asc / (asc - desc), whole: asc - desc == face.upem() })
 }
 
 // The hanging and ideographic baselines a face's `BASE` table gives (its horizontal axis, the DFLT or latn script, else

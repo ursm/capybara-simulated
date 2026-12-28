@@ -199,7 +199,7 @@ impl Painter<'_> {
         let baseline = piece.y + away + crate::emphasis::baseline(marks, font.face, piece.font.size);
         // (…where the middle of an upright one is, from that of the line)
         let across = piece.font.size * (0.5 + crate::emphasis::SCALE / 2.0) * if marks.under { 1.0 } else { -1.0 } + away;
-        let middle = piece.y - EM_MIDDLE * piece.font.size + across;
+        let middle = piece.y - crate::font::central_over(font.face, piece.font.size) + across;
         let mark: Vec<u16> = marks.mark.encode_utf16().collect();
         // (…one that stands as wide as it is across the line)
         let width = if stands { crate::font::width_across(font.face, &mark, font.size).unwrap_or(0.0) } else { measured(&mark, font.size) };
@@ -234,6 +234,13 @@ impl Painter<'_> {
                 self.list.cmds.push(text);
             }
         }
+    }
+    // …and those of a control's label of the painter's own making (paint/widgets.rs `label_on`), `width` wide on a line across.
+    pub(super) fn mark_label(&mut self, style: &ComputedValues, font: Font, text: &str, [x, y]: [f64; 2], width: f64) {
+        let Some(marks) = Marks::of(style).filter(|_| style.writing_mode.is_horizontal()) else { return };
+        let Some(color) = self.color(style.resolve_color(&style.get_inherited_text().text_emphasis_color)) else { return };
+        let glyphs = Glyphs { text: text.to_owned(), at: x, advance: width, rtl: false, upright: false, joins: false, cursive: false };
+        self.paint_marks(&Words { x, y, width, font, marker: false, marks: [0.0; 2], glyphs: vec![glyphs] }, &marks, style, color, IDENTITY);
     }
     // How far past a text its marks, its stroke and its shadows reach.
     pub(super) fn text_reach(&mut self, owner: Owner) -> f64 {
@@ -324,7 +331,7 @@ impl Painter<'_> {
                 Some(last) if adv == 0.0 && !ch.is_whitespace() => last.text.push(ch),
                 // (…and a vertical line's letters lying on their side as they join, but where a spacing parts them — and those of a
                 // cursive script anywhere, which none parts)
-                Some(last) if last.joins && adv == step && (!upright.is_empty() && !stands && !last.upright || cursive(ch) && last.cursive) => {
+                Some(last) if last.joins && adv == step && !stands && !last.upright && (!upright.is_empty() || cursive(ch) && last.cursive) => {
                     last.text.push(ch);
                     last.advance += adv;
                     last.at = last.at.min(at);
@@ -352,16 +359,18 @@ impl Painter<'_> {
                 self.list.cmds.push(Cmd::Fill(color, rings, false));
                 continue;
             }
-            let glyph = |at: f64, max| Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max, stroke };
             if upright {
                 let units: Vec<u16> = text.encode_utf16().collect();
                 let width = crate::font::width_across(font.face, &units, font.size).unwrap_or(advance);
-                // (…turned back about the middle of its em box, which the line's central baseline goes through)
-                let (cx, cy) = (at + advance / 2.0, y - EM_MIDDLE * font.size);
+                // (…turned back about the middle of its em box, which is on the central baseline of the line: Firefox. Chrome
+                // has its alphabetic one as far from that as the box's middle is, 7px across at 60px of Arial)
+                let (cx, cy) = (at + advance / 2.0, y - crate::font::central_over(font.face, font.size));
                 let turned = self.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
-                self.list.cmds.extend([turned, glyph(cx - width / 2.0, None), self.under(Some(&m))]);
+                let stands = Font { face: crate::font::register_upright(font.face), ..font };
+                let upright = Cmd::Text { color, font: stands, rtl, text: text.clone(), at: [cx - width / 2.0, cy + EM_MIDDLE * font.size], max: None, stroke };
+                self.list.cmds.extend([turned, upright, self.under(Some(&m))]);
             } else {
-                self.list.cmds.push(glyph(at, (advance > 0.0).then_some(advance)));
+                self.list.cmds.push(Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max: (advance > 0.0).then_some(advance), stroke });
             }
         }
     }

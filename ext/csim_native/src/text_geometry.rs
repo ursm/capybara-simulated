@@ -8,7 +8,6 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_ROOM, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::{FxHashMap, FxHashSet};
-use style::computed_values::direction::T as Direction;
 
 pub(crate) struct TextGeometry {
     // The layout it was recorded in (`RealmArena::layout_pass`) and the walk's epoch (`Prior::walked`): another layout
@@ -645,7 +644,7 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
         return;
     }
     let Some(style) = empty[0].text.first().and_then(|&(run, at, _)| owner_at(g.mark(run)?, at)).and_then(|owner| crate::geometry::box_style(arena, owner)) else { return };
-    let rtl = style.get_inherited_box().direction == Direction::Rtl;
+    let rtl = !style.writing_mode.is_bidi_ltr();
     let align = crate::walk::line_align(&style).last;
     // (…its block's content box, but where its lines go on in another column: that is no line's width)
     let columns = pieces.windows(2).any(|p| g.rows[p[1].0][4] < g.rows[p[0].0][4]);
@@ -2510,7 +2509,7 @@ impl RealmArena {
         let beside = atom(Some(offset as usize)).map(|c| (c, false)).or_else(|| Some((atom((offset as usize).checked_sub(1))?, true)));
         if let Some((c, past)) = beside {
             let [x, y, w, h] = *crate::geometry::client_rects(self, c)?.first()?;
-            let rtl = crate::geometry::box_style(self, node).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+            let rtl = crate::geometry::box_style(self, node).is_some_and(|s| !s.writing_mode.is_bidi_ltr());
             return Some([if past != rtl { x + w } else { x }, y, 0.0, h]);
         }
         if offset as usize >= n.children.len() {

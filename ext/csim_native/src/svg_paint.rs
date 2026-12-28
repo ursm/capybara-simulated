@@ -563,7 +563,9 @@ impl<'a> Writer<'a> {
             let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != id);
             let faded: f32 = inside.filter_map(|at| geometry::style(arena, at)).map(|s| s.get_effects().opacity).product();
             let faded = if faded == 1.0 { String::new() } else { format!(r#" opacity="{faded}""#) };
-            self.text_shadows(fragment, &s, rings_path(&rings, scale, &map), space, at, &faded);
+            // (…the shape of a glyph of colours of its own, whichever paint it is in: Chrome and Firefox)
+            let shapes: Vec<_> = coloured.iter().filter_map(|(_, pictures)| pictures.iter().flatten().next()).collect();
+            self.text_shadows(fragment, &s, (rings_path(&rings, scale, &map), &shapes, scale, &map), space, at, &faded);
             self.decorate(fragment, space, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, &faded);
             if coloured.is_empty() {
                 let _ = write!(self.out, r#"<path d="{}"{fill}{paint}{line}{hints}{faded}/>"#, rings_path(&rings, scale, &map));
@@ -592,12 +594,12 @@ impl<'a> Writer<'a> {
             self.decorate(fragment, space, TextDecorationLine::LINE_THROUGH, &faded);
         }
     }
-    // The shadows of a fragment of style `s`, the last its style names under the others: its glyphs' outlines `d` and the lines
-    // that decorate it, in the shadow's colour where they are painted in any. What a shadow is off by and is blurred by is in CSS
-    // pixels whatever scales the text, along the axes the text is transformed to and its glyphs are turned to by `rotate`
-    // (Chrome and Firefox) — but not by its writing mode (Firefox's: an offset is physical, CSS Text Decoration 3 §4).
-    // (…none of a glyph of colours of its own.)
-    fn text_shadows(&mut self, fragment: &Fragment, s: &ComputedValues, d: String, space: Space, at: At, faded: &str) {
+    // The shadows of a fragment of style `s`, the last its style names under the others: its glyphs' outlines `d`, the `shapes` of
+    // those of colours of their own, on a line `map` maps from `size` times the text's, and the lines that decorate it, in the
+    // shadow's colour where they are painted in any. What a shadow is off by and is blurred by is in CSS pixels whatever scales the
+    // text, along the axes the text is transformed to and its glyphs are turned to by `rotate` (Chrome and Firefox) — but not by its
+    // writing mode (Firefox's: an offset is physical, CSS Text Decoration 3 §4).
+    fn text_shadows(&mut self, fragment: &Fragment, s: &ComputedValues, (d, shapes, size, map): (String, &[&crate::text::GlyphPicture], f64, &Affine), space: Space, at: At, faded: &str) {
         let shadows = &s.get_inherited_text().text_shadow.0;
         if shadows.is_empty() {
             return;
@@ -619,6 +621,10 @@ impl<'a> Writer<'a> {
                 let _ = write!(w.out, r#"<path d="{d}"{fill}{paint}{line}/>"#);
             };
             cast(self, s, &d);
+            let ink = Color::of(s.resolve_color(&shadow.color)).rgb;
+            for shape in shapes {
+                self.glyph_picture(&shape.in_colour(ink), 1.0, size, map);
+            }
             for (s, d) in self.lines(fragment, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE | TextDecorationLine::LINE_THROUGH) {
                 cast(self, &s, &d);
             }
@@ -1429,7 +1435,8 @@ fn drawn<R>(fragment: &Fragment, scale: f64, draw: impl FnOnce(&str, &crate::tex
         return None;
     }
     let [letter, word] = fragment.spacing.map(|v| v * scale);
-    let set = crate::text::Set { handle: fragment.face.handle, size: fragment.size * scale, kerning: true, rtl: fragment.rtl, letter, word };
+    let handle = if fragment.upright { crate::font::register_upright(fragment.face.handle) } else { fragment.face.handle };
+    let set = crate::text::Set { handle, size: fragment.size * scale, kerning: true, rtl: fragment.rtl, letter, word };
     // (…as wide as its glyphs are: one upright in a vertical line, whose advance is down it, has a width of its own)
     let across = || crate::font::width_across(fragment.face.handle, &fragment.chars, fragment.size);
     let width = if fragment.upright { across()? } else { fragment.advance / fragment.stretch };
@@ -1437,9 +1444,10 @@ fn drawn<R>(fragment: &Fragment, scale: f64, draw: impl FnOnce(&str, &crate::tex
     let drawn = crate::font::probing(|| std::panic::catch_unwind(draw)).ok()?;
     let mut map = geometry::then(&fragment.map(), &[fragment.stretch, 0.0, 0.0, 1.0, 0.0, 0.0]);
     if fragment.upright {
-        // (…turned back about the middle of its em box)
+        // (…turned back about the middle of its em box, which is on the line's central baseline)
         let middle = crate::paint::text::EM_MIDDLE * fragment.size;
-        map = geometry::then(&map, &[0.0, -1.0, 1.0, 0.0, fragment.advance / fragment.stretch / 2.0 + middle, width / 2.0 - middle]);
+        let central = crate::font::central_over(fragment.face.handle, fragment.size * scale) / scale;
+        map = geometry::then(&map, &[0.0, -1.0, 1.0, 0.0, fragment.advance / fragment.stretch / 2.0 + middle, width / 2.0 - central]);
     }
     Some((drawn, map))
 }

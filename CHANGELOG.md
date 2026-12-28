@@ -9,12 +9,15 @@
 - **`font-palette` and `@font-palette-values`** pick a colour font's palette and override its colours.
 - **`-webkit-text-stroke` is drawn along the outline of the letters**, and so is a canvas's `strokeText`, with its `lineWidth`,
   `lineJoin` and dashes, over the fill or under it as `paint-order` has it. Each was the letters filled.
-- Emphasis marks (`text-emphasis`) are drawn, an emoji too, and make room for themselves in the line.
+- Emphasis marks (`text-emphasis`) are drawn, an emoji too, and make room for themselves in the line — in a file input and a date's
+  as well.
 - Arabic, and emoji joined into one (`👨‍👩‍👧`), stay joined under `letter-spacing`.
 - The `text-shadow` of a vertical text is as far across the page and down it as it says: it was turned with the line.
 - A `@font-face` with an empty family name is used by a `font-family` of `''`.
 - A keycap emoji (`1️⃣`) stays whole under `letter-spacing`.
-- An SVG text has its `text-shadow`.
+- The marks and kana of upright vertical text (`text-orientation: upright`: `ー`, `「`, `、`) are in their vertical forms, and
+  an upright character is on the middle of its line whatever the font.
+- An SVG text has its `text-shadow`, an emoji's too.
 - Bold or italic text in a script its font lacks is bold or slanted, and no longer drawn plain.
 - A line cut by `text-overflow: ellipsis`, or by another string, ends in it, and so does the last line `-webkit-line-clamp` shows:
   the text was cut off at the box's edge.
@@ -34,6 +37,9 @@
   rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at
   its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
+- Text of `text-orientation: upright` runs from the top down whatever its script or its `direction`: Hebrew ran from the bottom up.
+- The text of `<input type=number>` keeps off the spinner, 15px at the end of the field, but under `appearance: textfield`.
+- A keycap's mark after a digit with no variation selector (`1⃣`) has its width.
 - **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
 - **A character none of its `font-family` has is set in Times New Roman where that has it**, as in Chrome and Firefox, and only then in
@@ -54,6 +60,7 @@
 - A `fillRect` of no area under an operator that applies to the whole canvas (`copy`, `source-in`, …) clears it, and what is drawn
   under a transform that flattens it does nothing.
 - `filter: blur()` takes in the ink of a text just off the canvas.
+- A `filter` naming a `<filter>` draws what that brings onto the canvas from off it.
 - A text's overlapping glyphs cast one shadow under any operator but `source-over`.
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 

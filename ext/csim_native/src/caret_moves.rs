@@ -5,7 +5,6 @@
 // they wrap, and in any other text control the edit that moves it (text_selection.rs `EDIT_*`). The bindings set the
 // selection to what it answers, which fires its `selectionchange` (form-fields.js).
 
-use style::computed_values::direction::T as WritingDirection;
 
 use crate::dom::{dom, realm, realm_id, register, NodeId, NodeKind, RealmArena};
 use crate::keys::{MOVE_CHAR, MOVE_EXTEND, MOVE_FORWARD, MOVE_LINE, MOVE_LINE_EDGE, MOVE_PAGE, MOVE_WHOLE, MOVE_WORD, SCROLL_FORWARD, SCROLL_PAGE};
@@ -372,7 +371,7 @@ fn direction_at(text: &str, at: usize, line: std::ops::Range<usize>, focus: bool
 }
 // Whether `block` is right-to-left.
 fn runs_left(arena: &RealmArena, block: NodeId) -> bool {
-    crate::geometry::box_style(arena, block).is_some_and(|s| s.get_inherited_box().direction == WritingDirection::Rtl)
+    crate::geometry::box_style(arena, block).is_some_and(|s| !s.writing_mode.is_bidi_ltr())
 }
 
 // __dom.keyMoveTarget(element, motion, editingHost, selectionState, laidOut) -> where `motion` (keys.rs `motion`, a MOVE

@@ -33,7 +33,7 @@ use rustc_hash::FxHashMap;
 
 use style::computed_value_flags::ComputedValueFlags;
 use style::computed_values::{
-    box_sizing::T as BoxSizing, clear::T as Clear, direction::T as Direction, float::T as Float, hyphens::T as Hyphens,
+    box_sizing::T as BoxSizing, clear::T as Clear, float::T as Float, hyphens::T as Hyphens,
     overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign, text_align_last::T as TextAlignLast, text_justify::T as TextJustify,
     white_space_collapse::T as WhiteSpaceCollapse, word_break::T as WordBreak,
 };
@@ -785,7 +785,7 @@ pub(crate) struct MathTable {
 // viewport from there (Chrome and Firefox alike); the root's COMPUTED `direction`, which `getComputedStyle` reports, is
 // its own either way.
 pub(crate) fn principal_rtl(arena: &RealmArena, root: NodeId) -> bool {
-    principal_style(arena, root).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl)
+    principal_style(arena, root).is_some_and(|s| !s.writing_mode.is_bidi_ltr())
 }
 // …and its writing mode (writing_modes.rs `WM_*`), the initial containing block's: the frame the root is laid out in.
 pub(crate) fn principal_wm(arena: &RealmArena, root: NodeId) -> u8 {
@@ -1482,7 +1482,7 @@ pub(crate) fn flow_sides(style: &ComputedValues) -> [Side; 4] {
         WritingMode::VerticalLr => [Side::Left, Side::Right, Side::Top, Side::Bottom],
         WritingMode::SidewaysLr => [Side::Left, Side::Right, Side::Bottom, Side::Top],
     };
-    if style.get_inherited_box().direction == Direction::Rtl { [bs, be, ie, is] } else { [bs, be, is, ie] }
+    if style.writing_mode.is_bidi_ltr() { [bs, be, is, ie] } else { [bs, be, ie, is] }
 }
 // …and a PHYSICAL side as the frame of a box of writing mode `wm` names it (writing_modes.rs: its inline axis across, its
 // block axis down) — what a side of one box is in the frame of another, whose own style reads its sides that way.
@@ -2391,7 +2391,7 @@ struct FontInfo {
     // whose dominant baseline is `central`, `centred`)
     central: bool,
     // How far over and under its baseline the marks beside its text need the line to reach (emphasis.rs `room`).
-    marks: [f64; 2],
+    marks: crate::emphasis::Room,
     // …and what it is on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
     first: Option<FirstFont>,
 }
@@ -2408,17 +2408,12 @@ struct FirstFont {
     content_h: f64,
     tab_px: f64,
     tab_min: f64,
-    marks: [f64; 2],
-}
-// The height and the ascent of a line of text, of those of its own and the room its marks need over and under its baseline.
-fn with_marks(lh: f64, asc: f64, [over, under]: [f64; 2]) -> [f64; 2] {
-    let raised = asc.max(over);
-    [raised + (lh - asc).max(under), raised]
+    marks: crate::emphasis::Room,
 }
 impl FirstFont {
     // …a text's figures there, raised by `shift` (`Run::on_first_line`).
     fn figures(&self, shift: f64) -> [f64; crate::layout::FIRST_FIGURES] {
-        let [lh, asc] = with_marks(self.lh, self.asc, self.marks);
+        let [lh, asc] = self.marks.line(self.lh, self.asc);
         [lh, asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift, f64::NAN]
     }
 }
@@ -2467,10 +2462,10 @@ impl FontInfo {
         let drop = self.content_asc - central_ascent(self.content_h);
         let first = self.first.map(|f| FirstFont {
             asc: f.asc - (f.content_asc - central_ascent(f.content_h)),
-            marks: crate::emphasis::central_room(f.marks, f.size),
+            marks: f.marks.central(f.size),
             ..f
         });
-        FontInfo { asc: self.asc - drop, central, marks: crate::emphasis::central_room(self.marks, self.size), first, ..self }
+        FontInfo { asc: self.asc - drop, central, marks: self.marks.central(self.size), first, ..self }
     }
     // How far below the baseline its line aligns its glyphs' alphabetic baseline is, which they are drawn on.
     fn alphabetic_drop(&self) -> f64 {
@@ -2521,8 +2516,15 @@ pub(crate) fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValu
 const SELECT_ARROW: f64 = 20.0;
 // …a textarea's scroll bar.
 const SCROLL_BAR: f64 = 15.0;
-// …and a number field's spinner beside its digits, where its bounds say how many (`number_columns`).
-pub(crate) const NUMBER_SPINNER: f64 = 15.0;
+// …and a number field's spinner beside its digits.
+const NUMBER_SPINNER: f64 = 15.0;
+// The room beside the line of `node`, of style `style`, a spinner takes: a number field's, but of `appearance: textfield`, which a
+// page asks for to have none (Firefox, CSS UI and HTML saying nothing of it — Chrome leaves the room empty, as both do of
+// `appearance: none`).
+pub(crate) fn spinner_room(node: &crate::dom::NodeData, style: &ComputedValues) -> f64 {
+    let spins = is_input(node, &["number"]) && style.get_box().clone_appearance() != style::values::computed::Appearance::Textfield;
+    if spins { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 }
+}
 // The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
 // and the longest fraction, with the point before it — of a number JavaScript writes with a positive exponent, its
 // significant digits. None where one of the bounds is missing or its step is `any`: such a field is as wide as one without
@@ -3387,7 +3389,7 @@ impl<'a> Walk<'a> {
         rec.starts_bfc = fresh.bfc;
         rec.breaks = breaks(&style) | if fresh.spans { crate::layout::columns::SPANNER } else { 0 };
         // (…the pass root's the direction it USES, the principal writing mode's: `principal_rtl`)
-        let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { style.get_inherited_box().direction == Direction::Rtl };
+        let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { !style.writing_mode.is_bidi_ltr() };
         rec.rtl = rtl as u8;
         // (…and its writing mode, and whether that makes it an orthogonal flow root, sized the other way round in its parent)
         rec.wm = self.wm(id);
@@ -3624,7 +3626,7 @@ impl<'a> Walk<'a> {
         };
         Ok(Ctx {
             columned: self.columned,
-            parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            parent_rtl: !parent_style.writing_mode.is_bidi_ltr(),
             parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
             items: parent_style.get_box().clone_display().is_item_container() || legacy_box(parent_style),
@@ -4242,12 +4244,12 @@ impl<'a> Walk<'a> {
                         self.label_size(id, label)?
                     }
                     // (…a text field its `size` in characters, a number field what its bounds take)
-                    _ if fits_field(node, &*self.style(id)?) => self.field_size(id, ty == "number")?,
+                    _ if fits_field(node, &*self.style(id)?) => self.field_size(id)?,
                     _ => {
                         let range = (ty == "number").then(|| number_columns(node)).flatten();
                         let size = node.get_attr("size").filter(|_| ty != "number").and_then(crate::validity::parse_positive);
                         let columns = range.unwrap_or(size.unwrap_or(20) as f64);
-                        let spinner = if range.is_some() { NUMBER_SPINNER * self.style(id)?.effective_zoom.value() as f64 } else { 0.0 };
+                        let spinner = if range.is_some() { spinner_room(node, &*self.style(id)?) } else { 0.0 };
                         let ([avg, max], line) = self.char_widths(id)?;
                         // (HTML §15.5.6, "converting a character width to pixels")
                         sized(((columns - 1.0) * avg + max).ceil() + spinner, line)
@@ -4330,10 +4332,10 @@ impl<'a> Walk<'a> {
     // The content box of a text field sized to its content: the line it shows, its value or its placeholder (`shown_text`),
     // and as tall as its own line however small a placeholder is — one of a line of its own, `normal` whatever it asks for
     // (Chrome and Firefox). A number field's spinner is beside its value; a placeholder is over both (Chrome).
-    fn field_size(&mut self, id: NodeId, number: bool) -> Result<Intrinsic, &'static str> {
+    fn field_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
         let style = self.style(id)?;
         let font = self.control_font(id, &style, &style)?;
-        let spinner = if number { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 };
+        let spinner = spinner_room(self.node(id), &style);
         let sized = Intrinsic::sized;
         let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
             return Ok(sized(CARET + spinner, font.lh));
@@ -4366,7 +4368,12 @@ impl<'a> Walk<'a> {
     fn control_line(&mut self, id: NodeId, owner: &ComputedValues, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
         let font = self.control_font(id, owner, style)?.centred(central);
         let marked = font.marks != crate::emphasis::NO_ROOM && self.node(id).rendering_tag() != "textarea" && self.arena.shown_text(id).is_some_and(|(text, placeholder)| !placeholder && !text.is_empty());
-        let [lh, asc] = with_marks(font.lh, font.asc, if marked { font.marks } else { crate::emphasis::NO_ROOM });
+        let marks = match marked {
+            true if labelled_input(self.node(id)) => font.marks,
+            true => font.marks.in_field(),
+            false => crate::emphasis::NO_ROOM,
+        };
+        let [lh, asc] = marks.line(font.lh, font.asc);
         Ok((lh, asc))
     }
     fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
@@ -4386,7 +4393,7 @@ impl<'a> Walk<'a> {
         for line in &lines {
             width = width.max(self.measure(&font, line));
         }
-        let [lh, _] = with_marks(font.lh, font.asc, font.marks);
+        let [lh, _] = font.marks.line(font.lh, font.asc);
         Ok(sized(width, lines.len() as f64 * lh))
     }
     // A date or time `<input>`'s content box: its fields (`temporal_fields::Part`), each with 1px of padding around
@@ -4399,6 +4406,7 @@ impl<'a> Walk<'a> {
         let zoom = style.effective_zoom.value() as f64;
         let node = self.node(id);
         let ty = node.input_type();
+        let [lh, _] = font.marks.line(font.lh, font.asc);
         let wide = |font: &FontInfo, text: &str| self.measure(font, &text.encode_utf16().collect::<Vec<_>>());
         let fields: f64 = self.arena.temporal_parts(id)
             .iter()
@@ -4411,7 +4419,7 @@ impl<'a> Walk<'a> {
             })
             .sum();
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
-        Ok(Intrinsic::sized(fields.ceil() + gap + button, (font.lh + 2.0 * zoom).max(button)))
+        Ok(Intrinsic::sized(fields.ceil() + gap + button, (lh + 2.0 * zoom).max(button)))
     }
     // …and a file `<input>`'s: 34 zeros wide, its line reaching as far above and below its baseline as its text and the
     // margin box of the button on it, its `::file-selector-button`, take together (Chrome).
@@ -4419,7 +4427,11 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
         let w = (34.0 * self.measure(&font, &[u16::from(b'0')])).ceil();
-        let mut sides = [font.asc, font.lh - font.asc];
+        let sides_of = |font: &FontInfo| {
+            let [lh, asc] = font.marks.line(font.lh, font.asc);
+            [asc, lh - asc]
+        };
+        let mut sides = sides_of(&font);
         if let Some(button) = self.engine.and_then(|e| e.file_button_style(self.arena, id)).filter(|b| !b.get_box().clone_display().is_none()) {
             let label = self.font_info(&button, &button)?;
             let (edges, borders, position) = (edge_lps(&button)?.0, used_borders(&button), button.get_position());
@@ -4436,9 +4448,10 @@ impl<'a> Walk<'a> {
                 style::computed_values::box_sizing::T::ContentBox => 0.0,
             };
             let asked = |size| size_lp(size).filter(|lp| !lp.has_percentage()).map(|lp| px(lp) - content);
-            let tall = asked(height).unwrap_or(label.lh).max(asked(least).unwrap_or(0.0));
+            let [over, under] = sides_of(&label);
+            let tall = asked(height).unwrap_or(over + under).max(asked(least).unwrap_or(0.0));
             // (…its label in the middle of a height of its own)
-            let above = label.asc + (tall - label.lh) / 2.0;
+            let above = over + (tall - over - under) / 2.0;
             for (k, line) in [above, tall - above].into_iter().enumerate() {
                 sides[k] = sides[k].max(line + around[k] + edges[block[k]].map_or(0.0, px));
             }
@@ -4657,7 +4670,7 @@ impl<'a> Walk<'a> {
         rec.decl_border_box = true;
         rec.starts_bfc = true;
         self.box_edges(id, &mut rec, &style, true)?;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
+        rec.rtl = (!style.writing_mode.is_bidi_ltr()) as u8;
         rec.wm = self.wm(id);
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
@@ -4804,6 +4817,7 @@ impl<'a> Walk<'a> {
         };
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
+        let spinner = spinner_room(self.node(id), style);
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
@@ -4817,6 +4831,7 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
+        r.spinner = spinner;
         r.cuts_lines = cuts_lines(style);
         r.keeps_line = if caret_line { KEEPS_CARET_LINE } else { KEEPS_NO_LINE };
         self.commit(idx, &strut, g);
@@ -5114,7 +5129,7 @@ impl<'a> Walk<'a> {
         rec.flex_shrink = 1.0;
         [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
         rec.starts_bfc = true;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
+        rec.rtl = (!style.writing_mode.is_bidi_ltr()) as u8;
         // (…laid out in its container's frame, as an anonymous box inherits its writing mode)
         rec.wm = self.wm(container);
         rec.legacy_align = legacy_align(style);
@@ -5315,7 +5330,7 @@ impl<'a> Walk<'a> {
         const L: usize = 3;
         let (n, rows) = (grid.col_count, grid.rows.len());
         // The columns run right to left in an rtl table: its physical left rim is the LAST column.
-        let rtl = table_style.get_inherited_box().direction == Direction::Rtl;
+        let rtl = !table_style.writing_mode.is_bidi_ltr();
         // (…an anonymous table has no border of its own: its rim is its cells')
         let tb = if grid.table.is_some() { collapse_sides(table_style) } else { [0.0; 4] };
         // Each cell's own four sides, and which cell covers each slot of the grid (a span, every slot it covers).
@@ -6226,9 +6241,10 @@ impl<'a> Walk<'a> {
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
-                    let [line_height, asc] = with_marks(font.lh, font.asc, if of_ruby { crate::emphasis::NO_ROOM } else { font.marks });
+                    let marks = if of_ruby { crate::emphasis::NO_ROOM } else { font.marks };
+                    let [line_height, asc] = marks.line(font.lh, font.asc);
                     if of_ruby {
-                        let tall = crate::emphasis::beside(font.marks, font.size);
+                        let tall = font.marks.beside(font.size);
                         self.ruby_marks = [self.ruby_marks[0].max(tall[0]), self.ruby_marks[1].max(tall[1])];
                     }
                     let run = Run {
@@ -6250,7 +6266,7 @@ impl<'a> Walk<'a> {
                         isolated,
                         block_level: false,
                         central: font.central,
-                        marked: crate::emphasis::beside(font.marks, font.size).map(|tall| tall > 0.0),
+                        marked: font.marks.beside(font.size).map(|tall| tall > 0.0),
                         justify,
                     };
                     let styled = font.first_font([shift, moved]).filter(|_| first);
@@ -6714,12 +6730,12 @@ impl<'a> Walk<'a> {
         let c_wrap = wrap_mode(cs);
         // Its edges, and the same with NO basis, which an intrinsic measure reads (`edgeInsets(c, null)`).
         let edges = match &piece {
-            Some(p) if !clones(cs) => Edges::of(cs)?.slice(p.first, p.last, cs.get_inherited_box().direction == Direction::Rtl),
+            Some(p) if !clones(cs) => Edges::of(cs)?.slice(p.first, p.last, !cs.writing_mode.is_bidi_ltr()),
             _ => Edges::of(cs)?,
         };
         // (…a right-to-left box's opening edge its right one, as its lines have it: `InlineBox::oriented`)
         let (left, right) = (edges.plain_ml + edges.plain_left, edges.plain_right + edges.plain_mr);
-        let (plain_open, plain_close) = if cs.get_inherited_box().direction == Direction::Rtl { (right, left) } else { (left, right) };
+        let (plain_open, plain_close) = if cs.writing_mode.is_bidi_ltr() { (left, right) } else { (right, left) };
         let varies = |k: usize| edges.math[k].is_some();
         let close_lands = edges.right != 0.0 || edges.mr != 0.0 || edges.f_right != 0.0 || edges.f_mr != 0.0 || varies(2) || varies(3);
         let edged = edges.ml + edges.left != 0.0
@@ -6817,7 +6833,7 @@ impl<'a> Walk<'a> {
             rel_yi: rel.yi,
             rel_math,
             unicode_bidi: unicode_bidi(cs),
-            rtl: cs.get_inherited_box().direction == Direction::Rtl,
+            rtl: !cs.writing_mode.is_bidi_ltr(),
             clone: clones(cs),
         });
         Ok(self.entries.len() - 1)
@@ -7140,7 +7156,7 @@ impl<'a> Walk<'a> {
             let ps = self.style(p)?;
             let d = self.laid_display(p, ps.get_box());
             if !self.boxless(p) && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
-                return Ok(ps.get_inherited_box().direction == Direction::Rtl);
+                return Ok(!ps.writing_mode.is_bidi_ltr());
             }
             cur = self.parent_of(p);
         }
@@ -7420,6 +7436,7 @@ pub(crate) fn fresh_record() -> Input {
         control_line_h: 0.0,
         control_line_asc: 0.0,
         text_overflows: false,
+        spinner: 0.0,
         cuts_lines: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
@@ -8174,9 +8191,14 @@ fn legacy_align(style: &ComputedValues) -> u8 {
 fn plaintext(style: &ComputedValues) -> bool {
     style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
 }
-// A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's.
+// A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's — an override where
+// the characters stand upright in a vertical line, each "treated as strong LTR" (CSS Writing Modes 4 §5.1: Firefox; Chrome has
+// the letters of a right-to-left script from the bottom up).
 pub(crate) fn unicode_bidi(style: &ComputedValues) -> u8 {
     use style::computed_values::unicode_bidi::T as UnicodeBidi;
+    if style.writing_mode.is_upright() {
+        return if isolates(style) { crate::bidi::BIDI_ISOLATE_OVERRIDE } else { crate::bidi::BIDI_OVERRIDE };
+    }
     match style.get_text().unicode_bidi {
         UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,
         UnicodeBidi::Embed => crate::bidi::BIDI_EMBED,
