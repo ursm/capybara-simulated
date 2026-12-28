@@ -121,15 +121,15 @@ RSpec.describe 'CSS animation and transition events' do
 
   # …and ONE per frame, not one per boundary: a frame that spans several iterations owes a single
   # event, naming the iteration it landed on (Chrome-measured — 19 boundaries over four frames fire
-  # four events). Here 40ms iterations against the driver's 100ms step cross two or three at a time.
+  # four events). Here 40ms iterations against the driver's 100ms step cross one or two at a time.
   # The update that starts the animation commits its start time after its animation frame callbacks and
   # queues its `animationstart` (idle to active: css-animations-2 §4.2's table owes that alone), which the
   # next update, a frame later, sends — with the `animationiteration` for the boundaries that frame
-  # crossed since. (KNOWN GAP: csim takes no rendering
-  # opportunity while a CSS animation runs with no animation frame callback queued — it renders at the animation's next
-  # end, its clock jumping 34 → 112 ms here, where Chrome 156 and Firefox 159 render each frame and fire iteration 0.04
-  # at 47 ms. An active animation owing a frame as a queued rAF does — timers.rs `next_frame_delay` — would make every
-  # running spinner render 60 times a virtual second: a perf question, on the backlog.)
+  # crossed since. (KNOWN GAP: csim takes no rendering opportunity while a CSS animation runs with no animation frame
+  # callback queued — it renders once a step at the animation's next end, or an iteration's where anything listens for
+  # one — where Chrome 156 and Firefox 159 render each frame and fire iteration 0.04 at 47 ms. An active animation owing
+  # a frame as a queued rAF does — timers.rs `next_frame_delay` — would make every running spinner render 60 times a
+  # virtual second: a perf question, on the backlog.)
   it 'fires one animationiteration per frame, not per boundary' do
     s = page('<div id="a"></div>')
     watch(s)
@@ -137,7 +137,9 @@ RSpec.describe 'CSS animation and transition events' do
     log = drain(s, 6)
     expect(log.first).to eq('animationstart:grow:0:a:true')
     expect(log.grep(/animationiteration/)).to eq(['animationiteration:grow:0.08:a:true',
+                                                  'animationiteration:grow:0.12:a:true',
                                                   'animationiteration:grow:0.2:a:true',
+                                                  'animationiteration:grow:0.24:a:true',
                                                   'animationiteration:grow:0.28:a:true'])
   end
 
@@ -428,5 +430,49 @@ RSpec.describe 'CSS animation and transition events' do
       'a animationend true',
       'w webkitAnimationEnd true'
     ])
+  end
+
+  # The rendering updates a browser makes while a timer of the page's is still to come (Chrome 159, Firefox 162, 2026-12-28): the
+  # style a script changed starts its animation in the next one, and its events are sent as it comes to them.
+  describe 'ahead of a timer due later' do
+    # The events told by `ms` after `change` ran in a page with nothing else to do.
+    def by(session, ms, change)
+      session.evaluate_async_script(<<~JS)
+        const done = arguments[0], log = [];
+        for (const t of ['animationstart', 'animationiteration', 'animationend']) {
+          document.addEventListener(t, (e) => log.push(t));
+        }
+        #{change}
+        setTimeout(() => done(log), #{ms});
+      JS
+    end
+
+    it 'starts the animation of an element a script inserted' do
+      s = page('')
+      expect(by(s, 100, %(document.body.insertAdjacentHTML('beforeend', '<div class="go"></div>');))).to eq(['animationstart'])
+    end
+
+    it 'comes to the end of its delay, and to its end' do
+      s = page('')
+      insert = %(document.body.insertAdjacentHTML('beforeend', '<div class="go" style="animation-delay: 60ms; animation-duration: 60ms"></div>');)
+      expect(by(s, 40, insert)).to eq([])
+      expect(by(s, 100, insert)).to eq(%w[animationstart])
+      expect(by(s, 200, insert)).to eq(%w[animationstart animationend])
+    end
+
+    it 'comes to the end of each iteration' do
+      s = page('')
+      insert = ->(count) { %(document.body.insertAdjacentHTML('beforeend', '<div class="go" style="animation-duration: 60ms; animation-iteration-count: #{count}"></div>');) }
+      expect(by(s, 400, insert.call(4))).to eq(['animationstart', *['animationiteration'] * 3, 'animationend'])
+      expect(by(s, 400, insert.call('infinite')).count('animationiteration')).to be_between(5, 6)
+    end
+
+    it 'comes to the end of each iteration backwards' do
+      s = page('')
+      expect(by(s, 290, <<~JS)).to eq(['animationstart', *['animationiteration'] * 3])
+        document.body.insertAdjacentHTML('beforeend', '<div class="go" style="animation-duration: 100ms; animation-iteration-count: 3"></div>');
+        setTimeout(() => document.body.lastElementChild.getAnimations()[0].reverse(), 240);
+      JS
+    end
   end
 end

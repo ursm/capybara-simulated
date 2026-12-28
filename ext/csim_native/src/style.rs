@@ -2307,7 +2307,11 @@ impl StyleEngine {
 
     // Whether a style flush at `now_ms` has nothing to do: the document styled as it stands, its animations at that time.
     pub(crate) fn flushed(&self, arena: &RealmArena, now_ms: f64) -> bool {
-        self.styled == Some(arena.mutations) && self.animated_to(now_ms) && self.in_unrendered_frame == arena.window_viewport.unrendered()
+        !self.changed_since_styled(arena) && self.animated_to(now_ms) && self.in_unrendered_frame == arena.window_viewport.unrendered()
+    }
+    // …whether the document changed since it was last styled, whatever its animations' time.
+    pub(crate) fn changed_since_styled(&self, arena: &RealmArena) -> bool {
+        self.styled != Some(arena.mutations)
     }
     // …the second half: its animations at `now_ms`, whatever was written since — in any realm of the arena, whose writes
     // `mutations` counts all together.

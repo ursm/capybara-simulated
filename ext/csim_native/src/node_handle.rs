@@ -601,6 +601,10 @@ pub(crate) struct ListenerTypes {
 const LEGACY_LISTENED_AT: usize = 4;
 
 impl ListenerTypes {
+    // Whether anything, a node or a window, has had a listener of the end of an animation's iteration.
+    pub(crate) fn hear_iterations(&self) -> bool {
+        ["animationiteration", "webkitAnimationIteration"].iter().any(|&ty| self.types.contains(ty))
+    }
     fn gained(&mut self) {
         self.gained = self.gained.wrapping_add(1);
         if let Some(view) = &self.view {
@@ -1007,7 +1011,8 @@ fn dispatch_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set(v8::Array::new_with_elements(scope, &[path, stores, end, window]).into());
 }
 
-// `__dom.noteListenerType(type)`: a node has a listener of `type` — a type none had before, counted.
+// `__dom.noteListenerType(type)`: a node has a listener of `type`, or a window one of a type it is asked about — a type none
+// had before, counted.
 fn note_listener_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let ty = args.get(0).to_rust_string_lossy(scope);
     let types = &mut crate::dom::dom(scope).arena.listener_types;
