@@ -178,10 +178,10 @@ pub(crate) fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8
     }))
 }
 
-// The fetch `id` cancelled: its answer let go of (`classic_script_drop`).
-pub(crate) fn drop_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_, v8::Function>) -> Result<(), Terminated> {
+// The fetch `id` cancelled, by its document's abort where `aborted`: its answer let go of (`classic_script_drop`).
+pub(crate) fn drop_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_, v8::Function>, aborted: bool) -> Result<(), Terminated> {
     match take(scope, cid, id).map(|f| f.fetch) {
-        Some(Fetch::Classic(fetch)) => classic_script_drop(scope, host, fetch),
+        Some(Fetch::Classic(fetch)) => classic_script_drop(scope, host, fetch, aborted),
         Some(Fetch::Module(gid)) => {
             crate::module_map::drop_graph(scope, cid, gid, true);
             Ok(())

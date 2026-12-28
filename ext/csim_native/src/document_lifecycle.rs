@@ -722,6 +722,7 @@ fn load_due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, run_gat
     crate::navigation_timing::reached(scope, cid, doc, crate::navigation_timing::DOM_COMPLETE);
     let arena = crate::dom::realm(scope, cid);
     arena.loaded_at = arena.loaded_at.or(Some(arena.event_loop.now()));
+    crate::pointer::owe_look(scope, cid);
     due
 }
 // A child navigable's document `doc`, opened and written into, has something of what was written delaying its load — a

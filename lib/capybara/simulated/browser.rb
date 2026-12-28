@@ -1298,6 +1298,7 @@ module Capybara
       # A poll's advance of `ms` run in the session's other windows too (`step_in_background`): every window's event loop
       # runs as the active one's is polled, as `Driver#run_event_loop_frame` steps them all a frame.
       private def step_background_windows(ms)
+        ask_of_page_plan if window_tasks_takeable?
         background_windows.each {|b| b.step_in_background(ms) }
       end
 
@@ -2171,7 +2172,8 @@ module Capybara
         tick_real_time(drain: false)
         consume_pending_download
         if @session_history.page_navigation_ongoing?(pending['ongoing'].to_i)
-          pending if own_planned.nobits?(Native::OWN_RELOAD)
+          # (…its document asked already where another window's was made meanwhile: `ask_of_page_plan`)
+          pending.merge('prompted' => @runtime.call('takenNavigationAsked')) if own_planned.nobits?(Native::OWN_RELOAD)
         else
           consume_planned_traversal
           @runtime.call('takePendingNavigation')
@@ -2215,7 +2217,8 @@ module Capybara
           blob:           host_blob(pending['blob']),
           container:      pending['container'],
           user_activated: pending['userActivated'] == true,
-          replace:        pending['replace'] == true
+          replace:        pending['replace'] == true,
+          prompted:       pending['prompted'] == true
         )
       end
 
@@ -3707,10 +3710,34 @@ module Capybara
         return unless ms.positive?
 
         @server_slept += ms
-        return if @ticking || @runtime.call('scriptOnStack')
+        return if (@ticking && !@runtime.at_top_level?) || @runtime.call('scriptOnStack')
 
-        tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false) if ms > SERVER_TIE_MS
+        if ms > SERVER_TIE_MS
+          @ticking ? step_within_tick(ms - SERVER_TIE_MS) : tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false)
+        end
         @runtime.call('clockOn', [ms, SERVER_TIE_MS].min)
+      end
+      # …of a request made between two steps of a tick — a frame's navigation a timer of the page's planned, taken as its turn
+      # comes (`take_frame_navigations_due`) — the event loops run on within that tick.
+      # (…the other frames' navigations due by then taken meanwhile, whose servers answer as this one is waited for, but none as
+      # one of those waits in turn: a page that navigates a frame again and again would have each nest in the last. That makes a
+      # third frame's wait for the second's, and the first's too where the second's takes longer.)
+      private def step_within_tick(ms)
+        taking, @taking_frame_navigations = @taking_frame_navigations, @taking_meanwhile
+        meanwhile, @taking_meanwhile      = @taking_meanwhile, taking
+        @runtime.call('queueNavigationTurn') if taking && !meanwhile && own_planned.anybits?(Native::OWN_FRAMES_PLANNED)
+        left = ms
+        loop do
+          began = @runtime.clock
+          r     = @runtime.run_loop_step(left)
+          left -= @runtime.clock - began
+          @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
+          break if left <= 0 || !r['navigation']
+        end
+        step_background_windows(ms)
+      ensure
+        @taking_frame_navigations = taking
+        @taking_meanwhile         = meanwhile
       end
       # …a synchronous fetch's server time `slept` (`server_timed_sleeps`), which what is waiting inside it waits through: the
       # page's clock moved on by it as the server took it — none of the time it really took its scripts' (`agentExcuse`), as
@@ -4123,7 +4150,10 @@ module Capybara
                               credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                               initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
           meta = result && Native.resource_timing_meta(result)
-          meta['body'] = document_payload(result['body_raw'] || result['opaque_render']) if meta && body
+          if meta && body
+            meta['body']       = document_payload(result['body_raw'] || result['opaque_render'])
+            meta['freshUntil'] = image_fresh_until(key)
+          end
           meta
         }
         # (…a track's landing as long after its fetch began as its server took)
@@ -8624,6 +8654,7 @@ module Capybara
         taking_window_tasks {
           next 0 if @navigating || defer_asks_once?
 
+          ask_of_page_plan if window_tasks_takeable?
           session_windows.drop(1).sum(&:take_window_tasks_in_background)
         }
       end
@@ -8823,8 +8854,13 @@ module Capybara
         return {'unsupported' => true} if entry == :unsupported
         return undecodable_image_result unless entry
 
+        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: image_fresh_until(key)}
+      end
+      # Until when the HTTP cache keeps its response to `key` fresh for whatever document asks, in seconds since the epoch: 0 for
+      # one it has none of, or one that varies.
+      private def image_fresh_until(key)
         stored = @http_cache.lookup(key)
-        {entry: entry, meta: Thread.current[:csim_image_meta], fresh_until: stored.nil? || stored.varies? ? 0.0 : stored.fresh_until}
+        stored.nil? || stored.varies? ? 0.0 : stored.fresh_until
       end
       # Whether an image fetch's result is still to be taken: its thread at work, or done and not yet delivered.
       def image_fetches_pending?
@@ -12263,6 +12299,7 @@ module Capybara
           break if kind.negative? || within.nobits?(1 << kind)
 
           taken |= 1 << kind
+          ask_of_page_plan if PAGE_PLANS.nobits?(1 << kind)
           __send__(PLAN_TAKES[kind])
           kind = @runtime.call('plannedNext', ALL_PLANS, through)
           kind = @runtime.call('plannedNext', ALL_PLANS & ~taken, 0) if kind.negative?
@@ -12270,6 +12307,10 @@ module Capybara
         @runtime.call('navigationsTaken')
         @plans_left = !(kind.negative? ? @runtime.call('plannedNext', ALL_PLANS, 0) : kind).negative?
       end
+      # The page asked whether it may be unloaded for the link it follows, before another navigable whose navigation was planned
+      # first makes its document: the link's is under way by the time that one's response is in (Chrome 159 and Firefox 162,
+      # 2026-12-28).
+      private def ask_of_page_plan = @runtime.call('askOfPagePlan')
       PLAN_TAKES_MAX = 32
       # …each kind's take of one plan, by the engine's kinds (navigation_plan.rs `TakeKind`, `Native.plan_take_kinds`).
       PLAN_TAKE_STEPS = {
@@ -12286,6 +12327,8 @@ module Capybara
       }.freeze
       PLAN_TAKES = Native.plan_take_kinds.map { PLAN_TAKE_STEPS.fetch(_1) }.freeze
       ALL_PLANS  = (1 << PLAN_TAKES.size) - 1
+      # …those that go on from the page's document, or keep it.
+      PAGE_PLANS = %i[consume_pending_location consume_pending_reload consume_pending_page_submission consume_pending_form_submit consume_pending_navigation consume_pending_download].sum {|k| 1 << PLAN_TAKES.index(k) }
       # …those the event loop's navigation turn makes due: the frames' and the windows'.
       TURN_PLANS = %i[consume_pending_frame_nav consume_pending_frame_reload consume_pending_frame_submit consume_pending_window_nav].sum {|k| 1 << PLAN_TAKES.index(k) }
 

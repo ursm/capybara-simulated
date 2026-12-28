@@ -338,7 +338,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
     if blocked(scope, host, &r)? {
         return Ok(());
     }
-    let mut shared = None;
+    let (mut shared, mut fresh_until) = (None, 0.0);
     let body = if let Some(preload) = preloaded(scope, host, &r)? {
         preload.as_ref().map(|response| response.body().to_vec())
     } else {
@@ -352,7 +352,8 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
             // (…a `blob:` URL's its entry's in the blob URL store)
             None => match network_body(scope, host, &r)? {
                 (None, ..) if crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_BLOB => scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
-                (body, facts, _) => {
+                (body, facts, _, fresh) => {
+                    fresh_until = fresh;
                     let consumer = Consumer { kind: J_IMAGE, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(plan).0, quirks: false };
                     shared = Some((mode, judge(&consumer, SRC_NETWORK, &facts) & V_CROSS_ORIGIN != 0));
                     body
@@ -361,7 +362,11 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
         }
     };
     if let Some(body) = body.filter(|b| !b.is_empty()) {
-        realm(scope, cid).css_image_obtained(r.url, |pictures, url| pictures.obtained(url, body, shared));
+        let arena = realm(scope, cid);
+        if let Some(shared) = shared {
+            arena.css_image_shared(cid, shared, &r.url, &body, fresh_until);
+        }
+        arena.css_image_obtained(r.url, |pictures, url| pictures.obtained(url, body, shared));
     }
     Ok(())
 }
@@ -428,17 +433,19 @@ fn worker_body(scope: &mut v8::PinScope<'_, '_>, answer: &v8::Global<v8::Value>)
     member(scope, answer, "bytes").and_then(|b| view_bytes(scope, b))
 }
 // The network's answer to a request, filed: the body the host hands with the facts of an image's or a track's response,
-// none for any other, those facts, and the time its server took, which it counts for a track's (Browser#resource_timing_fetch).
-fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(Option<Vec<u8>>, Facts, f64), Terminated> {
+// none for any other, those facts, the time its server took, which it counts for a track's (Browser#resource_timing_fetch), and
+// until when the HTTP cache keeps it fresh, an image's (0 for one it doesn't).
+fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(Option<Vec<u8>>, Facts, f64, f64), Terminated> {
     let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
     let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
     let took = slept_of(scope, resp);
+    let fresh_until = resp.and_then(|resp| member(scope, resp, "freshUntil")).and_then(|v| v.number_value(scope)).unwrap_or(0.0);
     let facts = crate::subresource_judge::facts_of(scope, resp, r.kind & 0xff, crate::subresource_judge::SRC_NETWORK);
-    Ok((resp.and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)), facts, took))
+    Ok((resp.and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)), facts, took, fresh_until))
 }
 // …the network's answer to one, and what it obtained (`timed_obtained`).
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
-    let (body, facts, took) = network_body(scope, host, r)?;
+    let (body, facts, took, _) = network_body(scope, host, r)?;
     timed_obtained(scope, host, r, body.as_deref(), &facts, took)
 }
 // …what one of them obtained, `body` its body (none for a network error): a poster's, the poster frame of every video
@@ -500,12 +507,12 @@ fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>,
 
 // The request of the image coming numbered `coming` (realm `cid`'s) aborted, as "update the image data" aborts it (HTML
 // "abort the image request": "abort any instance of the fetching algorithm") — a service worker's `fetch` event that is
-// to answer it told, its request's signal aborted (Service Workers "Create Fetch Event and Dispatch"), and what it answers
-// dropped.
-pub(crate) fn abort_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, coming: u32) {
+// to answer it told where `told`, its request's signal aborted (Service Workers "Create Fetch Event and Dispatch") — and what
+// it answers dropped.
+pub(crate) fn drop_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, coming: u32, told: bool) {
     let obtains = &mut realm(scope, cid).obtains;
     let Some(token) = obtains.iter().find(|(_, r)| r.kind == crate::subresource_judge::J_IMAGE && r.load == coming).map(|(t, _)| *t) else { return };
-    let Some(abort) = obtains.remove(&token).and_then(|r| r.asked).map(|a| a.abort) else { return };
+    let Some(abort) = obtains.remove(&token).and_then(|r| r.asked).filter(|_| told).map(|a| a.abort) else { return };
     let abort = v8::Local::new(scope, abort);
     let recv = v8::undefined(scope).into();
     abort.call(scope, recv, &[]);
@@ -1271,13 +1278,24 @@ pub(crate) fn slept_ms(scope: &mut v8::PinScope<'_, '_>, slept: v8::Local<'_, v8
 pub(crate) fn classic_script_delay(fetch: &ClassicFetch) -> f64 {
     if let Leg::Slot(_, slept) = fetch.leg { slept } else { 0.0 }
 }
-// …and its answer let go of, its fetch cancelled.
-pub(crate) fn classic_script_drop(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, fetch: ClassicFetch) -> Result<(), Terminated> {
+// …and its answer let go of, its fetch cancelled — by its document's abort (`aborted`) its entry a network error's (Chrome
+// 159 and Firefox 162).
+pub(crate) fn classic_script_drop(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, fetch: ClassicFetch, aborted: bool) -> Result<(), Terminated> {
     if let Leg::Slot(id, _) = fetch.leg {
+        if aborted {
+            file(scope, host, &fetch.request, Answered::Network(None))?;
+        }
         let id = v8::Integer::new_from_unsigned(scope, id).into();
         call(scope, host, H_SCRIPT_FORGET, &[id])?;
     }
     Ok(())
+}
+// The entry of a style sheet's fetch its document's abort cancelled, a network error's: of the `<link>` `el` to `url`, its request `plan`, `took` ms after it began.
+pub(crate) fn link_sheet_cancelled(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, (url, plan): (String, u32), took: f64) -> Result<(), Terminated> {
+    let started = now(scope, host)? - took;
+    let kind = crate::subresource_judge::J_LINK | crate::link_resource::OBTAINS_STYLESHEET << 8;
+    let r = Request { cid, kind, url, el: Some(el), doc: None, plan, client: None, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: "link", started, leg: Cell::default() };
+    file(scope, host, &r, Answered::Network(None))
 }
 
 // …landed: what answered — its leg's, a controlling worker's asked now (`{bytes}`, `{blocked}` for none that is a
@@ -1456,11 +1474,13 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     let network = crate::fetch_rules::fetch_route(&url, 0, "") == crate::fetch_rules::ROUTE_NETWORK;
     let mut r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: "img", started, leg: Cell::default() };
     let Ok(blocked) = blocked(scope, host, &r) else { return };
-    if !blocked && network && crate::image_requests::join(scope, cid, el, load, &r.url) {
+    // (…and one of a scheme that fetches nothing, `mailto:`)
+    let refused = blocked || network && !(r.url.starts_with("http:") || r.url.starts_with("https:"));
+    if !refused && network && crate::image_requests::join(scope, cid, el, load, &r.url) {
         return;
     }
-    r.load = crate::image_requests::begin_coming(scope, cid, el, load, &r.url, network && !blocked);
-    if blocked {
+    r.load = crate::image_requests::begin_coming(scope, cid, el, load, &r.url, network && !refused);
+    if refused {
         crate::image_requests::land_decoded(scope, r.load, None, false);
         return;
     }
@@ -1522,7 +1542,12 @@ fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
 // at all the engine's (resource_timing.rs, J_IMAGE); the response's facts the host kept — its Server-Timing, its content
 // encoding, whether its cache served it — else, a response it kept none of, its size alone; a broken load a network
 // error, a response that arrived but decoded to no image one that did arrive.
-pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, (started, leg, plan): Start, result: Option<v8::Local<'_, v8::Object>>) -> Result<(), Terminated> {
+pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, start: Start, result: Option<v8::Local<'_, v8::Object>>) -> Result<(), Terminated> {
+    let entry = image_entry(scope, el, url, start, result).into();
+    call(scope, host, H_FILE, &[entry]).map(drop)
+}
+// …its description.
+pub(crate) fn image_entry<'s>(scope: &mut v8::PinScope<'s, '_>, el: NodeId, url: &str, (started, leg, plan): Start, result: Option<v8::Local<'_, v8::Object>>) -> v8::Local<'s, v8::Object> {
     let flag = |scope: &mut v8::PinScope<'_, '_>, k: &str| result.and_then(|r| member(scope, r, k)).is_some_and(|v| v.boolean_value(scope));
     let fetched = result.is_some() && !flag(scope, "unsupported");
     let entry = v8::Object::new(scope);
@@ -1557,10 +1582,10 @@ pub(crate) fn file_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v
             }
         }
     }
-    call(scope, host, H_FILE, &[entry.into()]).map(drop)
+    entry
 }
 // …an image's bytes decoded (image_decode.rs `decode`): none where they are no image, or none at all.
-fn decode_image(bytes: &[u8]) -> Option<crate::image_decode::Bitmap> {
+pub(crate) fn decode_image(bytes: &[u8]) -> Option<crate::image_decode::Bitmap> {
     if bytes.is_empty() {
         return None;
     }

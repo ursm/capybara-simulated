@@ -114,6 +114,8 @@ pub(crate) struct Timers {
 // response is in (`BEHIND`): a navigation's, an inserted script's fetch's.
 // (…code 4, `SPECULATIVE`, a response alike — a fetch the parser began as it scanned ahead of what it parsed: script_fetch.rs
 // — whose turn is the parse's, queued as it began: `timer_add`)
+// (…code 6, `UNFETCHED`, a response alike, of a navigation that fetches nothing — a `srcdoc`'s — ahead of those a network
+// gives: `UNFETCHED_TURN`)
 // (…code 5, `LOAD`, no source apart but a place: the task of a document's load that a frame's load let go, in the place
 // kept for it as that load began to fire — `Timers::load_place`)
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,16 +126,17 @@ enum Source {
 }
 const TURN: i32 = 1;
 const NETWORK: i32 = 2;
-const RESPONSE: i32 = 3;
+pub(crate) const RESPONSE: i32 = 3;
 const SPECULATIVE: i32 = 4;
 const LOAD: i32 = 5;
+pub(crate) const UNFETCHED: i32 = 6;
 const SPECULATIVE_PLACES: u64 = 4096;
 impl Source {
     fn of(code: i32) -> Option<Source> {
         match code {
             TURN => Some(Source::Turn),
             NETWORK => Some(Source::Network),
-            RESPONSE | SPECULATIVE => Some(Source::Response),
+            RESPONSE | SPECULATIVE | UNFETCHED => Some(Source::Response),
             _ => None,
         }
     }
@@ -272,9 +275,12 @@ impl Ord for Due {
 // same instant, as real time would have let the response in by then: an `await new Promise(r => setTimeout(r))` loop polling
 // for the frame's next document nests in no timer and moves the clock no further, here (`step_past_behind`). Each task's
 // own wait, whatever other navigations came and went — a frame's `src` has two: its document asked, then its commit.
+// Of those behind, a document that no network gives (`UNFETCHED_TURN`) comes first: a frame made at a `srcdoc` loads ahead of
+// one made at a URL before it (Chrome 159, Firefox 162).
 pub(crate) const AHEAD: u8 = 0;
 const IN_TURN: u8 = 1;
-const BEHIND: u8 = 2;
+const UNFETCHED_TURN: u8 = 2;
+const BEHIND: u8 = 3;
 const BEHIND_WAITS: u64 = 64;
 
 impl Timers {
@@ -418,7 +424,7 @@ impl RealmArena {
         let mut count = 0;
         for realm in self.event_loop_realms() {
             if let Some(t) = self.timers_of(realm) {
-                let queued = |&&(_, turn, seq, _): &&(Due, u8, u64, i64)| seq <= mark && !(in_turn && turn == BEHIND);
+                let queued = |&&(_, turn, seq, _): &&(Due, u8, u64, i64)| seq <= mark && !(in_turn && turn > IN_TURN);
                 count += t.order.iter().take_while(|&&(Due(due), ..)| due <= clock).filter(queued).count() as u32;
             }
         }
@@ -444,7 +450,7 @@ impl RealmArena {
         self.timers_of(cid).map_or(0.0, |t| t.idle_remaining(now, ran, next, renders))
     }
     fn next_queued_by(&mut self, (mark, clock): (u64, f64), in_turn: bool) -> bool {
-        self.agent_first().is_some_and(|((Due(due), turn, seq, _), _)| due <= clock && seq <= mark && !(in_turn && turn == BEHIND))
+        self.agent_first().is_some_and(|((Due(due), turn, seq, _), _)| due <= clock && seq <= mark && !(in_turn && turn > IN_TURN))
     }
     // The realms whose tasks the event loop runs: the agent's (navigables.rs `agent_realms_unordered`), and those whose
     // contexts a task of their own disposed during the step under way, which run on to its end (`Timers::in_task`).
@@ -564,7 +570,7 @@ impl RealmArena {
         let mut ahead: Option<((Due, u8, u64, i64), i32)> = None;
         self.each_event_loop_realm(|realm| {
             let Some((h, place)) = head(realm) else { return };
-            if first.is_none_or(|(f, at, _)| (h.0, h.1 == BEHIND, place) < (f.0, f.1 == BEHIND, at)) {
+            if first.is_none_or(|(f, at, _)| (h.0, h.1.max(IN_TURN), place) < (f.0, f.1.max(IN_TURN), at)) {
                 first = Some((h, place, realm));
             }
             if h.1 == AHEAD && ahead.is_none_or(|(f, _)| (h.0, h.2) < (f.0, f.2)) {
@@ -597,7 +603,7 @@ impl RealmArena {
             if run - *from < BEHIND_WAITS {
                 return true;
             }
-            timers.order.remove(&(Due(timer.due), BEHIND, timer.seq, *behind));
+            timers.order.remove(&(Due(timer.due), timer.turn, timer.seq, *behind));
             timers.order.insert((Due(timer.due), IN_TURN, timer.seq, *behind));
             timer.turn = IN_TURN;
             false
@@ -725,6 +731,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "stepRenderAt", step_render_at);
     register(scope, ns, "stepRendered", step_rendered);
     register(scope, ns, "stepAnimFrameAt", step_anim_frame_at);
+    register(scope, ns, "stepLookAt", step_look_at);
     register(scope, ns, "stepPin", step_pin);
     register(scope, ns, "agentRealms", agent_realms);
     register(scope, ns, "agentSettleGen", agent_settle_gen);
@@ -1141,7 +1148,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let code = if task { args.get(6).int32_value(scope).unwrap_or(0) } else { 0 };
     let source = Source::of(code);
     let turn = match source {
-        Some(Source::Response) => BEHIND,
+        Some(Source::Response) => if code == UNFETCHED { UNFETCHED_TURN } else { BEHIND },
         _ if task && args.get(5).is_true() => AHEAD,
         _ => IN_TURN,
     };
@@ -1177,7 +1184,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         arena.event_loop.changed();
         let timers = &mut arena.enter(cid).timers;
         let nesting = if task { 0 } else { nesting + 1 };
-        let behind = turn == BEHIND;
+        let behind = turn > IN_TURN;
         timers.add(key, Timer { due, turn, seq, handler, args: list, period, nesting, not_early });
         if let Some(source) = source {
             timers.sources.insert(key, source);
@@ -1633,9 +1640,12 @@ const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before t
 const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the animations'
 const RENDER_CANVASES: u8 = 17; // what an OffscreenCanvas drew pushed to the `<canvas>` that shows it
 const RENDER_VIEW_TRANSITION: u8 = 18; // "perform pending transition operations"
+const RENDER_POINTER: u8 = 19; // the look at what is under a pointer that stays, on the layout before the update's own
 const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
-const RENDER_ORDER: [u8; 17] = [
+const RENDER_ORDER: [u8; 18] = [
     RENDER_REVEAL,
+    // (…as Chrome has it, ahead of the scroll events and the animation frame callbacks: what those change is the next update's)
+    RENDER_POINTER,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
     // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
@@ -1661,11 +1671,14 @@ const RENDER_ORDER: [u8; 17] = [
     RENDER_MUTATIONS,
 ];
 
-// A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and
-// where it is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its
-// first step has been named. One begun in another's step (a spin of the event loop a callback ran) is on top of it until it ends.
+// A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and where it
+// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its first step has
+// been named; and the realms of those it started an animation in, a transform's looked at under a pointer that stays as it
+// starts, which is told nothing of where it goes (`render_ends`). One begun in another's step (a spin of the event loop a
+// callback ran) is on top of it until it ends.
 pub(crate) struct RenderUpdate {
     realms: Vec<i32>,
+    animated: Vec<i32>,
     step: usize,
     realm: usize,
     stepping: bool,
@@ -1705,6 +1718,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         RENDER_VIEW_TRANSITION => arena.realm_state(realm).is_some_and(|s| s.view_transition.is_some()),
         RENDER_FULLSCREEN => arena.owes_fullscreen_events(realm),
         RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
+        RENDER_POINTER => crate::pointer::under_pointer(arena, realm) && pointer_look_due(scope, realm),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
         // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
         RENDER_MEDIA => {
@@ -1726,6 +1740,16 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
     }
 }
 
+// Whether what the pointer is on in realm `realm`'s document is to be looked for in this update: a look was asked for
+// (pointer.rs `owe_look`), what was there is out of the document, or the page or an animation asked for the update (`frames_owed`) — which a change observations are owed for alone
+// did not.
+fn pointer_look_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
+    look_owed(&dom(scope).arena, realm) || frames_owed(scope, true)
+}
+fn look_owed(arena: &crate::dom::RealmArena, realm: i32) -> bool {
+    arena.realm_state(realm).is_some_and(|s| s.generations.get(crate::dom::GEN_OBSERVATIONS) & crate::observations::POINTED != 0)
+}
+
 // The style engines of `realms` told the rendering update has begun, or ended (`Animations::in_update`): what its
 // steps' style flushes make before its "update animations and send events" is its own.
 fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bool) {
@@ -1741,7 +1765,7 @@ fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bo
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &mut dom(scope).arena.event_loop;
     event_loop.rendered = Some(event_loop.now());
-    event_loop.renders.push(RenderUpdate { realms: Vec::new(), step: 0, realm: 0, stepping: false });
+    event_loop.renders.push(RenderUpdate { realms: Vec::new(), animated: Vec::new(), step: 0, realm: 0, stepping: false });
 }
 
 // __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * RENDER_STEPS + step`, or -1
@@ -1770,6 +1794,11 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
             {
                 state.timers.focus_fixup_owed = false;
             }
+            if step == RENDER_COMMIT
+                && let Some(update) = dom(scope).arena.event_loop.renders.last_mut()
+            {
+                update.animated.push(realm);
+            }
             // (…and the document revealed from here on)
             if step == RENDER_REVEAL
                 && let Some(doc) = dom(scope).arena.realm_document(realm)
@@ -1782,11 +1811,23 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 
 // __dom.renderEnds() — the rendering update begun last is over, however it ended: its documents' style engines out of
-// it, but those an update it was begun under holds, which goes on.
+// it, but those an update it was begun under holds, which goes on — and what they changed themselves asking for no other
+// update to look under the pointer at (pointer.rs `still_op`), but a transform's animation it started.
 fn render_ends(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let renders = &mut dom(scope).arena.event_loop.renders;
     let Some(update) = renders.pop() else { return };
     let done: Vec<i32> = update.realms.into_iter().filter(|r| !renders.iter().any(|u| u.stepping && u.realms.contains(r))).collect();
+    let arena = &mut dom(scope).arena;
+    for &realm in &done {
+        if let Some(st) = arena.realm_state_mut(realm) {
+            crate::pointer::looked(st);
+        }
+    }
+    for realm in update.animated {
+        if dom(scope).styles.get(&realm).is_some_and(|engine| engine.animates_transform()) {
+            crate::pointer::owe_look(scope, realm);
+        }
+    }
     set_in_update(scope, &done, false);
 }
 
@@ -1847,6 +1888,20 @@ fn step_render_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn step_rendered(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &dom(scope).arena.event_loop;
     rv.set_bool(event_loop.rendered == Some(event_loop.now()));
+}
+
+// __dom.stepLookAt(limit) -> whether a look at what is under the pointer is owed (pointer.rs `owe_look`), the clock moved on to
+// the next rendering opportunity for it, within `limit`: a transition the step's update started is looked at as it starts, not
+// as far into it as the step ends.
+fn step_look_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
+    let arena = &dom(scope).arena;
+    let at = arena.event_loop.clock.max(arena.event_loop.next_frame());
+    let owed = at <= limit && arena.event_loop_realms().into_iter().any(|realm| !arena.rendering_suppressed(realm) && look_owed(arena, realm));
+    if owed {
+        move_clock(scope, at);
+    }
+    rv.set_bool(owed);
 }
 
 // __dom.stepAnimFrameAt(limit) -> whether an animation the style engine runs in any of the event loop's realms needs a

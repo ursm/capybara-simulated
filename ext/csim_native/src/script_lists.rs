@@ -453,10 +453,11 @@ fn then(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_,
         Kind::Async => {
             lists_of(arena, cid).and_then(|lists| lists.remove(id));
             let run = arena.get(el).is_some_and(|n| n.script_flags & crate::script::SCRIPT_RUN != 0);
-            if !moved && !run && !lc.is_aborted() && lc.aborts() == aborts {
+            let aborted = lc.is_aborted() || lc.aborts() != aborts;
+            if !moved && !run && !aborted {
                 return Ok((STEP_RUN, 0.0));
             }
-            crate::script_fetch::drop_fetch(scope, cid, fetch, host)?;
+            crate::script_fetch::drop_fetch(scope, cid, fetch, host, aborted)?;
             // (…one whose parser was aborted its `error`, its fetch cancelled — what its end tag listed it as, taken — but
             // none of one whose fetch had come in as a style sheet held it: no fetch is left to cancel, its run discarded
             // with its document's tasks, HTML "abort a document")
@@ -484,6 +485,8 @@ fn then(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_,
                         _ if module => Exec::Module(0),
                         _ => Exec::Error,
                     };
+                } else {
+                    crate::script_fetch::drop_fetch(scope, cid, fetch, host, true)?;
                 }
                 let now = realm(scope, cid).document_states.lifecycle(doc).aborts();
                 if now != aborts {
@@ -546,7 +549,7 @@ fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(l) = lists_of(arena, cid).and_then(|lists| lists.remove(id)) else { return };
-    if crate::script_fetch::drop_fetch(scope, cid, l.fetch, host).is_err() {
+    if crate::script_fetch::drop_fetch(scope, cid, l.fetch, host, false).is_err() {
         return;
     }
     let current = crate::node_handle::node_document_of(scope, l.el) == Some(l.doc)
@@ -1043,7 +1046,8 @@ fn stop(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_,
     let Some(lists) = lists_of(arena, cid) else { return Ok((WAIT_STOP, 0.0)) };
     let Some(at) = lists.prepared.iter().position(|p| p.id == id) else { return Ok((WAIT_STOP, 0.0)) };
     let p = lists.prepared.remove(at);
-    crate::script_fetch::drop_fetch(scope, cid, p.fetch, host)?;
+    let aborted = arena.document_states.lifecycle(p.doc).is_aborted();
+    crate::script_fetch::drop_fetch(scope, cid, p.fetch, host, aborted)?;
     Ok((WAIT_STOP, 0.0))
 }
 
@@ -1074,7 +1078,7 @@ fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let moved = |scope: &mut v8::PinScope<'_, '_>| crate::node_handle::node_document_of(scope, p.el) != Some(p.doc);
     let (what, body): (u32, v8::Local<v8::Value>) = if p.module {
         if moved(scope) {
-            let _ = crate::script_fetch::drop_fetch(scope, cid, p.fetch, host);
+            let _ = crate::script_fetch::drop_fetch(scope, cid, p.fetch, host, false);
             (RUN_PARSER_NOTHING, v8::undefined(scope).into())
         } else {
             // (…its graph, every module of it in — none for one whose `src` did not parse)

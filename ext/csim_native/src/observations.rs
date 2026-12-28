@@ -9,8 +9,9 @@
 // observe a node of this one's, or through it (foreign_observations.rs); and by an intersection observer's delay running out. The update runs
 // a kind's only where it is owed or the layout moved since it last did (`due`).
 //
-// (…and of kinds of their own, the `<object>`s and `<embed>`s that wait to be rendered, plugins.rs, and the boxes anchors
-// place, anchors.rs)
+// (…and of kinds of their own, the `<object>`s and `<embed>`s that wait to be rendered, plugins.rs, the boxes anchors
+// place, anchors.rs, and what is under the mouse pointer once what was there is out of the document or a look at it is asked
+// for, pointer.rs `owe_look`)
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
 
@@ -19,7 +20,8 @@ pub(crate) const INTERSECTION: u32 = 1;
 pub(crate) const RESIZE: u32 = 2;
 pub(crate) const PLUGINS: u32 = 4;
 pub(crate) const ANCHORED: u32 = 8;
-const ALL: u32 = INTERSECTION | RESIZE | PLUGINS | ANCHORED;
+pub(crate) const POINTED: u32 = 16;
+const ALL: u32 = INTERSECTION | RESIZE | PLUGINS | ANCHORED | POINTED;
 
 impl RealmState {
     // The kinds this realm has observers observing anything of, told to its bindings (`GEN_OBSERVERS`) — what a
@@ -29,7 +31,8 @@ impl RealmState {
         let kinds = u32::from(self.intersection_observers.observing()) * INTERSECTION
             | u32::from(self.resize_observers.observing()) * RESIZE
             | u32::from(!self.waiting_plugins.is_empty()) * PLUGINS
-            | u32::from(self.anchors.has_styled()) * ANCHORED;
+            | u32::from(self.anchors.has_styled()) * ANCHORED
+            | u32::from(self.look_asked || self.pointed.is_some() && self.hover_lost) * POINTED;
         self.generations.set(GEN_OBSERVERS, kinds);
         let owed = self.generations.get(GEN_OBSERVATIONS);
         if owed & !kinds != 0 {

@@ -4566,8 +4566,6 @@ dom/nodes/moveBefore/css-transition-trigger.html:
 - "[harness] TIMEOUT"
 dom/nodes/moveBefore/fullscreen-preserve.html:
 - Document#fullscreenElement
-dom/nodes/moveBefore/hover-style-update.html:
-- Element loses hover when moved to different position
 dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
 - "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:

@@ -701,6 +701,18 @@ Firefox 162, but for those that give a date:
   units (`text_ink_spec.rb`; 2026-12-28).
 - A canvas's `fillRect()` with one side of 0, under an operator that applies to the whole canvas, clears it, where HTML has it do
   nothing (`canvas_raster_spec.rb`; 2026-12-28).
+- `beforeunload` is asked for each hyperlink followed in one task before the next is told to `navigation`, and before the document of
+  another window or frame an earlier one went to is made, where HTML asks in parallel (`beforeunload_timing_spec.rb`; 2026-12-28).
+- Of frames inserted together a `javascript:` URL's runs first, a `srcdoc`'s document comes next and a fetched one's last, where HTML
+  has them in the order they were inserted; and a frame's document that a `javascript:` URL's string replaces as it loads fires no
+  `load` (`javascript_url_frame_spec.rb`; 2026-12-28).
+- An `<img>` whose request is refused is `complete` before its `error` is fired (`image_update_spec.rb`; 2026-12-28).
+- A request let go of before its response, that of an image given another `src` too, has a Resource Timing entry
+  (`resource_timing_spec.rb`; 2026-12-28).
+- As the system focus leaves a window, its focused element has its `change`, `blur` and `focusout` before the Window's `blur`, and
+  `:focus` matches nothing in it (`document_focus_state_spec.rb`; 2026-12-28).
+- An element taken out from under the pointer leaves no `out` for its parent to hear, and the mouse events that were due at it go to
+  what is there now (`pointer_still_spec.rb`; 2026-12-28).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

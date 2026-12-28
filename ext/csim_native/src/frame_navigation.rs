@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use crate::document_lifecycle::Lifecycle;
 use crate::dom::{nid_arg, realm_id, utf16_arg, utf16_value, NodeId, RealmArena};
+use crate::navigation_plan::FormReferrer;
 use crate::session_history::{Data as EntryData, FramePlace};
+use crate::timers::{RESPONSE, UNFETCHED};
 
 // The flags (`__dom.frameNav`) are the bindings' (`frame-nav.js`, which says what each means): a word this side keeps
 // for them, a container's navigation's state where the container's other state is.
@@ -262,7 +264,8 @@ const PUT_OFF: u32 = 1 << 20;
 pub(crate) enum HostNavigation {
     // (…`container` the policy container of the document that began it as it did, HTML's source snapshot params' — what
     // the document of a local URL it makes clones: referrer.rs `policy_container`; `prompted` whether its document was
-    // asked if it may be unloaded as it began: location_navigation.rs `may_unload`)
+    // asked if it may be unloaded as it began: location_navigation.rs `may_unload` — `asked` once another had:
+    // `ask_of_planned`)
     Navigate {
         url: String,
         replace: bool,
@@ -272,6 +275,7 @@ pub(crate) enum HostNavigation {
         activated: bool,
         container: (String, Option<String>),
         prompted: bool,
+        asked: bool,
     },
     // (…of the session history entry its navigable was at as `reload()` was called, at its URL then (session_history.rs
     // `entry_to_reload`) — a `document.open()` moves the document's URL, not that; of a navigable of no entry, the URL its
@@ -281,7 +285,7 @@ pub(crate) enum HostNavigation {
     // load waits for it: HTML "plan to navigate" queues it with no navigation begun, so that one the frame's own document
     // submits as its `DOMContentLoaded` or its `load` is fired comes after the page's `load` (Chrome 159, Firefox 162) —
     // submitted as it is parsed, ahead of its own load, and the page's waits: Chrome, and the text; not Firefox)
-    Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool, delays: bool },
+    Submit { request: v8::Global<v8::Value>, source: i32, referrer: FormReferrer, held: bool, delays: bool },
 }
 
 type Hosted = FxHashMap<NodeId, (u64, HostNavigation)>;
@@ -349,8 +353,12 @@ impl FrameNavigations {
     // …and the submissions realm `source`'s document planned so far going on past it (`held`): its navigation taken now,
     // their tasks — queued before its response, its document still there for them — ahead of what it makes.
     pub(crate) fn hold_planned_of(arena: &mut crate::dom::RealmArena, source: i32) {
-        arena.frame_navigations.hold_submissions_of(source);
-        arena.routed_submissions.hold_of(source);
+        let referrer = crate::referrer::navigation_referrer(arena, source, "");
+        for (held, submitted) in arena.frame_navigations.submissions_of(source) {
+            *held = true;
+            submitted.settle(&referrer);
+        }
+        arena.routed_submissions.hold_of(source, &referrer);
     }
     // The forms' submissions realm `source`'s document made let go: its reload (Chrome and Firefox send none, measured
     // 2026-11-07), its `stop()`. Whether it had one.
@@ -385,11 +393,37 @@ impl FrameNavigations {
         self.0.values().filter_map(|n| n.host.as_ref().filter(|(_, h)| matches!(h, HostNavigation::Submit { .. })).map(|&(at, _)| at)).min()
     }
     // …and it taken, with the container it navigates.
-    pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, (String, String), bool)> {
+    pub(crate) fn take_submission(&mut self, at: u64) -> Option<(NodeId, v8::Global<v8::Value>, i32, FormReferrer, bool)> {
         let (&c, nav) = self.0.iter_mut().find(|(_, n)| n.host.as_ref().is_some_and(|&(planned, _)| planned == at))?;
         let Some((_, HostNavigation::Submit { request, source, referrer, held, delays })) = nav.host.take() else { return None };
         nav.taken = Some(delays);
         Some((c, request, source, referrer, held))
+    }
+    // The navigation planned of container `c`'s navigable that its document is yet to be asked of, asked from now on: the order
+    // it was planned in — and that one let go (navigation_plan.rs `asks_now`, `declined`).
+    pub(crate) fn asks_now(&mut self, c: NodeId) -> Option<u64> {
+        match self.0.get_mut(&c)?.host.as_mut()? {
+            (at, HostNavigation::Navigate { prompted: false, asked: asked @ false, .. }) => {
+                *asked = true;
+                Some(*at)
+            }
+            _ => None,
+        }
+    }
+    // …the containers of those planned before `at` that are yet to be asked so, in the order they were planned.
+    pub(crate) fn unasked_before(&self, at: u64) -> Vec<NodeId> {
+        let unasked = |(&c, n): (&NodeId, &FrameNavigation)| match n.host {
+            Some((planned, HostNavigation::Navigate { prompted: false, asked: false, .. })) if planned < at => Some((planned, c)),
+            _ => None,
+        };
+        let mut found: Vec<(u64, NodeId)> = self.0.iter().filter_map(unasked).collect();
+        found.sort_unstable_by_key(|&(planned, _)| planned);
+        found.into_iter().map(|(_, c)| c).collect()
+    }
+    pub(crate) fn declined(&mut self, c: NodeId, at: u64) {
+        if let Some(nav) = self.0.get_mut(&c) {
+            nav.host.take_if(|&mut (planned, _)| planned == at);
+        }
     }
     // Whether a form's submission is planned to navigate container `c`'s navigable.
     pub(crate) fn submission_planned(&self, c: NodeId) -> bool {
@@ -407,13 +441,12 @@ impl FrameNavigations {
             }
         }
     }
-    // …those realm `source`'s document made going on past it (`held`).
-    pub(crate) fn hold_submissions_of(&mut self, source: i32) {
-        for nav in self.0.values_mut() {
-            if let Some((_, HostNavigation::Submit { source: s, held, .. })) = &mut nav.host {
-                *held |= *s == source;
-            }
-        }
+    // …those realm `source`'s document made: whether each goes on past it (`held`), and its Referer.
+    pub(crate) fn submissions_of(&mut self, source: i32) -> impl Iterator<Item = (&mut bool, &mut FormReferrer)> {
+        self.0.values_mut().filter_map(move |nav| match &mut nav.host {
+            Some((_, HostNavigation::Submit { source: s, held, referrer, .. })) if *s == source => Some((held, referrer)),
+            _ => None,
+        })
     }
     fn take_hosted(&mut self) -> Hosted {
         self.0.iter_mut().filter_map(|(&c, n)| n.host.take().map(|h| (c, h))).collect()
@@ -1013,7 +1046,7 @@ pub(crate) fn plan_frame_submission(
     container: NodeId,
     form: NodeId,
     request: v8::Global<v8::Value>,
-    referrer: (String, String),
+    referrer: FormReferrer,
     interactive: bool,
     mails: bool,
 ) -> bool {
@@ -1170,7 +1203,7 @@ pub(crate) fn plan_location(
     let begun = begun.or_else(|| nav.host.take_if(|(_, host)| !prompted && matches!(host, HostNavigation::Navigate { prompted: true, .. })));
     nav.superseded = begun.or(nav.superseded.take());
     nav.aborted_document = aborted;
-    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source, prompted };
+    let host = HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, container: source, prompted, asked: false };
     nav.host = Some((crate::navigation_plan::next_planned(), host));
     crate::session_history::begin_navigation_of(arena, cid, None);
     true
@@ -1321,7 +1354,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         };
         let realm = v8::Integer::new(scope, realm).into();
         let item = match host {
-            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, .. } => {
+            HostNavigation::Navigate { url, replace, initiator, referrer, target, activated, prompted, asked, .. } => {
                 let sandbox = target.sandbox.map_or_else(|| v8::null(scope).into(), |s| v8::String::new(scope, &s).unwrap().into());
                 let item = [
                     realm,
@@ -1333,7 +1366,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
                     v8::Array::new_with_elements(scope, &[sandbox]).into(),
                     v8::Boolean::new(scope, activated).into(),
                     v8::Boolean::new(scope, superseded).into(),
-                    v8::Boolean::new(scope, prompted).into(),
+                    v8::Boolean::new(scope, prompted || asked).into(),
                     unbuilt,
                 ];
                 v8::Array::new_with_elements(scope, &item).into()
@@ -1728,11 +1761,12 @@ fn load_delay_settled(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
     rv.set_bool(arena.realm_state(cid).is_some_and(|s| s.load_delay != 0) && !arena.load_delayed_here(cid));
 }
 // __dom.loadDelayedNow() -> whether something delays the calling realm's document's load event now: what
-// `load_delayed_here` counts, or a load gate's work still to run (load_gates.rs).
+// `load_delayed_by_content` counts, or a load gate's work still to run (load_gates.rs). (…not a `javascript:` URL's script,
+// whose task is queued already, and which keeps the load's its place)
 fn load_delayed_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    rv.set_bool(arena.load_delayed_here(cid) || arena.realm_state(cid).is_some_and(|s| s.load_gates.pending()));
+    rv.set_bool(arena.load_delayed_by_content(cid) || arena.realm_state(cid).is_some_and(|s| s.load_gates.pending()));
 }
 // __dom.loadWaitsOnImages() -> whether the calling realm's document's load — or that of a child navigable's document,
 // however deep, as an iframe's delays its container's — still to fire, waits on an image the host is fetching on a thread
@@ -1794,8 +1828,14 @@ impl RealmArena {
     // Whether something delays realm `cid`'s document's load event now: an image's or an audio's request a service worker
     // is yet to answer (subresource_obtain.rs `obtains_delay_load`), a load gate's work under way or one late that holds it
     // (load_gates.rs), its containers' loads still owed (`frame_loads_owed`), and its child navigables' documents whose own load
-    // is delayed, but one that lets it load (`lets_container_load`).
+    // is delayed, but one that lets it load (`lets_container_load`) — and the script of a `javascript:` URL its navigable was
+    // navigated to, a frame's, still to run: `load` follows it, or never comes where its string makes another document (Chrome
+    // 159, Firefox 162).
     pub(crate) fn load_delayed_here(&self, cid: i32) -> bool {
+        self.realm_state(cid).is_some_and(|s| s.javascript_due > 0) || self.load_delayed_by_content(cid)
+    }
+    // …by all of it but that script.
+    fn load_delayed_by_content(&self, cid: i32) -> bool {
         self.images_delay_load(cid)
             || self.obtains_delay_load(cid)
             || self.media_delays_load(cid)
@@ -2024,7 +2064,7 @@ impl RealmArena {
         let url = self.enter(initiator).parse_document_url(doc, &src).map(|url| url.href().to_owned());
         let container = crate::referrer::policy_container(self, initiator);
         self.enter(entered);
-        Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true })
+        Some(HostNavigation::Navigate { url: url?, replace: false, initiator, referrer, target, activated, container, prompted: true, asked: false })
     }
     // Whether a navigation of the frame of realm `cid` is under way: one its container's attributes began, or are to once it
     // nears the viewport, or one the host plans.
@@ -2333,8 +2373,9 @@ const DUE_NONE: u32 = 0;
 const DUE_PAID: u32 = 1;
 const DUE_FIRE: u32 = 2;
 
-// __dom.frameLoadBegin(container, initialInsertion, now, host) -> [step, delay, run]
-// of the container's `load` (`LOAD_*`, its delay in virtual ms, the run of its steps: `LoadRun`): once per navigation — not on
+// __dom.frameLoadBegin(container, initialInsertion, now, host) -> [step, delay, run, source]
+// of the container's `load` (`LOAD_*`, its delay in virtual ms, the run of its steps: `LoadRun`, and the source of the task
+// that begins them, as `timerAdd` takes it): once per navigation — not on
 // every connect step, nor its own build; a removal and a reassigned `src` / `srcdoc` clear the guard — owed from now until
 // it fires, delaying its document's own; at once on its initial insertion where it navigates to about:blank (Chrome and
 // Firefox: inside the `appendChild`, which a listener added after it never sees); else, where its document is built as
@@ -2342,19 +2383,19 @@ const DUE_FIRE: u32 = 2;
 // so a revoke right after the insertion still loads: the navigation took its reference here — then its load. `host`
 // the bindings' (subresource-host.js), `now` the virtual clock.
 fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, step: u32, delay: f64, run: u32| {
-        let items = [v8::Integer::new_from_unsigned(scope, step).into(), v8::Number::new(scope, delay).into(), v8::Integer::new_from_unsigned(scope, run).into()];
+    let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, step: u32, delay: f64, run: u32, source: i32| {
+        let items = [v8::Integer::new_from_unsigned(scope, step).into(), v8::Number::new(scope, delay).into(), v8::Integer::new_from_unsigned(scope, run).into(), v8::Integer::new(scope, source).into()];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     };
-    let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return answer(scope, rv, LOAD_NONE, 0.0, 0) };
+    let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return answer(scope, rv, LOAD_NONE, 0.0, 0, RESPONSE) };
     let initial = args.get(1).is_true();
     let now = args.get(2).number_value(scope).unwrap_or(0.0);
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return answer(scope, rv, LOAD_NONE, 0.0, 0) };
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return answer(scope, rv, LOAD_NONE, 0.0, 0, RESPONSE) };
     let doc = crate::node_handle::document_nid(scope, args.get(0));
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if arena.frame_nav_has(container, LOAD_FIRED) {
-        return answer(scope, rv, LOAD_NONE, 0.0, 0);
+        return answer(scope, rv, LOAD_NONE, 0.0, 0, RESPONSE);
     }
     arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED, true);
     // (…its insertion's to what its attributes gave then, whatever they say by its build)
@@ -2369,12 +2410,12 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let delay = if nav.loaded_at.is_some_and(|at| now - at < FRAME_NAV_PACE_MS) { FRAME_NAV_PACE_MS } else { 0.0 };
     if initial && arena.navigates_to_blank(container, doc) {
         let run = arena.begin_load_run(container, generation, false);
-        return answer(scope, rv, LOAD_NOW, 0.0, run);
+        return answer(scope, rv, LOAD_NOW, 0.0, run, RESPONSE);
     }
     if !arena.builds_eagerly(container, doc) {
         let commit = arena.frame_nav_has(container, COMMIT_PENDING);
         let run = arena.begin_load_run(container, generation, commit);
-        return answer(scope, rv, if commit { LOAD_COMMIT } else { LOAD_TASK }, delay, run);
+        return answer(scope, rv, if commit { LOAD_COMMIT } else { LOAD_TASK }, delay, run, RESPONSE);
     }
     let held = arena.frame_navigations.0.get(&container).is_some_and(|n| n.contents[CONTENT_NAV].is_some() || n.restores.is_some());
     let src = arena.get(container).and_then(|node| navigated_src(arena.frame_navigations.0.get(&container), node)).filter(|_| !held);
@@ -2393,11 +2434,21 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let arena = crate::dom::realm(scope, cid);
     arena.set_frame_nav(container, BUILD_QUEUED, true);
     // (…a `javascript:` URL's script the one its `src` gives now: `hold_javascript`)
+    let scripted = javascript.is_some();
     if let Some(src) = javascript {
         arena.frame_navigation(container).src.get_or_insert_with(|| Some(src.encode_utf16().collect()));
     }
+    // (…a `javascript:` URL's script a task in turn, a `srcdoc` ahead of what a network gives, whichever was inserted first:
+    // Chrome 159, Firefox 162)
+    let source = if scripted {
+        0
+    } else if srcdoc && !held {
+        UNFETCHED
+    } else {
+        RESPONSE
+    };
     let run = arena.begin_load_run(container, generation, false);
-    answer(scope, rv, LOAD_BUILD, delay, run);
+    answer(scope, rv, LOAD_BUILD, delay, run, source);
 }
 // The container's `load` for the navigation of run `run` as it comes to fire (`DUE_*`), at `now` on the virtual clock (kept as
 // when its last `load` fired, which paces the next).
@@ -2691,7 +2742,8 @@ fn frame_load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let (what, next, arg) = load_next(scope, cid, container, id, phase, answer, now);
     rv.set_double(f64::from(what) + f64::from(next) * 16.0 + arg as f64 * 256.0);
 }
-// __dom.frameLoadGate(container, run, gate) — the load gate run `run`'s build runs under (`LoadRun::gate`).
+// __dom.frameLoadGate(container, run, gate, source) — the load gate run `run`'s build runs under (`LoadRun::gate`), its task of
+// source `source`.
 fn frame_load_gate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let id = args.get(1).uint32_value(scope).unwrap_or(0);
@@ -2699,6 +2751,10 @@ fn frame_load_gate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let cid = realm_id(scope);
     if let Some(run) = crate::dom::realm(scope, cid).load_run(container, id) {
         run.gate = gate;
+    }
+    if let Some(gate) = gate {
+        let source = args.get(3).int32_value(scope).unwrap_or(RESPONSE);
+        crate::load_gates::task_source(scope, cid, gate, source);
     }
 }
 

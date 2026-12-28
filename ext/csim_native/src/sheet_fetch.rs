@@ -328,10 +328,12 @@ fn keep_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, url: &str
 // of the fetch algorithm") — a `<link>`'s own, a `<style>`'s or a `<link>`'s `@import`s — their slots let go of: each a
 // network error, its load task to run at once (link_loads.rs `sheetLoadsAbort`).
 pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>) -> Result<Vec<NodeId>, Terminated> {
+    let clock = realm(scope, cid).event_loop.now();
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(Vec::new()) };
     let fetches = &mut state.sheet_fetches;
     let mut owners: Vec<NodeId> = fetches.flights.keys().copied().collect();
-    let mut slots: Vec<u32> = fetches.flights.drain().map(|(_, flight)| flight.slot).collect();
+    let flights: Vec<(NodeId, LinkFlight)> = fetches.flights.drain().collect();
+    let mut slots: Vec<u32> = flights.iter().map(|(_, flight)| flight.slot).collect();
     // (…and the owners whose `@import` tree has a fetch under way: their load tasks' to fire `error`, rv-sh-probe
     // `q16_stop_style_import`, Firefox `stopped serr lerr`)
     owners.extend(fetches.trees.iter().filter(|(_, t)| t.under_way.iter().any(|i| i.key.as_ref().is_some_and(|k| fetches.import_flights.contains_key(k)))).map(|(&el, _)| el));
@@ -340,6 +342,11 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     for id in slots {
         let id = v8::Integer::new_from_unsigned(scope, id).into();
         call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id])?;
+    }
+    // (…a link's entry a network error's: Chrome 159 and Firefox 162)
+    for (el, flight) in flights {
+        let Some((plan, url)) = flight.request.split_once(' ') else { continue };
+        crate::subresource_obtain::link_sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - flight.began)?;
     }
     // (…in tree order, the order their errors come in)
     let arena = realm(scope, cid);

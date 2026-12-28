@@ -1097,4 +1097,37 @@ RSpec.describe 'resource timing', :app_answers_every_host do
       expect([run, got]).to eq([run, [['/slow', initiator, 0, 0, true]]])
     end
   end
+
+  # …and so of what an element, or `window.stop()`, lets go of (Chrome 159, and Firefox 162, whose entry of an image has no
+  # duration; 2026-12-28).
+  it "files a network error's entry of a request an element or stop() lets go of" do
+    s = simulated_session(lambda {|env|
+      sleep 0.2 if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body><img id=i>']]
+    })
+    s.visit 'http://www.example.com/'
+    begun = {
+      'img'            => "i.src = '/slow'",
+      'script'         => "document.head.append(Object.assign(document.createElement('script'), {src: '/slow'}))",
+      'link'           => "document.head.append(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/slow'}))",
+      'xmlhttprequest' => "const x = new XMLHttpRequest(); x.open('GET', '/slow'); x.send()",
+      'fetch'          => "fetch('/slow').catch(() => {})"
+    }
+    lets_go = begun.map {|initiator, run| [initiator, run, 'stop()'] } + [
+      ['img', begun['img'], "i.src = 'data:,'"],
+      ['img', begun['img'], "i.removeAttribute('src')"]
+    ]
+    lets_go.each do |initiator, run, let_go|
+      got = s.evaluate_async_script(<<~JS)
+        const done = arguments[0];
+        performance.clearResourceTimings();
+        #{run};
+        setTimeout(() => { #{let_go}; }, 50);
+        setTimeout(() => done(performance.getEntriesByType('resource').map((e) => [
+          new URL(e.name).pathname, e.initiatorType, e.responseStatus, e.transferSize, e.duration >= 40 && e.duration < 150
+        ])), 400);
+      JS
+      expect([run, let_go, got]).to eq([run, let_go, [['/slow', initiator, 0, 0, true]]])
+    end
+  end
 end

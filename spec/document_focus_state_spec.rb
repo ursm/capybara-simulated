@@ -210,6 +210,43 @@ RSpec.describe 'document focus state' do
       expect(session.evaluate_script('document.hasFocus()')).to be(true)
     end
 
+    # (…the element focused in the window left blurred, ahead of its Window, its document's active element still and `:focus`
+    # no more, and focused again as the window comes back: Chrome 159 and Firefox 162, 2026-12-28)
+    it "blurs a window's focused element as the system focus leaves it" do
+      session.find('#t').send_keys('x')
+      session.execute_script(<<~'JS')
+        window.log = [];
+        const heard = (at) => (e) => log.push([at, e.type, e.relatedTarget === undefined ? '' : String(e.relatedTarget), document.hasFocus()].filter((v) => v !== '').join(' '));
+        for (const type of ['change', 'blur', 'focusout', 'focus', 'focusin']) t.addEventListener(type, heard('t'));
+        for (const type of ['blur', 'focus']) addEventListener(type, (e) => { if (e.target === window) heard('win')(e); });
+        window.w = open('');
+        w.focus();
+      JS
+      state = '[document.activeElement.id, document.querySelectorAll(":focus").length]'
+      expect(session.evaluate_script('log.splice(0)')).to eq(['t change false', 't blur null false', 't focusout null false', 'win blur null false'])
+      expect(session.evaluate_script(state)).to eq(['t', 0])
+      session.execute_script('w.close()')
+      expect(session.evaluate_script('log')).to eq(['win focus null true', 't focus null true', 't focusin null true'])
+      expect(session.evaluate_script(state)).to eq(['t', 1])
+    end
+
+    # (…a pop-up's as it closes, before the page has the focus back)
+    it "blurs a pop-up's focused element as it closes" do
+      session.execute_script(<<~'JS')
+        window.log = [];
+        window.w = open('');
+        w.document.body.innerHTML = '<input id=p>';
+        const p = w.document.getElementById('p');
+        w.focus();
+        p.focus();
+        for (const type of ['blur', 'focusout']) p.addEventListener(type, () => log.push('p ' + type));
+        w.addEventListener('blur', (e) => { if (e.target === w) log.push('w blur'); });
+        addEventListener('focus', (e) => { if (e.target === window) log.push('win focus'); });
+        w.close();
+      JS
+      expect(session.evaluate_script('log')).to eq(['p blur', 'p focusout', 'w blur', 'win focus'])
+    end
+
     # (…an element of its own keeping it, one in a frame of it not: Chrome 159 and Firefox 162, 2026-12-28)
     it "comes to a window's own document as a script focuses the window" do
       session.execute_script('window.w = open(""); w.document.body.innerHTML = "<input id=p><iframe id=q></iframe>"; w.frames[0].document.body.innerHTML = "<input id=r>"')

@@ -15,6 +15,9 @@ struct Gate {
     delayed: bool,
     // Whether its work is a frame's build, none of its document's own fetches.
     frame: bool,
+    // …and which of them its task comes with (`task_source`): 0 a script's of a `javascript:` URL, 1 a document's that no network
+    // gives, 2 any other.
+    tier: u8,
     // …and whether, late, it delays the load all the same: a script's fetch whose server took time (script_fetch.rs),
     // which "the end" waits for however long.
     holds: bool,
@@ -93,6 +96,18 @@ pub(crate) fn drop_gate(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) {
     }
 }
 
+// Gate `id` of realm `cid`'s, a frame's build's, the gate of a task of source `source` (timers.rs `timerAdd`), which the flush
+// runs it among the frames' by.
+pub(crate) fn task_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, source: i32) {
+    if let Some(gate) = gates_of(scope, cid).and_then(|g| g.gates.iter_mut().find(|g| g.id == id)) {
+        gate.tier = match source {
+            0 => 0,
+            crate::timers::UNFETCHED => 1,
+            _ => 2,
+        };
+    }
+}
+
 fn gates_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'s mut LoadGates> {
     realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.load_gates)
 }
@@ -117,7 +132,7 @@ fn load_gate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let Some(gates) = gates_of(scope, cid) else { return rv.set_uint32(0) };
     gates.next += 1;
     let id = gates.next;
-    gates.gates.push(Gate { id, el, delayed, frame, holds, order, work, due_at });
+    gates.gates.push(Gate { id, el, delayed, frame, tier: 2, holds, order, work, due_at });
     rv.set_uint32(id);
 }
 
@@ -149,13 +164,19 @@ fn load_gate_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32, run: v8::Local<'_, v8::Function>) {
     let document = realm(scope, cid).realm_document(cid);
     for _ in 0..FLUSH_ROUNDS {
-        // (…in the order their tasks would have run in: a speculative fetch's ahead of what the parse queued meanwhile)
-        let mut candidates: Vec<(u64, u32, Option<NodeId>)> = match gates_of(scope, cid) {
-            Some(g) => g.gates.iter().filter(|g| !g.delayed).map(|g| (g.order, g.id, g.el)).collect(),
+        // (…in the order their tasks would have run in: a speculative fetch's ahead of what the parse queued meanwhile
+        // — and the frames' in the places of the frames', by their tiers)
+        let candidates: Vec<(u32, Option<NodeId>)> = match gates_of(scope, cid) {
+            Some(g) => {
+                let mut queued: Vec<&Gate> = g.gates.iter().filter(|g| !g.delayed).collect();
+                queued.sort_unstable_by_key(|g| (g.order, g.id));
+                let mut frames: Vec<&Gate> = queued.iter().copied().filter(|g| g.frame).collect();
+                frames.sort_by_key(|g| g.tier);
+                let mut frames = frames.into_iter();
+                queued.into_iter().filter_map(|g| if g.frame { frames.next() } else { Some(g) }).map(|g| (g.id, g.el)).collect()
+            }
             None => return,
         };
-        candidates.sort_unstable_by_key(|&(order, id, _)| (order, id));
-        let candidates = candidates.into_iter().map(|(_, id, el)| (id, el));
         let due: Vec<u32> = candidates.into_iter().filter(|&(_, el)| el.is_none_or(|el| crate::node_handle::node_document_of(scope, el) == document)).map(|(id, _)| id).collect();
         if due.is_empty() {
             break;

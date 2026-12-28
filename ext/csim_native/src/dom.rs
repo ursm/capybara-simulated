@@ -1485,6 +1485,17 @@ pub(crate) struct RealmState {
     // …and whether the last its Window heard of the focus is that it lost it.
     pub(crate) window_blurred: bool,
     pub(crate) hover: Option<NodeId>,
+    // …whether that is the parent of what was, which was taken out of the document since the pointer came to it; what was
+    // under the pointer as it last came into the document, with where the document's boxes were then (pointer.rs `places`);
+    // and whether a rendering update was asked for to look again (`owe_look`).
+    pub(crate) hover_lost: bool,
+    pub(crate) pointed: Option<NodeId>,
+    pub(crate) pointed_at: Option<u32>,
+    pub(crate) look_asked: bool,
+    // How many of the layout's dirty marks (`GEN_DIRTY`) moved nothing under a pointer that stays (`mark_shown`).
+    pub(crate) unfelt_marks: std::cell::Cell<u32>,
+    // …and what the last hit test found, with what it saw (hit_test.rs `topmost`).
+    pub(crate) last_hit: Option<(crate::hit_test::Seen, Option<NodeId>)>,
     // …and the one being activated — carrying STATE_ACTIVE — from which `:active` walks up. Each with the labeled controls
     // of the labels among them, which match too (HTML §4.16.3: "any element that is the labeled control of a label element
     // that is currently matching :hover / :active"; Chrome, Firefox), as they were when it was set (`set_state`).
@@ -2003,6 +2014,11 @@ impl RealmArena {
     // …and one the style engine RESTYLED: stamped, as a write is, and marked to be laid out again with its subtree — the
     // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
+        self.note_animated(id);
+        self.unfelt_marks.update(|n| n.wrapping_sub(1));
+    }
+    // …or one an animation alone moves where a pointer that stays does not feel it (style.rs `unfelt_change`).
+    pub(crate) fn note_animated(&self, id: NodeId) {
         if crate::svg_geometry::only_drawn(self, id, None) { self.drawing_moved() } else { self.stamp_change(id) }
         self.mark_shown(1);
     }
@@ -2393,6 +2409,11 @@ impl RealmArena {
         self.focus = None;
         self.focus_start = None;
         self.hover = None;
+        self.hover_lost = false;
+        self.pointed = None;
+        self.pointed_at = None;
+        self.look_asked = false;
+        self.last_hit = None;
         self.active = None;
         self.hover_controls.clear();
         self.active_controls.clear();
@@ -2626,10 +2647,12 @@ impl RealmArena {
         self.mark_shown(subtrees);
         self.note_state_changed();
     }
-    // …the marks alone, for a change no settle follows: what an animation's set moved.
+    // …the marks alone, for a change no settle follows: what an animation's set moved — none that a pointer feels, which hears
+    // of the restyle that moves a box (`note_restyled`).
     pub(crate) fn mark_shown(&self, subtrees: u32) {
         self.generations.bump_by(GEN_SUBTREE_MARKS, subtrees);
         self.generations.bump(GEN_DIRTY);
+        self.unfelt_marks.update(|n| n.wrapping_add(1));
     }
     // …those of `retargeted`, the elements whose animations' properties a style flush changed (a CSS animation made or
     // let go, an effect moved) in something a layout reads: each one in a tree a document roots — its own or a shadow tree
@@ -2711,7 +2734,8 @@ impl RealmArena {
             if bits & STATE_TOP_LAYER != 0 {
                 state.top_layer.push(id);
             }
-            // (…which says what may place a box anchors place)
+            // (…which says what is over what, and what may place a box anchors place)
+            self.generations.bump(GEN_DIRTY);
             self.anchors.moved();
         }
         let moved = had ^ bits;

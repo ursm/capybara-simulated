@@ -30,8 +30,9 @@ RSpec.describe 'a caret move that reads no line', engine_global: true do
     edges = [:home, :end].map {|key| passes.call(textarea, [:control, key]) }
     by_line = passes.call(textarea, :home)
     textarea.send_keys(:end)
+    # (…focused with no pointer on it, which looks at what is under it as the page is rendered)
     host = s.find('#e')
-    host.click
+    s.execute_script("document.getElementById('e').focus()")
     host_edges = [:home, :end].map {|key| passes.call(host, [:control, key]) }
     expect(by_line).to eq(1)
     expect([moves, edges, host_edges]).to eq([[0, 0, 0, 0], [0, 0], [0, 0]])

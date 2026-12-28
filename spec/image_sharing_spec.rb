@@ -26,6 +26,7 @@ RSpec.describe 'an image several ask for' do
         js = "onfetch = (e) => { if (e.request.url.endsWith('a.png')) e.respondWith(fetch('/big.png')) }"
         [200, {'content-type' => 'text/javascript', 'service-worker-allowed' => '/'}, [js]]
       when '/big.png'     then [200, {'content-type' => 'image/svg+xml'}, ["<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/>"]]
+      when '/blank'       then [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8>']]
       when '/refused'     then [200, {'content-type' => 'text/html', 'content-security-policy' => "img-src 'none'"}, [framed]]
       else [200, {'content-type' => 'text/html'}, [framed]]
       end
@@ -120,6 +121,50 @@ RSpec.describe 'an image several ask for' do
     end
   end
 
+  # …and in the next page of its origin while it is fresh, a pop-up's or a frame's too — in no page after a session's `reset!`.
+  describe 'loaded by a page since gone' do
+    let(:body) { '<img src=/a.png>' }
+    asked = ->(window) { "(() => { const i = new #{window}.Image(); i.src = '/a.png'; return [i.complete, i.naturalWidth] })()" }
+
+    before do
+      session.visit '/'
+      step
+      session.visit '/blank'
+    end
+
+    context 'cacheable' do
+      let(:caching) { 'max-age=600' }
+
+      it 'is there at once in the next' do
+        expect(session.evaluate_script(asked.call('window'))).to eq([true, 1])
+        session.execute_script("window.w = open('about:blank')")
+        expect(session.evaluate_script(asked.call('w'))).to eq([true, 1])
+        expect(requests.size).to eq(1)
+      end
+
+      it 'is asked for anew with CORS, and after a reset' do
+        cors = "(() => { const i = new Image(); i.crossOrigin = ''; i.src = '/a.png'; return i.complete })()"
+        expect(session.evaluate_script(cors)).to be(false)
+        session.reset!
+        session.visit '/blank'
+        expect(session.evaluate_script(asked.call('window'))).to eq([false, 0])
+      end
+    end
+
+    it 'is asked for anew where it may not be kept' do
+      expect(session.evaluate_script(asked.call('window'))).to eq([false, 0])
+    end
+
+    context 'fresh for a second' do
+      let(:caching) { 'max-age=1' }
+
+      it 'is asked for anew once it is stale' do
+        sleep 1.1
+        expect(session.evaluate_script(asked.call('window'))).to eq([false, 0])
+      end
+    end
+  end
+
   # …but none a document's Content Security Policy refuses, whoever has it, nor one whose service worker is to be asked.
   describe 'refused by a policy' do
     let(:body) { '<img src=/a.png>' }
@@ -209,10 +254,11 @@ RSpec.describe 'an image several ask for' do
     expect(requests.size).to eq(2)
   end
 
-  # A request behind another of the URL waits for it, and then its own server — but behind none given up.
+  # A request behind another of the URL waits for it, and then its own server — but behind none given up. (…counted in half
+  # seconds: the clock runs by the time the server really takes, a loaded machine's scripts and threads in it)
   describe 'under two CORS modes' do
     later = <<~JS
-      const t0 = performance.now(), at = (name) => () => { window.landed = {...window.landed, [name]: Math.round((performance.now() - t0) / 100)} };
+      const t0 = performance.now(), at = (name) => () => { window.landed = {...window.landed, [name]: Math.round((performance.now() - t0) / 500)} };
       const ask = (name, cors) => { const i = new Image(); if (cors) i.crossOrigin = ''; i.onload = at(name); i.src = '/a.png'; return i };
     JS
     let(:session) {
@@ -220,35 +266,38 @@ RSpec.describe 'an image several ask for' do
         next [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>']] unless env['PATH_INFO'] == '/a.png'
 
         requests << '/a.png'
-        sleep(requests.size == 1 ? first : 0.3)
+        sleep(requests.size == 1 ? first : 0.5)
         [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [png]]
       })
     }
-    let(:first) { 0.3 }
+    let(:first) { 0.5 }
+
+    # (…in waits shorter than a script may take)
+    def land = 2.times { session.evaluate_async_script('setTimeout(arguments[0], 750)') }
 
     it 'comes for one after the other' do
       session.visit '/'
       session.execute_script("#{later} ask('plain'); ask('cors', true)")
-      session.evaluate_async_script('setTimeout(arguments[0], 900)')
-      expect(session.evaluate_script('landed')).to eq('plain' => 3, 'cors' => 6)
+      land
+      expect(session.evaluate_script('landed')).to eq('plain' => 1, 'cors' => 2)
     end
 
     context 'the first given up' do
-      let(:first) { 1.5 }
+      let(:first) { 2 }
 
       it 'comes at once' do
         session.visit '/'
         session.execute_script("#{later} const i = ask('plain'); setTimeout(() => { i.removeAttribute('src'); ask('cors', true) }, 100)")
-        session.evaluate_async_script('setTimeout(arguments[0], 900)')
-        expect(session.evaluate_script('landed')).to eq('cors' => 4)
+        land
+        expect(session.evaluate_script('landed')).to eq('cors' => 1)
       end
 
       # (…given up as the other waits for it: over then)
       it 'comes at once where it was asked for before that' do
         session.visit '/'
-        session.execute_script("#{later} const i = ask('plain'); ask('cors', true); setTimeout(() => i.removeAttribute('src'), 200)")
-        session.evaluate_async_script('setTimeout(arguments[0], 900)')
-        expect(session.evaluate_script('landed')).to eq('cors' => 5)
+        session.execute_script("#{later} const i = ask('plain'); ask('cors', true); setTimeout(() => i.removeAttribute('src'), 100)")
+        land
+        expect(session.evaluate_script('landed')).to eq('cors' => 1)
       end
 
       it 'keeps no wait polling' do

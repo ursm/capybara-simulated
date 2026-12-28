@@ -47,6 +47,16 @@
 - A text's overlapping glyphs cast one shadow under any operator but `source-over`.
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 
+### Input
+
+- **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
+  gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
+  frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
+  frame's load or an animation, and for no other change. A click's press and release are at what is there when each comes: a
+  `mousedown` listener that hides its element has the `mouseup` go to what was under it.
+- **A window that loses the system focus** — to a pop-up a click opened, as it closes — has its focused element's `change`, `blur`
+  and `focusout` before its own `blur`, `:focus` matches nothing in it, and the element's `focus` and `focusin` come as it is back.
+
 ### Navigation
 
 - Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.
@@ -54,18 +64,26 @@
 - A page that reloads itself on every load no longer ends a visit in a `SystemStackError`.
 - An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
   sets next.
+- A form sends the Referer of when the task that submitted it ended, whatever referrer policy a later one sets.
+- Each link followed in one task asks the page's `beforeunload`, though the next replaces it — before the document of a frame or
+  a new window that a link before it went to is made.
+- A `javascript:` URL a frame navigates itself to as it loads runs ahead of its `load`, which a string result never fires; and of
+  frames inserted together, those of a `javascript:` URL come first, then those of a `srcdoc`.
 
 ### Network
 
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
+- A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
+- A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 
 ### Images
 
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
-  one request to the app. An image another document of the page's origin has loaded is `complete` at once where it is cacheable,
-  and a copy of a loaded image in a document that loads none has no size.
+  one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
+  where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
+- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
 

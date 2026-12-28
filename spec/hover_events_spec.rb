@@ -73,7 +73,7 @@ RSpec.describe 'hover events' do
     s = simulated_session(->(_env) {
       [200, {'content-type' => 'text/html'}, [<<~HTML]]
         <!DOCTYPE html><meta charset="utf-8"><body style="margin:0"><div id="w"><div id="a" style="width:100px;height:100px">
-        <span id="ai" style="display:block;width:50px;height:50px"></span></div></div><div id="b" style="width:100px;height:100px"></div>
+        <span id="ai" style="display:block;width:50px;height:50px"></span></div></div><div id="b" style="position:absolute;top:100px;width:100px;height:100px"></div>
         <script>
           window.L = [];
           for (const id of ['w', 'a', 'ai', 'b']) {
