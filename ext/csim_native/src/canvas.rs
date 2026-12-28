@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use crate::canvas_filter::CanvasFilter;
 use crate::canvas_path::{invert, Path, Ring, FOCUS_RING, STROKE};
 use crate::canvas_state::CanvasStateHandle;
+use crate::text::{Mask, Painting};
 
 // The bitmap is the page's own `Uint8ClampedArray`, written in place; every value lands in it as that array stores one
 // (clamped, rounded half to even), and the coverage planes are `f32`, as the arrays that used to hold them were.
@@ -16,7 +17,7 @@ use crate::canvas_state::CanvasStateHandle;
 // The compositing operators (Compositing and Blending 1): Porter–Duff, `lighter`, and the blend modes — the separable
 // ones a function of each channel of the backdrop and the source, the others of the two colours.
 #[derive(Clone, Copy)]
-enum Op {
+pub(crate) enum Op {
     SourceOver,
     SourceIn,
     SourceOut,
@@ -34,7 +35,7 @@ enum Op {
 }
 
 impl Op {
-    fn parse(name: &str) -> Op {
+    pub(crate) fn parse(name: &str) -> Op {
         match name {
             "source-in" => Op::SourceIn,
             "source-out" => Op::SourceOut,
@@ -89,7 +90,7 @@ impl Op {
     }
     // An operator that defines the result over the WHOLE bitmap: the destination no source covers is cleared too.
     // (`clear`, like `xor`, touches only what the source covers.)
-    fn whole_canvas(self) -> bool {
+    pub(crate) fn whole_canvas(self) -> bool {
         matches!(self, Op::SourceIn | Op::SourceOut | Op::DestinationIn | Op::DestinationAtop | Op::Copy)
     }
 }
@@ -637,7 +638,7 @@ pub(crate) enum Paint<'a> {
     Blurred { mask: &'a Blurred, at: [f64; 2], inset: bool, col: Rgb, a: f64 },
     // A line of text some of whose glyphs have colours of their own: the others in `ink`, those at its alpha where that is one
     // colour's (`opacity`) — placed in the bitmap's pixels, `ctm` the way from the user space.
-    Lettering { line: Lettering, ink: Box<Paint<'a>>, opacity: f64, ctm: Matrix },
+    Lettering { line: Lettering<'a>, ink: Box<Paint<'a>>, opacity: f64, ctm: Matrix },
 }
 
 // A colour over another, neither premultiplied.
@@ -651,14 +652,11 @@ fn over_other((over, a): (Rgb, f64), (under, under_a): (Rgb, f64)) -> (Rgb, f64)
     (Rgb { r: mix(over.r, under.r), g: mix(over.g, under.g), b: mix(over.b, under.b) }, all)
 }
 
-// …its glyphs' coverage, `w` × `h` bytes placed at (`x`, `y`), and the coloured ones as large (text.rs `Mask`).
-pub(crate) struct Lettering {
-    pub(crate) mask: Vec<u8>,
-    pub(crate) painting: crate::text::Painting,
-    pub(crate) w: usize,
-    pub(crate) h: usize,
-    pub(crate) x: i64,
-    pub(crate) y: i64,
+// …its coverage, its coloured glyphs, and those in the canvas's colour space.
+pub(crate) struct Lettering<'a> {
+    mask: &'a Mask,
+    painting: &'a Painting,
+    rgba: Cow<'a, [u8]>,
 }
 
 pub(crate) struct Image<'a> {
@@ -797,17 +795,18 @@ impl Paint<'_> {
             }
             Paint::Lettering { line, ink, opacity, ctm } => {
                 let (x, y) = apply(ctm, ux, uy);
-                let [x, y] = [floor(x) - line.x as f64, floor(y) - line.y as f64];
-                if x < 0.0 || y < 0.0 || x >= line.w as f64 || y >= line.h as f64 {
+                let mask = line.mask;
+                let [x, y] = [floor(x) - mask.x as f64, floor(y) - mask.y as f64];
+                if x < 0.0 || y < 0.0 || x >= mask.width as f64 || y >= mask.height as f64 {
                     return None;
                 }
-                let i = y as usize * line.w + x as usize;
-                let px = &line.painting.rgba[i * 4..i * 4 + 4];
+                let i = y as usize * mask.width + x as usize;
+                let px = &line.rgba[i * 4..i * 4 + 4];
                 let own = (Rgb { r: f64::from(px[0]), g: f64::from(px[1]), b: f64::from(px[2]) }, unit(px[3]) * opacity);
                 let Some((col, a)) = ink.sample(ux, uy, whole) else { return Some(own) };
                 // (…the ink of the glyphs before a coloured one under it, that of those after it over it)
                 let after = line.painting.over[i];
-                let [under, over] = [line.mask[i].saturating_sub(after), after].map(|cover| (col, a * unit(cover)));
+                let [under, over] = [mask.bytes[i].saturating_sub(after), after].map(|cover| (col, a * unit(cover)));
                 Some(over_other(over, over_other(own, under)))
             }
         }
@@ -1067,15 +1066,21 @@ impl Draw<'_> {
                 plane[idx] = c as f32;
             }
         })?;
-        for (idx, &c) in plane.iter().enumerate() {
+        self.over_all(buf, |px, py| plane[py * self.cw + px], |buf, idx, c| paint_px(buf, idx, idx % self.cw, idx / self.cw, c));
+        Ok(())
+    }
+    // Every pixel inside the clip `paint`ed where `cover` has it covered, by how much, and cleared where not.
+    fn over_all(&self, buf: &mut [u8], cover: impl Fn(usize, usize) -> f32, paint: impl Fn(&mut [u8], usize, f64)) {
+        for idx in 0..self.cw * self.ch {
             let inside = self.inside(idx);
             if inside <= 0.0 {
                 continue;
             }
             let i = idx * 4;
             let was = [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]];
+            let c = cover(idx % self.cw, idx / self.cw);
             if c > 0.0 {
-                paint_px(buf, idx, idx % self.cw, idx / self.cw, f64::from(c));
+                paint(buf, idx, f64::from(c));
             } else {
                 buf[i..i + 4].fill(0);
             }
@@ -1083,24 +1088,30 @@ impl Draw<'_> {
                 mix(&mut buf[i..i + 4], was, inside);
             }
         }
-        Ok(())
     }
 
     // Cast the shadow (§4.12.5.1.17): the shape's coverage, moved by the offset and weighted by the alpha the paint
-    // deposits, blurred, tinted with the shadow colour and composited under the operator — source-over for a
-    // whole-canvas one, whose surface-wide shadow layer this does not model. The coverage is gathered on a plane that
+    // deposits, blurred, tinted with the shadow colour and composited under the operator, before the shape is: a
+    // whole-canvas one leaves the shape no more of the canvas than the shadow did. The coverage is gathered on a plane that
     // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it.
     fn cast(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: &Shadow) -> Result<(), Oom> {
         let (cw, ch) = (self.cw, self.ch);
         let m = shadow.reach(cw, ch) as f64;
+        let whole = self.op.whole_canvas();
+        let none = |buf: &mut [u8]| {
+            if whole {
+                self.over_all(buf, |_, _| 0.0, |_, _, _| ());
+            }
+            Ok(())
+        };
         // (…only where the moved shape, grown by the reach, meets the canvas grown by it: a plane of that, its device
         // origin at (x0, y0) — whatever lies outside it is coverage none of the canvas's pixels can receive)
-        let Some([l, t, r, b]) = shape.bounds() else { return Ok(()) };
+        let Some([l, t, r, b]) = shape.bounds() else { return none(buf) };
         let (ox, oy) = shadow.offset;
         let span = |lo: f64, hi: f64, n: usize| ((lo.floor() - m).max(-m), (hi.ceil() + m).min(n as f64 + m));
         let ((x0, x1), (y0, y1)) = (span(l + ox, r + ox, cw), span(t + oy, b + oy, ch));
         if !(x0 < x1 && y0 < y1 && x1 > 0.0 && y1 > 0.0 && x0 < cw as f64 && y0 < ch as f64) {
-            return Ok(());
+            return none(buf);
         }
         let (pw, ph) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let mut plane = zeroed(pw * ph, 0f32)?;
@@ -1122,7 +1133,15 @@ impl Draw<'_> {
             }
         })?;
         let plane = blur(plane, pw, ph, shadow.width)?;
-        let op = if self.op.whole_canvas() { Op::SourceOver } else { self.op };
+        let tint = |buf: &mut [u8], idx: usize, cov: f64| composite(buf, idx * 4, shadow.col, clamp01(shadow.a * self.alpha * cov), self.op);
+        if whole {
+            let cover = |x: usize, y: usize| {
+                let (x, y) = (x as f64 - x0, y as f64 - y0);
+                if x >= 0.0 && y >= 0.0 && x < pw as f64 && y < ph as f64 { plane[y as usize * pw + x as usize] } else { 0.0 }
+            };
+            self.over_all(buf, cover, tint);
+            return Ok(());
+        }
         let (cx0, cy0) = (x0.max(0.0) as usize, y0.max(0.0) as usize);
         let (cx1, cy1) = (x1.min(cw as f64) as usize, y1.min(ch as f64) as usize);
         for y in cy0..cy1 {
@@ -1133,7 +1152,7 @@ impl Draw<'_> {
                 if sc <= 0.0 || inside <= 0.0 {
                     continue;
                 }
-                composite(buf, idx * 4, shadow.col, clamp01(shadow.a * self.alpha * f64::from(sc) * inside), op);
+                tint(buf, idx, f64::from(sc) * inside);
             }
         }
         Ok(())
@@ -1465,17 +1484,69 @@ pub(crate) fn draw_style(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
     let (data, own) = style_data(scope, h, slot);
     draw(scope, h, false, shape, &data, own);
 }
-// …and a line of text some of whose glyphs have colours of their own.
-pub(crate) fn draw_lettering(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, mut line: Lettering) {
+// …and a line of text's masks, each over the last, and all of them over the shadows of all (Chrome and Firefox).
+// — but to an operator that clears what is outside of a shape the line is one source, its glyphs in it each over the last:
+// Firefox's, and Chrome's but that it has `globalAlpha` thin each glyph, and `copy` keep one shape of them.
+pub(crate) fn draw_text(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, masks: &[Mask]) {
+    if masks.len() > 1 && Op::parse(crate::canvas_state::COMPOSITE_OPS[usize::from(h.state().composite)]).whole_canvas() {
+        return draw_as_one(scope, h, slot, masks);
+    }
+    let parts: &[Part] = if masks.len() > 1 && h.state().shadow.a > 0.0 { &[Part::Shadow, Part::Shape] } else { &[Part::Whole] };
+    for &part in parts {
+        for mask in masks {
+            draw_mask(scope, h, slot, mask, part);
+        }
+    }
+}
+fn draw_as_one(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, masks: &[Mask]) {
+    // (…as far as its glyphs go: one off the canvas has its shadow on it)
+    let left = masks.iter().map(|mask| mask.x).min().unwrap_or(0);
+    let top = masks.iter().map(|mask| mask.y).min().unwrap_or(0);
+    let right = masks.iter().map(|mask| mask.x + mask.width as i64).max().unwrap_or(0);
+    let bottom = masks.iter().map(|mask| mask.y + mask.height as i64).max().unwrap_or(0);
+    let (w, hgt) = ((right - left) as usize, (bottom - top) as usize);
+    let [l, t, r, b] = [left, top, right, bottom].map(|v| v as f64);
+    let Ok(mut px) = zeroed(w * hgt * 4, 0u8) else { return throw_oom(scope) };
     let (data, own) = style_data(scope, h, slot);
-    let covered: Vec<u8> = line.mask.iter().zip(line.painting.rgba.chunks_exact(4)).map(|(&ink, px)| if ink > 0 || px[3] > 0 { 255 } else { 0 }).collect();
-    let shape = Shape::Mask { mask: &covered, w: line.w, h: line.h, x: line.x, y: line.y };
-    draw_with(scope, h, false, &shape, |to| {
-        let ink = to.paint_of(&data, own)?;
-        convert_buffer(SRGB, to.own, &mut line.painting.rgba);
+    let ctm = h.state().m;
+    let to = Target { own: Space::of_code(h.color_space_code()), written: None, ctm, alpha: 1.0, op: Op::SourceOver };
+    let draw = Draw { cw: w, ch: hgt, clip: None, alpha: 1.0, op: Op::SourceOver, inv: invert(&ctm), corner: (l, t) };
+    for mask in masks {
+        let Some(paint) = mask.paint(&to, &data, own) else { continue };
+        if draw.run(&mut px, &mask.shape(&mask.covered()), &paint, None).is_err() {
+            return throw_oom(scope);
+        }
+    }
+    // (…a tile of the canvas's own pixels)
+    let inv = [ctm[0], ctm[1], ctm[2], ctm[3], ctm[4] - l, ctm[5] - t];
+    let line = Paint::Pattern { px: px.into(), w, h: hgt, rep_x: false, rep_y: false, inv };
+    draw_with(scope, h, Part::Whole, &Shape::Box([l, t, r, b]), |_| Some(line));
+}
+fn draw_mask(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usize, mask: &Mask, part: Part) {
+    let (data, own) = style_data(scope, h, slot);
+    draw_with(scope, h, part, &mask.shape(&mask.covered()), |to| mask.paint(to, &data, own));
+}
+impl Mask {
+    // What it covers: its ink, and, where some of its glyphs have colours of their own, all that they reach.
+    fn covered(&self) -> Cow<'_, [u8]> {
+        self.painting.as_ref().map_or(Cow::Borrowed(&self.bytes[..]), |painting| {
+            self.bytes.iter().zip(painting.rgba.chunks_exact(4)).map(|(&ink, px)| if ink > 0 || px[3] > 0 { 255 } else { 0 }).collect()
+        })
+    }
+    fn shape<'a>(&self, covered: &'a [u8]) -> Shape<'a> {
+        Shape::Mask { mask: covered, w: self.width, h: self.height, x: self.x, y: self.y }
+    }
+    // …and what that is painted with: the paint of `data`, those glyphs in their own colours.
+    fn paint<'p>(&'p self, to: &Target, data: &[f64], pixels: v8::Local<'p, v8::Value>) -> Option<Paint<'p>> {
+        let ink = to.paint_of(data, pixels)?;
+        let Some(painting) = &self.painting else { return Some(ink) };
+        let mut rgba = Cow::Borrowed(&painting.rgba[..]);
+        if to.own != SRGB {
+            convert_buffer(SRGB, to.own, rgba.to_mut());
+        }
         let opacity = if let Paint::Solid { a, .. } = ink { a } else { 1.0 };
-        Some(Paint::Lettering { line, ink: Box::new(ink), opacity, ctm: to.ctm })
-    });
+        Some(Paint::Lettering { line: Lettering { mask: self, painting, rgba }, ink: Box::new(ink), opacity, ctm: to.ctm })
+    }
 }
 // The paint in the slot, as `Target::paint_of` takes it.
 fn style_data<'s>(scope: &mut v8::PinScope<'s, '_>, h: &CanvasStateHandle, slot: usize) -> (Vec<f64>, v8::Local<'s, v8::Value>) {
@@ -1487,14 +1558,24 @@ fn style_data<'s>(scope: &mut v8::PinScope<'s, '_>, h: &CanvasStateHandle, slot:
     (vec![0.0, f64::from(c.rgb[0]), f64::from(c.rgb[1]), f64::from(c.rgb[2]), c.a], v8::null(scope).into())
 }
 
+// What of a drawing operation is drawn: the shape over its shadow, one of them alone, or the shape as if the state had no more
+// than its clip and its CTM.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Whole,
+    Shadow,
+    Shape,
+    Plain,
+}
+
 // One drawing operation on the context's bitmap, in its colour space, made now where it has none (`Draw::run`): under
 // its state (canvas_state.rs) — its clip, CTM, `globalAlpha`, compositing operator, filter and shadow — or, `plain`, opaque and
 // source-over with no shadow or filter, the clip still applying. `pixels` a pattern's or an image's.
 pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain: bool, shape: &Shape<'_>, paint: &[f64], pixels: v8::Local<'_, v8::Value>) {
-    draw_with(scope, h, plain, shape, |to| to.paint_of(paint, pixels));
+    draw_with(scope, h, if plain { Part::Plain } else { Part::Whole }, shape, |to| to.paint_of(paint, pixels));
 }
 // …with the paint `paint` makes for it.
-fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain: bool, shape: &Shape<'_>, paint: impl FnOnce(&Target) -> Option<Paint<'p>>) {
+fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, part: Part, shape: &Shape<'_>, paint: impl FnOnce(&Target) -> Option<Paint<'p>>) {
     let bitmap = match h.drawable_bitmap(scope) {
         Ok(Some(bitmap)) => bitmap,
         Ok(None) => return,
@@ -1502,12 +1583,14 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
     };
     let [cw, ch] = h.size();
     let own = Space::of_code(h.color_space_code());
+    let plain = part == Part::Plain;
     // (…copied out of the state: none of its strings or its dash list, on an op a draw loop makes by the thousand)
     let (ctm, alpha, composite, shadow_color, shadow_a, shadow_blur, shadow_offset, filter) = {
         let s = h.state();
         (s.m, s.alpha, s.composite, s.shadow.rgb, s.shadow.a, s.shadow_blur, (s.shadow_x, s.shadow_y), s.filter.clone().filter(|f| !plain && f.applies()))
     };
-    let (alpha, shadow_a) = if plain { (1.0, 0.0) } else { (alpha, shadow_a) };
+    let alpha = if plain { 1.0 } else { alpha };
+    let shadow_a = if matches!(part, Part::Plain | Part::Shape) { 0.0 } else { shadow_a };
     let op = Op::parse(if plain { "source-over" } else { crate::canvas_state::COMPOSITE_OPS[composite as usize] });
     let clip_object = h.object(scope, crate::canvas_state::CLIP);
     // (…a transform past what a double holds — `scale(1e200)` twice — maps everything off any canvas: nothing is drawn)
@@ -1553,7 +1636,12 @@ fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain:
     // (…where it did: a whole-canvas operator's and a shadow's reach is the bitmap)
     let reach = if op.whole_canvas() || shadow.is_some() { None } else { shape.bounds() };
     let draw = Draw { cw, ch, clip: clip.as_deref(), alpha, op, inv, corner: (0.0, 0.0) };
-    if draw.run(buf, shape, &paint, shadow.as_ref()).is_err() {
+    let drawn = match (part, &shadow) {
+        (Part::Shadow, None) => Ok(()),
+        (Part::Shadow, Some(shadow)) => draw.cast(buf, shape, &paint, shadow),
+        _ => draw.run(buf, shape, &paint, shadow.as_ref()),
+    };
+    if drawn.is_err() {
         return throw_oom(scope);
     }
     // (…over an opaque bitmap source-over leaves it opaque, a draw loop's usual case: nothing to look at)
@@ -1841,7 +1929,7 @@ pub(crate) fn fill_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
 pub(crate) fn paint_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rings: &[Ring], even_odd: bool, paint: Paint<'_>) {
     let m = h.state().m;
     let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| apply(&m, x, y)).collect()).collect();
-    draw_with(scope, h, false, &Shape::Rings { rings, even_odd }, |_| Some(paint));
+    draw_with(scope, h, Part::Whole, &Shape::Rings { rings, even_odd }, |_| Some(paint));
 }
 // The clip mask (how deep each pixel is inside, of 255) a region in device space makes of the context's bitmap, intersected with its clip and made its
 // clip from then on. Nothing on a bitmap of no area.

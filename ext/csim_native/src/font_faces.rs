@@ -150,7 +150,7 @@ impl FaceRecord {
     // — which decide what is synthesized for it, as Chrome and Firefox decide a web font's.
     pub(crate) fn set(&self, handle: i32, styling: Styling) -> i32 {
         use crate::font::{Varying, ITALIC, OPTICAL_SIZE, SLANT, WEIGHT};
-        let scaled = crate::font::register_scaled(handle, self.size_adjust);
+        let scaled = crate::font::register_scaled(crate::font::register_family(handle, &self.family), self.size_adjust);
         let (weight, slanted) = (self.weight.map(|w| w.1), self.slant.map(FaceSlant::slanted));
         let variable = crate::font::with_font(scaled, |fm| fm.variable().then(|| fm.source().0)).flatten();
         let Some(path) = variable else {
@@ -402,7 +402,7 @@ pub(crate) fn family_list(stack: &str) -> Vec<(String, bool)> {
             p.expect_exhausted()?;
             Ok((words.join(" "), false))
         });
-        if let Some(family) = item.ok().filter(|(f, _)| !f.is_empty()) {
+        if let Ok(family) = item {
             out.push(family);
         }
         if parser.next().is_err() {
@@ -492,7 +492,7 @@ pub(crate) fn family_descriptor(value: &str) -> Option<(String, String)> {
         }
         Ok((words.join(" "), out))
     });
-    parsed.ok().filter(|(name, _)| !name.is_empty())
+    parsed.ok()
 }
 // …and the family a FontFace is constructed with (csswg-drafts#6236, RESOLVED 2026-03-11: "If a FontFace is constructed
 // with an invalid font-family name, treat it as a quoted string rather than throwing" — the draft's SyntaxError step

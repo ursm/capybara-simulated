@@ -1,6 +1,6 @@
 // A glyph painted in its font's own colours: OpenType's `COLR` table, of version 0 (outlines one over another, each in a
-// colour) or 1 (a graph of fills, gradients, transformations, clips and blended groups), in the colours of its `CPAL`'s first
-// palette, `font-palette`'s `normal`. skrifa walks the graph, tiny-skia draws it (text.rs `Coloured`).
+// colour) or 1 (a graph of fills, gradients, transformations, clips and blended groups), in the colours of the palette of its
+// `CPAL` that `font-palette` picks. skrifa walks the graph, tiny-skia draws it (text.rs `Coloured`).
 use resvg::tiny_skia;
 use rustc_hash::FxHashMap;
 use skrifa::color::{Brush, ColorGlyph, ColorPainter, ColorPalettes, ColorStop, CompositeMode, Extend, Transform as FontTransform};
@@ -8,6 +8,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::BoundingBox;
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::tables::colr::Colr;
+use skrifa::raw::tables::cpal::PaletteType;
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia::{BlendMode, FillRule, GradientStop, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point, Rect, Shader, SpreadMode, Transform};
@@ -15,16 +16,53 @@ use tiny_skia::{BlendMode, FillRule, GradientStop, Mask, Paint, Path, PathBuilde
 // The `CPAL` entry that is the text's own colour.
 const FOREGROUND: u16 = 0xFFFF;
 
+// The colours a `font-palette` has a font's glyphs in (CSS Fonts 4 §9.1): those of a palette of its own, some of them put in
+// place of (`@font-palette-values`' `override-colors`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Palette {
+    pub(crate) base: Base,
+    pub(crate) overrides: Vec<(u16, [u8; 4])>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Base {
+    At(u16),
+    // …the first its `CPAL` says is for a light background, or for a dark one.
+    Light,
+    Dark,
+}
+impl Palette {
+    pub(crate) fn plain(base: Base) -> Palette {
+        Palette { base, overrides: Vec::new() }
+    }
+    // Its colours in `font`: a palette the font does not have is its first one, and so is a colour's place no colour's.
+    fn colors(&self, font: &FontRef) -> Vec<[u8; 4]> {
+        let palettes = ColorPalettes::new(font);
+        let first = |usable| (0..palettes.len()).filter_map(|index| palettes.get(index)).find(|p| p.palette_type().is_some_and(|of| of.contains(usable)));
+        let base = match self.base {
+            Base::At(index) => palettes.get(index),
+            Base::Light => first(PaletteType::USABLE_WITH_LIGHT_BACKGROUND),
+            Base::Dark => first(PaletteType::USABLE_WITH_DARK_BACKGROUND),
+        };
+        let mut colors: Vec<_> = base.or_else(|| palettes.get(0)).iter().flat_map(|p| p.colors()).map(|c| [c.red, c.green, c.blue, c.alpha]).collect();
+        for &(index, color) in &self.overrides {
+            if let Some(at) = colors.get_mut(usize::from(index)) {
+                *at = color;
+            }
+        }
+        colors
+    }
+}
+
 pub(crate) fn of<'a>(font: &FontRef<'a>, glyph: u32) -> Option<ColorGlyph<'a>> {
     font.color_glyphs().get(GlyphId::new(glyph))
 }
 
 // Paint the glyph, the font's `id`, onto `onto`, `to` mapping the font's units, y up, to its pixels; what is painted in the
-// text's colour in `foreground`.
-pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, id: u32, foreground: [u8; 3], to: Transform, onto: &mut Pixmap) {
-    let palettes = ColorPalettes::new(font);
-    let palette = palettes.get(0);
-    let colors = palette.iter().flat_map(|p| p.colors()).map(|c| [c.red, c.green, c.blue, c.alpha]).collect();
+// text's colour in `foreground`, and the rest in those of `palette`: with none, the font's first.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint(font: &FontRef, location: LocationRef, glyph: &ColorGlyph, id: u32, palette: Option<&Palette>, foreground: [u8; 3], to: Transform, onto: &mut Pixmap) {
+    let first = Palette::plain(Base::At(0));
+    let colors = palette.unwrap_or(&first).colors(font);
     let Some(layer) = Pixmap::new(onto.width(), onto.height()) else { return };
     let mut painter = Painter {
         font,

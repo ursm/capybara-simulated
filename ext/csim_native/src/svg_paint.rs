@@ -515,8 +515,7 @@ impl<'a> Writer<'a> {
         let filled = format!(r#"<path d="{d}"{fill}{NO_STROKE}{line}{hints}{markers}/>"#);
         let stroked = format!(r#"<path{} d="{}" fill="none"{paint}{line}{hints}/>"#, transform("transform", &back), geometry::mapped_path(&d, &host));
         // (…painted in the order `paint-order` names the two in, the fill first where it names neither)
-        let order = s.get_inherited_svg().paint_order.to_css_string();
-        let under = order.find("stroke").is_some_and(|stroke| order.find("fill").is_none_or(|fill| stroke < fill));
+        let under = stroke_under(s);
         self.out.push_str(if under { &stroked } else { &filled });
         self.out.push_str(if under { &filled } else { &stroked });
     }
@@ -531,7 +530,9 @@ impl<'a> Writer<'a> {
         let fit = fit.map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{image}"/>"#);
     }
-    // A `<text>`: each fragment of its layout as its glyphs' outlines, filled and stroked as the element it is in is — a
+    // A `<text>`: each fragment of its layout as its glyphs' outlines, filled and stroked as the element it is in is — one that
+    // has colours of its own as its picture in place of each, what of it is in the text's colour in that paint's, black for a
+    // paint server's, and all of it as clear as that is (Chrome; Firefox draws none of it, or less, but in a plain fill) — a
     // paint server's box the whole text's (SVG 2 §8.10: "the bounding box of the `text` element"), its em boxes and not its
     // ink, as a filter's and a mask's of it or of a group around it is. A `<tspan>`'s `opacity` is each fragment's (Chrome
     // and Firefox).
@@ -544,15 +545,59 @@ impl<'a> Writer<'a> {
         let space = Space { bbox, ..Space::of(at.vp) };
         for fragment in text_layout(arena, id, None, at.vp).iter().flatten() {
             let Some(s) = geometry::style(arena, fragment.owner).filter(|s| !fragment.hidden && !geometry::invisible(s)) else { continue };
-            let Some(d) = glyphs(fragment, geometry::scale_of(&at.m)) else { continue };
             let (fill, (paint, line), hints) = (self.fill(&s, space), self.stroke(&s, space, 1.0), hints(&s));
+            let svg = s.get_inherited_svg();
+            let inks = [(&fill, &svg.fill, &svg.fill_opacity), (&paint, &svg.stroke, &svg.stroke_opacity)].map(|(written, paint, faded)| {
+                let (color, alpha) = match &paint.kind {
+                    style::values::generics::svg::GenericSVGPaintKind::Color(c) => {
+                        let Color { rgb, a, .. } = Color::of(s.resolve_color(c));
+                        (rgb, a)
+                    }
+                    _ => ([0; 3], 1.0),
+                };
+                (!written.contains(r#"="none""#)).then_some((color, alpha * opacity(faded)))
+            });
+            let scale = geometry::scale_of(&at.m);
+            let foregrounds = inks.map(|ink| ink.map(|(color, _)| color));
+            let Some(((rings, coloured), map)) = drawn(fragment, scale, |text, set, width| crate::text::lettering(text, set, width, foregrounds)) else { continue };
             let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != id);
             let faded: f32 = inside.filter_map(|at| geometry::style(arena, at)).map(|s| s.get_effects().opacity).product();
             let faded = if faded == 1.0 { String::new() } else { format!(r#" opacity="{faded}""#) };
             self.decorate(fragment, space, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, &faded);
-            let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}{faded}/>"#);
+            if coloured.is_empty() {
+                let _ = write!(self.out, r#"<path d="{}"{fill}{paint}{line}{hints}{faded}/>"#, rings_path(&rings, scale, &map));
+            } else {
+                // (…each glyph over the one before in either paint)
+                let mut passes = [(0, format!("{fill}{hints}")), (1, format!(r#" fill="none"{paint}{line}{hints}"#))];
+                if stroke_under(&s) {
+                    passes.reverse();
+                }
+                let _ = write!(self.out, "<g{faded}>");
+                for (pass, attributes) in passes {
+                    let Some((_, alpha)) = inks[pass] else { continue };
+                    let mut from = 0;
+                    for (to, picture) in coloured.iter().map(|(after, pictures)| (*after, pictures[pass].as_ref())).chain([(rings.len(), None)]) {
+                        if from < to {
+                            let _ = write!(self.out, r#"<path d="{}"{attributes}/>"#, rings_path(&rings[from..to], scale, &map));
+                            from = to;
+                        }
+                        if let Some(picture) = picture {
+                            self.glyph_picture(picture, alpha, scale, &map);
+                        }
+                    }
+                }
+                self.out.push_str("</g>");
+            }
             self.decorate(fragment, space, TextDecorationLine::LINE_THROUGH, &faded);
         }
+    }
+    // A glyph's picture, on a line `map` maps from `scale` times the text's size, as opaque as `alpha`.
+    fn glyph_picture(&mut self, picture: &crate::text::GlyphPicture, alpha: f64, scale: f64, map: &Affine) {
+        let Some(Picture::Pixels(png)) = png(picture.size, &picture.rgba) else { return };
+        let [x, y, w, h] = picture.at;
+        let place = transform("transform", &geometry::then(map, &[1.0 / scale, 0.0, 0.0, 1.0 / scale, 0.0, 0.0]));
+        let png = crate::data_url::base64_encode(&png);
+        let _ = write!(self.out, r#"<image x="{x}" y="{y}" width="{w}" height="{h}" opacity="{alpha}"{place} href="data:image/png;base64,{png}"/>"#);
     }
     // The lines among `which` that decorate a fragment, the outermost element's first, each filled and stroked as the element
     // that declares it is (SVG 2 §11.13). (Each a whole one, whatever its `text-decoration-style`, that skips no ink.)
@@ -1297,6 +1342,11 @@ fn opacity(opacity: &style::values::computed::svg::SVGOpacity) -> f64 {
         _ => 1.0,
     }
 }
+// Whether what is painted in style `s` has its stroke under its fill.
+pub(crate) fn stroke_under(s: &ComputedValues) -> bool {
+    let order = s.get_inherited_svg().paint_order.to_css_string();
+    order.find("stroke").is_some_and(|stroke| order.find("fill").is_none_or(|fill| stroke < fill))
+}
 // What a map does to an offset beside the scale the renderer gives it (tiny-skia's `get_scale`): its turn, its mirroring and
 // its skew — the identity where it has none.
 fn turned(&[a, b, c, d, ..]: &Affine) -> Affine {
@@ -1329,26 +1379,32 @@ fn rings_path(rings: &[Ring], scale: f64, m: &Affine) -> String {
     }
     out
 }
-// A text fragment's glyphs, as path data in the text's user space — outlined at the size they are drawn at (`scale`), so
-// that their curves are as fine as the picture shows them. None for a fragment of white space, or squeezed
-// to nothing.
-fn glyphs(fragment: &Fragment, scale: f64) -> Option<String> {
+// How a text fragment's glyphs are drawn: `draw` its text, set as it is at the size it is drawn at (`scale`), so that their
+// curves are as fine as the picture shows them, how wide it is there, and the map from there to the text's user space. None
+// for a fragment of white space, or squeezed to nothing.
+fn drawn<R>(fragment: &Fragment, scale: f64, draw: impl FnOnce(&str, &crate::text::Set, f64) -> R) -> Option<(R, Affine)> {
     let text = String::from_utf16_lossy(&fragment.chars);
     if text.trim().is_empty() || fragment.face.handle < 0 || fragment.stretch == 0.0 {
         return None;
     }
-    let spacing = fragment.spacing.map(|v| v * scale);
+    let [letter, word] = fragment.spacing.map(|v| v * scale);
+    let set = crate::text::Set { handle: fragment.face.handle, size: fragment.size * scale, kerning: true, rtl: fragment.rtl, letter, word };
     // (…as wide as its glyphs are: one upright in a vertical line, whose advance is down it, has a width of its own)
     let own = |m: &crate::font::FontMetrics| m.measure_run(&fragment.chars, fragment.size, 0.0, 0.0, 0.0, 0.0, 0.0);
     let width = if fragment.upright { crate::font::with_font(fragment.face.handle, own)? } else { fragment.advance / fragment.stretch };
-    let set = || crate::text::rings(&text, fragment.face.handle, fragment.size * scale, fragment.rtl, spacing, width * scale);
-    let rings = crate::font::probing(|| std::panic::catch_unwind(set)).ok()?;
+    let draw = std::panic::AssertUnwindSafe(|| draw(&text, &set, width * scale));
+    let drawn = crate::font::probing(|| std::panic::catch_unwind(draw)).ok()?;
     let mut map = geometry::then(&fragment.map(), &[fragment.stretch, 0.0, 0.0, 1.0, 0.0, 0.0]);
     if fragment.upright {
         // (…turned back about the middle of its em box)
         let middle = crate::paint::text::EM_MIDDLE * fragment.size;
         map = geometry::then(&map, &[0.0, -1.0, 1.0, 0.0, fragment.advance / fragment.stretch / 2.0 + middle, width / 2.0 - middle]);
     }
+    Some((drawn, map))
+}
+// …the outlines of all of it, as path data: what it clips to.
+fn glyphs(fragment: &Fragment, scale: f64) -> Option<String> {
+    let (rings, map) = drawn(fragment, scale, crate::text::rings)?;
     Some(rings_path(&rings, scale, &map))
 }
 

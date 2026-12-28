@@ -592,9 +592,34 @@ pub(crate) struct FontBases {
 // A canvas's `font` of `text`, its size in a relative unit resolved against `bases` — asked only for such a size.
 pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Option<CanvasFont> {
     use style::values::specified::font::{AbsoluteFontWeight, FontSizeKeyword};
-    use style::values::specified::length::LengthUnit;
+    use style::values::generics::calc::CalcNodeLeaf;
+    use style::values::specified::calc::Leaf;
+    use style::values::specified::length::{LengthUnit, NoCalcLength};
     use style::values::specified::{FontSize, FontWeight, LengthPercentage};
     let font = font_shorthand(text)?;
+    let bases = std::cell::LazyCell::new(bases);
+    let length = |l: &NoCalcLength| match l.to_px_if_absolute() {
+        Some(px) => Some(f64::from(px)),
+        None => {
+            let FontBases { own, root } = &*bases;
+            let base = match l.length_unit() {
+                LengthUnit::Em => own.size,
+                LengthUnit::Ex => own.ex,
+                LengthUnit::Ch => own.ch,
+                LengthUnit::Cap => own.cap,
+                LengthUnit::Ic => own.ic,
+                LengthUnit::Lh => own.line,
+                LengthUnit::Rem => root.size,
+                LengthUnit::Rex => root.ex,
+                LengthUnit::Rch => root.ch,
+                LengthUnit::Rcap => root.cap,
+                LengthUnit::Ric => root.ic,
+                LengthUnit::Rlh => root.line,
+                _ => return None,
+            };
+            Some(f64::from(l.unitless_value()) * base)
+        }
+    };
     let slant = slant_of(&font.style);
     let small_caps = font.variant_caps == "small-caps";
     let mut parts: Vec<String> = [font.style, font.variant_caps].into_iter().filter(|p| p != "normal").collect();
@@ -636,34 +661,22 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
         },
         // (…the relative keywords a ratio of the canvas element's font size: 1.2, as the cascade scales them — Chrome's
         // `larger` of a 13px canvas is 15.6px)
-        FontSize::Larger => bases().own.size * 1.2,
-        FontSize::Smaller => bases().own.size / 1.2,
-        FontSize::Length(LengthPercentage::Percentage(p)) => f64::from(p.get()) * bases().own.size,
-        FontSize::Length(LengthPercentage::Length(l)) => match l.to_px_if_absolute() {
-            Some(px) => f64::from(px),
-            None => {
-                let FontBases { own, root } = bases();
-                let base = match l.length_unit() {
-                    LengthUnit::Em => own.size,
-                    LengthUnit::Ex => own.ex,
-                    LengthUnit::Ch => own.ch,
-                    LengthUnit::Cap => own.cap,
-                    LengthUnit::Ic => own.ic,
-                    LengthUnit::Lh => own.line,
-                    LengthUnit::Rem => root.size,
-                    LengthUnit::Rex => root.ex,
-                    LengthUnit::Rch => root.ch,
-                    LengthUnit::Rcap => root.cap,
-                    LengthUnit::Ric => root.ic,
-                    LengthUnit::Rlh => root.line,
-                    _ => return None,
-                };
-                f64::from(l.unitless_value()) * base
-            }
-        },
+        FontSize::Larger => bases.own.size * 1.2,
+        FontSize::Smaller => bases.own.size / 1.2,
+        FontSize::Length(LengthPercentage::Percentage(p)) => f64::from(p.get()) * bases.own.size,
+        FontSize::Length(LengthPercentage::Length(l)) => length(&l)?,
+        FontSize::Length(LengthPercentage::Calc(c)) => {
+            let sum = c.0.node.resolve_map(|leaf| match leaf {
+                Leaf::Length(l) => length(l).map(|px| Leaf::Length(NoCalcLength::from_px(px as f32))).ok_or(()),
+                Leaf::Percentage(p) => Ok(Leaf::Length(NoCalcLength::from_px((f64::from(p.get()) * bases.own.size) as f32))),
+                other => Ok(other.clone()),
+            });
+            f64::from(sum.ok()?.unitless_value()?.max(0.0))
+        }
         _ => return None,
     };
-    if !(px > 0.0 && px.is_finite()) {
+    // (…one of no size a font as any: Chrome and Firefox draw nothing in it)
+    if !(px >= 0.0 && px.is_finite()) {
         return None;
     }
     let px = (px * 1e6).round() / 1e6;

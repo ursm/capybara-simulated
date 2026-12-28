@@ -121,8 +121,8 @@ enum Cmd {
     // The document a frame holds (the list's `frames`), inside the clips and the `save()` around it.
     Frame(usize),
     // Text drawn from its left edge in a colour and a font, right to left or not, at a point, condensed to a width where
-    // one is given.
-    Text { color: usize, font: Font, rtl: bool, text: String, at: [f64; 2], max: Option<f64> },
+    // one is given; filled, or stroked where a width is given for that.
+    Text { color: usize, font: Font, rtl: bool, text: String, at: [f64; 2], max: Option<f64>, stroke: Option<f64> },
 }
 
 // An `<svg>`'s content to rasterise: its document, the pixels of the canvas it can reach (`[left, top, right, bottom]`), and
@@ -367,9 +367,9 @@ impl List {
             // (…a piece in the one direction its bidi level gives it, which the canvas's own bidi pass would otherwise
             // reorder again: a right-to-left one reversed whole, its Latin letters too under an override, and a left-to-right
             // one kept in order, its Hebrew letters too — an RLO or an LRO before it says so)
-            Cmd::Text { color, font, rtl, text, at, max } => {
+            Cmd::Text { color, font, rtl, text, at, max, stroke } => {
                 g.set_fill(scope, self.colors[*color].clone());
-                let setting = |_: &mut v8::PinScope<'_, '_>| crate::canvas_text::Setting::painted(font.face, font.size, *rtl);
+                let setting = |_: &mut v8::PinScope<'_, '_>| crate::canvas_text::Setting::painted(font.face, font.size, *rtl, *stroke);
                 let text = if *rtl {
                     std::borrow::Cow::Owned(format!("\u{202E}{text}"))
                 } else if text.chars().any(crate::bidi::rtl_char) {
@@ -406,8 +406,19 @@ fn font_of(arena: &RealmArena, s: &ComputedValues) -> Option<Font> {
     if !(size > 0.0) {
         return None;
     }
-    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.setting(f).handle);
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)).map_or(-1, |face| faces.painted(f, face.setting(f))));
     Some(Font { face, size })
+}
+
+// The em the glyphs of such a box are drawn at, the larger its `font-size-adjust` makes them.
+fn drawn_em(arena: &RealmArena, s: &ComputedValues) -> f64 {
+    let f = s.get_font();
+    let size = f64::from(f.font_size.computed_size().px());
+    if f.font_size_adjust == style::values::computed::FontSizeAdjust::None {
+        return size;
+    }
+    let scale = font_of(arena, s).and_then(|font| crate::font::with_font(font.face, |fm| fm.source().1));
+    size * scale.unwrap_or(1.0).max(1.0)
 }
 
 // Where a piece's style comes from: the element it was written in — or that element's `::before` / `::after` / `::marker`
@@ -992,7 +1003,7 @@ impl Painter<'_> {
         }
         for &(row, owner) in &content.rows {
             if let Some((band, m)) = self.run_frame(page.painted, row, owner, el) {
-                let past = self.text_shadow_reach(owner);
+                let past = self.text_reach(owner);
                 let ink = if measured { self.line_of(owner, band) } else { inked(band) };
                 reaches(self.bounds(grown(ink, past), m));
             }
@@ -1295,8 +1306,7 @@ impl Painter<'_> {
         let (x, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
         let m = self.shown_matrix(box_owner)?;
         let m = turn.map_or(m, |[a, b, c, d, e, f]| affine_product(&m, &[a, b, c, d, e - sx, f - sy]));
-        let style = self.style(owner.element, owner.pseudo);
-        let em = style.map_or(16.0, |s| f64::from(s.get_font().font_size.computed_size().px()));
+        let em = self.style(owner.element, owner.pseudo).map_or(16.0, |s| drawn_em(self.arena, &s));
         Some(([x, baseline - BAND * em, if r[3] != 0.0 { r[3] } else { 1.0 }, 2.0 * BAND * em], m))
     }
 

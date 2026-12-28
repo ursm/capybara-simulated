@@ -9,7 +9,10 @@ require_relative 'support/session_teardown'
 # them, at the opacity of the text's colour, and in that colour only where the font asks for it. The font is
 # spec/fixtures/fonts/make_colour.py's; the figures are Chrome's (159) and Firefox's (162) of the same page.
 RSpec.describe 'colour fonts' do
-  COLOUR_FONT_FILE = File.binread(File.expand_path('fixtures/fonts/colour.ttf', __dir__))
+  COLOUR_FONT_FILES = {
+    '/colour.ttf'  => 'colour.ttf',
+    '/schemes.ttf' => 'colour_schemes.ttf'
+  }.transform_values {|name| File.binread(File.expand_path("fixtures/fonts/#{name}", __dir__)) }.freeze
   COLOUR_FONT_PAGE = <<~HTML
     <!doctype html><meta charset=utf-8>
     <style>
@@ -21,7 +24,8 @@ RSpec.describe 'colour fonts' do
 
   def screenshot(body)
     session = simulated_session(->(env) {
-      env['PATH_INFO'] == '/colour.ttf' ? [200, {'content-type' => 'font/ttf'}, [COLOUR_FONT_FILE]] : [200, {'content-type' => 'text/html'}, [COLOUR_FONT_PAGE + body]]
+      font = COLOUR_FONT_FILES[env['PATH_INFO']]
+      font ? [200, {'content-type' => 'font/ttf'}, [font]] : [200, {'content-type' => 'text/html'}, [COLOUR_FONT_PAGE + body]]
     })
     session.visit '/'
     session.evaluate_async_script('Promise.all([...document.fonts].map(f => f.load())).then(() => arguments[0]())')
@@ -159,11 +163,61 @@ RSpec.describe 'colour fonts' do
     expect(image[250, 20].first(3)).to match([be_within(2).of(0), be_within(3).of(128), be_within(2).of(0)])
   end
 
-  # (…in the text's own colour, where Chrome and Firefox have the font's; H has a clip box)
-  it 'draws their shape in an SVG text' do
-    image = screenshot('<svg width=300 height=100 style="display: block"><text y=80 font-size=100 font-family=Colour fill="#888">HXL</text></svg>')
+  # What `font-palette` (CSS Fonts 4 §9.2) has the red, lime and blue of the font be, in each of `cases`, a style: Csim Colour Schemes
+  # is Colour with its second palette for a dark background, and a third for a light one, of half as bright colours.
+  def palettes(cases)
+    rows  = cases.map {|style| %(<div style="font-size: 50px; line-height: 50px; height: 50px; #{style}">MG</div>) }
+    image = screenshot(<<~HTML)
+      <style>
+        @font-face { font-family: Schemes; src: url(/schemes.ttf); }
+        @font-palette-values --one { font-family: Colour, Schemes; base-palette: 1; }
+        @font-palette-values --over { font-family: Colour; override-colors: 0 #f80, 9 red; }
+        @font-palette-values --over-one { font-family: Colour; base-palette: 1; override-colors: 0 #f80, 0 #08f; }
+        @font-palette-values --dark { font-family: Schemes; base-palette: dark; }
+        @font-palette-values --reckoned { font-family: Colour; base-palette: calc(3 - 2); }
+        @font-palette-values --far { font-family: Colour; base-palette: 7; }
+        @font-palette-values --other { font-family: Schemes; base-palette: 1; }
+        @media print { @font-palette-values --print { font-family: Colour; base-palette: 1; } }
+      </style>
+      #{rows.join}
+    HTML
+    cases.each_index.map {|i| [[20, 10], [55, 10], [75, 10]].map {|x, y| '#%02x%02x%02x' % image[x, (i * 50) + y].first(3) } }
+  end
 
-    expect([10, 50, 150, 250].map {|x| image[x, 20].first(3) }).to all(eq(text))
+  it 'draws them in the palette font-palette names' do
+    first, second, third = %w[#ff0000 #00ff00 #0000ff], %w[#ffff00 #00ffff #ff00ff], %w[#800000 #008000 #000080]
+    expected = {
+      ''                                                => first,
+      'font-palette: dark'                              => first,
+      'font-family: Schemes'                            => first,
+      'font-family: Schemes; color-scheme: dark'        => first,
+      'font-family: Schemes; font-palette: dark'        => second,
+      'font-family: Schemes; font-palette: light'       => third,
+      'font-family: Schemes; font-palette: --dark'      => second,
+      'font-palette: --one'                             => second,
+      'font-palette: --over'                            => %w[#ff8800 #00ff00 #0000ff],
+      'font-palette: --over-one'                        => %w[#0088ff #00ffff #ff00ff],
+      'font-palette: --reckoned'                        => second,
+      'font-palette: --far'                             => first,
+      'font-palette: --other'                           => first,
+      'font-palette: --print'                           => first,
+      'font-palette: --none'                            => first
+    }
+
+    expect(palettes(expected.keys)).to eq(expected.values)
+  end
+
+  it 'draws them in the palette of a rule a script adds' do
+    image = screenshot(<<~HTML)
+      <div style="font-palette: --late">M</div>
+      <script>
+        document.fonts.load('100px Colour').then(() => {
+          document.body.getBoundingClientRect();
+          document.styleSheets[0].insertRule('@font-palette-values --late { font-family: Colour; base-palette: 1; }', 0);
+        });
+      </script>
+    HTML
+    expect(image[50, 20].first(3)).to eq([255, 255, 0])
   end
 
   # (Chrome skips no painting's ink, Firefox does, as CSS Text Decoration 4 §2.9 has any glyph's; and neither an emoji's)

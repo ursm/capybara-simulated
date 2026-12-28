@@ -126,8 +126,8 @@ pub(crate) fn logical_sides<T: Copy>(wm: u8, [t, r, b, l]: [T; 4]) -> [T; 4] {
 }
 
 // The computed style of a box of writing mode `own` laid out in a flow of writing mode `outer`, as the walk reads it in
-// the box's frame: its sizes, padding, borders, overflow, aspect ratio and contained size turned into its own frame, its
-// margins and insets into the outer one, and its writing mode `horizontal-tb` with its direction kept. The style itself
+// the box's frame: its sizes, padding, borders, overflow, aspect ratio, contained size and emphasis marks turned into its own
+// frame, its margins and insets into the outer one, and its writing mode `horizontal-tb` with its direction kept. The style itself
 // where both are horizontal — every box of a page with no vertical writing mode.
 pub(crate) fn logical_view(device: &style::device::Device, raw: &Arc<ComputedValues>, outer: u8) -> Arc<ComputedValues> {
     use style::computed_values::writing_mode::T as WritingMode;
@@ -155,6 +155,9 @@ pub(crate) fn logical_view(device: &style::device::Device, raw: &Arc<ComputedVal
             logical_sides(own, [bd.border_top_style, bd.border_right_style, bd.border_bottom_style, bd.border_left_style]);
         let bx = b.mutate_box();
         std::mem::swap(&mut bx.overflow_x, &mut bx.overflow_y);
+        if let Some(position) = crate::emphasis::position_across(raw) {
+            b.mutate_inherited_text().text_emphasis_position = position;
+        }
     }
     if is_vertical(outer) {
         let m = b.mutate_margin();

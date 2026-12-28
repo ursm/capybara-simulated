@@ -166,8 +166,12 @@ fn face_families(face: &str) -> Option<std::sync::Arc<[String]>> {
 // `"sans-serif"` written as a string — a family's name then, no generic keyword (CSS Fonts 4 §4.1.1) — are the Noto Sans
 // the rules here put ahead of them; and `Georgia`, `Segoe UI` and `Inter` are no font's. Measured 2026-12-09, Chrome
 // 158, 25 characters at 20px: `"sans-serif"` 267.73 and `"serif"` 275.17 — fontconfig's own sans and serif — against the
-// keywords' Arial 251.22 and Times New Roman 237.03. (Firefox sets a quoted generic as the keyword's.)
+// keywords' Arial 251.22 and Times New Roman 237.03. (Firefox sets a quoted generic as the keyword's.) A blank name is no
+// font's, which fontconfig takes for a pattern of none.
 pub(crate) fn installed(family: &str, styling: Styling) -> Option<String> {
+    if family.trim().is_empty() {
+        return None;
+    }
     kept(&INSTALLED, (family.to_owned(), styling), || {
         let (face, names) = matched(family, styling)?;
         let first = kept(&FIRST, family.to_owned(), || first_family(&escaped(family)));

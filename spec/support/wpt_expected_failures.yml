@@ -8021,18 +8021,6 @@ html/canvas/element/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html:
 - test srgb float16 canvas storing 8-bit display-p3 data accurately
 html/canvas/element/color-type/2d.color.type.u8srgb.to.f16p3.to.u8srgb.html:
 - test display-p3 float16 canvas storing 8-bit srgb data accurately
-html/canvas/element/compositing/2d.composite.grid.filter.shadow.drawImage.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.shadow.drawImage-expected.html"
-html/canvas/element/compositing/2d.composite.grid.filter.shadow.fillRect.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.shadow.fillRect-expected.html"
-html/canvas/element/compositing/2d.composite.grid.filter.shadow.pattern.html:
-- "== html/canvas/element/compositing/2d.composite.grid.filter.shadow.pattern-expected.html"
-html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.drawImage.html:
-- "== html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.drawImage-expected.html"
-html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.fillRect.html:
-- "== html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.fillRect-expected.html"
-html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.pattern.html:
-- "== html/canvas/element/compositing/2d.composite.grid.no_filter.shadow.pattern-expected.html"
 html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html:
 - "== html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod-expected.html"
 html/canvas/element/fill-and-stroke-styles/2d.gradient.colormix.html:

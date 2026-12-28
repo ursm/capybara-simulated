@@ -4,10 +4,11 @@
 #   python3 spec/fixtures/fonts/make_colour.py
 #
 # Each glyph is 1000 units wide, of 1000 an em, on the baseline and 800 high but where it is said, in the palette red, lime,
-# blue, half-clear black — and in the other palette yellow, cyan, magenta, white.
+# blue, half-clear black — and in the other palette yellow, cyan, magenta, white. colour_schemes.ttf is it with that one marked
+# as for a dark background, and a third for a light one, of half as bright a red, lime and blue.
 from pathlib import Path
 
-from fontTools.colorLib.builder import buildCOLR, buildCPAL
+from fontTools.colorLib.builder import ColorPaletteType, buildCOLR, buildCPAL
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib.tables import otTables as ot
@@ -93,5 +94,13 @@ leaves, layers = twice.FirstLayerIndex, table.LayerList.Paint
 twice.FirstLayerIndex = len(layers)
 layers += [pair(len(layers) + 2 * (level + 1)) for level in range(19) for _ in range(2)] + layers[leaves:leaves + 2]
 table.LayerList.LayerCount = len(layers)
-font.font['CPAL'] = buildCPAL([[(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 0.5)], [(1, 1, 0, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)]])
+PALETTES = [
+    [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 0.5)],
+    [(1, 1, 0, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)],
+    [(0.5, 0, 0, 1), (0, 0.5, 0, 1), (0, 0, 0.5, 1), (1, 1, 1, 1)],
+]
+font.font['CPAL'] = buildCPAL(PALETTES[:2])
 font.font.save(Path(__file__).parent / 'colour.ttf')
+types = [ColorPaletteType(0), ColorPaletteType.USABLE_WITH_DARK_BACKGROUND, ColorPaletteType.USABLE_WITH_LIGHT_BACKGROUND]
+font.font['CPAL'] = buildCPAL(PALETTES, paletteTypes=types)
+font.font.save(Path(__file__).parent / 'colour_schemes.ttf')
