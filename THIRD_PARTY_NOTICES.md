@@ -221,7 +221,7 @@ the stylo style engine and its crates, from the modified fork named.
 | roxmltree | 0.21.1 | MIT OR Apache-2.0 | crates.io |
 | rsa | 0.10.0 | MIT OR Apache-2.0 | crates.io |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | crates.io |
-| rusty_racer | 0.2.9 | MIT | https://github.com/ursm/rusty_racer (f276347bbf0a) |
+| rusty_racer | 0.2.10 | MIT | https://github.com/ursm/rusty_racer (ade9899752de) |
 | rusty_vp9 | 0.1.1 | Apache-2.0 | crates.io |
 | ryu-js | 1.0.3 | Apache-2.0 OR BSL-1.0 | crates.io |
 | safe_arch | 1.2.0 | Zlib OR Apache-2.0 OR MIT | crates.io |
@@ -22613,7 +22613,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### rusty_racer 0.2.9
+### rusty_racer 0.2.10
 
 ~~~~text
 MIT License
