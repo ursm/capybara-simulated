@@ -142,18 +142,24 @@ pub(crate) struct Face {
 }
 
 impl Face {
-    // The face at the instance `font` sets it at, its text `size` px (font.rs `register_varied`), with the metrics it has
-    // there.
+    // The face at the instance `font` sets it at, its text `size` px, scaled by its `font-size-adjust` (font.rs
+    // `register_varied`), with the metrics it has there.
     pub(crate) fn varied(self, font: &style::properties::style_structs::Font, size: f32) -> Face {
         use style::computed_values::font_optical_sizing::T as OpticalSizing;
-        if !self.varies {
+        let adjust = crate::font::Adjust::of(font);
+        if !self.varies && adjust.is_none() {
             return self;
         }
         let size = (font.clone_font_optical_sizing() == OpticalSizing::Auto).then_some(size);
         let settings: Vec<crate::font::Axis> = font.font_variation_settings.0.iter().map(|v| (skrifa::Tag::from_u32(v.tag.0), v.value)).collect();
-        let handle = crate::font::register_varied(self.handle, size, &settings);
+        let handle = crate::font::register_varied(self.handle, size, &settings, adjust);
         let own = crate::font::with_font(handle, crate::font::FontMetrics::varied_overrides).flatten();
-        own.and_then(|overrides| crate::walk_ops::measuring_face((handle, overrides))).unwrap_or(Face { handle, ..self })
+        own.and_then(|overrides| crate::walk_ops::measuring_face((handle, overrides))).unwrap_or_else(|| self.scaled(handle))
+    }
+    // …the face `handle` made of it, whose figures are its own at another size.
+    fn scaled(self, handle: i32) -> Face {
+        let k = crate::font::scale_from(self.handle, handle);
+        Face { handle, asc: self.asc * k, desc: self.desc * k, gap: self.gap * k, space: self.space * k, xh: self.xh * k, varies: self.varies }
     }
     // …as a run of `font` is set in it: there, setting the capitals `font` asks for (`font-variant-caps`) and drawing the
     // bold and slant it synthesizes (`font-synthesis`): a handle of its own, its vertical metrics and its space the face's

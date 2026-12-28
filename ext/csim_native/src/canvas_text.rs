@@ -70,7 +70,7 @@ impl Setting {
         let synthesis = Synthesis { bold: s.font.weight >= 600.0, skew: s.font.slant.degrees().to_radians().tan() };
         Setting {
             // (…its variable fonts at its size: a canvas `font` has no other of their axes, nor a `font-optical-sizing`)
-            face: crate::font::register_setting(crate::font::register_varied(face, Some(s.font.px as f32), &[]), caps, synthesis),
+            face: crate::font::register_setting(crate::font::register_varied(face, Some(s.font.px as f32), &[], None), caps, synthesis),
             size: s.font.px,
             kerning: KERNINGS[s.kerning as usize] != "none",
             rtl,

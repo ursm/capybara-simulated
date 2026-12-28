@@ -17,7 +17,7 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::canvas_path::Ring;
-use crate::font::{FileBytes, Synthesis};
+use crate::font::{Adjust, FileBytes, Synthesis};
 
 // A face text is shaped and drawn in: the font of its file, where in its design space it is set (nowhere, for a font at its
 // default instance), and its vertical metrics (font.rs `vertical_metrics`) there, which a line it sets a character of is
@@ -29,6 +29,8 @@ struct Face {
     vertical: Option<crate::font::VerticalMetrics>,
     // Whether the shaper sets a character by another glyph than the one mapped there (its GSUB's `FeatureVariations`).
     substitutes: bool,
+    // The figures a `font-size-adjust` goes by, found as one falls back to it.
+    figures: OnceLock<crate::font::Figures>,
 }
 // …a font, of all its instances: its file's bytes, the index of the font in them (a collection — a `.ttc` — holds
 // several), and its shaping tables, parsed once.
@@ -68,7 +70,7 @@ impl Face {
             let vertical = crate::font::vertical_metrics(&font, (&location).into());
             (location, instance, vertical, substitutes)
         };
-        Some(Face { file, location, instance, vertical, substitutes })
+        Some(Face { file, location, instance, vertical, substitutes, figures: OnceLock::new() })
     }
     fn font(&self) -> FontRef<'_> {
         self.file.font()
@@ -87,6 +89,15 @@ impl Face {
     }
     fn has(&self, tag: &[u8; 4]) -> bool {
         self.file.features.contains(tag)
+    }
+    // …as a `font-size-adjust` has it, falling back to it: at how many times the font size.
+    fn adjusted(self: Arc<Face>, adjust: Option<Adjust>) -> (Arc<Face>, f64) {
+        let figures = || {
+            let figures = crate::font::Figures::of(&self.font(), self.at());
+            crate::font::Figures { cap_height: figures.cap_height.or(self.vertical.map(|v| v.asc)), ..figures }
+        };
+        let scale = adjust.map_or(1.0, |adjust| adjust.scale(self.figures.get_or_init(figures)));
+        (self, scale)
     }
     // The advance in ems of `c`'s glyph, None where the face does not map it.
     fn advance(&self, c: char) -> Option<f64> {
@@ -228,11 +239,11 @@ pub(crate) fn emoji_presented(cp: u32, presentation: &str) -> bool {
 }
 
 // The advance in ems of the one character `c` set in the face `name` (`font::face_name`) at the `size-adjust` `scale`,
-// as layout measures it (font.rs `unit_of`): its glyph's own, or its fallback face's (`fallback_for`), under the capitals
-// `caps`. None for a face not read.
-pub(crate) fn advance(name: &str, scale: f64, caps: crate::font::Caps, c: char, presentation: &str) -> Option<f64> {
+// as layout measures it (font.rs `unit_of`): its glyph's own, or its fallback face's (`fallback_for`, as `adjust` scales it),
+// under the capitals `caps`. None for a face not read.
+pub(crate) fn advance(name: &str, scale: f64, adjust: Option<Adjust>, caps: crate::font::Caps, c: char, presentation: &str) -> Option<f64> {
     let own = face(name)?;
-    let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| (f, 1.0));
+    let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| f.adjusted(adjust));
     // (…one it does not map at all as the shaper sets it)
     if let Some(advance) = face.advance(c).filter(|_| caps == crate::font::Caps::Normal) {
         return Some(advance * scale);
@@ -242,9 +253,11 @@ pub(crate) fn advance(name: &str, scale: f64, caps: crate::font::Caps, c: char, 
 }
 
 // The vertical metrics of the face the one character `c` is set in where the face `name` does not map it, in the
-// `presentation` what is after it asks for (`fallback_for`) — None where `name` sets it itself, or the face has none.
-pub(crate) fn fallback_vertical(name: &str, c: char, presentation: &str) -> Option<crate::font::VerticalMetrics> {
-    fallback_for(&*face(name)?, c, presentation)?.vertical
+// `presentation` what is after it asks for (`fallback_for`), as `adjust` scales it — None where `name` sets it itself, or the
+// face has none.
+pub(crate) fn fallback_vertical(name: &str, adjust: Option<Adjust>, c: char, presentation: &str) -> Option<crate::font::VerticalMetrics> {
+    let (face, scale) = fallback_for(&*face(name)?, c, presentation)?.adjusted(adjust);
+    face.vertical.map(|v| v.scaled(scale))
 }
 
 // A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's
@@ -427,7 +440,7 @@ fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> S
 // fontconfig), else the line's own still (its `.notdef`); and by how that face sets it under the capitals the handle
 // sets (`caps_plan`): with its features, or a letter as its capital at `SMALL_CAPS_SIZE`.
 fn runs(text: &str, handle: i32) -> Vec<Run> {
-    let caps = crate::font::with_font(handle, crate::font::FontMetrics::caps).unwrap_or_default();
+    let (caps, adjust) = crate::font::with_font(handle, |fm| (fm.caps(), fm.adjust())).unwrap_or_default();
     let mut out: Vec<Run> = Vec::new();
     // (…the plan asked again only as the face changes, which within a run it rarely does)
     let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
@@ -437,7 +450,7 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         let sequence = sequence_after(c, &mut chars);
         let next = sequence.chars().next().map(u32::from);
         let Some((own, scale, synthesis)) = face_of_handle(handle, c, next) else { continue };
-        let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| (f, 1.0));
+        let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| f.adjusted(adjust));
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }

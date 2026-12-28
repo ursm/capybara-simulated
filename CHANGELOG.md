@@ -14,6 +14,8 @@
   rule's and the property's, over them — in text, in line heights, `ch` and `ex`, on a canvas and in screenshots. It was at
   its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
+- **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
+  font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
 
 ### Navigation
 

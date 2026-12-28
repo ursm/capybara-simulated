@@ -68,9 +68,9 @@ pub(crate) struct FontMetrics {
     // advances.
     vertical: Option<VerticalMetrics>,
     x_height: f64,
-    // …its cap height (OS/2's `sCapHeight`, 0 where the table is older than version 2) and the advance of its `水`
-    // (U+6C34, CSS Values' "ideographic advance measure"), None where it maps none: what a `cap` and an `ic` are.
-    cap_height: f64,
+    // …its cap height (OS/2's `sCapHeight`), None where it gives none, and the advance of its `水` (U+6C34, CSS Values'
+    // "ideographic advance measure"), None where it maps none: what a `cap` and an `ic` are.
+    cap_height: Option<f64>,
     ideographic: Option<f64>,
     // …and its average character width (OS/2's `xAvgCharWidth`) and maximum one (the width of `head`'s box around every
     // glyph), in ems: what a text control is as wide as so many of.
@@ -91,6 +91,9 @@ pub(crate) struct FontMetrics {
     // (`register_varying`) — none of an installed one, which is set at the named instance fontconfig answers with.
     variable: bool,
     varying: Option<Arc<Varying>>,
+    // The `font-size-adjust` its text is set under (`register_varied`), which `scale` has already: what the faces it falls
+    // back to are each scaled by.
+    adjust: Option<Adjust>,
     // When it was last asked for, counted in tables made (`TABLES_MADE`).
     asked: std::cell::Cell<u64>,
 }
@@ -113,6 +116,77 @@ pub(crate) const WIDTH: Tag = Tag::new(b"wdth");
 pub(crate) const SLANT: Tag = Tag::new(b"slnt");
 pub(crate) const ITALIC: Tag = Tag::new(b"ital");
 pub(crate) const OPTICAL_SIZE: Tag = Tag::new(b"opsz");
+
+// `font-size-adjust` (CSS Fonts 5 §2.1): the figure of a face, per em, that is to come to `value` of the font size, whatever
+// face the text is set in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Adjust {
+    pub(crate) of: Figure,
+    pub(crate) value: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Figure {
+    XHeight,
+    CapHeight,
+    Zero,
+    Ideographic,
+}
+impl Adjust {
+    // A computed style's, None for `none`. (…`ic-height` by the advance along a line, as `ic-width`: no face here is read for
+    // its vertical advances, which are an em)
+    pub(crate) fn of(font: &style::properties::style_structs::Font) -> Option<Adjust> {
+        use style::values::generics::font::GenericFontSizeAdjust as FontSizeAdjust;
+        let (of, value) = match font.font_size_adjust {
+            FontSizeAdjust::None => return None,
+            FontSizeAdjust::ExHeight(value) => (Figure::XHeight, value),
+            FontSizeAdjust::CapHeight(value) => (Figure::CapHeight, value),
+            FontSizeAdjust::ChWidth(value) => (Figure::Zero, value),
+            FontSizeAdjust::IcWidth(value) | FontSizeAdjust::IcHeight(value) => (Figure::Ideographic, value),
+        };
+        Some(Adjust { of, value: f64::from(value.0) })
+    }
+    // What a face of these figures is scaled by for it: a figure it does not give taken for what the unit of it is then (CSS
+    // Values 4 §6.1.1), as Chrome and Firefox take it, where the text leaves such a face as it is.
+    pub(crate) fn scale(self, figures: &Figures) -> f64 {
+        let own = match self.of {
+            Figure::XHeight => figures.x_height,
+            Figure::CapHeight => figures.cap_height,
+            Figure::Zero => figures.zero,
+            Figure::Ideographic => figures.ideographic,
+        };
+        let scale = self.value / own.filter(|&own| own > 0.0).unwrap_or(if self.of == Figure::Ideographic { 1.0 } else { 0.5 });
+        if scale.is_finite() { scale } else { 1.0 }
+    }
+}
+// The figures of a face the units `ex`, `cap`, `ch` and `ic` are of, in ems: None for one it does not give.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Figures {
+    pub(crate) x_height: Option<f64>,
+    pub(crate) cap_height: Option<f64>,
+    pub(crate) zero: Option<f64>,
+    pub(crate) ideographic: Option<f64>,
+}
+impl Figures {
+    // …those of `font` at `location`: a height its tables do not give the one its `x` or `H` is drawn at.
+    pub(crate) fn of(font: &FontRef, location: LocationRef) -> Figures {
+        use skrifa::raw::TableProvider;
+        let upem = f64::from(font.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
+        let os2 = font.os2().ok().filter(|os2| os2.version() >= 2);
+        let glyphs = font.glyph_metrics(Size::unscaled(), location);
+        let height = |units: Option<i16>, tag, letter: char| {
+            let given = units.filter(|&units| units > 0).map(|units| f64::from(units) + metric_delta(font, location, tag));
+            let drawn = || font.charmap().map(letter).and_then(|glyph| glyphs.bounds(glyph)).map(|bounds| f64::from(bounds.y_max));
+            given.or_else(drawn).filter(|&height| height > 0.0).map(|height| height / upem)
+        };
+        let advance = |c: char| font.charmap().map(c).and_then(|glyph| glyphs.advance_width(glyph)).filter(|&advance| advance > 0.0).map(|advance| f64::from(advance) / upem);
+        Figures {
+            x_height: height(os2.as_ref().and_then(|os2| os2.sx_height()), b"xhgt", 'x'),
+            cap_height: height(os2.as_ref().and_then(|os2| os2.s_cap_height()), b"cpht", 'H'),
+            zero: advance('0'),
+            ideographic: advance('\u{6C34}'),
+        }
+    }
+}
 
 // A bold and a slant a face draws without having them (CSS Fonts 4 §5.2, `font-synthesis`): its outlines emboldened, and
 // sheared by `skew` — the tangent of the oblique angle, positive leaning right.
@@ -217,6 +291,13 @@ pub(crate) fn metric_delta(font: &FontRef, location: LocationRef, tag: &[u8; 4])
     font.mvar().ok().and_then(|mvar| mvar.metric_delta(Tag::new(tag), location.coords()).ok()).map_or(0.0, |delta| delta.to_f64())
 }
 
+impl VerticalMetrics {
+    // …at `scale` times the size.
+    pub(crate) fn scaled(self, scale: f64) -> VerticalMetrics {
+        VerticalMetrics { asc: self.asc * scale, desc: self.desc * scale, gap: self.gap * scale }
+    }
+}
+
 impl StackMember {
     fn covers(&self, cp: u32) -> bool {
         self.ranges.as_ref().is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&cp)))
@@ -311,7 +392,7 @@ impl FontMetrics {
         })
     }
     fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
-        crate::text::advance(&self.path, self.scale, self.caps, char::from_u32(cp)?, presentation)
+        crate::text::advance(&self.path, self.scale, self.adjust, self.caps, char::from_u32(cp)?, presentation)
     }
     // The face a character is set in, where that is not this face itself — the member of a split it selects, the face it
     // falls back to where the face that sets it does not map it (text.rs `fallback_for`), in the presentation the
@@ -321,7 +402,7 @@ impl FontMetrics {
     fn glyph_face(&self, cp: u32, next: Option<u32>) -> u8 {
         let (presentation, kept) = crate::text::presentation_index(next);
         self.glyph_faces[kept].of(cp, || {
-            let fallback = |path: &str| char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(path, c, presentation));
+            let fallback = |path: &str| char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(path, self.adjust, c, presentation));
             let found = match self.member_for(cp, next) {
                 Some(m) => m.vertical,
                 None => fallback(&self.path),
@@ -336,9 +417,14 @@ impl FontMetrics {
             u8::try_from(at + 1).ok().filter(|&i| i < u8::MAX).unwrap_or(0)
         })
     }
-    // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
+    // The advance of the `0` its text is set with, in ems — what a `ch` is — else half an em (CSS Values 4 §6.1.1).
     pub(crate) fn zero_advance(&self) -> f64 {
-        self.ascii[b'0' as usize].filter(|&a| a > 0.0).unwrap_or(self.avg)
+        self.setting('0', |fm| fm.ascii[b'0' as usize]).filter(|&a| a > 0.0).unwrap_or(0.5 * self.scale)
+    }
+    // What `of` finds in the face `c` is set in, a split's member or this one, without asking for one not loaded.
+    fn setting<R>(&self, c: char, of: impl Fn(&FontMetrics) -> R) -> R {
+        let member = probing(|| self.member_handle(u32::from(c), None));
+        member.and_then(|member| with_font(member, &of)).unwrap_or_else(|| of(self))
     }
     // Its average character width at `size`, in px, no less than that rounded (Chrome's), and its maximum one, rounded and
     // no less than the average.
@@ -350,11 +436,11 @@ impl FontMetrics {
     }
     // …its cap height in ems, None where its file gives none (what a `cap` then takes the ascent for).
     pub(crate) fn cap_height(&self) -> Option<f64> {
-        (self.cap_height > 0.0).then_some(self.cap_height)
+        self.cap_height
     }
-    // …and its ideographic advance in ems, None where it maps no `水` (an `ic` then 1em).
+    // …and the advance in ems of the `水` its text is set with, None where it maps none (an `ic` then 1em).
     pub(crate) fn ideographic_advance(&self) -> Option<f64> {
-        self.ideographic
+        self.setting('\u{6C34}', |fm| fm.ideographic)
     }
     // Whether a member of its split loads only once a character asks for it (`StackMember::wanted`): a face of ONE realm's
     // face list, which names that realm and the face's place in it.
@@ -533,10 +619,7 @@ impl FontMetrics {
         }
         use skrifa::raw::TableProvider;
         let vertical = vertical_metrics(&font, location);
-        let os2 = font.os2().ok().filter(|os2| os2.version() >= 2);
-        let x_height = os2.as_ref().and_then(|os2| os2.sx_height()).map_or(0.0, |x| (f64::from(x) + metric_delta(&font, location, b"xhgt")) / upem);
-        let cap_height = os2.as_ref().and_then(|os2| os2.s_cap_height()).map_or(0.0, |c| (f64::from(c) + metric_delta(&font, location, b"cpht")) / upem);
-        let ideographic = charmap.map('\u{6C34}').and_then(|gid| gm.advance_width(gid)).filter(|&a| a > 0.0).map(|a| f64::from(a) / upem);
+        let Figures { x_height, cap_height, ideographic, .. } = Figures::of(&font, location);
         let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
         // (…its weight class, and whether OS/2 or `head` calls it italic or oblique — fsSelection's bits 0 and 9, macStyle's
         // bit 1; a named instance's its own coordinates)
@@ -563,7 +646,7 @@ impl FontMetrics {
             split_units: ByChar::default(),
             scale: 1.0,
             vertical,
-            x_height,
+            x_height: x_height.unwrap_or(0.0),
             cap_height,
             ideographic,
             char_widths,
@@ -575,6 +658,7 @@ impl FontMetrics {
             synthesis: Synthesis::default(),
             variable: font.fvar().is_ok(),
             varying: None,
+            adjust: None,
             asked: Default::default(),
         })
     }
@@ -880,7 +964,7 @@ fn remember<K: std::hash::Hash + Eq>(answers: &RefCell<rustc_hash::FxHashMap<K, 
     answers.insert(key, handle);
 }
 
-type VariedKey = (i32, Option<u32>, Vec<(Tag, u32)>);
+type VariedKey = (i32, Option<u32>, Vec<(Tag, u32)>, Option<(Figure, u64)>);
 
 // `f` run as a probe of the layout's own — a space's width asked of every run, which may hold none — whose characters ask
 // for no face of a split (CSS Fonts 4 §4.5: a face is downloaded for the text's characters alone, Chrome `g1`).
@@ -1097,9 +1181,9 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
             avg: fm.avg * scale,
             split: None,
             scale: fm.scale * scale,
-            vertical: fm.vertical.map(|v| VerticalMetrics { asc: v.asc * scale, desc: v.desc * scale, gap: v.gap * scale }),
+            vertical: fm.vertical.map(|v| v.scaled(scale)),
             x_height: fm.x_height * scale,
-            cap_height: fm.cap_height * scale,
+            cap_height: fm.cap_height.map(|c| c * scale),
             ideographic: fm.ideographic.map(|a| a * scale),
             char_widths: fm.char_widths.map(|w| w * scale),
             ..fm.clone()
@@ -1202,43 +1286,53 @@ fn at_instance(handle: i32, axes: &[Axis]) -> i32 {
 // The face `handle` as a style whose text is `size` px and whose `font-variation-settings` are `settings` sets the variable
 // fonts of its `@font-face`s (`Varying`) — a split's every member's: the axis optical sizing sets — None where the style
 // has it `none` — to the px the glyphs are drawn at, their `size-adjust` on them, and the settings over every other value
-// (CSS Fonts 4 §7.2). Kept by those inputs; `handle` itself where nothing moves.
-pub(crate) fn register_varied(handle: i32, size: Option<f32>, settings: &[Axis]) -> i32 {
+// (CSS Fonts 4 §7.2) — and as its `font-size-adjust` scales each face, optical sizing going by the size that comes to (§8.1,
+// "an optical sizing value appropriate for the adjusted font size"; Chrome's: Firefox goes by the size before it). Kept by
+// those inputs; `handle` itself where nothing moves.
+pub(crate) fn register_varied(handle: i32, size: Option<f32>, settings: &[Axis], adjust: Option<Adjust>) -> i32 {
     if handle < 0 {
         return handle;
     }
-    let key = (handle, size.map(f32::to_bits), settings.iter().map(|&(tag, value)| (tag, value.to_bits())).collect::<Vec<_>>());
+    let adjusted = adjust.map(|adjust| (adjust.of, adjust.value.to_bits()));
+    let key = (handle, size.map(f32::to_bits), settings.iter().map(|&(tag, value)| (tag, value.to_bits())).collect::<Vec<_>>(), adjusted);
     if let Some(h) = VARIED.with(|m| m.borrow().get(&key).copied()) {
         return h;
     }
-    let h = varied(handle, size, settings);
+    let h = varied(handle, size, settings, adjust);
     VARIED.with(|m| remember(m, key, h));
     h
 }
-fn varied(handle: i32, size: Option<f32>, settings: &[Axis]) -> i32 {
+fn varied(handle: i32, size: Option<f32>, settings: &[Axis], adjust: Option<Adjust>) -> i32 {
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split: Option<Vec<StackMember>> = fm.split.as_ref().map(|members| {
         let member = |m: &StackMember| {
-            let handle = register_varied(m.handle, size, settings);
+            let handle = register_varied(m.handle, size, settings, adjust);
             let vertical = with_font(handle, |own| own.varying.as_ref().map(|v| own.vertical(v.overrides))).flatten();
-            StackMember { handle, vertical: vertical.unwrap_or(m.vertical), ..m.clone() }
+            let scaled = || m.vertical.map(|v| v.scaled(scale_from(m.handle, handle)));
+            StackMember { handle, vertical: vertical.unwrap_or_else(scaled), ..m.clone() }
         };
         members.iter().map(member).collect()
     });
-    let own = fm.varying.as_ref().map_or(handle, |varying| {
-        let optical = size.filter(|_| varying.optical).map(|size| (OPTICAL_SIZE, size * fm.scale as f32));
-        at_instance(handle, &varying.axes.iter().copied().chain(optical).chain(settings.iter().copied()).collect::<Vec<_>>())
-    });
-    if own == handle && split == fm.split {
+    let at = |scale: f64| {
+        fm.varying.as_ref().map_or(handle, |varying| {
+            let optical = size.filter(|_| varying.optical).map(|size| (OPTICAL_SIZE, size * (fm.scale * scale) as f32));
+            at_instance(handle, &varying.axes.iter().copied().chain(optical).chain(settings.iter().copied()).collect::<Vec<_>>())
+        })
+    };
+    let mut own = at(1.0);
+    if let Some(scale) = adjust.and_then(|adjust| with_font(own, |fm| adjust.scale(&fm.figures()))) {
+        own = register_scaled(at(scale), scale);
+    }
+    if own == handle && split == fm.split && adjust == fm.adjust {
         return handle;
     }
-    let key = format!("w:{handle}:{own}:{split:?}");
+    let key = format!("w:{handle}:{own}:{adjust:?}:{split:?}");
     if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
         return h;
     }
     // (…what the face is taken for, by its rule and in its stack, whatever its instance)
     let FontMetrics { weight, slanted, letters, varying, own_member, .. } = fm;
-    let set = with_font(own, |at| FontMetrics { weight, slanted, letters, varying, split, own_member, ..at.clone() });
+    let set = with_font(own, |at| FontMetrics { weight, slanted, letters, varying, adjust, split, own_member, ..at.clone() });
     keep(key, set)
 }
 
@@ -1313,6 +1407,13 @@ impl FontMetrics {
     pub(crate) fn varied_overrides(&self) -> Option<[Option<f64>; 3]> {
         self.varying.as_ref().map(|varying| varying.overrides)
     }
+    // …the `font-size-adjust` it is set under, and the figures that goes by…
+    pub(crate) fn adjust(&self) -> Option<Adjust> {
+        self.adjust
+    }
+    fn figures(&self) -> Figures {
+        Figures { x_height: Some(self.x_height), cap_height: self.cap_height.or(self.vertical.map(|v| v.asc)), zero: self.ascii[b'0' as usize], ideographic: self.ideographic }
+    }
     // …and the capitals it sets (`register_caps`).
     pub(crate) fn caps(&self) -> Caps {
         self.caps
@@ -1321,6 +1422,12 @@ impl FontMetrics {
     pub(crate) fn synthesis(&self) -> Synthesis {
         self.synthesis
     }
+}
+
+// How many times the size of the face `from` the face `to`, made of it, is drawn at.
+pub(crate) fn scale_from(from: i32, to: i32) -> f64 {
+    let [from, to] = [from, to].map(|handle| with_font(handle, |fm| fm.scale).unwrap_or(1.0));
+    if from > 0.0 { to / from } else { 1.0 }
 }
 
 // Run `f` with the FontMetrics for `handle`, or None when the handle is out of range / unusable. The
@@ -1396,7 +1503,7 @@ mod tests {
         let name = fixture("fixtures/fonts/variable.ttf");
         let varying = Varying { axes: vec![(WEIGHT, 400.0)], optical: false, overrides: [None; 3] };
         let handle = register_varying(register_path(&name), varying);
-        let set = |weight: usize| register_varied(handle, None, &[(WEIGHT, 100.0 + weight as f32 / 8.0)]);
+        let set = |weight: usize| register_varied(handle, None, &[(WEIGHT, 100.0 + weight as f32 / 8.0)], None);
         // (…a letter from the table every face has, and one from a table made for it)
         let measure = |handle: i32| with_font(handle, |fm| fm.measure_run(&[0x57, 0x3B1], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap();
         let handles: Vec<i32> = (0..6000).map(set).collect();
