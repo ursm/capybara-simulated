@@ -15,6 +15,28 @@
   its default whatever the weight, so text in one is now wider or narrower. An installed variable font is set at its nearest named
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
 
+### Navigation
+
+- Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.
+- A form submitted or a link followed after `history.back()` has its `navigate` event and its `beforeunload`, as the traversal has.
+- A page that reloads itself on every load no longer ends a visit in a `SystemStackError`.
+- An `<iframe>` and an `XMLHttpRequest` send the Referer of when they were inserted or sent, whatever referrer policy the script
+  sets next.
+
+### Network
+
+- A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
+  refused or not whatever the app's speed.
+- A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
+
+### Images
+
+- **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
+  one request to the app. An image another document of the page's origin has loaded is `complete` at once where it is cacheable,
+  and a copy of a loaded image in a document that loads none has no size.
+- **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
+  it gave up after 0.1 s once the page had loaded.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content

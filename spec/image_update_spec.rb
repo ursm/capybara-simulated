@@ -768,6 +768,19 @@ RSpec.describe 'update the image data' do
     expect(s).to have_css('#loaded', wait: 3)
   end
 
+  # …and any other of the page's, whose `load` may bring what the wait is for: it gave up after 0.1 s.
+  it 'keeps a wait polling while an image a script asked for is fetched' do
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']] if env['PATH_INFO'] == '/'
+
+      sleep 0.5
+      [200, {'content-type' => 'image/png'}, [small]]
+    })
+    s.visit '/'
+    s.execute_script("window.i = new Image(); i.onload = () => { document.body.append('shown') }; i.src = '/slow.png'")
+    expect(s).to have_text('shown', wait: 3)
+  end
+
   # What a request under way, and one many images wait for, come to: Chrome 159 and Firefox 162 both, 2026-12-28, where the
   # figures are not said to be one's.
   describe 'of requests under way' do

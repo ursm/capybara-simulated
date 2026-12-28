@@ -678,6 +678,9 @@ Firefox 162, but for those that give a date:
   has no `currentSrc`. A change of its `crossorigin`'s state, or an adoption, asks again for an image still coming, where HTML leaves a
   pending request of the same URL alone; one a document not fully active never asked for is `complete`; and the images of one URL and
   CORS mode under way are one request and one timing entry, `no-store` or not.
+- An image a page has loaded is `complete` at once in another document of its origin while the HTTP cache keeps it fresh, where
+  HTML's list of available images is each document's own; an image CSS names and an `<img>` of its URL are one request and one
+  timing entry; and a `cors` and a no-CORS request of one URL are made one after the other (`image_sharing_spec.rb`; 2026-12-28).
 - In css-animations-2 §4.2 (`style_engine_animations_spec.rb`; 2026-12-28): a keyframe made of several blocks comes where the last of
   them does, not the first, and takes no property a later keyframe of its offset has; and one that declares
   `animation-composition: replace` is apart from one that declares none.

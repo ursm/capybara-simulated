@@ -200,6 +200,7 @@ module Capybara
         'fontFileFromBytes'            => ->(b, bytes) { b.font_file_from_bytes(bytes) },
         'imageFetch'                   => ->(b, url, realm, plan) { b.image_fetch(url, plan, realm: realm) },
         'imageFetchStart'              => ->(b, url, realm, plan, began) { b.image_fetch_start(url, plan, realm, began) },
+        'imageFetchAbort'              => ->(b, id, now) { b.image_fetch_abort(id, now) },
         # A classic script's fetch as it begins (Browser#script_fetch_start): its slot `id`, and whether its server's time is
         # the page's (`excuse`, a parser-blocking script's).
         'scriptFetchStart'             => lambda {|b, r|

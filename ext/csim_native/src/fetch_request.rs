@@ -109,6 +109,14 @@ pub(crate) fn request_policy<'p>(own: &'p str, container: &'p str) -> &'p str {
     [own, container].into_iter().find(|p| !p.is_empty()).unwrap_or(crate::url_ops::DEFAULT_POLICY)
 }
 
+// The referrer and the referrer policy of a request the calling realm makes with its client's, as they are now.
+pub(crate) fn client_referrer(scope: &mut v8::PinScope<'_, '_>) -> (String, String) {
+    let cid = realm_id(scope);
+    let arena = &mut dom(scope).arena;
+    let referrer = crate::referrer::client_referrer_source(arena, cid).unwrap_or_else(|| "about:client".to_owned());
+    (referrer, request_policy("", arena.enter(cid).container_referrer_policy(cid)).to_owned())
+}
+
 // The host's description of a request (browser.rb `rack_fetch_request`): `fields`, and its client's facts after them.
 fn host_record<'s>(scope: &mut v8::PinScope<'s, '_>, mut fields: Vec<(&str, v8::Local<'s, v8::Value>)>, client: &Client) -> v8::Local<'s, v8::Object> {
     let ancestors: Vec<v8::Local<v8::Value>> = client.ancestors.iter().map(|a| optional(scope, a.as_deref())).collect();

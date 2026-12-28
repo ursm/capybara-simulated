@@ -447,11 +447,14 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     let active = arena.frame_realm(container);
     let reloaded = active.filter(|_| reload);
     // (…a reload's made by the document reloading, referred as its entry's request was: session_history.rs
-    // `frame_reload_referrer` — another's by the container's document, under the policy its `referrerpolicy` sets)
+    // `frame_reload_referrer` — another's by the container's document as it began: frame_navigation.rs `frame_referrer`)
     // (…and one that takes up its session history entry's as that entry's was: `RealmArena::frame_restores`)
     let (referrer, kept_origin) = match reloaded {
         Some(id) => (Some(crate::session_history::frame_reload_referrer(arena, id)), crate::session_history::frame_kept_origin(arena, id)),
-        None => arena.frame_restores(container).map_or((None, None), |(_, data)| (data.referred(true), data.text("origin").map(str::to_owned))),
+        None => match arena.frame_restores(container) {
+            Some((_, data)) => (data.referred(true), data.text("origin").map(str::to_owned)),
+            None => (Some(arena.frame_referrer(container)), None),
+        },
     };
     let embedder = arena.csp_request_check();
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));

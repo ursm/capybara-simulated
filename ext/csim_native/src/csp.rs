@@ -1421,6 +1421,23 @@ pub(crate) fn request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &
     flush(scope, cid);
     blocked
 }
+// …whether an image at `url` that realm `cid`'s document needs no request for, another having it, is its to show: what that
+// violates report-only reported, as a request would — and, blocked by an enforced one, nothing, which its request reports.
+pub(crate) fn image_shared(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return true;
+    }
+    let origin = arena.csp_self_origin();
+    let request = Request { url, destination: "image", ..Request::default() };
+    let policies = &arena.csp.policies;
+    if violated(policies, &request, origin.as_ref(), 0).iter().any(|&(i, _)| policies[i].disposition == Disposition::Enforce) {
+        return false;
+    }
+    arena.csp.request_blocked(&request, origin.as_ref());
+    flush(scope, cid);
+    true
+}
 
 // …a plugin's of no URL, an `<object>`'s or an `<embed>`'s chosen by its `type` alone: "it MUST be blocked if object-src's
 // value is 'none', but will otherwise be allowed" (§6.1.11) — an empty list, which matches nothing too, that value.
