@@ -37,6 +37,8 @@
   `brotli` (Firefox's, not Chrome's), with the bytes the browsers make of a small text and their errors for corrupt, cut
   short and trailing input. A `gzip` or `deflate` response that refers to bytes before its start fails to load too, where it
   had zeros for them.
+- A `deflate` response with no zlib header and more than three bytes after its data fails to load, and so does a `gzip` one
+  of a wrong header however short it is; one of the first byte alone is empty.
 - **`navigator.storage`**: `estimate()` counts what the origin's IndexedDB databases, caches and `localStorage` hold, against a
   quota of 10 GiB; `persist()` and `persisted()` answer `false`, as a headless Chrome does.
 
