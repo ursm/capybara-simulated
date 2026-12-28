@@ -2682,7 +2682,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     JS
     r = JSON.parse(out)
     expect(r['naturalWidth']).to eq(0)   # DOMParser docs never fetch resources
-    expect(r['complete']).to be false
+    expect(r['complete']).to be true     # …and have none to come (Chrome 159 and Firefox 162, 2026-12-28)
   end
 
   it 'resets natural size and re-arms loading when src is cleared' do

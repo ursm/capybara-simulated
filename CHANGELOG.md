@@ -549,6 +549,12 @@
   What is in a closed `<details>` or a `content-visibility: hidden` box intersects nothing until it is shown.
 - A lazy image that is being fetched (`<img loading="lazy">` near the viewport) no longer holds the page's `load`.
   One in a frame whose scripts are disabled (`sandbox`) is loaded wherever it is, and a change of its `loading` fires no second `load`.
+- **Many images of one URL are one request** and one Resource Timing entry, as in Chrome and Firefox, where the response says
+  `no-store` or a service worker answers it too. An image whose `crossorigin` changes while it is being fetched, or that goes
+  into another document, is asked for again; an image put off (`loading="lazy"`) has no `currentSrc`, and takes a picture the
+  page has loaded since with no request.
+- `complete` is true at once of an `<img srcset>` or one in a `<picture>` that `innerHTML` makes with a `src` the page has loaded,
+  and of an image in a `<template>` or a `DOMParser` document.
 - **An `<img>` moved into or out of a `<picture>` shows the source it has there.** A lazy image that has loaded once loads a new
   `src` at once wherever it is, and one put off loads the source that fits the window as it comes into view.
 - An image in a frame loads where its response arrives while the frame's parser waits for a script, and the page's `load` with it.

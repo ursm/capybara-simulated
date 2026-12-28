@@ -1139,10 +1139,11 @@ pub(crate) struct RealmArena {
     // Each image element's requests, from its first update (image_requests.rs).
     pub(crate) images: rustc_hash::FxHashMap<NodeId, crate::image_requests::ImageRequest>,
     // …the fetches of theirs the host makes on threads of its own, by the id it numbers them with, until it hands the
-    // result back (image_requests.rs `HostFetch`), each document's list of available images (`AvailableImages`), and the
-    // requests lazy loading put off, until they intersect the viewport (`imageLazyResume`).
+    // result back (image_requests.rs `HostFetch`), each document's list of available images (`AvailableImages`), those
+    // coming (`ComingImages`), and the requests lazy loading put off, until they intersect the viewport (`imageLazyResume`).
     pub(crate) image_fetches: rustc_hash::FxHashMap<u32, crate::image_requests::HostFetch>,
     pub(crate) available_images: crate::image_requests::AvailableImages,
+    pub(crate) coming_images: crate::image_requests::ComingImages,
     pub(crate) lazy_images: Vec<(NodeId, u32)>,
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
