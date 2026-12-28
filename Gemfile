@@ -5,10 +5,14 @@ gemspec
 gem 'nokogiri'
 
 group :development, :test do
-  gem 'flatware-rspec', '~> 2.4' # multi-process spec runs (`flatware rspec spec`); the WPT / capybara-shared gates are
-                                 # sharded to feed it, and it self-balances from the RSpec example-status file (see
-                                 # spec/support/example_persistence.rb — includes the fork discipline flatware requires).
-                                 # Pinned: Gemfile.lock is gitignored, so an unconstrained major bump would hit CI unbisectably.
+  # Multi-process spec runs (`flatware rspec spec`); the WPT / capybara-shared gates are sharded to feed it, and it
+  # self-balances from the RSpec example-status file (see spec/support/example_persistence.rb — includes the fork
+  # discipline flatware requires). 2.4.0 and the commit that lets Ruby 4.1 in, until a release has it; pinned, as
+  # Gemfile.lock is gitignored and a moving version would hit CI unbisectably.
+  git 'https://github.com/briandunn/flatware', ref: '5fbccda334ca44ee34f1f9800b037067ad0afc4d' do
+    gem 'flatware'
+    gem 'flatware-rspec'
+  end
   gem 'launchy'            # required by Capybara's shared save_and_open_page spec
   gem 'puma'               # for Capybara's :server tests (also used by spec helper)
   gem 'rack-test'
