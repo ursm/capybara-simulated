@@ -858,7 +858,7 @@ pub(crate) fn is_wide_char(cp: u32) -> bool {
 // Does `cp` draw with no advance of its own — a control, a soft hyphen, a joiner, a bidi control, a variation selector, a
 // combining mark? Every code point is decidable: the ranges below from structure, and the rest from
 // `\p{M}` (see the last arm).
-fn zero_width(cp: u32) -> bool {
+pub(crate) fn zero_width(cp: u32) -> bool {
     if cp < 0x20 {
         return true;
     }

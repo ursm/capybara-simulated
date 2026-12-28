@@ -34,6 +34,9 @@
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
 - **A character none of its `font-family` has is set in Times New Roman where that has it**, as in Chrome and Firefox, and only then in
   another installed font: Hebrew, Greek and Cyrillic in a CJK font were as wide as a monospace font's.
+- **`text-align-last` and `text-justify` are laid out**: the last line of a block, and one before a forced break, is aligned as it says.
+  A justified line has room beside each ideograph, kana and symbol, as in Chrome, and not at its spaces alone; `text-justify:
+  inter-character` puts it at every character, and `none` nowhere.
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.

@@ -1,0 +1,234 @@
+// CSS Text 3 §7's alignment and justification of a line: the alignment of a block's lines and of the last ones (`LineAlign`), and
+// where the room `justify` spreads goes in on one (`LineGaps`): at its white space and, as `text-justify` has it, between its
+// characters.
+use super::*;
+
+// Alignment codes (`LineAlign`), `START` and `END` through the direction of the line's paragraph.
+pub(crate) const ALIGN_LEFT: u8 = 0;
+pub(crate) const ALIGN_RIGHT: u8 = 1;
+pub(crate) const ALIGN_MIDDLE: u8 = 2;
+pub(crate) const ALIGN_JUSTIFY: u8 = 3;
+pub(crate) const ALIGN_START: u8 = 4;
+pub(crate) const ALIGN_END: u8 = 5;
+
+// How a block's lines are aligned, and those that no soft wrap ends: the last one, and one before a forced break (§7.2,
+// `text-align-last`).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(crate) struct LineAlign {
+    pub(crate) all: u8,
+    pub(crate) last: u8,
+}
+impl LineAlign {
+    pub(crate) fn every(align: u8) -> LineAlign {
+        LineAlign { all: align, last: align }
+    }
+    pub(crate) fn of(self, wrapped: bool) -> u8 {
+        if wrapped { self.all } else { self.last }
+    }
+    pub(crate) fn justifies(self) -> bool {
+        self.all == ALIGN_JUSTIFY || self.last == ALIGN_JUSTIFY
+    }
+}
+
+// `text-justify` (§7.3), a run's own: it is the characters' property.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Justify {
+    // At white space, and beside each ideograph, kana and symbol (`unicode::is_spread`): what Chrome does everywhere, and Firefox in
+    // Chinese and Japanese.
+    #[default]
+    Auto,
+    Never,
+    Words,
+    Characters,
+}
+
+// Where on a line some of its free room goes in: `x` as the pen had it, the first place in the line after a gap past it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LineGap {
+    pub(super) x: f64,
+    pub(super) kind: GapKind,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum GapKind {
+    // A space, wider,
+    Space,
+    // the room of the character that ends at this place in its run's text, after it,
+    After(usize),
+    // …and of the one that starts there, before it: of one that spreads after one that doesn't.
+    Before(usize),
+}
+// How far within its character a gap is, less than any place on a line is from another.
+const WITHIN: f64 = 1.0 / 256.0;
+
+// The gaps of the line being laid out, in the order of its content. None of one nothing justifies, which pays nothing for them.
+#[derive(Default)]
+pub(super) struct LineGaps {
+    on: bool,
+    placed: Vec<LineGap>,
+    // …what is one only once something follows it on the line: after its last character, and at the spaces a non-wrapping run or a
+    // word ends in. (Chrome: a `pre` run's trailing space at a wrap is the line's end and takes no share.)
+    held: Vec<LineGap>,
+    // Whether what the line ends in is a character with no room after it, or a box, beside which one that spreads has room before it too.
+    plain: bool,
+    // How many of them come before the piece of text about to go down,
+    pub(super) before: usize,
+    // …and before the last thing on the line that is no space.
+    pub(super) solid: usize,
+}
+impl LineGaps {
+    pub(super) fn new(on: bool) -> LineGaps {
+        LineGaps { on, ..LineGaps::default() }
+    }
+    pub(super) fn is_on(&self) -> bool {
+        self.on
+    }
+    pub(super) fn len(&self) -> usize {
+        self.placed.len()
+    }
+    pub(super) fn first(&self, count: usize) -> Vec<LineGap> {
+        self.placed[..count.min(self.placed.len())].to_vec()
+    }
+    pub(super) fn clear(&mut self) {
+        self.placed.clear();
+        self.held.clear();
+        (self.plain, self.before, self.solid) = (false, 0, 0);
+    }
+    // Something is on the line after those held: they are gaps.
+    pub(super) fn settle(&mut self) {
+        if self.on && !self.held.is_empty() {
+            self.placed.append(&mut self.held);
+        }
+    }
+    // A space goes down at `x`, and with it the room after the character it follows: a gap no sooner than the space is one.
+    pub(super) fn space(&mut self, x: f64, justify: Justify) {
+        if matches!(self.held.last(), Some(LineGap { kind: GapKind::After(_), .. })) {
+            self.settle();
+        }
+        if self.takes_space(justify) {
+            if justify == Justify::Characters && self.plain {
+                self.placed.push(LineGap { x, kind: GapKind::Space });
+            }
+            self.placed.push(LineGap { x, kind: GapKind::Space });
+            self.plain = false;
+        }
+    }
+    pub(super) fn hold_space(&mut self, x: f64, justify: Justify) {
+        if self.takes_space(justify) {
+            self.held.push(LineGap { x, kind: GapKind::Space });
+            self.plain = false;
+        }
+    }
+    fn takes_space(&mut self, justify: Justify) -> bool {
+        let takes = self.on && justify != Justify::Never;
+        self.plain |= !takes;
+        takes
+    }
+    // A box goes down.
+    pub(super) fn atomic(&mut self) {
+        self.settle();
+        (self.plain, self.solid) = (true, self.placed.len());
+    }
+    // The word `text[start..end]` of `run` goes down at `at`, what is held before it settled: its no-break spaces are gaps as any
+    // space is (§7.3), and so is the place after each of its characters that spreads, and before one that comes after one that doesn't.
+    pub(super) fn word(&mut self, run: &Run, text: &[u16], start: usize, end: usize, at: f64) -> Option<()> {
+        if !self.on {
+            return Some(());
+        }
+        self.before = self.placed.len() + self.held.len();
+        let word = &text[start..end];
+        let characters = run.justify == Justify::Characters;
+        if run.justify == Justify::Never || !characters && word.iter().all(|&u| u < 0xA0) {
+            self.atomic(); // (…no gap in it, and none beside it of its own)
+            return Some(());
+        }
+        let mut k = 0;
+        while k < word.len() {
+            let next = cluster_end(word, k, word.len(), true);
+            let c = code_point(word, k, next);
+            let pen = |to: usize| Some(at + measure_at(run, &word[..to], at)?);
+            if c == 0xA0 {
+                self.hold_space(pen(k)?, run.justify);
+            } else if crate::font::zero_width(c) {
+                self.settle();
+            } else if characters && !crate::unicode::is_cursive(c) || run.justify == Justify::Auto && crate::unicode::is_spread(c) {
+                self.settle();
+                if self.plain {
+                    self.placed.push(LineGap { x: pen(k)? + WITHIN, kind: GapKind::Before(start + k) });
+                }
+                if c != u32::from(IDEOGRAPHIC_SPACE) {
+                    self.solid = self.placed.len();
+                }
+                self.held.push(LineGap { x: pen(next)? - WITHIN, kind: GapKind::After(start + next) });
+                self.plain = false;
+            } else {
+                self.atomic();
+            }
+            k = next;
+        }
+        Some(())
+    }
+}
+
+// A stretch of a piece of text no room goes in within but at its spaces: its text, where its first glyph's advance starts and how far that
+// reaches, from the piece's left edge, each space of it `spaces` wide, and the room it has on its left and on its right, which its
+// box covers.
+#[derive(Clone, Copy)]
+pub(super) struct Stretch {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    // …how far the pen was past the piece's start
+    pub(super) pen: f64,
+    pub(super) left: f64,
+    pub(super) width: f64,
+    pub(super) spaces: usize,
+    pub(super) room: [f64; 2],
+}
+// The stretches of the piece `start..end` of a run's text, `w` wide from `x` with no room in it, each of its `gaps` `extra` wide. One that
+// reads from the right (`reversed`) has each of its characters' room on the right, as Chrome has — what is past the last of them on the
+// left where the next text of its line is (`turned`, a right-to-left one's), and beside the first where the line goes on there.
+pub(super) fn stretches(start: usize, end: usize, x: f64, w: f64, gaps: &[LineGap], extra: f64, reversed: bool, turned: bool) -> Vec<Stretch> {
+    let mut out: Vec<Stretch> = Vec::new();
+    let mut open = Stretch { start, end, pen: 0.0, left: 0.0, width: 0.0, spaces: 0, room: [0.0; 2] };
+    // (…how much room is before the stretch that is open)
+    let mut past = 0.0;
+    let mut close = |open: &mut Stretch, at: usize, pen: f64, after: f64| {
+        let width = pen - open.pen + open.spaces as f64 * extra;
+        out.push(Stretch { end: at, left: open.pen + past + open.room[0], width, room: [open.room[0], after], ..*open });
+        past += open.room[0] + open.spaces as f64 * extra + after;
+        *open = Stretch { start: at, pen, spaces: 0, room: [0.0; 2], ..*open };
+    };
+    for gap in gaps {
+        match gap.kind {
+            GapKind::Space => open.spaces += 1,
+            GapKind::Before(at) => {
+                if at > open.start {
+                    close(&mut open, at, gap.x - WITHIN - x, 0.0);
+                }
+                open.room[0] = extra;
+            }
+            GapKind::After(at) => close(&mut open, at, gap.x + WITHIN - x, extra),
+        }
+    }
+    if open.start < end {
+        close(&mut open, end, w, 0.0);
+    }
+    if reversed {
+        let whole = w + gaps.len() as f64 * extra;
+        // (…its characters from the right, each stretch's room after it on the left of it: that of the next one's on its right)
+        for stretch in &mut out {
+            stretch.left = whole - stretch.left - stretch.width;
+            stretch.room.reverse();
+        }
+        let last = out.len() - 1;
+        for k in 0..last {
+            out[k + 1].room[1] += std::mem::take(&mut out[k].room[0]);
+        }
+        let end = out[last].room[0];
+        if !turned && end > 0.0 {
+            out[last].room[0] = 0.0;
+            out.iter_mut().for_each(|stretch| stretch.left -= end);
+            out[0].room[1] += end;
+        }
+    }
+    out
+}

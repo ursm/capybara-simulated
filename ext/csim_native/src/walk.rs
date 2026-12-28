@@ -24,6 +24,7 @@ use crate::casing::{Cased, Language};
 use crate::colour_glyph::{Base, Palette};
 use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
+use crate::layout::justify::{ALIGN_END, ALIGN_JUSTIFY, ALIGN_LEFT, ALIGN_MIDDLE, ALIGN_RIGHT, ALIGN_START, Justify, LineAlign};
 use crate::unicode::Strictness;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -33,7 +34,7 @@ use rustc_hash::FxHashMap;
 use style::computed_value_flags::ComputedValueFlags;
 use style::computed_values::{
     box_sizing::T as BoxSizing, clear::T as Clear, direction::T as Direction, float::T as Float, hyphens::T as Hyphens,
-    overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign,
+    overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign, text_align_last::T as TextAlignLast, text_justify::T as TextJustify,
     white_space_collapse::T as WhiteSpaceCollapse, word_break::T as WordBreak,
 };
 use style::properties::ComputedValues;
@@ -2103,7 +2104,7 @@ struct RunLines {
     wrap: u8,
     indent: Spec,
     indent_bits: u32,
-    align: u8,
+    align: LineAlign,
 }
 
 // A mixed block's content as `mixed_block` breaks it up: runs of inline content, each with the pieces of broken inline
@@ -2241,7 +2242,8 @@ enum Pending {
     // `other_faces`)
     // (…and whether an inline box around it isolates it: `Run::isolated`)
     // (…and its text on a first line, where a `::first-line` has another `text-transform`)
-    Text { font: FontInfo, text: Vec<u16>, first: Option<Vec<u16>>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
+    // (…and where a justified line has its room: `Run::justify`)
+    Text { font: FontInfo, text: Vec<u16>, first: Option<Vec<u16>>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool, justify: Justify },
     // (…and its strut on a first line a `::first-line` styles: `FontInfo::first`)
     Open { plain: f64, ws: u8, entry: usize, first: Option<[f64; 2]> },
     Close { plain: f64, ws: u8, entry: usize, lands: bool },
@@ -4771,7 +4773,7 @@ impl<'a> Walk<'a> {
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { cased_from, ..Source::whole(id, CONTROL_VALUE) }]);
-        let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
+        let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false, justify: text_justify(owner) };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
@@ -6198,7 +6200,7 @@ impl<'a> Walk<'a> {
         let mut table = FxHashMap::default();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
+                Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated, justify } => {
                     // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
                     let drawn = |font: &FontInfo, shift: f64| (shift - font.alphabetic_drop(), [font.content_asc, font.content_h]);
                     self.run_texts.push(Some(text.into()));
@@ -6229,6 +6231,7 @@ impl<'a> Walk<'a> {
                         block_level: false,
                         central: font.central,
                         marked: crate::emphasis::beside(font.marks, font.size).map(|tall| tall > 0.0),
+                        justify,
                     };
                     let styled = font.first_font([shift, moved]).filter(|_| first);
                     let first = (styled.is_some() || cased.is_some()).then(|| {
@@ -6385,6 +6388,7 @@ impl<'a> Walk<'a> {
                             _ => None,
                         })).unwrap_or(false)
                     };
+                    let justify = text_justify(owner);
                     let transform = owner.get_inherited_text().text_transform;
                     let language = || self.parent_of(c).map_or(Language::Other, |p| Language::of(self.arena, p));
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
@@ -6411,8 +6415,9 @@ impl<'a> Walk<'a> {
                     let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let source = Source { flags, cased_from, ..part.unwrap_or(Source::whole(c, 0)) };
-                    if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
+                    if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated, justify: ljustify }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
+                            && *ljustify == justify
                             && *isolated == g.isolated
                             && *ls == shift
                             && *lws == ws_mode
@@ -6434,7 +6439,7 @@ impl<'a> Walk<'a> {
                         }
                     }
                     let (owners, sources) = (vec![(0, written_in)], vec![source]);
-                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
+                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated, justify });
                 }
                 NodeKind::Element => {
                     let cs = self.style(c)?;
@@ -7298,7 +7303,7 @@ pub(crate) fn fresh_record() -> Input {
         cell_rowspan: 0,
         caption_side: 0,
         rtl: 0,
-        text_align: 0,
+        text_align: LineAlign::default(),
         unicode_bidi: crate::bidi::BIDI_NORMAL,
         keeps_line: KEEPS_NO_LINE,
         marker_line: NO_MARKER,
@@ -7483,6 +7488,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         block_level: false,
         central: false,
         marked: [false; 2],
+        justify: Justify::Auto,
     }
 }
 // Two runs' fonts one run can hold.
@@ -8096,17 +8102,37 @@ fn indent(style: &ComputedValues) -> Result<(Spec, u32), &'static str> {
     let ti = &style.get_inherited_text().text_indent;
     Ok((spec(&ti.length)?, (if ti.hanging { 256 } else { 0 }) | (if ti.each_line { 512 } else { 0 })))
 }
-// A block's line alignment code (`Input::text_align`): 0 left, 1 right, 2 center, 3 justify — `start` and `end` folded
-// through its direction, or, where its paragraphs find their own (`plaintext`), kept for them to: 4 start, 5 end.
-pub(crate) fn line_align(style: &ComputedValues) -> u8 {
-    let (start, end) = if plaintext(style) { (4, 5) } else if starts_at_right(style) { (1, 0) } else { (0, 1) };
-    match style.get_inherited_text().text_align {
-        TextAlign::Left | TextAlign::MozLeft => 0,
-        TextAlign::Right | TextAlign::MozRight => 1,
-        TextAlign::Center | TextAlign::MozCenter => 2,
-        TextAlign::Justify => 3,
+// A block's line alignment (`Input::text_align`), `start` and `end` folded through its direction — but where its paragraphs find
+// their own (`plaintext`), kept for them to.
+pub(crate) fn line_align(style: &ComputedValues) -> LineAlign {
+    let (start, end) = if plaintext(style) { (ALIGN_START, ALIGN_END) } else if starts_at_right(style) { (ALIGN_RIGHT, ALIGN_LEFT) } else { (ALIGN_LEFT, ALIGN_RIGHT) };
+    let text = style.get_inherited_text();
+    let all = match text.text_align {
+        TextAlign::Left | TextAlign::MozLeft => ALIGN_LEFT,
+        TextAlign::Right | TextAlign::MozRight => ALIGN_RIGHT,
+        TextAlign::Center | TextAlign::MozCenter => ALIGN_MIDDLE,
+        TextAlign::Justify => ALIGN_JUSTIFY,
         TextAlign::Start => start,
         TextAlign::End => end,
+    };
+    let last = match text.text_align_last {
+        TextAlignLast::Auto if all == ALIGN_JUSTIFY => start,
+        TextAlignLast::Auto => all,
+        TextAlignLast::Start => start,
+        TextAlignLast::End => end,
+        TextAlignLast::Left => ALIGN_LEFT,
+        TextAlignLast::Right => ALIGN_RIGHT,
+        TextAlignLast::Center => ALIGN_MIDDLE,
+        TextAlignLast::Justify => ALIGN_JUSTIFY,
+    };
+    LineAlign { all, last }
+}
+fn text_justify(style: &ComputedValues) -> Justify {
+    match style.get_inherited_text().text_justify {
+        TextJustify::Auto => Justify::Auto,
+        TextJustify::None => Justify::Never,
+        TextJustify::InterWord => Justify::Words,
+        TextJustify::InterCharacter => Justify::Characters,
     }
 }
 // HTML's LEGACY alignment of a block's block-level children (`Input::legacy_align`: 1 center, 2 right, 3 left), which a

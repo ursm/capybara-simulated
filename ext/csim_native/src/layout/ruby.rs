@@ -8,6 +8,7 @@
 // Not modelled: a break inside a base, which a `white-space` that wraps on both the base and its annotation allows; an
 // annotation that hangs over the text after it where that then goes to the next line.
 use super::*;
+use crate::unicode::is_spread;
 
 // A unit's head in the grid stream (`Input::grid_start`).
 #[derive(Clone, Copy)]
@@ -173,7 +174,7 @@ impl Pass<'_> {
             f64::from(gaps)
         };
         let rtl = self.inputs[c].get().from_right();
-        match self.inputs[c].get().text_align {
+        match self.inputs[c].get().text_align.all {
             ALIGN_START if rtl => [free, 0.0],
             ALIGN_START => [0.0, free],
             ALIGN_BETWEEN if gaps() > 0.0 => [0.0; 2],
@@ -183,12 +184,6 @@ impl Pass<'_> {
     }
 }
 
-// Whether room goes in beside the character `c` when a line is spread: an ideograph, a kana or their punctuation, as
-// `text-justify: auto` does in such text (CSS Ruby 1 §4.3, CSS Text 3 §7.3; Chrome and Firefox have none between hangul, nor in
-// Latin but at its spaces).
-fn is_spread(c: u32) -> bool {
-    matches!(c, 0x2E80..=0x312F | 0x3190..=0xA4CF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF9F | 0x20000..=0x3FFFF)
-}
 // The first and the last character of a stretch of a spread line, `None` those of an atomic.
 type Edge = Option<u32>;
 fn edges_of(piece: &[u16]) -> [Edge; 2] {

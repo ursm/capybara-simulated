@@ -440,7 +440,7 @@ impl Walk<'_> {
         (r.pct_sizes, r.stretch_sizes, r.width_kw, r.height_kw) = ([nan; 6], [false; 6], 0, 0);
         (r.height_bound_kw, r.bound_kw, r.aspect, r.pct_h_decl) = ([0; 2], [0; 2], 0.0, false);
         (r.indent_px, r.indent_frac, r.indent_math) = (0.0, 0.0, crate::layout::NO_MATH);
-        r.text_align = align_code(style);
+        r.text_align = LineAlign::every(align_code(style));
         r.keeps_line = crate::layout::KEEPS_LINE_BOX;
         let spaced = self.keep_edge_spaces(rec, leads);
         self.join_lines(rec);

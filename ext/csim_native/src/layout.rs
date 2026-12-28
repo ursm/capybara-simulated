@@ -31,7 +31,10 @@ pub(crate) mod columns;
 use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, column_bound, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
 pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
+pub(crate) mod justify;
 pub(crate) mod ruby;
+pub(crate) use justify::{Justify, LineAlign};
+use justify::{ALIGN_END, ALIGN_JUSTIFY, ALIGN_MIDDLE, ALIGN_RIGHT, ALIGN_START, GapKind, LineGap, LineGaps, Stretch};
 use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
@@ -311,10 +314,9 @@ pub(crate) struct Input {
     // because it never runs a table sideways. KNOWN GAP: Chrome reverses the columns down a vertical table's
     // inline axis instead.
     pub(crate) rtl: u8,
-    // A text block's line alignment, PHYSICAL (the walk's `line_align` folds `start` / `end` through rtl):
-    // 0 left, 1 right, 2 center, 3 justify — or, in a block whose paragraphs find their own direction
-    // (`plaintext`), LOGICAL where it is `start` / `end`: 4 start, 5 end. It moves a line's content (`line_layout`).
-    pub(crate) text_align: u8,
+    // A text block's line alignment, PHYSICAL (the walk's `line_align` folds `start` / `end` through rtl) but in a block whose
+    // paragraphs find their own direction (`plaintext`). It moves a line's content (`line_layout`).
+    pub(crate) text_align: LineAlign,
     // A text block's `unicode-bidi` (bidi.rs `BIDI_*`, CSS Writing Modes 3 §2.4.1): `plaintext`, where each bidi
     // paragraph of its lines — up to a forced break — takes the direction of its first strong character
     // (`paragraph_rtl`), not the block's, and its lines start, align and indent from that side; `bidi-override` and
@@ -733,7 +735,7 @@ impl BitEq for f32 {
 macro_rules! bit_eq_by_eq {
     ($($t:ty),*) => { $(impl BitEq for $t { fn bit_eq(&self, o: &$t) -> bool { self == o } })* };
 }
-bit_eq_by_eq!(bool, u8, u16, i32, u32, u64, usize);
+bit_eq_by_eq!(bool, u8, u16, i32, u32, u64, usize, LineAlign, Justify);
 impl<T: BitEq, const N: usize> BitEq for [T; N] {
     fn bit_eq(&self, o: &[T; N]) -> bool {
         self.iter().zip(o).all(|(a, b)| a.bit_eq(b))
@@ -742,12 +744,12 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level, central, marked } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level, central, marked, justify } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
             && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && other_faces.map(f64::to_bits) == o.other_faces.map(f64::to_bits) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
             && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
-            && block_level.bit_eq(&o.block_level) && central.bit_eq(&o.central) && marked.bit_eq(&o.marked)
+            && block_level.bit_eq(&o.block_level) && central.bit_eq(&o.central) && marked.bit_eq(&o.marked) && justify.bit_eq(&o.justify)
     }
 }
 impl InlineBox {
@@ -1131,6 +1133,8 @@ pub(crate) struct Run {
     pub(crate) central: bool,
     // Whether a TEXT run has emphasis marks over it, and under it.
     pub(crate) marked: [bool; 2],
+    // Where a TEXT run takes the room of a justified line (`text-justify`).
+    pub(crate) justify: Justify,
 }
 
 impl Input {
@@ -2817,17 +2821,19 @@ struct PendingSpace {
     // is only what the space IS for the next word — its break opportunity, its metrics, and that a line
     // ending in it starts the next run's white space collapsed. `w` is 0 once placed.
     placed: bool,
+    // …and whether a justified line widens it: its run's.
+    justify: Justify,
 }
 
 // What the BLOCK decides about its lines — everything the runs do not carry themselves. They travel as one
-// value because they would otherwise be a row of interchangeable scalars at a 13-argument call: `ws_mode` and
-// `align` are both `u8`, and transposing them compiles clean while quietly making every `nowrap` block wrap.
+// value because they would otherwise be a row of interchangeable scalars at a 13-argument call: two `bool`s,
+// transposed, compile clean.
 #[derive(Clone, Copy)]
 struct LineStyle<'a> {
     // The BLOCK's own `white-space`, which is the only thing it still decides: whether the line may break at
     // all. A non-wrapping RUN forbids breaks inside itself; the opportunity BEFORE it is the block's to give.
     ws_mode: u8,
-    align:   u8,
+    align:   LineAlign,
     rtl:     bool,
     // (…its `unicode-bidi`: `Input::unicode_bidi`)
     unicode_bidi: u8,
@@ -3148,7 +3154,7 @@ fn line_layout(
     // its free space out over the gaps BEFORE its content ends, and everything on the line moves by the gaps that
     // precede it. Only boxes are written back, so only their offsets are settled here; the glyphs between them
     // are the painter's business.
-    let mut line_gaps: Vec<f64> = Vec::new();
+    let mut line_gaps = LineGaps::new(align.justifies());
     // The TEXT PIECES on the current line, where the pass asks for them (`TextRow`), settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
@@ -3156,8 +3162,6 @@ fn line_layout(
     // …and the run of the last of them, and whether that is white space alone (`note_white!`): recorded or not, as what goes
     // down on a line that reorders is up to it.
     let mut last_piece: Option<(usize, bool)> = None;
-    // …and how many of the line's justification gaps come before the piece about to go down.
-    let mut gaps_before = 0usize;
     let mut texts: Vec<TextRow> = Vec::new();
     // A piece of text that DRAWS went down at `$at`, `$w` wide: text `$start..$end` of run `$ri` (empty for a soft
     // hyphen's hyphen), inside the inline box `$inner` — whose `position: relative` offset moves its glyphs. That offset
@@ -3173,7 +3177,7 @@ fn line_layout(
             }
             let (rx, ry) = inner.map_or((0.0, 0.0), |fi| (frags[fi].ib.rel_x, frags[fi].ib.rel_y));
             // (…a hyphen after every gap the line has)
-            let gaps = if start == end { line_gaps.len() } else { gaps_before };
+            let gaps = if start == end { line_gaps.len() } else { line_gaps.before };
             // (…the white space before it is beside it)
             let last = last_piece.replace((ri, false));
             let after = line_pieces.last().filter(|p| recording && p.run == ri).map_or(at, |p| if p.white { p.x } else { p.x + p.w });
@@ -3357,30 +3361,16 @@ fn line_layout(
     let mut reach = [f64::INFINITY, f64::NEG_INFINITY];
     // The atomic runs placed on the current line (run index, x from the content edge), settled against the
     // line's top + ascent — and moved by the line's alignment — at close.
-    // …and the separators a NON-WRAPPING run ENDS in, held back: they are gaps only once a placement follows them
-    // on the line (a `pre` run's trailing space at a wrap is the line's end and takes no share, Chrome-measured).
-    // A line that closes discards them.
-    let mut tail_gaps: Vec<f64> = Vec::new();
-    // Every one of these is JUSTIFY's bookkeeping and nothing else reads it, so a block that does not justify
-    // pays nothing for it (rule 3: the hot path stays what it was).
-    let justifying = align == 3;
-    macro_rules! note_gap {
-        ($x:expr) => {{
-            if justifying {
-                line_gaps.push($x);
-            }
-        }};
-    }
     // A collapsible space goes down on the line and HANGS there until content follows it: its advance, and — a
     // real separator, not a zero-width opportunity — its justification gap and the index the hang began at. The preserved
     // spaces before it hang with it.
     macro_rules! hang_space {
-        ($sep:expr, $w:expr) => {{
+        ($sep:expr, $w:expr, $justify:expr) => {{
             if $sep {
                 if hang_gap.is_none() {
                     hang_gap = Some(line_gaps.len());
                 }
-                note_gap!(band_l!(total) + line_x);
+                line_gaps.space(band_l!(total) + line_x, $justify);
             }
             if hang == 0.0 {
                 hang_at = band_l!(total) + line_x;
@@ -3398,42 +3388,9 @@ fn line_layout(
         () => {{
             let p = pending_space.filter(|p| p.sep && !p.placed);
             if let Some(p) = p {
-                hang_space!(true, p.w);
+                hang_space!(true, p.w, p.justify);
             }
             p
-        }};
-    }
-    // A placement that is not an edge and does not hang turns the held-back separators into real gaps.
-    macro_rules! flush_tail_gaps {
-        () => {{
-            if justifying && !tail_gaps.is_empty() {
-                line_gaps.append(&mut tail_gaps);
-            }
-        }};
-    }
-    // A NO-BREAK SPACE is no break opportunity, but it IS a justification gap — CSS Text 3 §8.1, and Chrome
-    // widens one like an ordinary space, in any placed unit holding one. The pen
-    // inside the placed text is where it sits. …and one the unit ENDS in is held back like any trailing
-    // separator (`tail_gaps`): it is a gap once something follows it on the line, and nothing where the line
-    // wraps right after it — `aa&nbsp;` closing a justified line spreads nothing over its own end.
-    macro_rules! note_nbsp_gaps {
-        ($run:expr, $slice:expr, $base:expr) => {{
-            let s: &[u16] = $slice;
-            if justifying {
-                gaps_before = line_gaps.len() + tail_gaps.len();
-                if s.contains(&0xA0) {
-                    for j in 0..s.len() {
-                        if s[j] == 0xA0 {
-                            let pen = $base + measure_at($run, &s[..j], $base)?;
-                            tail_gaps.push(pen);
-                        } else {
-                            flush_tail_gaps!();
-                        }
-                    }
-                } else {
-                    flush_tail_gaps!(); // (a word is a non-separator throughout)
-                }
-            }
         }};
     }
     let mut line_atomics: Vec<(usize, f64, usize, usize, usize, f64)> = Vec::new();
@@ -3606,15 +3563,15 @@ fn line_layout(
                 crate::bidi::LineOrder::new(&line_segs, boxes.clone(), &clones, origin, origin + end, line_rtl.get()).cloned_width()
             };
             let free = line_w(total) - end - parted;
-            // `justify` (align 3) spreads the free space over this line's gaps — only a line that WRAPPED, with
-            // room to give and a gap that is not the hanging one at its end (CSS Text 3 §7.1; the last line and
-            // one a `<br>` or a newline ends keep their natural spacing). A line it leaves alone is START-aligned.
+            let align = align.of($wrap);
+            // `justify` spreads the free space over this line's gaps, where it has room to give and a gap that is not the
+            // hanging one at its end (CSS Text 3 §7.1). A line it leaves alone is START-aligned.
             // The hanging gaps are the ones the line ENDS with, which is a question about ORDER —
             // `line_gaps` is pushed in flow order — not about x: a negative horizontal margin can carry a
             // later gap to a smaller coordinate, and a coordinate cut then keeps it and drops one before it.
-            let gaps: Vec<f64> = if justifying && $wrap && free > 0.0 && line_placed {
+            let gaps: Vec<LineGap> = if align == ALIGN_JUSTIFY && free > 0.0 && line_placed {
                 let hangs = pre_gap.filter(|_| hang_pre > 0.0).or(hang_gap).unwrap_or(line_gaps.len());
-                line_gaps[..hangs.min(line_gaps.len())].to_vec()
+                line_gaps.first(hangs)
             } else {
                 Vec::new()
             };
@@ -3644,7 +3601,7 @@ fn line_layout(
             // after a space the line has not placed yet (`pending_w`), so its gap count is not the one taken
             // when it was recorded. It keeps the coordinate rule: the gaps before its x. (KNOWN GAP: where that
             // rule is wrong — a marker whose x a margin or offset carried across a gap — see the campaign note.)
-            let spread_at = |x: f64| gaps.iter().filter(|&&g| g < x).count() as f64 * extra;
+            let spread_at = |x: f64| gaps.iter().filter(|g| g.x < x).count() as f64 * extra;
             let shift_at = |x: f64| if extra > 0.0 { lead + spread_at(x) } else { dx };
             // On a line that reorders, every position goes through its VISUAL order first (bidi.rs `LineOrder`) — read in the
             // line's justified extent, as the spread is a question about logical order — and then moves by the lead, and by the
@@ -3708,11 +3665,16 @@ fn line_layout(
                 }
             }
             for LinePiece { run: ri, start, end, x, after: white_from, w, rel: [rx, ry], levels: [mut level, mut before, mut after], item, follows, hung, gaps_before, white } in line_pieces.drain(..) {
-                let inside = if extra > 0.0 { gaps.iter().skip(gaps_before).filter(|&&g| g >= x && g < x + w).count() } else { 0 };
-                let justify = if inside > 0 { extra } else { 0.0 };
+                // (…consecutive, as they are in the order of the text)
+                let inside: &[LineGap] = if extra > 0.0 {
+                    let of_it = |g: &LineGap| g.x >= x && g.x < x + w;
+                    let from = gaps.iter().skip(gaps_before).position(of_it).map_or(gaps.len(), |at| gaps_before + at);
+                    &gaps[from..from + gaps[from..].iter().take_while(|g| of_it(g)).count()]
+                } else {
+                    &[]
+                };
                 let this_line = texts.len() > line_rows;
-                let (on_line, wrapped) = ((texts.len() - line_rows) as f64, if $wrap { 1.0 } else { 0.0 });
-                let width = w + inside as f64 * extra;
+                let wrapped = if $wrap { 1.0 } else { 0.0 };
                 // (…white space alone may stand after what hangs, where a word never does, wherever a negative margin took it)
                 let left = match &order {
                     Some(o) if white => {
@@ -3725,29 +3687,48 @@ fn line_layout(
                     None => x + shift_box(gaps_before),
                 };
                 let space_after = x + w < hang_end - 0.01;
-                let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|&g| g >= x + w - 0.01));
+                let spreads = x + w < line_end - 0.01 && (extra == 0.0 || gaps.iter().any(|g| g.kind == GapKind::Space && g.x >= x + w - 0.01));
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if space_after { BESIDE_AFTER } else { 0 } | if space_after && !spreads { BESIDE_PLAIN } else { 0 };
                 let beside = beside | if styles_line(line_no) { ON_FIRST_LINE } else { 0 } | if white { WHITE_ALONE } else { 0 };
-                let mut row = [0.0; TEXT_ROW_LEN];
-                row[..16].copy_from_slice(&[ri as f64, start as f64, end as f64, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
-                row[TEXT_ROW_SPREAD] = extra;
-                match &order {
-                    Some(o) => row[TEXT_ROW_SPACES..TEXT_ROW_ROOM].copy_from_slice(&o.spaces(item)),
-                    None => row[TEXT_ROW_SPACES] = white_from - x,
-                }
-                // (…a `break-spaces` run's spaces are text on the line, as its words are)
-                let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
-                let spaced = |at: f64| unspaced == 0.0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
-                // (…of one level, and never a right-to-left one, whose next piece is on its left)
-                match texts.last_mut().filter(|l| !white && this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
-                    Some(last) => {
-                        last[2] = end as f64;
-                        last[6] = row[3] + row[6] - last[3];
-                        last[10] = f64::from(last[10] as u8 & (BESIDE_BEFORE | ON_FIRST_LINE) | beside & (BESIDE_AFTER | BESIDE_PLAIN));
-                        last[15] = row[15];
-                        last[TEXT_ROW_SPACES + 1] = row[3] + row[TEXT_ROW_SPACES + 1] - last[3];
+                let several;
+                let whole = [Stretch { start, end, pen: 0.0, left: 0.0, width: w + inside.len() as f64 * extra, spaces: inside.len(), room: [0.0; 2] }];
+                let stretches = if inside.iter().all(|g| g.kind == GapKind::Space) {
+                    &whole[..]
+                } else {
+                    several = justify::stretches(start, end, x, w, inside, extra, level % 2 == 1, line_rtl.get());
+                    &several[..]
+                };
+                for (k, stretch) in stretches.iter().enumerate() {
+                    let on_line = (texts.len() - line_rows) as f64;
+                    let beside = beside | if k > 0 { BESIDE_BEFORE } else { 0 };
+                    let beside = if k + 1 < stretches.len() { beside & !BESIDE_PLAIN | BESIDE_AFTER } else { beside };
+                    let left = left + stretch.left;
+                    let justify = if stretch.spaces > 0 { extra } else { 0.0 };
+                    let mut row = [0.0; TEXT_ROW_LEN];
+                    row[..16].copy_from_slice(&[ri as f64, stretch.start as f64, stretch.end as f64, left + rx, total + ry, total + over_of(hung) + ry, stretch.width + stretch.room[1], justify, x + stretch.pen, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(if k > 0 { level } else { before }), f64::from(if k + 1 < stretches.len() { level } else { after })]);
+                    row[TEXT_ROW_SPREAD] = if runs[ri].justify == Justify::Never { 0.0 } else { extra };
+                    let spaces = match &order {
+                        Some(o) => o.spaces(item),
+                        None => [white_from - x, 0.0],
+                    };
+                    // (…the white space on either side of the piece, beside its first cell and its last)
+                    row[TEXT_ROW_SPACES] = if k == 0 { spaces[0] - stretch.left } else { 0.0 };
+                    row[TEXT_ROW_SPACES + 1] = if k + 1 == stretches.len() { spaces[1] - if order.is_some() { stretch.left } else { 0.0 } } else { 0.0 };
+                    row[TEXT_ROW_ROOM..TEXT_ROW_MARKS].copy_from_slice(&stretch.room);
+                    // (…a `break-spaces` run's spaces are text on the line, as its words are)
+                    let unspaced = f64::from(u8::from(!breaks_spaces(runs[ri].ws_mode)));
+                    let spaced = |at: f64| unspaced == 0.0 || run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
+                    // (…of one level, and never a right-to-left one, whose next piece is on its left)
+                    match texts.last_mut().filter(|l| !white && this_line && extra == 0.0 && l[0] == row[0] && l[2] + unspaced == start as f64 && l[5] == row[5] && l[13] == row[13] && l[15] == row[13] && level % 2 == 0 && spaced(l[2])) {
+                        Some(last) => {
+                            last[2] = end as f64;
+                            last[6] = row[3] + row[6] - last[3];
+                            last[10] = f64::from(last[10] as u8 & (BESIDE_BEFORE | ON_FIRST_LINE) | beside & (BESIDE_AFTER | BESIDE_PLAIN));
+                            last[15] = row[15];
+                            last[TEXT_ROW_SPACES + 1] = row[3] + row[TEXT_ROW_SPACES + 1] - last[3];
+                        }
+                        None => texts.push(row),
                     }
-                    None => texts.push(row),
                 }
             }
             // …and the room it has, where what is past that is cut.
@@ -3835,7 +3816,6 @@ fn line_layout(
             {
                 (hang_gap, now, now_texts) = (None, runs, run_texts);
             }
-            tail_gaps.clear();
             if on_line && counts_lines {
                 lines.push(CountedLine { top: total, baseline: total + line_base, bottom: total + line_h });
             }
@@ -4271,7 +4251,7 @@ fn line_layout(
                                 (after, opens) = (After::Nothing, false);
                             }
                             pending_space = if no_wrap {
-                                Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: false, sep: false, placed: false })
+                                Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: false, sep: false, placed: false, justify: run.justify })
                             } else {
                                 None
                             };
@@ -4322,7 +4302,7 @@ fn line_layout(
                                     // opportunity. Whether it breaks is ITS OWN mode's to say (`!no_wrap`).
                                     shy_pending = None;
                                     (after, opens) = (After::Nothing, false); // …as above: one barrier, and this is it now
-                                    pending_space = Some(PendingSpace { w: space_w, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: true, placed: false });
+                                    pending_space = Some(PendingSpace { w: space_w, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: true, placed: false, justify: run.justify });
                                     body_space = no_wrap;
                                     line_has_content = true;
                                 }
@@ -4553,7 +4533,7 @@ fn line_layout(
                                         if let Some(ps) = pending_space.take() {
                                             let (w, extent) = (ps.w, ps.extent);
                                             if ps.sep && !ps.placed {
-                                                note_gap!(band_l!(total) + line_x); // (a placed one noted it)
+                                                line_gaps.space(band_l!(total) + line_x, ps.justify); // (a placed one noted it)
                                             }
                                             line_x += w;
                                             grow!(extent);
@@ -4568,7 +4548,7 @@ fn line_layout(
                                         // flushes the tail it follows — and stay held past a wrapping run's
                                         // preserved spaces, which are white space and not content.
                                         if no_wrap && !body_started {
-                                            flush_tail_gaps!();
+                                            line_gaps.settle();
                                             body_started = true;
                                         }
                                         // Measured HERE, after the waiting space and the open edges have moved
@@ -4582,20 +4562,20 @@ fn line_layout(
                                         };
                                         // …a justification gap of its own — held back while the run is placed
                                         // WHOLE, where the separators it ENDS in are the line's end until
-                                        // something follows them (`tail_gaps`).
-                                        if justifying {
+                                        // something follows them (`LineGaps::held`).
+                                        if line_gaps.is_on() {
                                             // (…as a tab a `break-spaces` line ends in is: Chrome and Firefox)
                                             if no_wrap || spaces_break && text[i] == 0x09 {
-                                                tail_gaps.push(band_l!(total) + line_x);
+                                                line_gaps.hold_space(band_l!(total) + line_x, run.justify);
                                             } else {
                                                 if spaces_break {
-                                                    flush_tail_gaps!();
+                                                    line_gaps.settle();
                                                 }
                                                 if hang_pre == 0.0 {
                                                     pre_gap = Some(line_gaps.len());
                                                 }
-                                                gaps_before = line_gaps.len();
-                                                line_gaps.push(band_l!(total) + line_x);
+                                                line_gaps.before = line_gaps.len();
+                                                line_gaps.space(band_l!(total) + line_x, run.justify);
                                             }
                                         }
                                         let (at, to) = advance!(adv);
@@ -4629,7 +4609,7 @@ fn line_layout(
                                         // the advance is already on the line.
                                         shy_pending = None;
                                         (after, opens) = (After::Nothing, false);
-                                        pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: false, placed: false });
+                                        pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: false, placed: false, justify: run.justify });
                                     }
                                     _ => return None, // \r / \f — not modelled
                                 }
@@ -4697,9 +4677,9 @@ fn line_layout(
                         let width = measure_word(run, word)?;
                         // `space_before` is the ADVANCE that is waiting; `space_breaks` is whether it opens a
                         // line here, which is the mode of the run that queued it.
-                        let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                            Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
-                            None => (false, 0.0, NO_EXTENT, false, false, false),
+                        let (space_before, sw, space_extent, space_breaks, space_sep, space_placed, space_justify) = match pending_space.take() {
+                            Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed, p.justify),
+                            None => (false, 0.0, NO_EXTENT, false, false, false, Justify::Auto),
                         };
                         let inside_body = std::mem::take(&mut body_space) && space_sep && !space_placed;
                         // A word glued to the previous one across a run boundary — no space between, a mixed-font
@@ -4724,15 +4704,13 @@ fn line_layout(
                                 // (…the body's FIRST piece where it leads it: what was held back before the run is
                                 // flushed then, and not with the space's own gap.)
                                 if !body_started {
-                                    flush_tail_gaps!();
+                                    line_gaps.settle();
                                     body_started = true;
                                 }
-                                if justifying {
-                                    tail_gaps.push(band_l!(total) + line_x);
-                                }
-                                hang_space!(false, sw);
+                                line_gaps.hold_space(band_l!(total) + line_x, space_justify);
+                                hang_space!(false, sw, space_justify);
                             } else {
-                                hang_space!(space_sep && !space_placed, sw);
+                                hang_space!(space_sep && !space_placed, sw, space_justify);
                             }
                         }
                         // IN-WORD BREAKING (`overflow-wrap: break-word|anywhere` / `word-break: break-all`): a word
@@ -4982,11 +4960,11 @@ fn line_layout(
                                     }
                                     settle_pending_oofs!();
                                     flush_open_edges!();
-                                    flush_tail_gaps!();
+                                    line_gaps.settle();
                                     // (…the piece's own text, a soft hyphen it ends in left out: zero-wide and no content,
                                     // it must not make an NBSP before it an inner gap.)
                                     let gap_end = u + ulen - trailing_shys(&text[u..u + ulen]);
-                                    note_nbsp_gaps!(run, &text[u..gap_end], band_l!(total) + line_x);
+                                    line_gaps.word(run, text, u, gap_end, band_l!(total) + line_x)?;
                                     let (at, to) = advance!(cw);
                                     if gap_end > u {
                                         note_text!(ri, u, gap_end, at, cw, open.last().map(|o| o.frag));
@@ -5000,7 +4978,7 @@ fn line_layout(
                                         hang_pre = 0.0;
                                     }
                                     if past_end > 0.0 && hang_pre == 0.0 {
-                                        pre_gap = Some(line_gaps.len());
+                                        pre_gap = Some(line_gaps.solid);
                                     }
                                     hang_pre += past_end;
                                     wide_hang = past_end > 0.0;
@@ -5012,7 +4990,7 @@ fn line_layout(
                                     // …and the soft hyphen's own piece where it shows, as in Chrome (a fragment of its
                                     // own: `getClientRects` counts it); where it does not, it waits for the next break.
                                     if let Some(hy) = hyphen {
-                                        flush_tail_gaps!(); // (…content, which makes an NBSP held before it a gap)
+                                        line_gaps.settle(); // (…content, which makes an NBSP held before it a gap)
                                         let (at, to) = advance!(hy);
                                         note_text!(ri, pend, pend, at, hy, open.last().map(|o| o.frag));
                                         note_open!(at, to, false);
@@ -5033,7 +5011,7 @@ fn line_layout(
                             (after, opens) = (after.text(&text[..i], within, !no_wrap), false);
                             if units.ends_at(text[i - 1].into()) {
                                 after = After::Nothing;
-                                pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: true, sep: false, placed: false });
+                                pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: true, sep: false, placed: false, justify: run.justify });
                             }
                         } else {
                             let ow = unplaced(&open);
@@ -5066,9 +5044,9 @@ fn line_layout(
                             flush_open_edges!();
                             // (…a later piece of a run placed whole flushes at its first non-separator, below.)
                             if !(no_wrap && body_started) {
-                                flush_tail_gaps!();
+                                line_gaps.settle();
                             }
-                            note_nbsp_gaps!(run, &text[start..i], band_l!(total) + line_x);
+                            line_gaps.word(run, text, start, i, band_l!(total) + line_x)?;
                             body_started = true;
                             let (at, to) = advance!(width);
                             note_text!(ri, start, i, at, width, open.last().map(|o| o.frag));
@@ -5104,15 +5082,15 @@ fn line_layout(
                 let space_after = if spaced { run.ws } else { 0.0 };
                 let mut width = run.metric - space_after;
                 let ends_in = base.map_or(After::Atomic, |text| After::Nothing.text(text, Within::Nowhere, false));
-                let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                    Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
-                    None => (false, 0.0, NO_EXTENT, false, false, false),
+                let (space_before, sw, space_extent, space_breaks, space_sep, space_placed, space_justify) = match pending_space.take() {
+                    Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed, p.justify),
+                    None => (false, 0.0, NO_EXTENT, false, false, false, Justify::Auto),
                 };
                 let space_is_hard = space_before && !space_breaks;
                 let space_on_line = space_before && line_placed;
                 let mut broke = false;
                 if space_on_line {
-                    hang_space!(space_sep && !space_placed, sw); // …an OPPORTUNITY is no gap (see `PendingSpace`)
+                    hang_space!(space_sep && !space_placed, sw, space_justify); // …an OPPORTUNITY is no gap (see `PendingSpace`)
                 }
                 let ow = unplaced(&open);
                 // A soft wrap may fall before an atomic at a space before it, whose own box's `white-space` gives
@@ -5152,7 +5130,7 @@ fn line_layout(
                 flush_open_edges!();
                 // …and the separators a preceding non-wrapping run ENDED in are gaps now that this box follows
                 // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
-                flush_tail_gaps!();
+                line_gaps.atomic();
                 // (…a ruby's annotation over no text where the line starts)
                 let lead = if base.is_some() && !line_has_content { run.ls } else { 0.0 };
                 width += lead;
@@ -5186,13 +5164,13 @@ fn line_layout(
                     // (…on the line already, in the boxes the ruby is in: hung there until content follows it)
                     let from = band_l!(total) + line_x;
                     space_segs = line_segs.len();
-                    hang_space!(true, space_after);
+                    hang_space!(true, space_after, run.justify);
                     let to = band_l!(total) + line_x;
                     note_open!(from, to, true);
                     if let Some(levels) = &bidi {
                         line_segs.push(crate::bidi::Placed { at: from, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Space, before: 0, after: 0 });
                     }
-                    pending_space = Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: !ws_modes(run.ws_mode)?.0, sep: true, placed: true });
+                    pending_space = Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: !ws_modes(run.ws_mode)?.0, sep: true, placed: true, justify: run.justify });
                 }
                 boundary_depth = open.len();
                 shy_pending = None; // …the one opportunity: it replaces a soft hyphen's
@@ -5361,7 +5339,7 @@ fn line_layout(
     // — a line of no height, beside no float below its top.
     let empty = {
         let (left, right) = if floats.borrow().is_empty() { (cl, cl + content_w) } else { float_band(&floats.borrow(), top + total, 0.0, cl, cr) };
-        left - cl - raw_band_l(total) + align_shift(align, line_rtl.get(), right - left - indent_now.get())
+        left - cl - raw_band_l(total) + align_shift(align.last, line_rtl.get(), right - left - indent_now.get())
     };
     for (ci, x, rx, y, ..) in line_oofs.drain(..) {
         oofs.push((ci, x + empty + rx, y, 0.0, false));
@@ -5427,15 +5405,15 @@ fn line_layout(
 }
 // How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
-// overflow hangs off the LEFT, so the shift goes negative. `start` / `end` (4 / 5) are resolved against the paragraph's
+// overflow hangs off the LEFT, so the shift goes negative. `start` / `end` are resolved against the paragraph's
 // direction, and a `justify` line whose gaps do not spread starts at the inline-start edge, which in rtl is the far one.
 pub(crate) fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
     let free = if free.abs() < LAYOUT_UNIT { 0.0 } else { free }; // (…none in a box its text alone sizes, rounded up)
     match (align, rtl) {
-        (1 | 3 | 4, true) => free,
-        (1 | 5, false) => free.max(0.0),
-        (2, true) => (free / 2.0).min(free),
-        (2, false) => (free / 2.0).max(0.0),
+        (ALIGN_RIGHT | ALIGN_JUSTIFY | ALIGN_START, true) => free,
+        (ALIGN_RIGHT | ALIGN_END, false) => free.max(0.0),
+        (ALIGN_MIDDLE, true) => (free / 2.0).min(free),
+        (ALIGN_MIDDLE, false) => (free / 2.0).max(0.0),
         (_, true) => free.min(0.0),
         _ => 0.0,
     }
@@ -8108,7 +8086,7 @@ fn measure_contents(
             let floats_before = fc.items.len();
             match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids), marker: n.marker_line, cuts: n.cuts_lines || line_clamping()}) {
                 Some(mut ll) => {
-                    if n.text_align >= ruby::ALIGN && ruby::spread(&mut ll, local, &run_texts[rs..re], content_w, n.text_align, n.from_right()).is_none() {
+                    if n.text_align.all >= ruby::ALIGN && ruby::spread(&mut ll, local, &run_texts[rs..re], content_w, n.text_align.all, n.from_right()).is_none() {
                         failed.set(true);
                     }
                     let mut line_boxes = ll.lines.len();
@@ -8347,7 +8325,7 @@ fn measure_contents(
             } else {
                 let indent = if !has_child != n.indent_hanging { bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w) } else { 0.0 };
                 let (left, right) = float_band(&ctx.items, at, 0.0, cl, cr);
-                left + if rtl { 0.0 } else { indent } + align_shift(n.text_align, rtl, right - left - indent)
+                left + if rtl { 0.0 } else { indent } + align_shift(n.text_align.last, rtl, right - left - indent)
             };
             boxes[c].y = at;
             continue;
@@ -13861,7 +13839,7 @@ mod tests {
             cell_rowspan: 1,
             caption_side: 0,
             rtl: 0,
-            text_align: 0,
+            text_align: LineAlign::default(),
             unicode_bidi: crate::bidi::BIDI_NORMAL,
             keeps_line: KEEPS_NO_LINE,
             marker_line: NO_MARKER,
