@@ -135,7 +135,12 @@ impl LineGaps {
         }
         self.before = self.placed.len() + self.held.len();
         let word = &text[start..end];
-        self.text(word, start, run.justify, |to| Some(at + measure_at(run, &word[..to], at)?))
+        // (…from where the pen was last asked for, which is never behind)
+        let (mut read, mut pen) = (0, at);
+        self.text(word, start, run.justify, |to| {
+            pen += measure_at(run, &word[std::mem::replace(&mut read, to)..to], pen)?;
+            Some(pen)
+        })
     }
     // The box of a ruby goes down from `at` to `to`, its base's text `base` with gaps in it as if it were on the line itself (Chrome and
     // Firefox), or a box with none: how many are before it, and in it.
@@ -162,7 +167,7 @@ impl LineGaps {
     // The gaps of the text `word`, `start` into its run's, whose first `k` characters the pen is past at `pen(k)`: its no-break
     // spaces, as any space is (§7.3), and the place after each of its characters that spreads, and before one that comes after one
     // that doesn't.
-    fn text(&mut self, word: &[u16], start: usize, justify: Justify, pen: impl Fn(usize) -> Option<f64>) -> Option<()> {
+    fn text(&mut self, word: &[u16], start: usize, justify: Justify, mut pen: impl FnMut(usize) -> Option<f64>) -> Option<()> {
         let characters = justify == Justify::Characters;
         if justify == Justify::Never || !characters && word.iter().all(|&u| u < 0xA0) {
             self.atomic(); // (…no gap in it, and none beside it of its own)

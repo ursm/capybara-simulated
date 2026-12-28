@@ -96,7 +96,7 @@ pub(crate) fn names<'e>(arena: &RealmArena, engine: Option<&'e StyleEngine>, ele
 }
 // What a marker of a counter style writes for its item's `list-item` counter at `value`, its suffix included.
 pub(crate) fn type_text(style: &CounterStyle, item: &ComputedValues, value: i64, names: &Names) -> Vec<u16> {
-    let rtl = item.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
+    let rtl = !item.writing_mode.is_bidi_ltr();
     crate::counter_styles::marker_text(style, value, rtl, names).encode_utf16().collect()
 }
 // A list item's `::marker` style: the one a walk computed at or after the item's last stamp (`RealmArena::marker_styles`),

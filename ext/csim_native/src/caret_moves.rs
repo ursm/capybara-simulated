@@ -5,7 +5,6 @@
 // they wrap, and in any other text control the edit that moves it (text_selection.rs `EDIT_*`). The bindings set the
 // selection to what it answers, which fires its `selectionchange` (form-fields.js).
 
-
 use crate::dom::{dom, realm, realm_id, register, NodeId, NodeKind, RealmArena};
 use crate::keys::{MOVE_CHAR, MOVE_EXTEND, MOVE_FORWARD, MOVE_LINE, MOVE_LINE_EDGE, MOVE_PAGE, MOVE_WHOLE, MOVE_WORD, SCROLL_FORWARD, SCROLL_PAGE};
 use crate::text_selection::{Direction, EDIT_AT_SELECTION};

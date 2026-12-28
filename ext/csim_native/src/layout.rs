@@ -11574,7 +11574,10 @@ fn intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &
 }
 // …box `i`'s intrinsic widths in its own frame: its min-content and max-content inline sizes.
 fn frame_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
-    remembered_widths(i, IwMemo::key(&inputs[i].get()), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
+    let n = inputs[i].get();
+    // (…a ruby's own by whether its parts' first lines are a `::first-line`'s)
+    let styled = n.display == DISPLAY_RUBY && children[i].iter().any(|&part| inputs[part].get().first_line);
+    remembered_widths(i, IwMemo::key(&n).wrapping_add(if styled { 9 } else { 0 }), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
 }
 // …`answer`'s, asked once a pass for each `key`.
 fn remembered_widths(i: usize, key: u64, answer: impl FnOnce() -> Widths) -> Widths {

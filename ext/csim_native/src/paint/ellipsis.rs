@@ -143,7 +143,7 @@ impl Painter<'_> {
         items.sort_by(|(_, a), (_, b)| a[0].total_cmp(&b[0]));
         // (…on the baseline of a line of the block's own font, which in a vertical line is not what the line is aligned by)
         let style = self.style(line.block, None).filter(|style| crate::walk::central_lines(line.mode, style));
-        let drop = style.and_then(|style| super::text::ascent(self.arena, &style)).map_or(0.0, |(over, under)| over - crate::font::central_ascent(over + under));
+        let drop = style.map_or(0.0, |style| super::text::central(self.arena, &style));
         // (…a placeholder's in its colour)
         let drawn_in = if line.pieces.iter().any(|&row| painted.row(row)[6] == IN_PLACEHOLDER) { IN_PLACEHOLDER } else { AN_ELLIPSIS };
         let owner = Owner { ellipsis: drawn_in == AN_ELLIPSIS, pseudo: (drawn_in == IN_PLACEHOLDER).then_some("placeholder"), ..Owner::of(line.block) };
@@ -287,19 +287,25 @@ impl CutLine {
         let among = |a: usize, b: usize| if against { text.len() - b..text.len() - a } else { a..b };
         // (…a character three figures, of a piece that has steps)
         let steps_in = |part: std::ops::Range<usize>| if steps.is_empty() { steps } else { &steps[3 * points(&text[..part.start])..3 * points(&text[..part.end])] };
-        // (…how many units each of its characters is, from the line's start on)
-        let mut ends = Vec::new();
-        while ends.last().is_none_or(|&end| end < text.len()) {
-            ends.push(crate::layout::cluster_end(text, ends.last().copied().unwrap_or(0), text.len(), true));
+        // (…how many units each of its characters is, and how wide, from the line's start on)
+        let (mut characters, mut at, mut unread) = (Vec::new(), 0, steps);
+        while at < text.len() {
+            let end = crate::layout::cluster_end(text, at, text.len(), true);
+            let character = &text[std::mem::replace(&mut at, end)..end];
+            let wide = if steps.is_empty() {
+                measure(character)
+            } else {
+                unread.split_off(..3 * points(character)).map_or(0.0, |steps| steps.chunks_exact(3).map(|step| step[1]).sum())
+            };
+            characters.push((character.len(), wide));
         }
-        let mut lengths: Vec<usize> = ends.iter().scan(0, |from, &end| Some(end - std::mem::replace(from, end))).collect();
         if against {
-            lengths.reverse();
+            characters.reverse();
         }
         let (mut first, mut last, mut shown) = (0, 0, [0.0; 2]);
-        for length in lengths {
-            let part = among(0, last + length);
-            let end = if steps.is_empty() { measure(&text[part]) } else { steps_in(part).chunks_exact(3).map(|step| step[1]).sum() };
+        let mut end = 0.0;
+        for (length, wide) in characters {
+            end += wide;
             if first == last && shown[1] < from - SLACK {
                 (first, shown) = (last + length, [end; 2]);
             } else if end <= to + SLACK || some && first == last {

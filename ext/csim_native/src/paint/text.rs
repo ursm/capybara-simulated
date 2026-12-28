@@ -66,6 +66,8 @@ struct Words {
     width: f64,
     font: Font,
     marker: bool,
+    // …how far above it the middle of its line is, a vertical one's (`central`).
+    central: f64,
     // (…how far from it its emphasis marks are, over it and under it)
     marks: [f64; 2],
     glyphs: Vec<Glyphs>,
@@ -126,7 +128,7 @@ impl Painter<'_> {
         // (…moved from where the flow placed them as their band is)
         let shift = band[0] - rows.iter().map(|&row| painted.row(row)[0]).fold(f64::INFINITY, f64::min);
         let glyphs = rows.iter().flat_map(|&row| self.glyphs(painted, row, owner, shift)).collect();
-        let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), marks: [painted.row(rows[0])[16], painted.row(rows[0])[17]], glyphs };
+        let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), central: central(self.arena, &style), marks: [painted.row(rows[0])[16], painted.row(rows[0])[17]], glyphs };
         let decorations = self.decorations(owner);
         let baselines: Vec<f64> = decorations.iter().map(|d| self.baseline_of(painted, rows[0], owner, d, &piece)).collect();
         let shadows = &style.get_inherited_text().text_shadow.0;
@@ -199,7 +201,7 @@ impl Painter<'_> {
         let baseline = piece.y + away + crate::emphasis::baseline(marks, font.face, piece.font.size);
         // (…where the middle of an upright one is, from that of the line)
         let across = piece.font.size * (0.5 + crate::emphasis::SCALE / 2.0) * if marks.under { 1.0 } else { -1.0 } + away;
-        let middle = piece.y - crate::font::central_over(font.face, piece.font.size) + across;
+        let middle = piece.y - piece.central + across;
         let mark: Vec<u16> = marks.mark.encode_utf16().collect();
         // (…one that stands as wide as it is across the line)
         let width = if stands { crate::font::width_across(font.face, &mark, font.size).unwrap_or(0.0) } else { measured(&mark, font.size) };
@@ -240,7 +242,7 @@ impl Painter<'_> {
         let Some(marks) = Marks::of(style).filter(|_| style.writing_mode.is_horizontal()) else { return };
         let Some(color) = self.color(style.resolve_color(&style.get_inherited_text().text_emphasis_color)) else { return };
         let glyphs = Glyphs { text: text.to_owned(), at: x, advance: width, rtl: false, upright: false, joins: false, cursive: false };
-        self.paint_marks(&Words { x, y, width, font, marker: false, marks: [0.0; 2], glyphs: vec![glyphs] }, &marks, style, color, IDENTITY);
+        self.paint_marks(&Words { x, y, width, font, marker: false, central: 0.0, marks: [0.0; 2], glyphs: vec![glyphs] }, &marks, style, color, IDENTITY);
     }
     // How far past a text its marks, its stroke and its shadows reach.
     pub(super) fn text_reach(&mut self, owner: Owner) -> f64 {
@@ -348,7 +350,7 @@ impl Painter<'_> {
     }
     // The glyphs of `piece` in `color`, filled or stroked as wide as `stroke`.
     fn paint_glyphs(&mut self, piece: &Words, color: usize, stroke: Option<f64>, m: [f64; 6]) {
-        let &Words { y, font, marker, .. } = piece;
+        let &Words { y, font, marker, central, .. } = piece;
         for &Glyphs { ref text, at, advance, rtl, upright, .. } in &piece.glyphs {
             if let Some(corners) = disclosure(text).filter(|_| marker) {
                 let ring = corners.map(|(right, down)| (at + right * font.size, y + down * font.size)).to_vec();
@@ -364,7 +366,7 @@ impl Painter<'_> {
                 let width = crate::font::width_across(font.face, &units, font.size).unwrap_or(advance);
                 // (…turned back about the middle of its em box, which is on the central baseline of the line: Firefox. Chrome
                 // has its alphabetic one as far from that as the box's middle is, 7px across at 60px of Arial)
-                let (cx, cy) = (at + advance / 2.0, y - crate::font::central_over(font.face, font.size));
+                let (cx, cy) = (at + advance / 2.0, y - central);
                 let turned = self.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
                 let stands = Font { face: crate::font::register_upright(font.face), ..font };
                 let upright = Cmd::Text { color, font: stands, rtl, text: text.clone(), at: [cx - width / 2.0, cy + EM_MIDDLE * font.size], max: None, stroke };
@@ -542,6 +544,10 @@ pub(super) fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64
     let size = f64::from(f.font_size.computed_size().px());
     let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?.setting(s);
     Some((crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size)))
+}
+// …and how far above it the line's central baseline is, the middle of that, by which a vertical line's text is aligned.
+pub(super) fn central(arena: &RealmArena, s: &ComputedValues) -> f64 {
+    ascent(arena, s).map_or(0.0, |(over, under)| over - crate::font::central_ascent(over + under))
 }
 // The lines a box of style `s` decorates its text with that are among `which`, by the figures of its own font (§2.5, §2.8).
 pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecorationLine) -> Vec<Line> {

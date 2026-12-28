@@ -104,7 +104,7 @@ pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
     let n = arena.get(el).filter(|n| matches!(n.rendering_tag(), "select" | "input"))?;
     let s = crate::geometry::box_style(arena, el)?;
     let mut edges = crate::geometry::edges(arena, el)?;
-    let arrow = match crate::walk::spinner_room(n, &s) {
+    let beside = match crate::walk::spinner_room(n, &s) {
         room if room > 0.0 && s.writing_mode.is_horizontal() => {
             // (…inside its padding)
             [1, 3].into_iter().for_each(|side| edges[4 + side] += edges[side]);
@@ -117,7 +117,7 @@ pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
     };
     let [x, y, w, h] = crate::geometry::laid_out_box(arena, el)?;
     // (…its border on that side with it)
-    Some(if s.writing_mode.is_bidi_ltr() { [x, y, w - edges[5] - arrow, h] } else { [x + edges[7] + arrow, y, w - edges[7] - arrow, h] })
+    Some(if s.writing_mode.is_bidi_ltr() { [x, y, w - edges[5] - beside, h] } else { [x + edges[7] + beside, y, w - edges[7] - beside, h] })
 }
 
 // What a press on a control is on besides its text: a half of a number field's spinner, or a part of a date or time

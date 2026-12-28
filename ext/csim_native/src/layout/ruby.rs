@@ -122,9 +122,15 @@ impl Pass<'_> {
         figures.map_or(self.runs[at], |figures| self.runs[at].on_first_line(figures))
     }
     // What `asked` finds of `unit` on a line no `::first-line` styles, its boxes as they are there: as they were walked, they are
-    // a first line's.
+    // a first line's — and so are those of the rubies in them.
     fn on_any_line<T>(&self, unit: usize, asked: impl FnOnce() -> T) -> T {
-        let styled: Vec<usize> = self.children[unit].iter().copied().filter(|&c| self.inputs[c].get().first_line).collect();
+        let (mut styled, mut units) = (Vec::new(), vec![unit]);
+        while let Some(unit) = units.pop() {
+            for &c in self.children[unit].iter().filter(|&&c| self.inputs[c].get().first_line) {
+                styled.push(c);
+                units.extend(self.children[c].iter().filter(|&&within| self.inputs[within].get().display == DISPLAY_RUBY));
+            }
+        }
         let style = |first_line: bool| styled.iter().for_each(|&c| self.inputs[c].set(Input { first_line, ..self.inputs[c].get() }));
         style(false);
         let found = asked();
@@ -249,7 +255,7 @@ fn pieces(text: &[u16]) -> Vec<std::ops::Range<usize>> {
     let mut at = 0;
     while at < text.len() {
         let c = code_point(text, at, text.len());
-        let end = at + if c > 0xFFFF { 2 } else { 1 };
+        let end = cluster_end(text, at, text.len(), true);
         if is_ws_u16(text[at]) {
             last = None;
         } else {

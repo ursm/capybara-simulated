@@ -1446,7 +1446,7 @@ fn drawn<R>(fragment: &Fragment, scale: f64, draw: impl FnOnce(&str, &crate::tex
     if fragment.upright {
         // (…turned back about the middle of its em box, which is on the line's central baseline)
         let middle = crate::paint::text::EM_MIDDLE * fragment.size;
-        let central = crate::font::central_over(fragment.face.handle, fragment.size * scale) / scale;
+        let central = (fragment.asc - fragment.desc) / 2.0;
         map = geometry::then(&map, &[0.0, -1.0, 1.0, 0.0, fragment.advance / fragment.stretch / 2.0 + middle, width / 2.0 - central]);
     }
     Some((drawn, map))

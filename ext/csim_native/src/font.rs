@@ -27,13 +27,6 @@ use crate::colour_glyph::Palette;
 pub(crate) fn central_ascent(h: f64) -> f64 {
     h - (h / 2.0).floor()
 }
-// How far above its alphabetic baseline the central one of a text in the face `handle` at `size` px is: the middle of its content
-// box, by which it is on a vertical line.
-pub(crate) fn central_over(handle: i32, size: f64) -> f64 {
-    let face = with_font(handle, |f| f.source().2).flatten();
-    let [over, under] = face.map_or([0.8, 0.2], |face| [face.asc, face.desc]).map(|side| crate::walk::js_round(side * size));
-    over - central_ascent(over + under)
-}
 // The leading over the content box of a line `lh` tall, in whole px as Chrome and Firefox place it. (A line height is the
 // product of two f32s: 13.333333px at 1.2 comes out just under 16, and is 16.)
 pub(crate) fn half_leading(lh: f64, content_h: f64) -> f64 {
