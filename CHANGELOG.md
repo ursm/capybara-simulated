@@ -489,6 +489,8 @@
 
 - `getKeyframes()` of a CSS animation has the keyframes at 0% and 100% its `@keyframes` rule leaves out, and the value a `var()`
   comes to in place of it, as in Chrome and Firefox.
+- **A window kept in a property of another is the window itself**: `opener.popup === window` in the pop-up, and
+  `frame.contentWindow === window` of the element a frame finds in its parent's document, as in browsers.
 - **Two blocks of a `@keyframes` rule at one offset are one keyframe**, as in Chrome and Firefox: `50% { left: 10px } 50% { left:
   100px }` animates to 100px, where it went to 10px and jumped, and `getKeyframes()` reports the one. It applies a style set
   just before too.
