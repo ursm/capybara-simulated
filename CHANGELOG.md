@@ -47,6 +47,11 @@
 - A text's overlapping glyphs cast one shadow under any operator but `source-over`.
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 
+### Input
+
+- **A window that loses the system focus** — to a pop-up a click opened, as it closes — has its focused element's `change`, `blur`
+  and `focusout` before its own `blur`, `:focus` matches nothing in it, and the element's `focus` and `focusin` come as it is back.
+
 ### Navigation
 
 - Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.

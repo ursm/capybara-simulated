@@ -788,24 +788,23 @@ impl RealmArena {
     }
     // …and its browsing context discarded, the close's task run: stepped no more, gone as a WindowProxy of it reads it
     // (`lost_navigable`) — no `opener`, `closed` — its realm lingering inert.
-    // The realm of the document of the window the system focus went to, where it had it.
-    pub(crate) fn discard_window(&mut self, key: i32) -> Option<i32> {
+    pub(crate) fn discard_window(&mut self, key: i32) {
         let nav = &mut self.navigables;
-        let &realm = nav.window_realms.get(&key).filter(|_| nav.closed.contains(&key))?;
+        let Some(&realm) = nav.window_realms.get(&key).filter(|_| nav.closed.contains(&key)) else { return };
         nav.windows.retain(|&w| w != realm);
         nav.window_histories.remove(&key);
         nav.lost.insert(realm);
-        // (…the system focus, where it had it, its opener's window's — open still — else the page's: Chrome 157 focuses
-        // the opener's window as a pop-up closes, measured 2026-11-19)
-        let mut returned = None;
-        if nav.system_focus == key {
-            let opener = nav.openers.get(&key).copied().filter(|o| *o == 0 || nav.window_realms.get(o).is_some_and(|r| nav.windows.contains(r)));
-            nav.system_focus = opener.unwrap_or(0);
-            returned = Some(nav.window_realms.get(&nav.system_focus).copied().filter(|r| nav.windows.contains(r)).unwrap_or(0));
-        }
         self.note_discarded();
         self.note_linked();
-        returned
+    }
+    // The realm of the document of the window the system focus goes to as window `key`, which has it, closes: its opener's,
+    // open still, else the page's (Chrome 157 focuses the opener's window as a pop-up closes, measured 2026-11-19).
+    fn system_focus_returns_to(&self, key: i32) -> Option<i32> {
+        let nav = &self.navigables;
+        if nav.system_focus != key || !nav.closed.contains(&key) {
+            return None;
+        }
+        Some(nav.openers.get(&key).and_then(|opener| nav.window_realms.get(opener)).copied().filter(|r| nav.windows.contains(r)).unwrap_or(0))
     }
     // The session history of the window realm `realm`'s document is of — a window's `window.open` made in this isolate,
     // or a frame's in its tree — and the realm of the window's document now: none for a realm of the page's tree, nor one
@@ -1155,9 +1154,7 @@ impl RealmArena {
         changed
     }
     // Whether realm `realm`'s document is on its top-level traversable's focus chain: each ancestor's focused area its
-    // navigable's container, up to a top-level traversable that has not lost the system focus. (Each window's chain its
-    // own: every window the driver shows is focused as a headless browser's tab is — only the one the focus left for the
-    // user agent's controls is not.)
+    // navigable's container, up to the top-level traversable with the system focus.
     pub(crate) fn on_focus_chain(&self, realm: i32) -> bool {
         let nav = &self.navigables;
         let mut at = realm;
@@ -1168,22 +1165,21 @@ impl RealmArena {
             }
             at = parent;
         }
-        !(nav.system_focus_lost && self.window_key(at) == nav.system_focus)
+        self.system_focus_realm() == Some(at)
+    }
+    // The realm of the document of the window with the system focus, none where the user agent's own controls have it.
+    fn system_focus_realm(&self) -> Option<i32> {
+        let nav = &self.navigables;
+        // (…a window closing keeps it until the close is made and it is discarded — HTML moves no focus at `close()`, which
+        // only queues "definitely close"; Chrome 157 keeps it on a pop-up whose close is declined, measured 2026-11-19)
+        (!nav.system_focus_lost).then(|| nav.window_realms.get(&nav.system_focus).copied().filter(|r| nav.windows.contains(r)).unwrap_or(0))
     }
     // The realms whose documents have focus (HTML "has focus steps"): the top-level traversable's with system focus — the
     // page's where that window is gone — and down each focused area that is a child navigable's container to its active
     // document; a document whose focused child navigable is gone (its container removed) ends it, its focused area its
     // viewport.
     pub(crate) fn focus_chain(&self) -> Vec<i32> {
-        let nav = &self.navigables;
-        if nav.system_focus_lost {
-            return Vec::new();
-        }
-        let key = nav.system_focus;
-        // (…a window closing keeps it until the close is made and it is discarded — HTML moves no focus at `close()`, which
-        // only queues "definitely close"; Chrome 157 keeps it on a pop-up whose close is declined, measured 2026-11-19)
-        let top = nav.window_realms.get(&key).copied().filter(|r| nav.windows.contains(r)).unwrap_or(0);
-        self.window_focus_chain(top)
+        self.system_focus_realm().map_or_else(Vec::new, |top| self.window_focus_chain(top))
     }
     // …and those of the top-level traversable whose document is realm `top`'s as its own documents have them, whether
     // or not it has the system focus: down each focused area that is a child navigable's container.
@@ -2550,15 +2546,17 @@ fn forget_page_openings_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::Function
     let cid = realm_id(scope);
     crate::dom::realm(scope, cid).forget_page_openings();
 }
-// __dom.discardWindow() — the window closed discarded (`discard_window`), the system focus it had given back with its events
-// (focus_update.rs `window_takes_system_focus`), and its realm inert (dom.rs `discard_realm`): no task of it runs after, a
+// __dom.discardWindow() — the system focus the window closed had given back, with its events
+// (focus_update.rs `window_takes_system_focus`), it discarded (`discard_window`), and its realm inert (dom.rs `discard_realm`): no task of it runs after, a
 // message posted to it after its close among them (HTML: a task whose document is not fully active is not runnable).
 fn discard_window(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    if let Some(top) = arena.discard_window(arena.window_key(cid)) {
+    let key = arena.window_key(cid);
+    if let Some(top) = arena.system_focus_returns_to(key) {
         crate::focus_update::window_takes_system_focus(scope, top);
     }
+    crate::dom::realm(scope, cid).discard_window(key);
     crate::dom::discard_realm(scope, cid);
 }
 // __dom.windowKeyOf(realm) -> the key of the window realm `realm`'s document is a document of, -1 for a realm that is no

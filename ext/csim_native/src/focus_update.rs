@@ -278,12 +278,12 @@ pub(crate) fn deactivate(arena: &mut RealmArena, el: NodeId) {
 // of its traversable's included: HTML designates the new chain's areas and says nothing of the old's, and Chrome and
 // Firefox both empty them (measured 2026-11-27: an element blurred in a frame leaves the frame's `activeElement` its
 // body). Only the system focus leaving the traversable altogether (no new chain) leaves each document its area, as a
-// window deactivated keeps its focused element. It makes the steps re-entrant: a listener that moves the focus finds
+// window deactivated keeps its focused element (`window_loses_system_focus`). It makes the steps re-entrant: a listener that moves the focus finds
 // nothing to blur again, and its focusing steps own the result (Discourse's ProseMirror alt text: `onBlur → … →
 // view.focus()`), the rest of these left unrun; likewise a `focus` listener's own move ends them before `focusin`
 // (Chrome, Firefox). The focus chain moves as the first Window is told (`commit`), so `document.hasFocus()` answers for
 // the new one in every Window's `blur` and `focus` (Chrome, Firefox); a window that loses the system focus to the new
-// one's has its documents' Windows blurred then, deepest first (HTML's "platform-specific conventions"). A script's
+// one's has what is focused in it, and its Window, blurred then (HTML's "platform-specific conventions"). A script's
 // focus in a window without the system focus (`system` false) moves it in that window alone: no Window event, the
 // system focus where it was.
 //
@@ -410,7 +410,7 @@ impl Moves {
 // The focus chain moved to the new one's documents (navigables.rs `set_focused_realm`; the system focus with it where
 // `system`), each container on the way (`new`) its document's focused area, or out of the top-level traversable
 // (`lose_system_focus`) — the host told where that moved the chain, and the Window that had the focus blurred, another
-// window's that lost the system focus too.
+// window that lost the system focus too, whose listeners' own moves of the focus in it are none of these steps'.
 fn commit(scope: &mut v8::PinScope<'_, '_>, moves: &Moves, new: &[Entry]) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     let changed = match moves.new_docs.first() {
@@ -434,7 +434,12 @@ fn commit(scope: &mut v8::PinScope<'_, '_>, moves: &Moves, new: &[Entry]) -> Opt
     if changed {
         let other = moves.system_before.last().copied().filter(|r| !moves.old_docs.contains(r) && !moves.new_docs.contains(r));
         if let Some(realm) = other {
-            tell_window(scope, realm, false)?;
+            let (update, chain) = (arena.focus_updates, arena.focus_chain());
+            window_loses_system_focus(scope, realm)?;
+            let arena = &mut crate::dom::dom(scope).arena;
+            if arena.focus_chain() == chain {
+                arena.focus_updates = update;
+            }
         }
         crate::dom::call_host_step(scope, "focusChanged", &[])?;
     }
@@ -443,6 +448,20 @@ fn commit(scope: &mut v8::PinScope<'_, '_>, moves: &Moves, new: &[Entry]) -> Opt
     let told = tell_window(scope, realm, false);
     crate::dom::dom(scope).arena.window_blurring = outer;
     told
+}
+
+// A window deactivated, realm `realm`'s document the one the focus was in, the focus chain moved from it already
+// (`document.hasFocus()` false, `:focus` matching nothing): the element focused loses the focus — its pending `change`, its
+// `blur` and `focusout`, no `relatedTarget` — but stays its document's focused area, `document.activeElement` still, and
+// then its Window. As the window has the focus back they hear `focus` the other way round, the Window first. (Chrome 159 and
+// Firefox 162, 2026-12-28.)
+fn window_loses_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
+    let arena = &mut crate::dom::dom(scope).arena;
+    if let Some(el) = arena.realm_state(realm).and_then(|st| st.focus).filter(|&f| arena.document_realm_of(f) == Some(realm)) {
+        deactivate(arena, el);
+        fire_focus_event(scope, "focusLost", el, None)?;
+    }
+    tell_window(scope, realm, false)
 }
 
 // Realm `realm`'s Window told that it has the focus, or has it no more, where that is news to it: one whose frame was
@@ -469,20 +488,17 @@ fn window_focus_event(scope: &mut v8::PinScope<'_, '_>, realm: i32, ty: &str) ->
 
 // The focus out of realm `realm`'s top-level traversable to the user agent's own controls: sequential navigation past its
 // document's last focusable area (HTML §6.6.5: "the user agent should transfer focus to its own controls") — the focus
-// update steps from its current focus chain to none — each document keeping its focused area where `keeps`, as another
-// window takes the focus, but not where Tab took it out of the page: `document.activeElement` is the body from its blur
-// on (Chrome and Firefox; HTML says only which areas a new chain designates).
-fn lose_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32, keeps: bool) -> Option<()> {
+// update steps from its current focus chain to none — no document keeping its focused area: `document.activeElement` is the
+// body from its blur on (Chrome and Firefox; HTML says only which areas a new chain designates).
+fn focus_leaves_page(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     let old = arena.current_focus_chain(arena.top_level_realm(realm));
     if old.is_empty() {
         return Some(());
     }
-    if !keeps {
-        for &entry in &old {
-            if let (Entry::Element(_), Some(realm)) = (entry, arena.entry_realm(entry)) {
-                arena.designate(realm, None);
-            }
+    for &entry in &old {
+        if let (Entry::Element(_), Some(realm)) = (entry, arena.entry_realm(entry)) {
+            arena.designate(realm, None);
         }
     }
     focus_update(scope, old, Vec::new(), None, None, true)
@@ -653,7 +669,7 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
             // (…every document's of the old chain, and the one the navigation began in: none comes back from where it left)
             let mut docs = crate::dom::dom(scope).arena.focus_chain();
             docs.push(cid);
-            lose_system_focus(scope, realm, false)?;
+            focus_leaves_page(scope, realm)?;
             for doc in docs {
                 crate::dom::dom(scope).arena.enter(doc).focus_start = None;
             }
@@ -693,11 +709,10 @@ fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
 
 // The system focus to the window of realm `top`, as the window manager gives it: a pop-up `window.open` made with
 // transient activation, as it is made (Chrome: its document has the focus by its load; Firefox: once loaded — and one a
-// script opened with none leaves it with the opener, measured 2026-11-27) — the window that had it its Windows blurred
-// (`commit`) — and back to the opener's as one that had it closes (navigables.rs `discard_window`), its Windows
-// their `focus` and what its document kept its own, as a browser's window regaining the focus fires them (WPT
-// document-has-system-focus; headless Chrome and Firefox, measured 2026-11-27, refocus nothing as a pop-up closes: no
-// window manager does it there).
+// script opened with none leaves it with the opener, measured 2026-11-27) — the window that had it deactivated
+// (`commit`, `window_loses_system_focus`) — and back to the opener's as one that had it closes (navigables.rs
+// `discard_window`), its Windows their `focus` and what its document kept its own, as a browser's window regaining the focus
+// fires them (WPT document-has-system-focus).
 pub(crate) fn window_takes_system_focus(scope: &mut v8::PinScope<'_, '_>, top: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let area = arena.kept_area(top);
@@ -723,7 +738,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // __dom.systemFocusHere() — the window manager's focus given to this realm's window, as the driver switches to it (a
 // WebDriver "switch to window" activates it): its Windows their `focus` and what its documents kept theirs, the window
-// that had the system focus in this isolate its Windows blurred (`window_takes_system_focus`) — nothing where it has it.
+// that had the system focus in this isolate deactivated (`window_takes_system_focus`) — nothing where it has it.
 fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     if crate::dom::dom(scope).arena.focus_chain().first() != Some(&cid) {
@@ -731,11 +746,14 @@ fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCal
     }
 }
 // __dom.systemFocusAway() — …and taken from this isolate's windows for a window of another browsing context group (a
-// `noopener` pop-up's isolate): what has the focus blurred, its Windows with it, each document keeping its area
-// (`lose_system_focus`), so only one window's documents have focus.
+// `noopener` pop-up's isolate): the one that has it deactivated (`window_loses_system_focus`), so only one window's
+// documents have focus.
 fn system_focus_away_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope);
-    lose_system_focus(scope, cid, true);
+    let arena = &mut crate::dom::dom(scope).arena;
+    let Some(&realm) = arena.focus_chain().last() else { return };
+    if arena.lose_system_focus() && window_loses_system_focus(scope, realm).is_some() {
+        crate::dom::call_host_step(scope, "focusChanged", &[]);
+    }
 }
 
 // __dom.windowOpened(realm, activated, url) -> whether the new window is to run `url`'s script: a new window
