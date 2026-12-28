@@ -692,6 +692,11 @@ Firefox 162, but for those that give a date:
   `font-variation-settings` beats automatic optical sizing, which §7.2 applies later (`variable_fonts_spec.rb`; 2026-12-28).
 - An underline goes on under a bitmap emoji, where CSS Text Decoration 4 §2.9 has it skip any glyph's ink
   (`colour_fonts_spec.rb`; 2026-12-28).
+- `font-size-adjust: ic-width` and `ic-height` adjust a face with no `水` as if its advance were 1em, where css-fonts-5 leaves it
+  as it is (`font_size_adjust_spec.rb`; 2026-12-28).
+- A `text-shadow` is of a text's fill alone, not of its `-webkit-text-stroke`; the translucent glyphs of a canvas text composite
+  one over another, over the shadows of all; and `text-emphasis` does nothing in `::first-line` and `::first-letter`, where
+  css-pseudo-4 has it apply (`text_ink_spec.rb`; 2026-12-28).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
