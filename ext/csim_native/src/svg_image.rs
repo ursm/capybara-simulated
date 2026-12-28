@@ -258,7 +258,9 @@ impl Styled {
     fn teach(&mut self, wanted: Vec<FaceKey>) {
         let Styled { arena, engine, faces, .. } = self;
         let (records, files) = faces.get_or_insert_with(|| {
-            let records: Vec<FaceRecord> = engine.font_faces(&arena.sheets).into_iter().map(|face| face.record.unwrap_or_default()).collect();
+            let rules = engine.font_rules(&arena.sheets);
+            arena.faces.with(|known| known.palettes = rules.palettes);
+            let records: Vec<FaceRecord> = rules.faces.into_iter().map(|face| face.record.unwrap_or_default()).collect();
             let files = records.iter().map(|face| face.sources.iter().find_map(font_file)).collect();
             (records, files)
         });

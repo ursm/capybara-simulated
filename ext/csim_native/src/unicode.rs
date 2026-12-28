@@ -33,6 +33,9 @@ static NUMBERS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{N}"));
 static ID_START: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{ID_Start}"));
 static ID_CONTINUE: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{ID_Continue}"));
 
+// (…and what emphasis marks are not put on: `emphasis::is_marked`)
+static UNEMPHASIZED: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"[\p{Z}\p{P}\p{Cc}\p{Cf}\p{Cn}]"));
+
 // A class's code-point ranges: ascending and disjoint, which is what `in_ranges`' binary search needs, and
 // non-adjacent besides — regex-syntax canonicalises a `ClassUnicode` on construction (`Interval::canonicalize`
 // sorts and merges), so both hold by construction rather than by inspection.
@@ -58,6 +61,7 @@ pub(crate) fn init() {
     LazyLock::force(&NUMBERS);
     LazyLock::force(&ID_START);
     LazyLock::force(&ID_CONTINUE);
+    LazyLock::force(&UNEMPHASIZED);
 }
 
 pub(crate) fn is_combining_mark(cp: u32) -> bool {
@@ -71,6 +75,9 @@ pub(crate) fn is_id_start(cp: u32) -> bool {
 }
 pub(crate) fn is_id_continue(cp: u32) -> bool {
     in_ranges(&ID_CONTINUE, cp)
+}
+pub(crate) fn is_unemphasized(cp: u32) -> bool {
+    in_ranges(&UNEMPHASIZED, cp)
 }
 pub(crate) fn is_letter(cp: u32) -> bool {
     in_ranges(&LETTERS, cp)

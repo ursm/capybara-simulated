@@ -86,6 +86,7 @@ mod editing_insert;
 mod editing_style;
 mod editing_terms;
 mod element_state;
+mod emphasis;
 mod error_stacks;
 mod event_handlers;
 mod event_path;

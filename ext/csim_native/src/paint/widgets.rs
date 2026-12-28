@@ -371,7 +371,7 @@ impl Painter<'_> {
         let Some(color) = self.color(s.get_inherited_text().color) else { return };
         let (over, under) = ascent(self.arena, s).unwrap_or((0.8 * font.size, 0.2 * font.size));
         let baseline = y + ((h - over - under) / 2.0).floor() + over;
-        self.list.cmds.push(Cmd::Text { color, font, rtl: false, text: text.to_owned(), at: [x, baseline], max: None });
+        self.list.cmds.push(Cmd::Text { color, font, rtl: false, text: text.to_owned(), at: [x, baseline], max: None, stroke: None });
     }
 
     // A file input's button — its `::file-selector-button`, which a page may style — and what it says of the files chosen.

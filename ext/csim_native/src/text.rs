@@ -16,7 +16,8 @@ use skrifa::instance::{Location, LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
-use crate::canvas_path::Ring;
+use crate::canvas_path::{Pen, Ring};
+use crate::colour_glyph::Palette;
 use crate::font::{Adjust, FileBytes, Synthesis};
 
 // A face text is shaped and drawn in: the font of its file, where in its design space it is set (nowhere, for a font at its
@@ -269,6 +270,7 @@ struct Run {
     size: f64,
     features: &'static [[u8; 4]],
     synthesis: Synthesis,
+    palette: Option<Arc<Palette>>,
 }
 
 // A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
@@ -384,11 +386,11 @@ pub(crate) fn substituted_advances(name: &str) -> Option<[Option<f64>; 128]> {
 
 // The line's own face: the one `handle` (font.rs) names, or — where it is a split, of `unicode-range`s or of the families of
 // its list — the member a character picks, in the presentation the character `next` after it asks for; its
-// `size-adjust`, and the bold and slant it synthesizes.
-fn face_of_handle(handle: i32, c: char, next: Option<u32>) -> Option<(Arc<Face>, f64, Synthesis)> {
+// `size-adjust`, the bold and slant it synthesizes, and the palette of its colours.
+fn face_of_handle(handle: i32, c: char, next: Option<u32>) -> Option<(Arc<Face>, f64, Synthesis, Option<Arc<Palette>>)> {
     let handle = crate::font::with_font(handle, |fm| fm.member_handle(u32::from(c), next))?.unwrap_or(handle);
-    let ((name, scale, _), synthesis) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis()))?;
-    Some((face(&name)?, scale, synthesis))
+    let ((name, scale, _), synthesis, palette) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis(), fm.palette()))?;
+    Some((face(&name)?, scale, synthesis, palette))
 }
 
 // What a character is asked a fallback face for in its emoji presentation, and in its text one.
@@ -449,7 +451,7 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
         let sequence = sequence_after(c, &mut chars);
         let next = sequence.chars().next().map(u32::from);
-        let Some((own, scale, synthesis)) = face_of_handle(handle, c, next) else { continue };
+        let Some((own, scale, synthesis, palette)) = face_of_handle(handle, c, next) else { continue };
         let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| f.adjusted(adjust));
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
@@ -458,8 +460,8 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         let size = scale * at;
         set.push_str(&sequence);
         match out.last_mut() {
-            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features && run.synthesis == synthesis => run.text.push_str(&set),
-            _ => out.push(Run { text: set, face, size, features, synthesis }),
+            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features && run.synthesis == synthesis && run.palette == palette => run.text.push_str(&set),
+            _ => out.push(Run { text: set, face, size, features, synthesis, palette }),
         }
     }
     out
@@ -492,9 +494,7 @@ struct Placed {
     y: f64,
     scale: f64,
     synthesis: Synthesis,
-    // Whether it begins a cluster's glyphs — a character's, or a ligature's — on the line, and whether that is a space.
-    begins: bool,
-    space: bool,
+    palette: Option<Arc<Palette>>,
 }
 impl Placed {
     // `rings` in its font's units, y up, on the line: a synthesized slant's leant.
@@ -504,11 +504,26 @@ impl Placed {
     }
 }
 
-// The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
-// `size-adjust`; the capitals the handle sets turn a face's features on, or synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional
-// algorithm (UAX #9) on the base direction `rtl` says — the canvas's `direction` — and each level run shaped in its
-// own direction, a right-to-left one's face runs laid down from its end. `off`: the features turned off.
-fn shape(text: &str, handle: i32, size: f64, off: &[&[u8; 4]], rtl: bool) -> (Vec<Placed>, f64) {
+// How a line is set: in the face `handle` (font.rs) at `size` px, before a face's `size-adjust`; kerned or not; on the base
+// direction `rtl` says; and with `letter` px after each character that takes a letter spacing (font.rs `takes_spacing`) and
+// `word` px after each space.
+#[derive(Clone, Copy)]
+pub(crate) struct Set {
+    pub(crate) handle: i32,
+    pub(crate) size: f64,
+    pub(crate) kerning: bool,
+    pub(crate) rtl: bool,
+    pub(crate) letter: f64,
+    pub(crate) word: f64,
+}
+
+// The line shaped: its glyphs placed, and its advance (px). The capitals the handle sets turn a face's features on, or
+// synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional algorithm (UAX #9) on the
+// base direction — the canvas's `direction` — and each level run shaped in its own direction, a right-to-left one's face runs
+// laid down from its end; no two letters a ligature where a spacing parts them (CSS Text 3 §8.2).
+fn shape(text: &str, set: &Set) -> (Vec<Placed>, f64) {
+    let &Set { handle, size, rtl, .. } = set;
+    let off = [(!set.kerning, b"kern"), (set.letter != 0.0, b"liga"), (set.letter != 0.0, b"clig")].into_iter().filter(|&(off, _)| off).map(|(_, tag)| tag);
     let mut placed = Vec::new();
     let mut pen = 0.0;
     let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
@@ -533,17 +548,26 @@ fn shape(text: &str, handle: i32, size: f64, off: &[&[u8; 4]], rtl: bool) -> (Ve
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.guess_segment_properties();
-        let features: Vec<Feature> = off.iter().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
+        let features: Vec<Feature> = off.clone().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
         let mut cluster = None;
+        // (…what follows the character the pen is in)
+        let mut after = 0.0;
         for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
             let from = &run.text[info.cluster as usize..];
             let begins = cluster.replace(info.cluster) != Some(info.cluster) && !from.starts_with(['\u{202D}', '\u{202E}']);
             let space = from.starts_with([' ', '\u{a0}']);
+            if begins {
+                let mut before = run.text[..info.cluster as usize].chars();
+                let spaced = from.chars().next().is_some_and(|c| crate::font::takes_spacing(u32::from(c), before.next_back().map_or(-1, |c| i64::from(u32::from(c)))));
+                let own = if spaced { set.letter } else { 0.0 } + if space { set.word } else { 0.0 };
+                pen += std::mem::replace(&mut after, own);
+            }
             let (x, y) = (pen + f64::from(pos.x_offset) * scale, f64::from(pos.y_offset) * scale);
-            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x, y, scale, synthesis: run.synthesis, begins, space });
+            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x, y, scale, synthesis: run.synthesis, palette: run.palette.clone() });
             pen += f64::from(pos.x_advance) * scale;
         }
+        pen += after;
     }
     (placed, pen)
 }
@@ -653,6 +677,21 @@ impl<'a> Coloured<'a> {
         let font = self.glyph.face.font();
         crate::colour_glyph::of(&font, self.glyph.glyph).map_or(Vec::new(), |painting| layers(self.glyph, &font, &painting))
     }
+    // Its picture on a line condensed by `squeeze`, a pixel a px of it, or fewer for one of very many.
+    fn pictured(&self, foreground: [u8; 3], squeeze: f64) -> Option<GlyphPicture> {
+        const MOST: f64 = 4096.0;
+        let on = tiny_skia::Transform::from_scale(squeeze as f32, 1.0);
+        let seen = bounds(&self.shape, on)?;
+        let (left, top) = (seen.left().floor(), seen.top().floor());
+        let [w, h] = [seen.right().ceil() - left, seen.bottom().ceil() - top].map(f64::from);
+        let k = (MOST / w.max(h)).min(1.0);
+        let size = [w, h].map(|side| (side * k).ceil() as u32);
+        let mut onto = tiny_skia::Pixmap::new(size[0], size[1])?;
+        let mut over = vec![0; (size[0] * size[1]) as usize];
+        self.paint(foreground, on.post_translate(-left, -top).post_scale(k as f32, k as f32), &mut onto, &mut over)?;
+        let at = [f64::from(left), f64::from(top), f64::from(size[0]) / k, f64::from(size[1]) / k];
+        Some(GlyphPicture { at, size, rgba: crate::image_decode::unpremultiplied(&onto) })
+    }
     // Draw it onto `onto`, `to` mapping the line's px to its pixels, what is in the text's own colour in `foreground`, and
     // over the ink in `over` — on a pixmap no larger than what is seen of it, which is where its pixels are: none for one out
     // of sight.
@@ -670,7 +709,7 @@ impl<'a> Coloured<'a> {
             let painting = crate::colour_glyph::of(&font, g.glyph)?;
             let k = g.scale as f32;
             let to = to.pre_concat(tiny_skia::Transform::from_row(k, 0.0, skew * k, -k, g.x as f32, -g.y as f32));
-            crate::colour_glyph::paint(&font, g.face.at(), &painting, g.glyph, foreground, to, &mut own);
+            crate::colour_glyph::paint(&font, g.face.at(), &painting, g.glyph, g.palette.as_deref(), foreground, to, &mut own);
         }
         onto.draw_pixmap(left as i32, top as i32, own.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
         let stride = onto.width() as usize;
@@ -754,7 +793,7 @@ impl<'a> Picture<'a> {
 #[derive(Default)]
 struct Ink<'a> {
     // Its glyphs' outlines — a synthesized slant's sheared about the baseline, a synthesized bold's stroked as well
-    // (`embolden`)…
+    // (`embolden`) — or those of their strokes…
     rings: Vec<Ring>,
     // …the glyphs that have colours of their own…
     coloured: Vec<Coloured<'a>>,
@@ -763,7 +802,8 @@ struct Ink<'a> {
     edges: Option<(f64, f64)>,
 }
 impl<'a> Ink<'a> {
-    fn of(placed: &'a [Placed]) -> Ink<'a> {
+    // That of the glyphs `placed` — filled, or stroked with `stroke`, but for one that has colours of its own.
+    fn of(placed: &'a [Placed], stroke: Option<&Pen>) -> Ink<'a> {
         let mut ink = Ink::default();
         let mut pen = Rings::default();
         for g in placed {
@@ -785,14 +825,32 @@ impl<'a> Ink<'a> {
                     p.0 -= g.synthesis.skew * p.1;
                 }
             }
-            if g.synthesis.bold {
+            let bold = if g.synthesis.bold { bolder(g.scale * upem) } else { 0.0 };
+            if let Some(stroke) = stroke {
+                // (…a synthesized bold's as much wider, as Skia has it)
+                let glyph = pen.rings.split_off(first);
+                pen.rings.extend(crate::canvas_path::stroked(&glyph, &stroke.scaled(1.0, bold)));
+            } else if bold > 0.0 {
                 let mut glyph = pen.rings.split_off(first);
-                embolden(&mut glyph, g.scale * upem);
+                crate::canvas_path::embolden(&mut glyph, bold);
                 pen.rings.extend(glyph);
             }
             ink.widen(g, &pen.rings[first..]);
         }
         Ink { rings: pen.rings, ..ink }
+    }
+    // …each glyph's apart, but where no two of them meet: one over another shows through it.
+    fn apart(placed: &'a [Placed], stroke: Option<&Pen>) -> Vec<Ink<'a>> {
+        let inks: Vec<Ink> = placed.iter().map(|g| Ink::of(std::slice::from_ref(g), stroke)).collect();
+        let mut boxes: Vec<Bounds> = inks.iter().filter_map(|ink| bounds(ink.shapes(), tiny_skia::Transform::identity())).collect();
+        boxes.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let mut reached = f32::NEG_INFINITY;
+        let meet = boxes.iter().any(|b| {
+            let meets = b.left() < reached;
+            reached = reached.max(b.right());
+            meets
+        });
+        if meet { inks } else { vec![Ink::of(placed, stroke)] }
     }
     // The edges as far as the glyph `g`, whose ink is `rings`, reaches.
     fn widen(&mut self, g: &Placed, rings: &[Ring]) {
@@ -839,9 +897,9 @@ impl<'a> Ink<'a> {
 // `width` where the shaped line is wider — ink the band from `top` to `bottom` px below the baseline: from where to where
 // each contour is in it (paint/text.rs, a line that skips the ink).
 pub(crate) fn ink_across(text: &str, handle: i32, size: f64, rtl: bool, width: f64, [top, bottom]: [f64; 2]) -> Vec<[f64; 2]> {
-    let (placed, advance) = shape(text, handle, size, &[], rtl);
+    let (placed, advance) = shape(text, &Set { handle, size, kerning: true, rtl, letter: 0.0, word: 0.0 });
     let squeeze = if width > 0.0 && advance > width { width / advance } else { 1.0 };
-    let ink = Ink::of(&placed);
+    let ink = Ink::of(&placed, None);
     let of_ring = |ring: &Ring| {
         let (mut l, mut r) = (f64::INFINITY, f64::NEG_INFINITY);
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
@@ -872,53 +930,58 @@ pub(crate) fn own_underline(handle: i32) -> Option<[f64; 2]> {
     (thickness > 0.0).then(|| [of(-position), of(thickness)])
 }
 
-// The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `Ink` has
-// them — each character's `spacing` [letter, word] px after it on the line, none of them a ligature then (CSS Text 3 §7.2)
-// — condensed to `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured
-// (svg_paint.rs).
-pub(crate) fn rings(text: &str, handle: i32, size: f64, rtl: bool, spacing: [f64; 2], width: f64) -> Vec<Ring> {
-    // (…in that level's order whatever its characters are, as paint.rs has its pieces)
-    let text = match rtl {
+// `text`, of one bidi level, set as `set` says and condensed to `width` where the shaped line is wider: an SVG `<text>`'s
+// stretch, whose advance the layout measured (svg_paint.rs) — in that level's order whatever its characters are, as paint.rs
+// has its pieces. `draw` its glyphs, and how much it is condensed.
+fn stretch<R>(text: &str, set: &Set, width: f64, draw: impl FnOnce(&[Placed], f64) -> R) -> R {
+    let text = match set.rtl {
         true => format!("\u{202E}{text}"),
         false if text.chars().any(crate::bidi::rtl_char) => format!("\u{202D}{text}"),
         false => text.to_owned(),
     };
-    let spaced = spacing != [0.0; 2];
-    let (mut placed, mut advance) = shape(&text, handle, size, if spaced { &[b"liga", b"clig"] } else { &[] }, rtl);
-    if spaced {
-        let mut shift = 0.0;
-        let mut after = 0.0;
-        for g in &mut placed {
-            if g.begins {
-                let own = spacing[0] + if g.space { spacing[1] } else { 0.0 };
-                // (…a right-to-left character's is on its left)
-                shift += if rtl { own } else { std::mem::replace(&mut after, own) };
-            }
-            g.x += shift;
-        }
-        advance += shift + after;
-    }
-    let squeeze = if advance > width && width > 0.0 { width / advance } else { 1.0 };
-    // (…a painted glyph as its layers' outlines, in the one colour: an SVG text is a path)
-    let ink = Ink::of(&placed);
-    let painted = ink.coloured.iter().flat_map(Coloured::outlines).collect::<Vec<_>>();
-    let mut rings: Vec<Ring> = ink.rings.into_iter().chain(painted).collect();
+    let (placed, advance) = shape(&text, set);
+    draw(&placed, if advance > width && width > 0.0 { width / advance } else { 1.0 })
+}
+// …its outlines, those of a painted glyph its layers': what it clips to.
+pub(crate) fn rings(text: &str, set: &Set, width: f64) -> Vec<Ring> {
+    stretch(text, set, width, |placed, squeeze| {
+        let ink = Ink::of(placed, None);
+        let painted = ink.coloured.iter().flat_map(Coloured::outlines).collect::<Vec<_>>();
+        squeezed(ink.rings.into_iter().chain(painted).collect(), squeeze)
+    })
+}
+// …and as it is painted: the outlines of the glyphs that are the text's to fill, and each glyph that has colours of its own —
+// how many of the outlines are before it, and its picture with what of it is in the text's colour in each of `foregrounds`.
+pub(crate) fn lettering<const N: usize>(text: &str, set: &Set, width: f64, foregrounds: [Option<[u8; 3]>; N]) -> (Vec<Ring>, Vec<(usize, [Option<GlyphPicture>; N])>) {
+    stretch(text, set, width, |placed, squeeze| {
+        let ink = Ink::of(placed, None);
+        let coloured = ink.coloured.iter().map(|glyph| (glyph.after, foregrounds.map(|color| glyph.pictured(color?, squeeze)))).collect();
+        (squeezed(ink.rings, squeeze), coloured)
+    })
+}
+fn squeezed(mut rings: Vec<Ring>, squeeze: f64) -> Vec<Ring> {
     rings.iter_mut().flatten().for_each(|p| p.0 *= squeeze);
     rings
 }
+// A glyph's picture: its box on the line (left, top from the baseline, width, height), and its pixels, RGBA.
+pub(crate) struct GlyphPicture {
+    pub(crate) at: [f64; 4],
+    pub(crate) size: [u32; 2],
+    pub(crate) rgba: Vec<u8>,
+}
 
-// A glyph's outline `rings` at `size` px in a synthesized bold: Skia's fake bold, which Chrome draws — the outline
-// stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them in
-// proportion.
-fn embolden(rings: &mut Vec<Ring>, size: f64) {
+// How much wider a glyph drawn at `size` px is, all of it, in a synthesized bold: Skia's fake bold, which Chrome draws — the
+// outline stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them
+// in proportion.
+fn bolder(size: f64) -> f64 {
     let ratio = 1.0 / 24.0 + (1.0 / 32.0 - 1.0 / 24.0) * ((size - 9.0) / (36.0 - 9.0)).clamp(0.0, 1.0);
-    crate::canvas_path::embolden(rings, size * ratio);
+    size * ratio
 }
 
 // What measureText and fillText are told of a line.
 pub(crate) struct Line {
     pub(crate) advance: f64,
-    // The ink box: left (px from the pen's start), right, ascent and descent (px above / below the baseline).
+    // The ink box of one not drawn: left (px from the pen's start), right, ascent and descent (px above / below the baseline).
     pub(crate) ink: [f64; 4],
     // The face's ascent and descent, px; and the em square's, split at the baseline as its typographic ascender and
     // descender split them (OS/2, else hhea).
@@ -927,8 +990,8 @@ pub(crate) struct Line {
     pub(crate) em: (f64, f64),
     // The `BASE` table's hanging and ideographic baselines, px above the alphabetic one — None without one.
     pub(crate) baselines: Option<(f64, f64)>,
-    // Where it was drawn (`Placement`), what of its ink reaches the canvas — none where nothing does.
-    pub(crate) mask: Option<Mask>,
+    // Where it was drawn (`Placement`), what of its ink reaches the canvas — none where nothing does — each over the last.
+    pub(crate) masks: Vec<Mask>,
 }
 
 // A drawn line's coverage on the canvas: its left and top in device pixels, its size, and a byte of coverage a pixel —
@@ -954,7 +1017,8 @@ pub(crate) struct Painting {
 // fraction of its advance `textAlign` puts left of that (0, ½ or 1), its `textBaseline`, the width `maxWidth` condenses it
 // to (0: none), and the window of device pixels that can reach the canvas (left, top, right, bottom) — the canvas's own,
 // and where the shadow's offset brings the rest from — which a shadow's blur (`shadow_blur`, its `shadowBlur`; 0 for none)
-// widens by its reach. And the colour of the text, which a glyph of several can be in part.
+// widens by its reach. The colour of the text, which a glyph of several can be in part; the pen it is stroked with, in the
+// line's px, None for a line filled; and whether what is under a glyph shows through it, another glyph of the line too.
 pub(crate) struct Placement {
     pub(crate) anchor: (f64, f64),
     pub(crate) turn: Option<[f64; 4]>,
@@ -964,6 +1028,8 @@ pub(crate) struct Placement {
     pub(crate) window: [f64; 4],
     pub(crate) shadow_blur: f64,
     pub(crate) foreground: [u8; 3],
+    pub(crate) stroke: Option<Pen>,
+    pub(crate) translucent: bool,
 }
 
 // `textBaseline`, in the IDL enumeration's order.
@@ -986,13 +1052,14 @@ impl Baseline {
     }
 }
 
-// `text` in the face `handle` (font.rs) at `size` px: shaped, measured, and — where it is `place`d — drawn.
-pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool, place: Option<&Placement>) -> Option<Line> {
+// `text` set as `set` says: shaped, measured, and — where it is `place`d — drawn.
+pub(crate) fn line(text: &str, set: &Set, place: Option<&Placement>) -> Option<Line> {
+    let &Set { handle, size, .. } = set;
     // (…a NUL takes up no space, as Chrome sets it)
     let text = text.replace('\0', "");
     let (name, face_scale, vertical) = crate::font::with_font(handle, |fm| fm.source())?;
     let primary = face(&name)?;
-    let (mut placed, advance) = shape(&text, handle, size, if kerning { &[] } else { &[b"kern"] }, rtl);
+    let (mut placed, advance) = shape(&text, set);
     // (…the face's vertical metrics carry its `size-adjust` already; its em square and baselines are at the size it
     // draws at)
     let (asc, desc) = vertical.map_or((0.8 * face_scale, 0.2 * face_scale), |v| (v.asc, v.desc));
@@ -1006,7 +1073,7 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
         descent: (desc * size).round() + 0.0,
         em,
         baselines: base_baselines(&primary, face_size),
-        mask: None,
+        masks: Vec::new(),
     };
     // Each glyph drawn at the nearest quarter of a pixel, as Chrome and Firefox draw it: a text a hundredth of one from another
     // is drawn the same.
@@ -1017,18 +1084,31 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
             placed.iter_mut().for_each(|g| g.x = ((origin + g.x) * 4.0).round() / 4.0 - origin);
         }
     }
-    let ink = Ink::of(&placed);
-    let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for &(x, y) in ink.shapes().flatten() {
-        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
-    }
-    // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
-    line.ink = ink.edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
-    if let Some(place) = place.filter(|_| l.is_finite()) {
-        line.mask = match place.turn {
-            None => line.draw(place, (l, t, r, b), &ink),
-            Some(turn) => line.draw_turned(place, turn, &ink),
-        };
+    let inks = match place {
+        Some(place) if place.translucent => Ink::apart(&placed, place.stroke.as_ref()),
+        _ => vec![Ink::of(&placed, place.and_then(|place| place.stroke.as_ref()))],
+    };
+    let reach = |ink: &Ink| {
+        let none = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        ink.shapes().flatten().fold(none, |[l, t, r, b], &(x, y)| [l.min(x), t.min(y), r.max(x), b.max(y)])
+    };
+    match place {
+        None => {
+            // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
+            let [_, top, _, bottom] = reach(&inks[0]);
+            line.ink = inks[0].edges.map_or([0.0; 4], |(l, r)| [l, r, (-top).round(), bottom.round()]);
+        }
+        Some(place) => {
+            for ink in &inks {
+                let reach = reach(ink);
+                if reach[0].is_finite() {
+                    line.masks.extend(match place.turn {
+                        None => line.draw(place, reach, ink),
+                        Some(turn) => line.draw_turned(place, turn, ink),
+                    });
+                }
+            }
+        }
     }
     Some(line)
 }
@@ -1088,8 +1168,8 @@ impl Line {
     // The coverage of the line's `ink`, inside `bounds` (left, top, right, bottom: px from the pen's start and the
     // baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
     // line at 30000px, or far off the canvas, costs the pixels it shows.
-    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), ink: &Ink) -> Option<Mask> {
-        let (l, t, r, b) = bounds;
+    fn draw(&self, place: &Placement, bounds: [f64; 4], ink: &Ink) -> Option<Mask> {
+        let [l, t, r, b] = bounds;
         let (squeeze, (x, y)) = self.pen(place);
         let origin = (place.anchor.0 + x, place.anchor.1 + y);
         // (…the ink in whole pixels, its left edge squeezed with the line, then what of it falls in the window: output
@@ -1129,6 +1209,11 @@ impl Line {
     }
 }
 
+// …of the primary face of `handle`, and the size its em box is drawn at to the font's.
+pub(crate) fn em_box(handle: i32) -> Option<(f64, f64)> {
+    let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
+    Some((em_split(&*face(&name)?).unwrap_or(1.0), scale))
+}
 // The fraction of the em square above the baseline: the face's typographic ascender over its ascender and descender
 // (OS/2, else hhea) — None where they span nothing.
 fn em_split(face: &Face) -> Option<f64> {

@@ -347,7 +347,10 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
         let os = style(arena, st.owner)?;
         let font = os.get_font();
         let (size, zoom) = (font_size(&os), zoom_of(Some(&os)));
-        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?.setting(font);
+        let face = arena.faces.with(|faces| {
+            let face = faces.for_metrics(crate::walk::face_key(font))?.setting(font);
+            Some(crate::walk::Face { handle: faces.painted(font, face), ..face })
+        })?;
         let inherited = os.get_inherited_text();
         let spacing = [crate::walk::spacing(&inherited.letter_spacing.0, &os) / zoom, crate::walk::spacing(&inherited.word_spacing, &os) / zoom];
         let (asc, desc) = (crate::walk::js_round(face.asc * size * scale) / scale, crate::walk::js_round(face.desc * size * scale) / scale);

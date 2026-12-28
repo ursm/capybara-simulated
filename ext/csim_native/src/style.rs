@@ -432,27 +432,73 @@ pub(crate) fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
-// The `@font-face` rules `rules` yields, in order, each with the style resource base URL of the sheet it is in (CSS
-// Values 4): `base`, that of the sheet they are the rules of — an `@import`ed sheet's rules its own location's.
-fn sheet_font_faces<'a>(
+// What `StyleEngine::font_rules` gathers: the document's `@font-face`s and its `@font-palette-values`.
+pub(crate) struct FontRules {
+    pub(crate) faces: Vec<SheetFace>,
+    pub(crate) palettes: Vec<crate::walk::PaletteRule>,
+}
+
+// The `@font-face` and `@font-palette-values` rules `rules` yields, in order, each with the style resource base URL of the
+// sheet it is in (CSS Values 4): `base`, that of the sheet they are the rules of — an `@import`ed sheet's rules its own
+// location's.
+fn sheet_font_rules<'a>(
     mut rules: style::stylesheets::EffectiveRulesIterator<'a, '_, &'a style::stylesheets::CustomMediaMap>,
     at: Option<&'a str>,
     device: &'a Device,
     guard: &'a style::shared_lock::SharedRwLockReadGuard<'_>,
-    out: &mut Vec<(&'a style::servo_arc::Arc<style::shared_lock::Locked<style::stylesheets::FontFaceRule>>, Option<&'a str>)>,
+    out: &mut Vec<(&'a style::stylesheets::CssRule, Option<&'a str>)>,
 ) {
     use style::stylesheets::{CssRule, StylesheetInDocument};
     while let Some(rule) = rules.next() {
         match rule {
-            CssRule::FontFace(face) => out.push((face, at)),
+            CssRule::FontFace(_) | CssRule::FontPaletteValues(_) => out.push((rule, at)),
             CssRule::Import(import) => {
                 let Some(sheet) = import.read_with(guard).stylesheet.as_sheet() else { continue };
                 rules.skip_children();
                 let contents = sheet.contents(guard);
-                sheet_font_faces(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, guard), Some(contents.url_data.as_str()), device, guard, out);
+                sheet_font_rules(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, guard), Some(contents.url_data.as_str()), device, guard, out);
             }
             _ => {}
         }
+    }
+}
+
+// A `@font-palette-values` rule as text is painted by it.
+fn palette_rule(rule: &style::stylesheets::FontPaletteValuesRule, device: &Device) -> crate::walk::PaletteRule {
+    use crate::colour_glyph::{Base, Palette};
+    use style::color::ColorSpace;
+    use style::stylesheets::font_palette_values_rule::{FontPaletteBase, FontPaletteOverrideColor};
+    use style::values::computed::{Context, ToComputedValue};
+    use style::values::specified::{Color, NonNegativeInteger};
+    use style_traits::ToCss;
+    // (…an index past any a font can have none it has)
+    let place = |index: &NonNegativeInteger| {
+        let index = Context::for_media_query_evaluation(device, device.quirks_mode(), |context| index.to_computed_value(context));
+        u16::try_from(index.0).ok()
+    };
+    let base = match &rule.base_palette {
+        None => Base::At(0),
+        Some(FontPaletteBase::Light) => Base::Light,
+        Some(FontPaletteBase::Dark) => Base::Dark,
+        Some(FontPaletteBase::Index(index)) => Base::At(place(index).unwrap_or(u16::MAX)),
+    };
+    // (…read from its text, which is all the rule shows of it)
+    let url = crate::cssom_decl::url_data("about:blank");
+    let context = crate::cssom_decl::rule_context(&url, CssRuleType::FontPaletteValues, false);
+    let color = |color: &FontPaletteOverrideColor| {
+        let text = color.to_css_string();
+        let mut input = ParserInput::new(&text);
+        let mut input = Parser::new(&mut input);
+        let index = NonNegativeInteger::parse(&context, &mut input).ok()?;
+        let color = Color::parse_and_compute(&context, &mut input, None).ok()?;
+        let color = color.as_absolute()?.to_color_space(ColorSpace::Srgb);
+        let [r, g, b] = color.raw_components()[..3] else { return None };
+        Some((place(&index)?, [r, g, b, color.alpha].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)))
+    };
+    crate::walk::PaletteRule {
+        name: rule.name.to_css_string(),
+        families: rule.family_names.iter().map(|family| family.name.to_lowercase()).collect(),
+        palette: Palette { base, overrides: rule.override_colors.iter().filter_map(color).collect() },
     }
 }
 
@@ -1199,10 +1245,11 @@ impl StyleEngine {
     // The `@font-face` rules the document's sheets hold that apply — inside an `@media` / `@supports` that holds and an
     // `@import` that does — in the order of their sheets (a sheet adopted twice once, two of one text, one parse, twice):
     // each its identity (`FaceIds`), the declarations it holds, its sources' URLs resolved, and the first of those URLs —
-    // and the referrer its downloads are requested with: the location of the sheet it is in (`sheet_font_faces`).
-    pub(crate) fn font_faces(&mut self, store: &crate::sheets::SheetStore) -> Vec<SheetFace> {
+    // and the referrer its downloads are requested with: the location of the sheet it is in (`sheet_font_rules`). And the
+    // `@font-palette-values` rules that apply, in that order.
+    pub(crate) fn font_rules(&mut self, store: &crate::sheets::SheetStore) -> FontRules {
         use style::font_face::DescriptorId;
-        use style::stylesheets::StylesheetInDocument;
+        use style::stylesheets::{CssRule, StylesheetInDocument};
         const DESCRIPTORS: [DescriptorId; 13] = [
             DescriptorId::FontFamily, DescriptorId::FontStyle, DescriptorId::FontWeight, DescriptorId::FontStretch,
             DescriptorId::FontDisplay, DescriptorId::UnicodeRange, DescriptorId::FontFeatureSettings,
@@ -1215,6 +1262,7 @@ impl StyleEngine {
         // (…what a sheet no longer in the document held is no face of its now)
         ids.by_rule.retain(|&(version, _), _| self.author.iter().any(|a| a.version == version));
         let mut faces = Vec::new();
+        let mut palettes = Vec::new();
         let mut seen = Vec::new();
         for a in &self.author {
             if seen.contains(&a.version) || !a.sheet.is_effective_for_device(device, &NO_CUSTOM_MEDIA, &guard) {
@@ -1225,8 +1273,16 @@ impl StyleEngine {
             let mut rules = Vec::new();
             // (…referred by its location — a `<style>`'s faces by their document: its base URL is no style resource's)
             let at = a.located.then(|| contents.url_data.as_str());
-            sheet_font_faces(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, &guard), at, device, &guard, &mut rules);
+            sheet_font_rules(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, &guard), at, device, &guard, &mut rules);
             for (rule, at) in rules {
+                let rule = match rule {
+                    CssRule::FontFace(rule) => rule,
+                    CssRule::FontPaletteValues(rule) => {
+                        palettes.push(palette_rule(rule, device));
+                        continue;
+                    }
+                    _ => continue,
+                };
                 let (_, id) = *ids.by_rule.entry((a.version, face_address(rule))).or_insert_with(|| {
                     store.last_face.set(store.last_face.get() + 1);
                     (rule.clone(), store.last_face.get())
@@ -1246,7 +1302,7 @@ impl StyleEngine {
                 faces.push(SheetFace { id, record: crate::font_faces::record(d, at), declared });
             }
         }
-        faces
+        FontRules { faces, palettes }
     }
 
     // The location of the sheet whose declaration the computed image URL `url` came from — what a CSS image is referred

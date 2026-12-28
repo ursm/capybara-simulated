@@ -6406,7 +6406,7 @@ pub(crate) fn set_shadow_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, root
 }
 
 // Whether realm `cid`'s document is one its style engine styles — a document element in it — its `@font-face` rules that
-// apply made current where it is (`StyleEngine::font_faces`: inside an `@media` / `@supports` that holds and through an
+// apply made current where it is (`StyleEngine::font_rules`: inside an `@media` / `@supports` that holds and through an
 // `@import`, in the order of their sheets): their faces kept for the document's face list (`RealmArena::rule_faces`,
 // font_faces.rs `hand`) and what a FontFaceSet makes of each (`rule_rows`) — the generation of them moving only as they
 // change: the face list handed again, a set's faces connected again. Made again once the rule set's generation moves
@@ -6425,7 +6425,8 @@ pub(crate) fn current_rule_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> 
     style_op(scope, cid, |scope| {
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-        let faces = engine.font_faces(&arena.sheets);
+        let crate::style::FontRules { faces, palettes } = engine.font_rules(&arena.sheets);
+        arena.faces.with(|known| known.palettes = palettes);
         let records: Vec<crate::font_faces::FaceRecord> = faces.iter().map(|face| face.record.clone().unwrap_or_default()).collect();
         let rows: Vec<(u32, crate::font_faces::RuleFace, String)> = faces.iter().map(|face| {
             let referrer = face.record.as_ref().and_then(|r| r.referrer.clone()).unwrap_or_default();

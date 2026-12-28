@@ -17,7 +17,10 @@ use std::sync::Arc;
 use memmap2::Mmap;
 use skrifa::instance::{Location, LocationRef, NormalizedCoord, Size};
 use skrifa::metrics::GlyphMetrics;
+use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider, Tag};
+
+use crate::colour_glyph::Palette;
 
 // The part of a content box `h` tall — a face's rounded ascent and descent — above its CENTRAL baseline (CSS Inline 3 §3.2,
 // halfway between its over and under edges), the odd pixel above it as Blink's `FontMetrics` splits it.
@@ -94,6 +97,11 @@ pub(crate) struct FontMetrics {
     // The `font-size-adjust` its text is set under (`register_varied`), which `scale` has already: what the faces it falls
     // back to are each scaled by.
     adjust: Option<Adjust>,
+    // Whether its file has palettes of colours (`CPAL`); the family it is of where it has (`register_family`), in lower case, and the
+    // palette its glyphs are painted in, None for its first (`register_palette`).
+    colours: bool,
+    family: Option<Arc<str>>,
+    palette: Option<Arc<Palette>>,
     // When it was last asked for, counted in tables made (`TABLES_MADE`).
     asked: std::cell::Cell<u64>,
 }
@@ -136,6 +144,8 @@ impl Adjust {
     // its vertical advances, which are an em)
     pub(crate) fn of(font: &style::properties::style_structs::Font) -> Option<Adjust> {
         use style::values::generics::font::GenericFontSizeAdjust as FontSizeAdjust;
+        // The most px a figure is brought to, as browsers bound a font size (Chrome's 10000; Firefox's 2000).
+        const LARGEST: f64 = 10_000.0;
         let (of, value) = match font.font_size_adjust {
             FontSizeAdjust::None => return None,
             FontSizeAdjust::ExHeight(value) => (Figure::XHeight, value),
@@ -143,7 +153,8 @@ impl Adjust {
             FontSizeAdjust::ChWidth(value) => (Figure::Zero, value),
             FontSizeAdjust::IcWidth(value) | FontSizeAdjust::IcHeight(value) => (Figure::Ideographic, value),
         };
-        Some(Adjust { of, value: f64::from(value.0) })
+        let size = f64::from(font.font_size.computed_size().px()).max(1.0);
+        Some(Adjust { of, value: f64::from(value.0).min(LARGEST / size) })
     }
     // What a face of these figures is scaled by for it: a figure it does not give taken for what the unit of it is then (CSS
     // Values 4 §6.1.1), as Chrome and Firefox take it, where the text leaves such a face as it is.
@@ -659,6 +670,9 @@ impl FontMetrics {
             variable: font.fvar().is_ok(),
             varying: None,
             adjust: None,
+            colours: font.cpal().is_ok(),
+            family: font.cpal().ok().and_then(|_| own_family(&font)),
+            palette: None,
             asked: Default::default(),
         })
     }
@@ -888,7 +902,7 @@ fn rides(cp: u32, prev: i64) -> bool {
 
 // Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character, nor on a
 // letter of a cursive script, whose joins it would break (CSS Text 3 §8.2.1; Chrome and Firefox).
-fn takes_spacing(cp: u32, prev: i64) -> bool {
+pub(crate) fn takes_spacing(cp: u32, prev: i64) -> bool {
     !joined(cp, prev) && !zero_width(cp) && !crate::unicode::is_cursive(cp)
 }
 // Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
@@ -1376,6 +1390,43 @@ pub(crate) fn register_setting(handle: i32, caps: Caps, wanted: Synthesis) -> i3
     h
 }
 
+// The family a font says it is of, in lower case.
+fn own_family(font: &FontRef) -> Option<Arc<str>> {
+    let named = |id| font.localized_strings(id).english_or_first();
+    let name = named(StringId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| named(StringId::FAMILY_NAME))?;
+    Some(name.chars().collect::<String>().to_lowercase().into())
+}
+// The face `handle` as one of the `family` an `@font-face` gives it, which its `@font-palette-values` go by: itself for one of no
+// palettes. Its own handle, shared per (face, family, whatever its case).
+pub(crate) fn register_family(handle: i32, family: &str) -> i32 {
+    if !with_font(handle, |fm| fm.colours).unwrap_or(false) {
+        return handle;
+    }
+    let family = family.to_lowercase();
+    let key = format!("n:{handle}:{family}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let named = with_font(handle, |fm| FontMetrics { family: Some(family.into()), ..fm.clone() });
+    keep(key, named)
+}
+
+// The face `handle` painted in the palettes `of` gives: a split each member's, by the family it is one of. Its own handle,
+// shared per (face, palettes); itself where nothing of it has palettes.
+pub(crate) fn register_palette(handle: i32, of: &dyn Fn(Option<&str>) -> Option<Palette>) -> i32 {
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return handle };
+    let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_palette(m.handle, of), ..m.clone() }).collect::<Vec<_>>());
+    let palette = fm.colours.then(|| of(fm.family.as_deref())).flatten().map(Arc::new);
+    if split == fm.split && palette == fm.palette {
+        return handle;
+    }
+    let key = format!("p:{handle}:{palette:?}:{split:?}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    keep(key, Some(FontMetrics { split, palette, ..fm }))
+}
+
 // `metrics` registered under `key` — none kept as -1 — and its handle.
 fn keep(key: String, metrics: Option<FontMetrics>) -> i32 {
     let h = match metrics.map(|fm| FontMetrics { ascii_own: fm.own_ascii(), ..fm }) {
@@ -1406,6 +1457,10 @@ impl FontMetrics {
     // …with its rule's metric overrides, where it is a face a style moves…
     pub(crate) fn varied_overrides(&self) -> Option<[Option<f64>; 3]> {
         self.varying.as_ref().map(|varying| varying.overrides)
+    }
+    // …the palette its glyphs are painted in…
+    pub(crate) fn palette(&self) -> Option<Arc<Palette>> {
+        self.palette.clone()
     }
     // …the `font-size-adjust` it is set under, and the figures that goes by…
     pub(crate) fn adjust(&self) -> Option<Adjust> {

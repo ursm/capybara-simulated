@@ -741,19 +741,20 @@ impl Path {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Cap {
     Butt,
     Round,
     Square,
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Join {
     Miter,
     Round,
     Bevel,
 }
 // A stroke's pen.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pen {
     width: f64,
     cap: Cap,
@@ -765,7 +766,7 @@ pub(crate) struct Pen {
 
 impl Pen {
     // The drawing state's: its line width, caps, joins, miter limit and dash pattern (canvas_state.rs `CAPS`, `JOINS`).
-    fn of(s: &crate::canvas_state::State) -> Pen {
+    pub(crate) fn of(s: &crate::canvas_state::State) -> Pen {
         Pen {
             width: s.line_width,
             cap: match s.cap {
@@ -787,7 +788,19 @@ impl Pen {
     fn focus_ring() -> Pen {
         Pen { width: 2.0, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: Vec::new(), dash_offset: 0.0 }
     }
+    // A glyph's, `width` wide: `-webkit-text-stroke`'s, and a synthesized bold's — mitered as SVG has a stroke by default,
+    // and Skia (Compat §5.2 names no join: Chrome's; Firefox rounds them).
+    pub(crate) fn lettering(width: f64) -> Pen {
+        Pen { width, cap: Cap::Butt, join: Join::Miter, miter_limit: LETTERING_MITER, dash: Vec::new(), dash_offset: 0.0 }
+    }
+    // It at `scale` times the size, `more` wider.
+    pub(crate) fn scaled(&self, scale: f64, more: f64) -> Pen {
+        Pen { width: self.width * scale + more, dash: self.dash.iter().map(|d| d * scale).collect(), dash_offset: self.dash_offset * scale, ..self.clone() }
+    }
 }
+
+// How far from the outline a corner of a glyph's stroke reaches, in half widths.
+pub(crate) const LETTERING_MITER: f64 = 4.0;
 
 struct Seg {
     p1: (f64, f64),
@@ -925,9 +938,13 @@ pub(crate) fn embolden(rings: &mut Vec<Ring>, width: f64) {
             ring.reverse();
         }
     }
-    let outline = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: rings.iter().map(|r| (true, r.clone())).collect() };
-    let stroke = outline.stroke_rings(&Pen { width, cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: Vec::new(), dash_offset: 0.0 });
+    let stroke = stroked(rings, &Pen::lettering(width));
     rings.extend(stroke);
+}
+// …and the rings of its stroke with `pen` alone.
+pub(crate) fn stroked(rings: &[Ring], pen: &Pen) -> Vec<Ring> {
+    let outline = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: rings.iter().map(|r| (true, r.clone())).collect() };
+    outline.stroke_rings(pen)
 }
 
 // Twice a ring's signed area: its sign is its winding.

@@ -5,7 +5,14 @@
 ### Screenshots
 
 - **An emoji is in its colours**, and so is any glyph of a colour font (`COLR`, version 0 and 1, `CBDT` and `sbix`), in a page's
-  text and a canvas's — not yet an SVG's — where each was a shape in the text's colour. An underline goes on under an emoji.
+  text, a canvas's and an SVG's, where each was a shape in the text's colour. An underline goes on under an emoji.
+- **`font-palette` and `@font-palette-values`** pick a colour font's palette and override its colours.
+- **`-webkit-text-stroke` is drawn along the outline of the letters**, and so is a canvas's `strokeText`, with its `lineWidth`,
+  `lineJoin` and dashes, over the fill or under it as `paint-order` has it. Each was the letters filled.
+- Emphasis marks (`text-emphasis`) are drawn, an emoji too, and make room for themselves in the line.
+- Arabic, and emoji joined into one (`👨‍👩‍👧`), stay joined under `letter-spacing`.
+- The `text-shadow` of a vertical text is as far across the page and down it as it says: it was turned with the line.
+- A `@font-face` with an empty family name is used by a `font-family` of `''`.
 
 ### Layout
 
@@ -16,6 +23,14 @@
   instance, as in Chrome and Firefox, and nothing is emboldened or slanted that the font has an axis for.
 - **`font-size-adjust` is applied**: text, `ex`, `ch` and `cap`, line heights and optical sizing go by the adjusted size. Where a
   font does not say how high its `x` or its capitals are, `ex` and `cap` are measured of the letters.
+- A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
+
+### Canvas
+
+- A text's glyphs are each drawn over the ones before, which shows where they are translucent; `letterSpacing` keeps a bidi
+  override's order; and a `font` of `0px`, or of a `calc()` size, is taken.
+- A shape with a shadow under `source-in`, `source-out`, `destination-in` or `destination-atop` is composited after its shadow, by
+  what that leaves of the canvas.
 
 ### Navigation
 

@@ -39,4 +39,37 @@ RSpec.describe 'FontFace family' do
     JS
     expect(got).to eq(['SyntaxError', '"B c"'])
   end
+
+  # (…and one no face has as no font at all, blank or not)
+  it 'passes over an empty family that has no face' do
+    page   = session
+    widths = page.evaluate_script(<<~JS)
+      (() => {
+        const span = document.body.appendChild(document.createElement('span'));
+        span.textContent = 'XiW';
+        return ['serif', "'', serif", "' ', serif", 'monospace', "'', monospace"].map(family => {
+          span.style.font = `40px ${family}`;
+          return span.getBoundingClientRect().width;
+        });
+      })()
+    JS
+
+    expect(widths).to eq([*[widths[0]] * 3, *[widths[3]] * 2])
+    expect(widths[0]).not_to eq(widths[3])
+  end
+
+  it 'sets a text in the face of an empty family' do
+    data    = [File.binread(File.expand_path('fixtures/fonts/colour.ttf', __dir__))].pack('m0')
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html>
+      <style>@font-face { font-family: ''; src: url(data:font/ttf;base64,#{data}); } span { font: 50px ''; }</style>
+      <span>X</span>
+    HTML
+    session.visit '/'
+    width = session.evaluate_async_script(<<~JS)
+      document.fonts.load("50px ''").then(() => arguments[0](document.querySelector('span').getBoundingClientRect().width))
+    JS
+
+    expect(width).to eq(50)
+  end
 end

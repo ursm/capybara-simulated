@@ -19,6 +19,7 @@
 mod grid;
 
 use crate::casing::{Cased, Language};
+use crate::colour_glyph::{Base, Palette};
 use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
 use crate::unicode::Strictness;
@@ -186,6 +187,14 @@ fn same_face(a: Option<Face>, b: Option<Face>) -> bool {
 // Which face: the family list as the computed value serializes it, and its weight, slant and stretch.
 pub(crate) type FaceKey = (String, crate::font_faces::Styling);
 
+// A `@font-palette-values` rule: its name, the families it is for, in lower case, and what it says.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PaletteRule {
+    pub(crate) name: String,
+    pub(crate) families: Vec<String>,
+    pub(crate) palette: Palette,
+}
+
 // The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`, `lh`) both
 // read — and the ones asked for and not told: the walk's, which it names by declining with `Outcome::NeedsFaces` for the
 // caller to resolve and walk again (or, its guess of each told as guessed, stands: `guesses`), and the style engine's,
@@ -223,6 +232,8 @@ pub(crate) struct Faces {
     // (`styled_root`): the root's own one held, every other — a unit's of its pseudo-elements, a `font-size` in `lh`
     // of its own, by the initial font — noted as `for_metrics` notes them.
     root_asks: Option<Vec<(FaceKey, bool)>>,
+    // The document's `@font-palette-values` rules (style.rs `font_rules`), which its text is painted by.
+    pub(crate) palettes: Vec<PaletteRule>,
 }
 
 // What telling a face (`Faces::learn`) leaves owing: the realm's styles computed again, and the root element's line
@@ -316,6 +327,22 @@ impl Faces {
     // what the painter draws that text in (paint.rs), asking for nothing.
     pub(crate) fn laid_out(&self, key: &FaceKey) -> Option<Face> {
         self.known.get(key).copied().flatten()
+    }
+    // The handle of a face of `font` (`Face::setting`) as its text is painted: in the colours its `font-palette` has it in (CSS
+    // Fonts 4 §9.1), a name's those of the last rule of that name for the family a face is one of (§9.2, "the last one in
+    // document order wins, and all preceding ones are ignored" — Chrome's; Firefox puts them together).
+    pub(crate) fn painted(&self, font: &style::properties::style_structs::Font, face: Face) -> i32 {
+        use style::values::computed::font::FontPalette;
+        let asked = &font.font_palette;
+        if *asked == FontPalette::normal() {
+            return face.handle;
+        }
+        let keyword = [(FontPalette::light(), Base::Light), (FontPalette::dark(), Base::Dark)].into_iter().find(|(keyword, _)| keyword == asked).map(|(_, base)| base);
+        let name = style_traits::ToCss::to_css_string(asked);
+        crate::font::register_palette(face.handle, &|family| match keyword {
+            Some(base) => Some(Palette::plain(base)),
+            None => self.palettes.iter().rfind(|rule| rule.name == name && family.is_some_and(|family| rule.families.iter().any(|f| f == family))).map(|rule| rule.palette.clone()),
+        })
     }
     // The face the walk measures with (`Walk::face`) — where it has not been told, noted for the walk to name, and guessed
     // where another realm of the thread was told it (`guesses`), else None.
@@ -2138,10 +2165,10 @@ struct Gather<'s> {
 fn first_styles(first_line: Option<&FirstLine>) -> Option<FirstStyles> {
     Some(FirstStyles { root: first_line?.root.clone(), boxes: FxHashMap::default() })
 }
-// Whether text is as wide and as tall in one style as in another: its font and its spacing.
+// Whether text is as wide and as tall in one style as in another: its font, its spacing and the marks beside it.
 fn same_type(a: &ComputedValues, b: &ComputedValues) -> bool {
-    let spacing = |s: &ComputedValues| (s.get_inherited_text().letter_spacing.clone(), s.get_inherited_text().word_spacing.clone());
-    a.get_font() == b.get_font() && spacing(a) == spacing(b)
+    let (s, t) = (a.get_inherited_text(), b.get_inherited_text());
+    a.get_font() == b.get_font() && s.letter_spacing == t.letter_spacing && s.word_spacing == t.word_spacing && s.text_emphasis_style == t.text_emphasis_style && s.text_emphasis_position == t.text_emphasis_position
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -2312,6 +2339,8 @@ struct FontInfo {
     // (…and whether `asc` reaches to the middle of its content box rather than to its alphabetic baseline: on a line
     // whose dominant baseline is `central`, `centred`)
     central: bool,
+    // How far over and under its baseline the marks beside its text need the line to reach (emphasis.rs `room`).
+    marks: [f64; 2],
     // …and what it is on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
     first: Option<FirstFont>,
 }
@@ -2328,11 +2357,18 @@ struct FirstFont {
     content_h: f64,
     tab_px: f64,
     tab_min: f64,
+    marks: [f64; 2],
+}
+// The height and the ascent of a line of text, of those of its own and the room its marks need over and under its baseline.
+fn with_marks(lh: f64, asc: f64, [over, under]: [f64; 2]) -> [f64; 2] {
+    let raised = asc.max(over);
+    [raised + (lh - asc).max(under), raised]
 }
 impl FirstFont {
     // …a text's figures there, raised by `shift` (`Run::on_first_line`).
     fn figures(&self, shift: f64) -> [f64; crate::layout::FIRST_FIGURES] {
-        [self.lh, self.asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift, f64::NAN]
+        let [lh, asc] = with_marks(self.lh, self.asc, self.marks);
+        [lh, asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift, f64::NAN]
     }
 }
 impl FontInfo {
@@ -2342,8 +2378,8 @@ impl FontInfo {
     }
     // It as a first line's.
     fn as_first(&self) -> FirstFont {
-        let FontInfo { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min, .. } = *self;
-        FirstFont { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min }
+        let FontInfo { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min, marks, .. } = *self;
+        FirstFont { face, size, ls, ws, lh, asc, content_asc, content_h, tab_px, tab_min, marks }
     }
     // …its line height and its ascent there,
     fn on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
@@ -2378,7 +2414,12 @@ impl FontInfo {
             return self;
         }
         let drop = self.content_asc - central_ascent(self.content_h);
-        FontInfo { asc: self.asc - drop, central, first: self.first.map(|f| FirstFont { asc: f.asc - (f.content_asc - central_ascent(f.content_h)), ..f }), ..self }
+        let first = self.first.map(|f| FirstFont {
+            asc: f.asc - (f.content_asc - central_ascent(f.content_h)),
+            marks: crate::emphasis::central_room(f.marks, f.size),
+            ..f
+        });
+        FontInfo { asc: self.asc - drop, central, marks: crate::emphasis::central_room(self.marks, self.size), first, ..self }
     }
     // How far below the baseline its line aligns its glyphs' alphabetic baseline is, which they are drawn on.
     fn alphabetic_drop(&self) -> f64 {
@@ -6080,14 +6121,15 @@ impl<'a> Walk<'a> {
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
+                    let [line_height, asc] = with_marks(font.lh, font.asc, font.marks);
                     let run = Run {
                         kind: RUN_TEXT,
                         font: font.face,
                         size: font.size,
                         ls: font.ls,
                         ws: font.ws,
-                        line_height: font.lh,
-                        asc: font.asc + shift,
+                        line_height,
+                        asc: asc + shift,
                         other_faces: faces.then_some(shift),
                         metric: wrap as f64,
                         ws_mode: ws,
@@ -6663,6 +6705,7 @@ impl<'a> Walk<'a> {
             tab_px: tab,
             tab_min: bare / 2.0,
             central: false,
+            marks: crate::emphasis::room(owner, face.handle, size),
             first: None,
         })
     }
@@ -7323,7 +7366,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 // Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
     a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
-        && a.central == b.central && a.first == b.first
+        && a.central == b.central && a.marks == b.marks && a.first == b.first
 }
 // The used font size: the computed one, 16 where that is 0.
 // (…0 for `font-size: 0`, whose text takes no room and makes no line taller — Chrome: `<div style="font-size:0">
