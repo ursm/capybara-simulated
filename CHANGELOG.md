@@ -627,6 +627,7 @@
   `evaluate_script('var a = 1; a + 1')` is a syntax error, where it answered 2. Give it
   `(() => { var a = 1; return a + 1 })()`, or use `execute_script` where no answer is wanted. Of `foo(); bar()` only `foo()`
   runs, as there.
+- A script's answer nested more than 250 levels deep raises, and so does an argument, where the rest was cut off untold.
 - **A script's answer is WebDriver's**, as Selenium has it from Chrome and Firefox: nil for `NaN` and the infinities, `{}` for
   a function, a Symbol, a BigInt and a Map, an Integer for a whole number, an array for a `classList` or `files`, and a
   reference to its handle for a window (`evaluate_script('open("/x")')` raised). Where the two part it is what WebDriver's

@@ -3041,15 +3041,21 @@ module Capybara
       # (`session.evaluate_script('arguments[0].click()', some_node)`).
       # the marshaller can't pass a Ruby Node, so wrap as a sentinel
       # the JS side recognises and rehydrates via the handle registry.
-      def marshal_args(args)
-        args.map {|a|
-          case a
-          when Capybara::Simulated::Node then {'__elementHandle' => a.handle_id}
-          when Array                       then marshal_args(a)
-          when Hash                        then a.transform_values {|v| marshal_args([v]).first }
-          else a
-          end
-        }
+      # (…none nested past what the marshaller hands over whole, or that holds itself: it would cut the rest off untold)
+      def marshal_args(args) = args.map {|a| marshal_arg(a, 0) }
+
+      DEEPEST_ARGUMENT = 250
+      private_constant :DEEPEST_ARGUMENT
+
+      private def marshal_arg(value, depth)
+        case value
+        when Capybara::Simulated::Node then {'__elementHandle' => value.handle_id}
+        when Array, Hash
+          raise ArgumentError, "a script's argument is nested more than #{DEEPEST_ARGUMENT} levels deep" if depth == DEEPEST_ARGUMENT
+
+          value.is_a?(Array) ? value.map {|v| marshal_arg(v, depth + 1) } : value.transform_values {|v| marshal_arg(v, depth + 1) }
+        else value
+        end
       end
 
       def current_path
