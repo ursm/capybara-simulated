@@ -91,15 +91,22 @@ RSpec.describe 'colour fonts' do
     expect([75, 225, 275].map {|x| image[x, 20].first(3) }).to eq([red, lime, lime])
   end
 
-  # (…whole: its ring, and what is not in it, whichever of the two reaches the box of the coloured glyph — here beside the same
-  # letters after one that is hidden, right of where the two emoji are)
-  it 'draws a letter after one as it is after none' do
-    letters = %w[visible hidden].map {|visibility|
-      image = screenshot(%(<div style="font: italic 40px/100px Noto Sans; color: #000"><span style="visibility: #{visibility}">😀</span>bdeopqaO0@</div>))
-      (65...300).map {|x| (0...100).map {|y| image[x, y].first(3) } }
+  # (…whole: where its outline reaches the box of the emoji and what is not in it does not, too — compared, wherever the emoji
+  # alone leaves the page white, with the same letter after an emoji that is hidden)
+  it 'draws a letter after an emoji as it is after none' do
+    picture = ->(line) {
+      lines = %w[b d o p O 0 D R].map.with_index {|c, i| %(<p style="left: #{10 + (i * 60)}px">#{line.sub('?', c)}</p>) }
+      screenshot(<<~HTML)
+        <style>span { visibility: hidden } p { position: absolute; top: 20px; margin: 0; font: 24px Noto Sans; color: #000; white-space: nowrap; transform: rotate(8deg) }</style>
+        #{lines.join}
+      HTML
     }
+    # (…the two in one run, as the one is drawn over the other only there: with no break between them, nor an element's edge)
+    both, letters, emoji = ['😀?', '<span>😀</span>?', '😀<span>?</span>'].map(&picture)
+    clear                = (0...500).to_a.product((0...80).to_a).select {|x, y| emoji[x, y].first(3) == white }
 
-    expect(letters.first).to eq(letters.last)
+    expect(clear.count {|x, y| letters[x, y].first(3) != white }).to be > 1000
+    expect(clear.reject {|x, y| both[x, y].first(3) == letters[x, y].first(3) }).to eq([])
   end
 
   it 'draws them on a canvas' do
