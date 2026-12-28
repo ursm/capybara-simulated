@@ -89,6 +89,37 @@ RSpec.describe 'font-size-adjust' do
     expect(sizes(['font-family: Digits, Liberation Sans; font-size-adjust: from-font'], text: '0').values).to eq([[42.3, 112]])
   end
 
+  # (Chrome's: Firefox's is of the font as an inherited font-size-adjust has it, and as what is declared before it does)
+  it 'takes from-font for the figure the font has with no adjustment, whatever it inherits, and in the style it is in' do
+    adjusted = session.evaluate_script(<<~JS)
+      (() => {
+        document.body.innerHTML = '<div style="font-size-adjust: 1"><b></b></div>';
+        const child = document.querySelector('b');
+        return ['', 'font-weight: 900', 'font-variation-settings: "wght" 900', 'font-family: Unmeasured'].map(style => {
+          child.style.cssText = `font-size-adjust: from-font; font-weight: 400; ${style}`;
+          return Math.round(getComputedStyle(child).fontSizeAdjust * 100) / 100;
+        });
+      })()
+    JS
+
+    expect(adjusted).to eq([0.5, 0.6, 0.6, 0.4])
+  end
+
+  it 'is reset by the font shorthand, and by the font of a control' do
+    session.evaluate_script("document.body.innerHTML = '<div style=\"font-size-adjust: 1\"><b style=\"font: 10px All\"></b><button></button><input></div>'")
+
+    expect(session.evaluate_script("[...document.querySelectorAll('div > *')].map(e => getComputedStyle(e).fontSizeAdjust)")).to eq(%w[none none none])
+    expect(session.evaluate_script(<<~JS)).to eq(['none', ''])
+      (() => {
+        const {style} = document.createElement('b');
+        style.cssText = 'font-size-adjust: 1; font: 10px All';
+        const reset = style.fontSizeAdjust;
+        style.fontSizeAdjust = '1';
+        return [reset, style.font];
+      })()
+    JS
+  end
+
   # (Firefox leaves the optical size at the `font-size`: 4)
   it 'sets the optical size of the size drawn' do
     expect(sizes(['font-size: 20px', 'font-size: 20px; font-size-adjust: 1', 'font-size: 20px; font-size-adjust: 1; font-optical-sizing: none'], text: 'O').values.map(&:first)).to eq([2, 8, 4])

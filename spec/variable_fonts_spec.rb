@@ -205,7 +205,6 @@ RSpec.describe 'variable fonts' do
     })
   end
 
-  # (…the settings inherited: of an element's own, stylo resolves an `ex` or a `ch` as they are declared, before it or after)
   it 'lays its lines out by the metrics it has at the instance' do
     session = page('<div id="outer"><div id="box">X</div></div>')
     figures = session.evaluate_script(<<~JS)
@@ -221,6 +220,20 @@ RSpec.describe 'variable fonts' do
     JS
 
     expect(figures).to eq([[118, 70, 56, 76], [130, 90, 60, 80], [130, 90, 60, 80], [90, 90, 60, 80]])
+  end
+
+  # (Chrome's: Firefox's, with the settings after the length, are 40, 50, 70 and 40, the font's without them)
+  it 'takes a length in its units from the settings of the element itself, whichever is declared first' do
+    figures = page('<div id="box"></div>').evaluate_script(<<~JS)
+      ['width: 1ch', 'width: 1ex', 'width: 1cap', 'width: 10px; line-height: 1ch'].map(length =>
+        [`${length}; font-variation-settings: "wght" 900`, `font-variation-settings: "wght" 900; ${length}`].map(style => {
+          box.style.cssText = style;
+          const {width, lineHeight} = getComputedStyle(box);
+          return Math.round(parseFloat(length.includes('line') ? lineHeight : width));
+        }))
+    JS
+
+    expect(figures).to eq([[90, 90], [60, 60], [80, 80], [90, 90]])
   end
 
   it 'follows a change of the style' do

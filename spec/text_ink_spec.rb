@@ -312,6 +312,24 @@ RSpec.describe "a text's ink" do
     expect(session.evaluate_script("[...document.querySelectorAll('p')].map(p => p.getBoundingClientRect().height)")).to eq([40, 60, 60, 120, 60, 40])
   end
 
+  # (…though css-pseudo-4 has it apply there; Firefox's lines of no mark are 48 high, its others 60)
+  it 'takes no text-emphasis from ::first-line and ::first-letter' do
+    session = page(<<~HTML)
+      <style>
+        p { position: static; font: 40px Boxes; }
+        .marked { text-emphasis: dot; }
+        .line::first-line, .letter::first-letter { text-emphasis: dot; }
+        .marked.line::first-line, .marked.letter::first-letter { text-emphasis: none; }
+      </style>
+      <p class="line">X</p>
+      <p class="letter">X</p>
+      <p class="marked line">X</p>
+      <p class="marked letter">X</p>
+    HTML
+
+    expect(session.evaluate_script("[...document.querySelectorAll('p')].map(p => p.getBoundingClientRect().height)")).to eq([40, 40, 60, 60])
+  end
+
   # (…on the side of a vertical line its marks are on: its right, but where the property says its left)
   it 'makes room for the marks beside a vertical line' do
     session = page(<<~HTML)
