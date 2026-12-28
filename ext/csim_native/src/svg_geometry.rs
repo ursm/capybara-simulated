@@ -463,7 +463,7 @@ impl TransformFunction {
 // functions — the `transform` attribute's a presentational hint of it (hints.rs) — about its `transform-origin` in its `transform-box`: its
 // geometry's box (`fill-box`), that and its stroke's (`stroke-box`) or its viewport's (`view-box`, the initial: the origin
 // the UA sheet's `0 0`), a CSS box's name the one it stands for on an SVG element (CSS Transforms 1 §7); none for one with
-// no box of its own (`boxless`). (A `matrix()`'s translation is numbers, which no zoom multiplies.)
+// no box of its own (`boxless`).
 pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Affine {
     s.filter(|s| !boxless(s)).map_or(IDENTITY, |s| declared_transform(arena, id, n, s, vp))
 }
@@ -474,7 +474,6 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
         return IDENTITY;
     }
     use style::values::computed::TransformBox;
-    use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
     let bounds = reference_bounds(arena, id, s, vp);
     // (…a `<use>`'s and an inner `<svg>`'s in the space its `x` and `y` make, which they move after its transform: Chrome and
@@ -497,7 +496,6 @@ pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s
         ops.iter().try_fold(IDENTITY, |m, op| {
             use style::values::generics::transform::ToMatrix;
             let a = op.to_3d_matrix(Some(&rect)).ok()?.to_array();
-            let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
             Some(then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]))
         })
     };

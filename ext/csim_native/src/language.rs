@@ -18,6 +18,11 @@ impl RealmArena {
             r == "*" || r == lang || (lang.len() > r.len() && lang.starts_with(r) && lang.as_bytes()[r.len()] == b'-')
         })
     }
+    // Whether the text of the element `id` is in Chinese or Japanese, by its language's primary subtag.
+    pub(crate) fn in_chinese_or_japanese(&self, id: NodeId) -> bool {
+        let primary = self.language_of(id).and_then(|tag| tag.split('-').next()).unwrap_or_default();
+        ["zh", "ja"].iter().any(|code| primary.eq_ignore_ascii_case(code))
+    }
     // "Determine the language of a node": the nearest shadow-including inclusive ancestor's `lang` in the XML namespace,
     // or an HTML or SVG one's own `lang` — else, at the top of a document's tree, that document's default language. A
     // tree in no document has none, where HTML gives a node with no parent element the default language too ("Otherwise

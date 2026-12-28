@@ -75,8 +75,6 @@ const STRETCHES: [&str; 9] = [
 const STRETCH_PERCENTS: [f64; 9] = [100.0, 50.0, 62.5, 75.0, 87.5, 112.5, 125.0, 150.0, 200.0];
 pub(crate) const VARIANT_CAPS: [&str; 7] = ["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"];
 const RENDERINGS: [&str; 4] = ["auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision"];
-// The system font keywords, which name the platform's UI font: not modelled, one concrete default stands for all.
-const SYSTEM_FONTS: [&str; 6] = ["caption", "icon", "menu", "message-box", "small-caption", "status-bar"];
 
 // A colour as a canvas keeps it: its sRGB bytes and alpha — and, for one written in a CSS Color 4 form, the
 // serialization it reads back as.
@@ -940,9 +938,7 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
         FONT => {
             let text = text();
-            let raw = text.trim();
-            let raw = if SYSTEM_FONTS.iter().any(|k| k.eq_ignore_ascii_case(raw)) { "16px sans-serif" } else { raw };
-            let parsed = crate::cssom_decl::canvas_font(raw, || FontBases {
+            let parsed = crate::cssom_decl::canvas_font(text.trim(), || FontBases {
                 own: font_base(scope, canvas, false),
                 root: font_base(scope, canvas, true),
             });

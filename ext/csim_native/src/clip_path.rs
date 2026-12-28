@@ -501,8 +501,10 @@ pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Ou
             Outline::Ellipse([cx, cy, semiaxis(&ellipse.semiaxis_x, 0), semiaxis(&ellipse.semiaxis_y, 1)])
         }
         generic::GenericBasicShape::Polygon(polygon) => {
-            let points = polygon.coordinates.iter().map(|c| [px(&c.0, w), px(&c.1, h)]).collect();
-            return (Outline::Polygon(points), nonzero(&polygon.fill));
+            let points: Vec<[f64; 2]> = polygon.coordinates.iter().map(|c| [px(&c.0, w), px(&c.1, h)]).collect();
+            let round = px(&polygon.round, 0.0);
+            let outline = if round > 0.0 && points.len() > 2 { Outline::Path(rounded_polygon(&points, round)) } else { Outline::Polygon(points) };
+            return (outline, nonzero(&polygon.fill));
         }
         generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Path(path)) => {
             return (Outline::Data(&path.path), nonzero(&path.fill));
@@ -512,6 +514,35 @@ pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Ou
         }
     };
     (outline, true)
+}
+// A `polygon()` of `points` with a `round` radius (CSS Shapes 1 §3.1) as path data: each vertex is the arc of a circle that
+// touches both of its sides, no further along either than its middle. The path begins in the middle of the side that closes
+// it, for what goes along it: the text names no start, and Chrome, the one engine that has `round`, begins there (159).
+fn rounded_polygon(points: &[[f64; 2]], round: f64) -> String {
+    let n = points.len();
+    let [last, first] = [points[n - 1], points[0]];
+    let mut out = format!("M{} {}", (last[0] + first[0]) / 2.0, (last[1] + first[1]) / 2.0);
+    for (i, &[x, y]) in points.iter().enumerate() {
+        // (…the side to the vertex before and the one to the next: its direction and its length)
+        let [(from, before), (to, after)] = [points[(i + n - 1) % n], points[(i + 1) % n]].map(|[px, py]| {
+            let length = (px - x).hypot(py - y);
+            ([(px - x) / length, (py - y) / length], length)
+        });
+        // The tangent of half the angle between them, and how far from the vertex the circle touches both.
+        let cross = from[0] * to[1] - from[1] * to[0];
+        let tangent = cross.abs() / (1.0 + from[0] * to[0] + from[1] * to[1]);
+        let reach = (round / tangent).min(before / 2.0).min(after / 2.0);
+        // (…a vertex on another, on a straight line, or where the path turns back on itself, has no such circle)
+        if !(cross.abs() > 1e-9 && reach > 0.0) {
+            out.push_str(&format!("L{x} {y}"));
+            continue;
+        }
+        let (radius, sweep) = (reach * tangent, u8::from(cross < 0.0));
+        let [[x1, y1], [x2, y2]] = [from, to].map(|[dx, dy]| [x + dx * reach, y + dy * reach]);
+        out.push_str(&format!("L{x1} {y1}A{radius} {radius} 0 0 {sweep} {x2} {y2}"));
+    }
+    out.push('Z');
+    out
 }
 // A `shape()`'s commands (CSS Shapes 2 §4.4) as path data, every point absolute.
 fn path_data(commands: &[ShapeCommand], [w, h]: [f64; 2]) -> String {

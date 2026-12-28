@@ -627,15 +627,17 @@ fn mixed_as_matrix(transform: &style::values::computed::Transform) -> bool {
     transform.0.iter().any(|op| matches!(op, TransformOperation::InterpolateMatrix { .. } | TransformOperation::AccumulateMatrix { .. }))
 }
 // …and the `[width, height]` of the reference box a percentage in the transform of animation `id`'s target resolves
-// against, as the last layout placed it: none where it has no box.
+// against, as the last layout placed it, unzoomed as an animation's lengths are: none where it has no box.
 fn reference_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) -> Option<[f64; 2]> {
     let model = &engine.web_animations;
     let effect = model.animations.get(&id)?.effect?;
     let target = model.effects.get(&effect)?.target.as_ref()?.node;
-    let [_, _, w, h] = crate::rendered::has_own_box(arena, target)
-        .then(|| crate::geometry::reference_box(arena, target, &*crate::style::primary_style(arena, target)?))
-        .flatten()?;
-    Some([w, h])
+    if !crate::rendered::has_own_box(arena, target) {
+        return None;
+    }
+    let style = crate::style::primary_style(arena, target)?;
+    let [_, _, w, h] = crate::geometry::reference_box(arena, target, &style)?;
+    Some([w, h].map(|side| side / crate::svg_geometry::zoom_of(Some(&style))))
 }
 
 fn optional_number<'s>(scope: &mut v8::PinScope<'s, '_>, value: Option<f64>) -> v8::Local<'s, v8::Value> {
