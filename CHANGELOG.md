@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Installation
+
+- **Ruby 4.1**: the platform gems carry a build of the extension for it, beside those for 3.3, 3.4 and 4.0.
+
 ### Navigation API
 
 - **`window.navigation`**: `navigate` events of links, forms, `location`, `history` and the test's own `go_back`,

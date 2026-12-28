@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1']
         shard: [1, 2, 3]
 
     steps:
@@ -76,7 +76,7 @@ jobs:
           bin/ci-rspec "${files[@]}" --tag '~perf'
 
   # One check per Ruby over its shards, under the names the branch ruleset requires. `needs` sees the shard matrix as
-  # one job, so a red shard of any Ruby turns all three red — the shard's own check says which.
+  # one job, so a red shard of any Ruby turns all four red — the shard's own check says which.
   test:
     name: test (${{ matrix.ruby }})
     needs: test-shard
@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1']
     steps:
       - run: test "${{ needs.test-shard.result }}" = success
 
@@ -102,7 +102,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
           bundler-cache: true
 
       # The run loads the csim_native extension (V8 + the native DOM), which `bundle install` does not build for the
@@ -124,7 +124,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
 
       - uses: ./.github/actions/rust-cache
         with:
@@ -145,7 +145,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
 
       - run: ruby script/third_party_notices.rb --check
 

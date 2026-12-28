@@ -66,6 +66,6 @@ Gem::Specification.new do |spec|
   # not by reading /proc/self/maps for each new fiber; 0.2.8: a host object per realm, which `@` paths start from and
   # no script of a page's can reach; 0.2.9: `import()` the host settles later, with import attributes and its own
   # errors, synthetic JSON / CSS / text modules, an `import.meta` handler, host-defined options per script or module,
-  # `Module#requests`, `Module#script_id` / `Script#script_id`.)
-  spec.add_dependency 'rusty_racer', '0.2.9'
+  # `Module#requests`, `Module#script_id` / `Script#script_id`; 0.2.10: builds for Ruby 4.1.)
+  spec.add_dependency 'rusty_racer', '0.2.10'
 end

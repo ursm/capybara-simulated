@@ -1430,9 +1430,9 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "magnus"
-version = "0.8.2"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b36a5b126bbe97eb0d02d07acfeb327036c6319fd816139a49824a83b7f9012"
+checksum = "86a4f30dd400bf26769435129d7ecc529f56e3d45012ee6c394d6dbff3296bf9"
 dependencies = [
  "magnus-macros",
  "rb-sys",
@@ -2262,8 +2262,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_racer"
-version = "0.2.9"
-source = "git+https://github.com/ursm/rusty_racer?tag=v0.2.9#f276347bbf0a7e38f737241f8767d0638c064359"
+version = "0.2.10"
+source = "git+https://github.com/ursm/rusty_racer?tag=v0.2.10#ade9899752def3176e13e77b94cc4c3343cc2602"
 dependencies = [
  "libc",
  "magnus",
