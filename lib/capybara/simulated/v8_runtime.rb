@@ -60,6 +60,11 @@ begin
   # an isolate's first is made before any of the engine's (wasm.rs), so a worker had neither; each realm's setup puts
   # the engine's hook in place of the one this flag gives.
   RustyRacer::Platform.set_flags!(:'wasm-test-streaming')
+  # A function's source positions are kept as its bytecode is made, not collected as an error's `stack` first names it:
+  # V8 parses the whole script again to collect a top-level frame's — a bundle of 7 MB, 1.3 billion instructions for one
+  # `new Error().stack` (core-js reads one as it loads, cloning an Error) — and again each time its bytecode is dropped
+  # and read back from the bytecode cache (script_cache.rb), which has none V8 had not collected.
+  RustyRacer::Platform.set_flags!(:'no-enable-lazy-source-positions')
   # `CSIM_V8_PROF=1` turns on V8's tick-sampling profiler. Output
   # lands in `isolate-*-v8.log`; process with:
   #   node --prof-process isolate-*-v8.log > prof.txt
