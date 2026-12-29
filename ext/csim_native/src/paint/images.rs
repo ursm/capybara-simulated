@@ -136,6 +136,10 @@ pub(crate) fn natural_size(arena: &RealmArena, image: &CssImage) -> Option<Natur
     let (source, density) = source(image, NO_CORS)?;
     source.natural(arena, density)
 }
+// Whether a mask of `image` alone masks an SVG element: one that is no image, or has none to show, leaves it as it is.
+pub(crate) fn masks_svg(arena: &RealmArena, image: &CssImage) -> bool {
+    source(image, ANONYMOUS).is_some_and(|(source, density)| source.natural(arena, density).is_some())
+}
 // …as a box that shows it is sized by it (content_images.rs): None for a gradient too.
 pub(crate) fn content_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
     let (source, density) = source(image, NO_CORS)?;

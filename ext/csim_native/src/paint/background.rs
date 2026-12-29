@@ -26,7 +26,7 @@ pub(super) struct Layer<'a> {
     position: [&'a LengthPercentage; 2],
     size: &'a BackgroundSize,
     repeat: BackgroundRepeat,
-    origin: BackgroundOrigin,
+    pub(super) origin: BackgroundOrigin,
     fixed: bool,
 }
 // Item `i` of a list as long as another's by its repeating (§2.1).

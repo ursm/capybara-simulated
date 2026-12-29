@@ -112,6 +112,25 @@ RSpec.describe 'an SVG resource of another document', :https, :every_host_local 
     )
   end
 
+  # (…of 300px, and in a viewport of no size)
+  it 'is of its own document, in its viewport' do
+    clipped = ->(name) { %(<svg><rect width="40" height="40" fill="lime" clip-path="url(/s.svg##{name})"/></svg>) }
+    draws(
+      clipped.('media')                                                               => '--',
+      clipped.('tenth')                                                               => 'G-',
+      clipped.('units')                                                               => '--',
+      '<svg><rect width="40" height="40" fill="lime" mask="url(/s.svg#most)"/></svg>' => 'GG'
+    )
+  end
+
+  # (…what a `<use>` shows of one: of the page's viewport, but for its media queries)
+  it 'has the viewport units of the page where a <use> shows it' do
+    draws(
+      '<svg><use href="/s.svg#viewed"/></svg>'  => 'BB',
+      '<svg><use href="/s.svg#queried"/></svg>' => '--'
+    )
+  end
+
   # (…written again, once the face of its text has come)
   it 'has its own resources beside a text' do
     draws('<svg><use href="/s.svg#worded"/></svg>' => 'B-', '<svg><use href="/s.svg#worded" x="20"/></svg>' => '-B')

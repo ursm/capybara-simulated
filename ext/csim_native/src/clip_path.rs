@@ -18,7 +18,7 @@ use crate::intersection::intersect;
 use crate::layout::{CLIP_X, CLIP_Y};
 use crate::paint::edges::{sliced, ClipPieces};
 use crate::sprites::AskedFor;
-use crate::svg_geometry::{external_reference, own_resource, with_external, Outline, Shape, Within};
+use crate::svg_geometry::{external_reference, own_resource, with_external, Kind, Outline, Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
 use style::values::computed::url::ComputedUrl;
@@ -187,13 +187,32 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
             return true;
         }
     }
-    let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
-    let zoom = f64::from(s.effective_zoom.value());
-    let [bx, by, bw, bh] = border;
-    !path_leaves(arena, id, &s, reference, p, &|| [0.0, 0.0, bw / zoom, bh / zoom], |arena, clip, bbox| {
-        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], bbox)
+    let Referring { view, origin: [x0, y0], zoom, bbox } = Referring::of(arena, id, &s, border);
+    !path_leaves(arena, id, &s, |of| reference_of(arena, id, &s, border, view, of), p, &|| bbox, |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - x0) / zoom, (p[1] - y0) / zoom], bbox)
     })
+}
+// How a box refers to a `<clipPath>`: the corner of its user space — its border box's, but a `<foreignObject>`'s its viewport's, which
+// is its `view-box` too — its zoom, and its bounding box there.
+struct Referring {
+    view: Option<[f64; 4]>,
+    origin: [f64; 2],
+    zoom: f64,
+    bbox: [f64; 4],
+}
+impl Referring {
+    fn of(arena: &RealmArena, id: NodeId, s: &ComputedValues, [bx, by, bw, bh]: [f64; 4]) -> Referring {
+        let view = crate::svg_geometry::foreign_viewport(arena, id, [bx, by, bw, bh]);
+        let origin = view.map_or([bx, by], |[x, y, ..]| [x, y]);
+        let zoom = f64::from(s.effective_zoom.value());
+        Referring { view, origin, zoom, bbox: [bx - origin[0], by - origin[1], bw, bh].map(|v| v / zoom) }
+    }
+}
+fn reference_of(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: [f64; 4], view: Option<[f64; 4]>, of: Reference) -> ReferenceBox {
+    match view.filter(|_| of == Reference::ViewBox) {
+        Some(view) => (view, [[0.0; 2]; 4]),
+        None => reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of),
+    }
 }
 
 // Whether `id` has either: most boxes have neither, which the style as the engine lends it says — asked of every ancestor
@@ -241,12 +260,9 @@ fn region_of(arena: &RealmArena, id: NodeId, painted: bool) -> Option<Region> {
 }
 // The region `id`'s `clip-path` leaves, its border box `border`.
 fn clip_path_leaves(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: [f64; 4]) -> Option<Region> {
-    let [bx, by, bw, bh] = border;
-    let reference = |of: Reference| reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
-    let zoom = f64::from(s.effective_zoom.value());
-    path_region(arena, id, s, reference, &|| [0.0, 0.0, bw / zoom, bh / zoom], |arena, clip, bbox| {
-        crate::svg_geometry::clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
+    let Referring { view, origin: [x0, y0], zoom, bbox } = Referring::of(arena, id, s, border);
+    path_region(arena, id, s, |of| reference_of(arena, id, s, border, view, of), &|| bbox, |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom + x0, y * zoom + y0))
     })
 }
 
@@ -402,12 +418,12 @@ pub(crate) fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2
 // What `take` says of the `<clipPath>` `url` names for `id`, whose bounding box is `bbox` — asked only where it is read, but ahead of
 // going to one of another document, which has nothing of this one's at hand.
 fn of_named<R>(arena: &RealmArena, id: NodeId, url: &ComputedUrl, bbox: &dyn Fn() -> [f64; 4], take: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> R) -> Option<R> {
-    const CLIP: [&str; 1] = ["clipPath"];
+    const CLIP: Kind = Kind::of(AskedFor::Cors, &["clipPath"]);
     if external_reference(arena, id, url).is_none() {
-        return own_resource(arena, id, url, &CLIP).map(|(clip, _)| take(arena, clip, bbox));
+        return own_resource(arena, id, url, CLIP).map(|(clip, _)| take(arena, clip, bbox));
     }
     let bbox = bbox();
-    with_external(arena, id, url, (AskedFor::Cors, &CLIP), |arena, _, clip, _| take(arena, clip, &|| bbox))
+    with_external(arena, id, url, CLIP, |arena, _, clip, _| take(arena, clip, &|| bbox))
 }
 // Whether the `clip-path` of `id`, of style `s`, leaves the point `p`, given its reference boxes in the space `p` is in, and
 // whether a `<clipPath>` it names does, of its bounding box `bbox`. A reference to no `<clipPath>` clips nothing (§5).

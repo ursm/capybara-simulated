@@ -943,6 +943,11 @@ impl StyleEngine {
         }
         engine
     }
+    // The viewport units of the document those of a viewport of `size`, whatever its media queries, answered here for good, go by.
+    pub(crate) fn size_viewport_units(&mut self, [width, height]: [f64; 2]) {
+        self.stylist.flush(&StylesheetGuards::same(&self.lock.read()));
+        self.stylist.device_mut().set_viewport_size(euclid::Size2D::new(width as f32, height as f32));
+    }
     // A device made for what the document is shown on now, and the origins whose media queries it answers differently
     // rebuilt (the stylist says which).
     fn renew_device(&mut self) {

@@ -2371,37 +2371,6 @@ css/css-masking/animations/clip-composition.html:
 - 'Compositing Web Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (0.25)
   should be [rect(100px auto auto 100px)]'
-css/css-masking/clip-path-svg-content/clip-path-content-clip-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-square-002-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-content-clip-003.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-square-002-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-content-invisible.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-inset-stroke-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-square-002-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-invalid.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-no-content-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-no-content-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-no-content-003.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-no-content-004.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
-css/css-masking/clip-path-svg-content/clip-path-on-marker-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-on-marker-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-on-marker-003.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-on-marker-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-recursion-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg
-  (both renderings blank)"
 css/css-masking/clip-path-svg-content/clip-path-shape-circle-001.svg:
 - "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
 css/css-masking/clip-path-svg-content/clip-path-shape-circle-002.svg:
@@ -2420,16 +2389,6 @@ css/css-masking/clip-path-svg-content/clip-path-shape-inset-001.svg:
 - "== css/css-masking/clip-path-svg-content/reference/clip-path-shape-inset-001-ref.svg"
 css/css-masking/clip-path-svg-content/clip-path-shape-inset-002.svg:
 - "== css/css-masking/clip-path-svg-content/reference/clip-path-shape-inset-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-text-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-text-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-text-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-text-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-text-003.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-text-002-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-text-004.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-text-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-text-005.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-text-003-ref.svg"
 css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-001.svg:
 - "== css/css-masking/clip-path-svg-content/reference/mask-nested-clip-path-001-ref.svg"
 css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg:
@@ -2440,90 +2399,40 @@ css/css-masking/clip-path/animations/clip-path-transition-allow-discrete-shape.h
 - "== css/css-masking/clip-path/animations/clip-path-transition-ref.html"
 css/css-masking/clip-path/clip-path-borderBox-1c.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/clip-path/clip-path-descendant-text-mutated-001.html:
-- "== css/css-masking/clip-path/reference/clip-path-descendant-text-mutated-001-ref.html"
-css/css-masking/clip-path/clip-path-element-userSpaceOnUse-003.html:
-- "== css/css-masking/clip-path/reference/clip-path-ref-right-green-ref.html"
-css/css-masking/clip-path/clip-path-element-userSpaceOnUse-004.html:
-- "== css/css-masking/clip-path/reference/clip-path-ref-bottom-green-ref.html"
 css/css-masking/clip-path/clip-path-ellipse-closest-farthest-corner.html:
 - "== css/css-masking/clip-path/reference/clip-path-ellipse-2-ref.html"
 css/css-masking/clip-path/clip-path-fillBox-1a.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
 css/css-masking/clip-path/clip-path-fillBox-1b.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html:
-- "== css/css-masking/clip-path/reference/green-100x100.html"
 css/css-masking/clip-path/clip-path-inline-007.html:
 - "== css/css-masking/clip-path/clip-path-inline-007-ref.html"
 css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-strokeBox-1a.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/clip-path/clip-path-svg-text-backdrop-filter.html:
-- "== css/css-masking/clip-path/clip-path-svg-text-backdrop-filter-ref.html"
-css/css-masking/clip-path/clip-path-url-reference-external.html:
-- "== css/css-masking/clip-path/reference/green-circle-100x100.html"
 css/css-masking/clip-path/clip-path-viewBox-1c.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
 css/css-masking/clip-path/clip-path-viewBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/mask-image/backdrop-filter-bad-mask-image.html:
-- "== about:blank (both renderings blank)"
-css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html:
-- "== about:blank (both renderings blank)"
-css/css-masking/mask-image/bad-mask-image-svg.html:
-- "== about:blank"
-css/css-masking/mask-image/bad-mask-image.html:
-- "== about:blank (both renderings blank)"
-css/css-masking/mask-image/mask-clip-2.html:
-- "== css/css-masking/mask-image/mask-clip-2-ref.html"
-css/css-masking/mask-image/mask-clip-4.html:
-- "== css/css-masking/mask-image/mask-clip-4-ref.html"
-css/css-masking/mask-image/mask-clip-5.html:
-- "== css/css-masking/mask-image/mask-clip-2-ref.html"
-css/css-masking/mask-image/mask-clip-6.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-masking/mask-image/mask-composite-2d.html:
-- "== css/css-masking/mask-image/mask-composite-2-ref.html"
-css/css-masking/mask-image/mask-image-1c.html:
-- "== css/css-masking/mask-image/mask-image-1-ref.html"
-css/css-masking/mask-image/mask-image-3i.html:
-- "== css/css-masking/mask-image/mask-image-3-ref.html"
-css/css-masking/mask-image/mask-image-4a.html:
-- "== css/reference/blank.html (both renderings blank)"
-css/css-masking/mask-image/mask-image-4b.html:
-- "== css/reference/blank.html (both renderings blank)"
 css/css-masking/mask-image/mask-image-ib-split-2.html:
 - "== css/css-masking/mask-image/reference/mask-image-ib-split-2-ref.html"
 css/css-masking/mask-image/mask-image-ib-split.html:
 - "== css/css-masking/mask-image/reference/mask-image-ib-split-ref.html"
-css/css-masking/mask-image/mask-image-svg-gradient-zoomed.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-masking/mask-image/mask-image-url-image-hash.html:
 - "== css/css-masking/mask-image/reference/mask-image-ref.html"
-css/css-masking/mask-image/mask-image-url-remote-mask.html:
-- "== css/css-masking/mask-image/reference/mask-image-ref.html"
-css/css-masking/mask-image/mask-mode-e.html:
-- "== css/css-masking/mask-image/mask-mode-ref.html"
 css/css-masking/mask-image/mask-mode-to-mask-type-svg.html:
 - "== css/css-masking/mask-image/mask-mode-to-mask-type-ref.html"
 css/css-masking/mask-image/mask-mode-to-mask-type.html:
 - "== css/css-masking/mask-image/mask-mode-to-mask-type-ref.html"
-css/css-masking/mask-image/mask-origin-3.html:
-- "== css/css-masking/mask-image/mask-origin-3-ref.html"
 css/css-masking/mask-image/mask-position-1a-svg.html:
 - "== css/css-masking/mask-image/mask-position-1-ref.html"
-css/css-masking/mask-image/mask-position-8.html:
-- "== css/css-masking/clip-path/reference/green-100x100.html"
 css/css-masking/mask-image/mask-repeat-1-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-1-ref.html"
 css/css-masking/mask-image/mask-repeat-2-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-2-ref.html"
 css/css-masking/mask-image/mask-repeat-3-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-3-ref.html"
-css/css-masking/mask-svg-content/mask-text-001.svg:
-- "== css/css-masking/mask-svg-content/reference/mask-text-001-ref.svg"
 css/css-multicol/abspos-containing-block-outside-spanner.html:
 - "== css/css-multicol/abspos-containing-block-outside-spanner-ref.html"
 css/css-multicol/abspos-multicol-in-second-outer-clipped.html:
@@ -7205,32 +7114,12 @@ css/filter-effects/backdrop-filter-blur-large-value.html:
 - "== css/filter-effects/backdrop-filter-blur-large-value-ref.html"
 css/filter-effects/backdrop-filter-nested-3d-transform-perspective.html:
 - "== css/filter-effects/backdrop-filter-nested-3d-transform-perspective-ref.html"
-css/filter-effects/backdrop-filter-reference-filter.html:
-- "== css/filter-effects/backdrop-filter-clip-rect-ref.html"
-css/filter-effects/backdrop-filter-svg-blur.html:
-- "== css/filter-effects/reference/backdrop-filter-svg-blur-ref.html"
 css/filter-effects/backdrop-filter-svg-foreignObject.html:
 - "== css/filter-effects/backdrop-filter-basic-ref.html"
 css/filter-effects/blur-text.html:
 - "== css/filter-effects/blur-text-ref.html"
-css/filter-effects/effect-reference-displacement-negative-scale-001.html:
-- "== css/filter-effects/reference/effect-reference-displacement-negative-scale-001-ref.html"
-css/filter-effects/fecolormatrix-type.html:
-- "== css/filter-effects/fecolormatrix-type-ref.html"
 css/filter-effects/fecomponenttransfer-display-p3.html:
 - "== css/filter-effects/fecolormatrix-display-p3-ref.html"
-css/filter-effects/fecomposite-non-zero-inoffset-001.html:
-- "== css/filter-effects/reference/fecomposite-non-zero-inoffset-001-ref.html"
-css/filter-effects/feconvolve-divisor.html:
-- "== css/filter-effects/reference/feconvolve-divisor-ref.html"
-css/filter-effects/feconvolve-region-001.html:
-- "== css/filter-effects/reference/feconvolve-region-ref.html"
-css/filter-effects/feconvolve-region-002.html:
-- "== css/filter-effects/reference/feconvolve-region-ref.html"
-css/filter-effects/filter-external-001-test.html:
-- "== css/filter-effects/filter-external-001-ref.html"
-css/filter-effects/filter-external-002-test.html:
-- "== css/filter-effects/filter-external-001-ref.html"
 css/filter-effects/filter-function/filter-function-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/filter-effects/filter-function/filter-function-002.html:
@@ -7255,103 +7144,10 @@ css/filter-effects/filter-function/filter-function-repeating-linear-gradient.htm
 - "== css/filter-effects/filter-function/filter-function-repeating-linear-gradient-ref.html"
 css/filter-effects/filter-function/filter-function-repeating-radial-gradient.html:
 - "== css/filter-effects/filter-function/filter-function-repeating-radial-gradient-ref.html"
-css/filter-effects/filter-subregion-01.html:
-- "== css/filter-effects/filter-subregion-01-ref.html"
-css/filter-effects/filter-target-offscreen-below-viewport-001.html:
-- "== css/filter-effects/filter-target-offscreen-below-viewport-001-ref.html (both
-  renderings blank)"
-css/filter-effects/filter-target-offscreen-below-viewport-002.html:
-- "== css/filter-effects/filter-target-offscreen-below-viewport-002-ref.html (both
-  renderings blank)"
-css/filter-effects/filter-target-offscreen-below-viewport-003.html:
-- "== css/filter-effects/filter-target-offscreen-below-viewport-003-ref.html (both
-  renderings blank)"
-css/filter-effects/fixed-pos-filter-clip-001.html:
-- "== css/reference/blank.html (both renderings blank)"
-css/filter-effects/morphology-mirrored.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-empty-element-with-filter-001.html:
-- "== common/blank.html (both renderings blank)"
 css/filter-effects/svg-empty-hidden-foreignobject-with-filter-001.html:
 - "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-external-filter-resource.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-feimage-003.html:
-- "== css/filter-effects/reference/svg-feimage-ref.html"
-css/filter-effects/svg-multiple-filter-functions.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-mutation-function-to-url.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-mutation-single-to-multiple-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-mutation-single-to-multiple-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-mutation-url-to-function.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-shorthand-hue-rotate-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-visibility-hidden-element-with-filter-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-visibility-hidden-element-with-filter-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/svg-visibility-hidden-element-with-filter-003.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-css-dropshadow-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feblend-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fecomponenttransfer-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fecomposite-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feconvolvematrix-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fediffuselighting-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fediffuselighting-003.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fediffuselighting-004.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fediffuselighting-dynamic-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fediffuselighting-dynamic-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fedisplacementmap-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fedropshadow-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fedropshadow-003.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fedropshadow-004.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-003.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-004.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-005.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-006.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-dynamic-001.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feflood-dynamic-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fegaussianblur-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-femorphology-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-feoffset-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fespecularlighting-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fespecularlighting-003.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fespecularlighting-004.html:
-- "== css/filter-effects/reference/green-100x100.html"
-css/filter-effects/tainting-fetile-002.html:
-- "== css/filter-effects/reference/green-100x100.html"
+css/filter-effects/svg-relative-urls-001.html:
+- "== css/filter-effects/reference/svg-relative-urls-001-ref.html"
 css/motion/offset-path-ray-022.html:
 - "== css/motion/offset-path-ray-022-ref.html (both renderings blank)"
 css/motion/offset-rotate-004.html:

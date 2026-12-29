@@ -56,8 +56,8 @@ struct Sprite {
     source: String,
     // Whether anything in it may be fetched.
     leads_on: bool,
-    // …made as it is asked of, for a viewport of the page's, one for each place it is asked of at once — in the instance of
-    // another it leads to: None for one that is no SVG document.
+    // …made as it is asked of, for the viewport its viewport units are of, one for each place it is asked of at once — in the
+    // instance of another it leads to: None for one that is no SVG document.
     made: RefCell<Vec<([f64; 2], Option<Styled>)>>,
 }
 impl Sprite {
@@ -91,7 +91,9 @@ impl Shelf {
     fn make(self: &Rc<Shelf>, sprite: &Sprite, url: &str, viewport: [f64; 2]) -> Option<Styled> {
         let images = self.images.borrow();
         let held = |href: &str| images.get(ada_url::Url::parse(href.trim(), Some(url)).ok()?.href()).cloned();
-        let mut styled = Styled::showing(&parsed(&sprite.source)?, &[], viewport, held);
+        // (…in a viewport of no size, which its media queries go by: Chrome and Firefox)
+        let mut styled = Styled::showing(&parsed(&sprite.source)?, &[], [0.0; 2], held);
+        styled.size_viewport_units(viewport);
         styled.arena.location.set_url(url);
         styled.arena.sprites.of = Some(Rc::downgrade(self));
         Some(styled)
@@ -111,6 +113,10 @@ struct Wants {
 }
 
 impl RealmArena {
+    // Whether it is that of an external document.
+    pub(crate) fn is_sprite(&self) -> bool {
+        self.sprites.of.is_some()
+    }
     // The external document `url` obtained `bytes`: what is drawn of it drawn anew.
     pub(crate) fn sprite_obtained(&mut self, url: String, source: &str) {
         let naming = self.css_images.get_mut().naming.remove(&url).unwrap_or_default();
@@ -175,7 +181,7 @@ impl RealmArena {
             }
             "use" => match geometry::use_target(self, id, n) {
                 Some(target) => {
-                    if self.sprites.of.is_some() && seen.insert(target) {
+                    if self.is_sprite() && seen.insert(target) {
                         self.gather_wants(target, wants, seen);
                     }
                 }
@@ -245,13 +251,14 @@ impl RealmArena {
         if shelf.followed.borrow().contains(&reference) || !self.told_of(&reference.0, asked) {
             return None;
         }
-        let viewport = self.window_viewport.size();
+        // (…what a `<use>` shows is the page's, and of its viewport; any other resource of one of no size: Chrome and Firefox)
+        let viewport = if asked == AskedFor::Use { self.window_viewport.size() } else { [0.0; 2] };
         let spare = {
             let mut made = sprite.made.borrow_mut();
-            made.retain(|(of, _)| *of == viewport);
-            made.pop()
+            made.retain(|(of, _)| *of == viewport || *of == [0.0; 2]);
+            made.iter().position(|(of, _)| *of == viewport).map(|at| made.swap_remove(at).1)
         };
-        let mut styled = spare.map_or_else(|| shelf.make(&sprite, &reference.0, viewport), |(_, styled)| styled);
+        let mut styled = spare.unwrap_or_else(|| shelf.make(&sprite, &reference.0, viewport));
         let target = styled.as_ref().and_then(|styled| match &reference.1 {
             Some(fragment) => geometry::referenced(&styled.arena, styled.root, &format!("#{fragment}")),
             None => Some(styled.root),

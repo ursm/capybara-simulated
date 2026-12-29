@@ -4530,14 +4530,18 @@ impl<'a> Walk<'a> {
     // The faces of the `<text>` elements an `<svg>` renders — and of every element inside one, a `<tspan>` of a font of
     // its own — named with the pass's own (`face`): the box a geometry read gives one is measured in its faces
     // (svg_text_layout.rs), with no walk to ask for them then. Only the containers whose children render are
-    // looked into — no `<defs>`, `<symbol>`, shape or `<use>`.
+    // looked into, and what clips, masks or paints others, wherever it is — no `<symbol>`, shape or `<use>`, nor what is in a
+    // `<defs>` for one.
     fn svg_text_faces(&mut self, id: NodeId) {
+        const RESOURCES: [&str; 4] = ["clipPath", "mask", "pattern", "marker"];
         let Some(node) = self.arena.get(id) else { return };
         for &c in &node.children {
             let Some(child) = self.arena.get(c).filter(|n| crate::svg_geometry::is_svg(n)) else { continue };
             if &*child.local_name == "text" {
-                self.svg_text_content_faces(c);
-            } else if crate::svg_geometry::renders_children(child) {
+                if &*node.local_name != "defs" {
+                    self.svg_text_content_faces(c);
+                }
+            } else if &*child.local_name == "defs" || RESOURCES.contains(&&*child.local_name) || crate::svg_geometry::renders_children(child) {
                 on_deep_stack(|| self.svg_text_faces(c));
             }
         }
