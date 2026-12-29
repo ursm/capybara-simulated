@@ -390,7 +390,17 @@ fn start(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
     load.running = true;
     load.number += 1;
     drop(load);
-    queue(scope, step, id, Some(&track));
+    if step == Step::Aborted {
+        abort(scope, id, &track);
+    } else {
+        queue(scope, step, id, Some(&track));
+    }
+}
+// A load under way let go of, the entry of a file still to land a network error's.
+fn abort(scope: &mut v8::PinScope<'_, '_>, id: NodeId, track: &Rc<Track>) {
+    let cid = crate::dom::realm_id(scope);
+    crate::subresource_obtain::landing_dropped(scope, cid, id);
+    queue(scope, Step::Aborted, id, Some(track));
 }
 // The `src` of the `<track>` element `id` set or changed, or removed: its cues are gone, and those of its new URL to load.
 // One set to the URL it was loaded from leaves them, as Chrome and Firefox do, where HTML's steps empty the list and load
@@ -415,7 +425,7 @@ fn src_changed(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
         }
     }
     if aborted {
-        queue(scope, Step::Aborted, id, Some(&track));
+        abort(scope, id, &track);
     }
     track.clear();
     if !removed || track.readiness.get() == LOADING {
@@ -453,6 +463,14 @@ pub(crate) fn obtained(scope: &mut v8::PinScope<'_, '_>, id: NodeId, number: u32
         track.load.borrow_mut().obtained = bytes;
         queue_in(scope, Step::Landed, id, Some(&track), took);
     }
+}
+// …the fetch of its file cancelled with its document's others (subresource_obtain.rs `landings_stop`): an `error` now, what was
+// to land dropped.
+pub(crate) fn cancelled(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    let Some(track) = crate::dom::dom(scope).arena.text_tracks.elements.get(&id).cloned() else { return };
+    let number = track.load.borrow().number + 1;
+    track.load.borrow_mut().number = number;
+    obtained(scope, id, number, None, 0.0);
 }
 fn landed(scope: &mut v8::PinScope<'_, '_>, track: &Rc<Track>, el: v8::Local<'_, v8::Value>) {
     let bytes = {

@@ -23,7 +23,7 @@ module Capybara
         'externalAsset'                => lambda {|b, r|
           b.planned_external_asset(r['url'], r['document'], r['realm'], r['plan'], r['referrer'], since: r['since'], waits: r['waits'] != false)
         },
-        'subresourceFetch'             => ->(b, url, realm, plan) { b.subresource_fetch(url, realm.to_i, plan) },
+        'subresourceFetch'             => ->(b, url, realm, plan, counted) { b.subresource_fetch(url, realm.to_i, plan, counted: counted) },
         'assetDocumentStarted'         => ->(b) { b.asset_document_started },
         # fetch(…, {keepalive}) — dispatched on a detached host thread, its answer delivered as it comes (Browser#keepalive_answered).
         'keepaliveStart'               => ->(b, request, body) { b.keepalive_start(request, body) },
@@ -195,7 +195,7 @@ module Capybara
         'webFontFetch'                 => ->(b, url, realm, referrer, policy) { b.web_font_fetch(url, realm.to_i, referrer, policy) },
         'fontFetchStart'               => ->(b, url, realm, referrer, policy, id) { b.font_fetch_start(url, realm.to_i, referrer, policy, id) },
         'fontFileKnown'                => ->(b, url, realm, referrer, policy) { b.font_file_known(url, realm.to_i, referrer, policy)&.first },
-        'resourceTimingFetch'          => ->(b, url, realm, plan, referrer, counted) { b.resource_timing_fetch(url, realm.to_i, plan, referrer, counted: counted == true) },
+        'resourceTimingFetch'          => ->(b, url, realm, plan, referrer) { b.resource_timing_fetch(url, realm.to_i, plan, referrer) },
         'takeModuleRt'                 => ->(b) { b.take_module_rt },
         'fontFileFromBytes'            => ->(b, bytes) { b.font_file_from_bytes(bytes) },
         'imageFetch'                   => ->(b, url, realm, plan) { b.image_fetch(url, plan, realm: realm) },

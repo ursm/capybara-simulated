@@ -1148,8 +1148,6 @@ pub(crate) struct RealmArena {
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
     pub(crate) video_frames: rustc_hash::FxHashMap<NodeId, crate::image_requests::Pixels>,
-    // …and their poster frames, each video's naming one (media.rs `Posters`).
-    pub(crate) posters: crate::media::Posters,
     // Each `<canvas>`'s 2D context, its drawing state's object (canvas_state.rs `context_of`) — held weakly: the context
     // lives as long as its canvas's bindings keep it.
     pub(crate) canvas_contexts: rustc_hash::FxHashMap<NodeId, v8::Weak<v8::Object>>,
@@ -1588,6 +1586,8 @@ pub(crate) struct RealmState {
     pub(crate) css_images: std::cell::RefCell<crate::rendered::CssImages>,
     // …and the resources connecting an element fetched, by initiator and URL (subresources.rs).
     pub(crate) timed_resources: crate::subresources::TimedResources,
+    // …the responses still to land of its `<use>`s and its links, and what each `<use>` waits for (subresources.rs).
+    pub(crate) landings: crate::subresources::Landings,
     // …and the documents its `<use>`s reference pieces of, by their URLs (sprites.rs).
     pub(crate) sprites: crate::sprites::Sprites,
     // The root element the last layout laid out and the viewport it laid it out against, `[width, height]`: what the
@@ -1956,7 +1956,6 @@ impl RealmArena {
         self.link_preloads.retain(|id, _| live(slots, id));
         self.sheet_requests.retain(|id, _| live(slots, id));
         self.video_frames.retain(|id, _| live(slots, id));
-        self.posters.retain(|id| live(slots, id));
         self.canvas_contexts.retain(|id, _| live(slots, id));
         self.images.retain(|id, _| live(slots, id));
         self.lazy_images.retain(|(id, _)| live(slots, id));
@@ -2299,7 +2298,7 @@ impl RealmArena {
             self.media_arrived.remove(&id);
             self.video_frames.remove(&id);
         }
-        self.posters.forget(id);
+        self.landings.forget(id);
         self.text_tracks.forget(id);
         if !self.canvas_contexts.is_empty() {
             self.canvas_contexts.remove(&id);
@@ -2446,6 +2445,7 @@ impl RealmArena {
         self.registered_properties.clear();
         *self.css_images.get_mut() = Default::default();
         self.timed_resources.clear();
+        self.landings = Default::default();
         self.sprites = Default::default();
         self.faces_handed = None;
         // (…in place: the style engine holds the same table, and outlives the page)

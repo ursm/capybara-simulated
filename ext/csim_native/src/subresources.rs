@@ -1,9 +1,10 @@
-// The resources connecting an element fetches with no element's load to report to — a video's poster (media.rs `Posters`), an
-// SVG `<use>`'s external document (sprites.rs) — each with its Resource Timing entry and a controlling service worker's `fetch`
-// event. Which ones, by what URL and initiator, is decided here; each once for the page (`RealmState::timed_resources`).
+// The resources connecting an SVG `<use>` fetches — its external document (sprites.rs), what an instance of that leads to — each
+// with its Resource Timing entry and a controlling service worker's `fetch` event. Which ones, by what URL and initiator, is
+// decided here; each once for the page (`RealmState::timed_resources`).
 
 use std::collections::HashSet;
 
+use rustc_hash::FxHashMap;
 use web_atoms::ns;
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
@@ -13,6 +14,111 @@ use crate::sprites::Wanted;
 // and `@import`s whose entries it filed (resource_timing.rs `filed_once`: "img", "css"), as its memory cache serves them
 // after. (An SVG `<use>`'s external document is a resource of another type, kept apart: `use`.)
 pub(crate) type TimedResources = HashSet<(&'static str, String)>;
+
+// The responses still to land of what the document's `<use>`s, prefetches and media elements fetched (`Landing`), each by a number
+// of its own until its task has run — what each document of a `<use>` came to, by its URL: whether it is one a `<use>` can
+// reference a piece of (kept, as the page fetches it once) — and the document each `<use>` waits for, whose `load` or
+// `error` it fires then; none for one that has fired, till its `href` changes.
+#[derive(Default)]
+pub(crate) struct Landings {
+    made: u32,
+    landing: FxHashMap<u32, Landing>,
+    settled: FxHashMap<String, bool>,
+    // (…with the number it began to wait at, in whose order they are told)
+    waits: FxHashMap<NodeId, (u32, Option<String>)>,
+    // …the `<use>`s of one that has settled, whose events the next task fires.
+    due: Vec<UseEvent>,
+}
+// A `<use>`, the document it references, and whether that is one.
+pub(crate) type UseEvent = (NodeId, String, bool);
+// …one of them: what lands, the load gate of its task where the document's load waits for it, and its Resource Timing entries,
+// one as it arrived and one cancelled (none of one that files none, or has filed it).
+pub(crate) struct Landing {
+    pub(crate) lands: Lands,
+    pub(crate) gate: Option<u32>,
+    pub(crate) entries: Option<[v8::Global<v8::Value>; 2]>,
+}
+pub(crate) enum Lands {
+    // A document a `<use>` references a piece of, or an image in one: its URL, and its body where it is of use.
+    Document(String, Option<Vec<u8>>),
+    Image(String, Option<Vec<u8>>),
+    // What a `<link>` prefetches, and whether it loads.
+    Link { el: NodeId, ok: bool },
+    // The entry alone of what a media element or a track fetched, which its own task takes.
+    Entry(NodeId),
+}
+impl Landings {
+    pub(crate) fn begin(&mut self, landing: Landing) -> u32 {
+        self.made += 1;
+        self.landing.insert(self.made, landing);
+        self.made
+    }
+    pub(crate) fn gated(&mut self, id: u32, gate: Option<u32>) {
+        if let Some(landing) = self.landing.get_mut(&id) {
+            landing.gate = gate;
+        }
+    }
+    pub(crate) fn take(&mut self, id: u32) -> Option<Landing> {
+        self.landing.remove(&id)
+    }
+    // …all of them, in the order they began.
+    pub(crate) fn take_all(&mut self) -> Vec<Landing> {
+        let mut all: Vec<_> = self.landing.drain().collect();
+        all.sort_unstable_by_key(|(id, _)| *id);
+        all.into_iter().map(|(_, landing)| landing).collect()
+    }
+    // …the one of what the `<link>`, the media element or the track `el` fetched.
+    pub(crate) fn take_of(&mut self, el: NodeId) -> Option<Landing> {
+        let id = self.landing.iter().find(|(_, l)| matches!(l.lands, Lands::Link { el: of, .. } | Lands::Entry(of) if of == el)).map(|(&id, _)| id);
+        id.and_then(|id| self.take(id))
+    }
+    // The element `el` freed: it waits for nothing.
+    pub(crate) fn forget(&mut self, el: NodeId) {
+        self.waits.remove(&el);
+    }
+    // The `<use>` `el` references a piece of the document `url` (none: of none) — `anew` where its `href` changed, else as it
+    // is connected, which asks nothing of one that asked before: whether that document has settled, and how, whose event is
+    // due then.
+    pub(crate) fn wait(&mut self, el: NodeId, url: Option<&str>, anew: bool) -> Option<UseEvent> {
+        if !anew && self.waits.contains_key(&el) {
+            return None;
+        }
+        let Some(url) = url else {
+            self.waits.remove(&el);
+            return None;
+        };
+        // (…one waiting for it already waits on, in its place)
+        if self.waits.get(&el).is_some_and(|(_, of)| of.as_deref() == Some(url)) {
+            return None;
+        }
+        let settled = self.settled.get(url).map(|&ok| (el, url.to_owned(), ok));
+        self.made += 1;
+        self.waits.insert(el, (self.made, Some(url.to_owned())));
+        settled
+    }
+    // An event due, whether it is the first of its task's; and those of a task, taken.
+    pub(crate) fn event_due(&mut self, event: UseEvent) -> bool {
+        self.due.push(event);
+        self.due.len() == 1
+    }
+    pub(crate) fn events_due(&mut self) -> Vec<UseEvent> {
+        std::mem::take(&mut self.due)
+    }
+    // …whether `el` waits for `url` still: no more.
+    pub(crate) fn waited(&mut self, el: NodeId, url: &str) -> bool {
+        self.waits.get_mut(&el).is_some_and(|(_, waits)| waits.take_if(|of| of == url).is_some())
+    }
+    // The document `url` settled: the `<use>`s that wait for it, in the order they began to.
+    pub(crate) fn settle(&mut self, url: &str, ok: bool) -> Vec<NodeId> {
+        self.settled.insert(url.to_owned(), ok);
+        self.waiting(url)
+    }
+    pub(crate) fn waiting(&self, url: &str) -> Vec<NodeId> {
+        let mut waiting: Vec<(u32, NodeId)> = self.waits.iter().filter(|(_, (_, of))| of.as_deref() == Some(url)).map(|(&el, &(at, _))| (at, el)).collect();
+        waiting.sort_unstable_by_key(|&(at, _)| at);
+        waiting.into_iter().map(|(_, el)| el).collect()
+    }
+}
 
 // What a resource's request carries of its element's `crossorigin`: none (a no-cors request), `anonymous` (cors, the
 // same-origin credentials mode), `use-credentials` (cors, credentials included).
@@ -26,8 +132,7 @@ const SAME_ORIGIN: u32 = 3;
 // (Fetch "main fetch": a same-origin request's to another origin), no request made.
 pub(crate) const SAME_ORIGIN_REFUSED: u32 = 4;
 // A timed resource's code, which its consumer's kind carries (J_TIMED's high bits, subresource_plan.rs): its `crossorigin`
-// code above, and over it whether its request's destination is `track` — else `image` (a poster, an SVG `<use>`'s
-// document).
+// code above, and over it whether its request's destination is `track` — else `image` (an SVG `<use>`'s document).
 pub(crate) const TRACK: u32 = 1 << 4;
 pub(crate) fn timed_destination(code: u32) -> &'static str {
     if code & TRACK != 0 { "track" } else { "image" }
@@ -51,35 +156,26 @@ pub(crate) fn use_reference(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> 
     Some(url.href().to_owned())
 }
 
-// The resources connecting element `id` (of document `doc`) fetches, those the page has not fetched
-// yet, each `(initiator, url, code)` — its Resource Timing initiator type and its request's code — none in a document with no browsing context, which loads nothing:
-//   a `<video>`'s `poster` ('video', an image) —
-//     its media data the element's own fetch, its load algorithm's (media.rs), and its tracks' theirs (text_tracks.rs);
-//   an SVG `<use>`'s external document (`use_reference`), 'other' (resource-timing/initiator-type/svg), an image
-//     (whatwg/fetch#1012) — and what an instance of that leads to (sprites.rs `sprite_wants`), its images 'image'.
-pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> Vec<(&'static str, String, u32)> {
-    if !arena.document_states.has_browsing_context(doc) {
+// The resources the SVG `<use>` `id` of the external document `url` (`use_reference`) fetches as it is connected, those the page
+// has not fetched yet, each `(initiator, url, code)`, its Resource Timing initiator type and its request's code: that document,
+// 'other' (resource-timing/initiator-type/svg), an image (whatwg/fetch#1012) — and what an instance of it leads to (sprites.rs
+// `sprite_wants`), its images 'image'. (A video's poster is one of the images: image_requests.rs; its media data its load
+// algorithm's: media.rs.)
+pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, url: &str) -> Vec<(&'static str, String, u32)> {
+    if arena.sprite_leads_nowhere(id, url) {
         return Vec::new();
     }
-    let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return Vec::new() };
-    let video = n.is_html_named("video");
-    let poster = n.plain_attr("poster").filter(|poster| video && !poster.is_empty()).map(str::to_owned);
-    let poster = poster.and_then(|raw| arena.parse_document_url(doc, &raw).map(|url| (raw, url.href().to_owned())));
-    // (…a poster's a plain request, its credentials included: HTML's poster frame steps)
-    let mut out: Vec<_> = poster.iter().map(|(_, url)| ("video", url.clone(), NO_CORS)).collect();
-    if use_reference(arena, id, doc).is_some() {
-        out.extend(arena.sprite_wants(id).into_iter().map(|wanted| match wanted {
+    let mut out: Vec<_> = arena
+        .sprite_wants(id)
+        .into_iter()
+        .map(|wanted| match wanted {
             Wanted::Document(url) => {
                 let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
                 ("other", url, cors)
             }
             Wanted::Image(url, crossorigin) => ("image", url, cors_code(crossorigin.as_deref())),
-        }));
-    }
-    // (…and the poster frame the video's `poster` names — whichever video's connecting fetched it: media.rs `Posters`)
-    if video {
-        arena.posters.name(id, poster);
-    }
+        })
+        .collect();
     let seen = &mut arena.timed_resources;
     out.retain(|(initiator, url, _)| seen.insert((initiator, url.clone())));
     out
@@ -107,11 +203,11 @@ fn cors_code(crossorigin: Option<&str>) -> u32 {
     }
 }
 
-// …and the mode and credentials mode a `cors` code (`cors_of`) is.
 // A same-origin request's code for a URL of `origin`: its document's own, else refused.
 fn same_origin(arena: &RealmArena, origin: String) -> u32 {
     if origin == arena.location.origin() { SAME_ORIGIN } else { SAME_ORIGIN_REFUSED }
 }
+// …and the mode and credentials mode a `cors` code (`cors_of`) is.
 pub(crate) fn timed_cors_request(code: u32) -> (&'static str, &'static str) {
     match code & !TRACK {
         NO_CORS => ("no-cors", "include"),

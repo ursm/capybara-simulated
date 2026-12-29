@@ -109,6 +109,12 @@
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 - So has a style sheet's import, a CSS image, and an image a service worker was asked for.
+- **A `<video poster>` loads as an image does**, and the document an SVG `<use>` references beside the page: the page's timers run while
+  the app works on them, and the `load` of a page that has one waits for it. A poster is one request with an `<img>` or a CSS image of
+  its URL, and a `<use>` fires `load` and `error`, as in Chrome.
+- **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
+  response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- The Resource Timing entry of a video's, an audio's or a text track's file ends when its response does.
 - **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or
   asked for over `https:` too where the page's policy has `upgrade-insecure-requests`. Hosts of this machine (`localhost`,

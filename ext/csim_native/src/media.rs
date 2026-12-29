@@ -200,68 +200,11 @@ fn looping(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.plain_attr("loop").is_some())
 }
 
-// The poster frames (HTML §4.8.12): each image a video's `poster` URL obtained — by that URL, as a page fetches each
-// once (subresources.rs `timed_resources`), its bytes decoded the first time a layout or a paint asks for it — the
-// layout of a video showing it, whose natural size is its (`video_natural_size`), and once per URL whatever asks — and
-// the URL of each video's poster as it was last connected, with the attribute's value that named it: one changed since
-// names no poster frame until it is obtained.
-#[derive(Default)]
-pub(crate) struct Posters {
-    frames: std::cell::RefCell<std::collections::HashMap<String, Poster>>,
-    named: rustc_hash::FxHashMap<NodeId, (String, String)>,
-}
-enum Poster {
-    Obtained(Vec<u8>),
-    // …none for bytes that are no image.
-    Decoded(Option<std::sync::Arc<crate::image_decode::Bitmap>>),
-}
-impl Posters {
-    // The video `id`'s poster attribute `value` names `url` (None: it has none).
-    pub(crate) fn name(&mut self, id: NodeId, named: Option<(String, String)>) {
-        match named {
-            Some(named) => self.named.insert(id, named),
-            None => self.named.remove(&id),
-        };
-    }
-    // `url` obtained `bytes`.
-    pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>) {
-        self.frames.get_mut().insert(url, Poster::Obtained(bytes));
-    }
-    // …`id` freed, and every element `live` does not keep.
-    pub(crate) fn forget(&mut self, id: NodeId) {
-        if !self.named.is_empty() {
-            self.named.remove(&id);
-        }
-    }
-    pub(crate) fn retain(&mut self, live: impl Fn(&NodeId) -> bool) {
-        self.named.retain(|id, _| live(id));
-    }
-}
-
 impl RealmArena {
-    // The poster frame of the video `id`: the image its `poster` attribute's URL obtained — none where it has no such
-    // attribute, or one that names no image obtained.
-    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::sync::Arc<crate::image_decode::Bitmap>> {
-        let (value, url) = self.posters.named.get(&id)?;
-        self.get(id)?.plain_attr("poster").filter(|v| v == value)?;
-        let mut frames = self.posters.frames.borrow_mut();
-        let poster = frames.get_mut(url)?;
-        if let Poster::Obtained(bytes) = poster {
-            let decoded = match std::panic::catch_unwind(|| crate::image_decode::decode(bytes, None)) {
-                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() || b.vector.is_some() => Some(std::sync::Arc::new(b)),
-                _ => None,
-            };
-            *poster = Poster::Decoded(decoded);
-        }
-        match poster {
-            Poster::Decoded(decoded) => decoded.clone(),
-            Poster::Obtained(_) => None,
-        }
-    }
-    // Whether the video `id` represents its poster frame (§4.8.12): it has one, and its show poster flag is set or it has
-    // no frame of its video to show — else its frame, where it has one.
+    // Whether the video `id` represents its poster frame (§4.8.12), the image its `poster` obtained (image_requests.rs): it has
+    // one, and its show poster flag is set or it has no frame of its video to show — else its frame, where it has one.
     pub(crate) fn video_shows_poster(&self, id: NodeId) -> bool {
-        (self.media(id).show_poster || !self.video_frames.contains_key(&id)) && self.poster_frame(id).is_some()
+        (self.media(id).show_poster || !self.video_frames.contains_key(&id)) && self.poster_size(id).is_some()
     }
     // What a video element says of itself as an image source (canvas_image.rs): its decoded frame's size — none where it
     // has none — and whether that frame taints a canvas.
@@ -276,8 +219,8 @@ impl RealmArena {
     // frame (HTML: "if this fails … there is no poster frame"): its video is its resource's size, as in Firefox, where
     // Chrome leaves one of a 404 poster 300x150.
     pub(crate) fn video_natural_size(&self, id: NodeId) -> Option<[f64; 2]> {
-        if let Some(poster) = self.poster_frame(id).filter(|_| self.video_shows_poster(id)) {
-            return Some([poster.width, poster.height].map(f64::from));
+        if self.video_shows_poster(id) {
+            return self.poster_size(id);
         }
         let m = self.media(id);
         (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
@@ -289,14 +232,6 @@ impl RealmArena {
             let arena = self.enter(cid);
             arena.stamp_change(id);
             arena.note_shown_changed(1);
-        }
-    }
-    // The poster `url` obtained `bytes` (media.rs `Posters`): every video it is the poster frame of laid out again.
-    pub(crate) fn poster_obtained(&mut self, url: String, bytes: Vec<u8>) {
-        let named: Vec<NodeId> = self.posters.named.iter().filter(|(_, (_, u))| *u == url).map(|(&id, _)| id).collect();
-        self.posters.obtained(url, bytes);
-        for id in named {
-            self.replaced_resized(id);
         }
     }
     fn media(&self, id: NodeId) -> &Media {
@@ -651,6 +586,8 @@ fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
     m.waiting = false;
     m.network = NETWORK_EMPTY;
     arena.media_arrived.remove(&id);
+    crate::subresource_obtain::landing_dropped(scope, cid, id);
+    let arena = &mut crate::dom::dom(scope).arena;
     if had {
         arena.video_frames.remove(&id);
     }

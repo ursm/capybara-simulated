@@ -617,8 +617,11 @@ RSpec.describe 'save_screenshot', engine_global: true do
 
   # (…an image of another origin, whose response no script reads)
   it "paints a background and a poster frame of another origin's", :every_host_local do
-    s = page_with('<div></div><video></video>', css: 'div,video{display:block;width:102px;height:77px}div{background:url(http://other.test/poster.png)}', media: ['poster.png'])
-    s.execute_script("document.querySelector('video').poster = 'http://other.test/poster.png?video'")
+    s = page_with(
+      '<div></div><video poster="http://other.test/poster.png?video"></video>',
+      css:   'div,video{display:block;width:102px;height:77px}div{background:url(http://other.test/poster.png)}',
+      media: ['poster.png']
+    )
     poster = Raster.read(File.join(__dir__, 'wpt/media/poster.png'))
     shot(s) do |_img, px, _path|
       expect(px.call(20, 60)).to eq(poster[20, 60].first(3))

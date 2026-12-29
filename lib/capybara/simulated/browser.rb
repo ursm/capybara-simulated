@@ -2175,6 +2175,7 @@ module Capybara
       private def drain_work_of(pending)
         tick_real_time(drain: false)
         consume_pending_download
+        invalidate_find_cache
         if @session_history.page_navigation_ongoing?(pending['ongoing'].to_i)
           # (…its document asked already where another window's was made meanwhile: `ask_of_page_plan`)
           pending.merge('prompted' => @runtime.call('takenNavigationAsked')) if own_planned.nobits?(Native::OWN_RELOAD)
@@ -4061,8 +4062,11 @@ module Capybara
       # (…a mode's verdicts judged against `client_url`'s origin, a worker script's 'same-origin')
       # An element's GET of `url` (a script inserted, a `<link>` that is no sheet, a hint) as its node document — realm
       # `realm` — requests it, as the engine's `plan` of it says (`request_of_plan`): `rack_fetch`'s answer — a CORS
-      # request where its `crossorigin` makes it one.
-      def subresource_fetch(url, realm, plan)
+      # request where its `crossorigin` makes it one — the time its server took counted where it lands that much later
+      # (`counted_fetch`).
+      def subresource_fetch(url, realm, plan, counted: false)
+        return counted_fetch { subresource_fetch(url, realm, plan) } if counted
+
         mode, credentials, policy, dest, headers = request_of_plan(plan)
         client = client_for(realm, policy)
         rack_fetch('GET', url, '', headers, 'follow', mode, ua_headers: PREFETCH_HEADERS, credentials: credentials, referrer_policy: client[:policy], referrer: client[:referrer], client_url: client[:url], dest: dest,
@@ -4147,16 +4151,17 @@ module Capybara
       # (…an element's of the document of realm `realm`, its request the engine's `plan` of it — subresource_plan.rs — its
       # mode as it says, no-cors too, and its destination — referred by `referrer` where it names one of its own: a CSS
       # image's, its sheet's location)
-      # (…`counted` one landing as long after its fetch began as its server took: a track's, a CSS image's)
-      def resource_timing_fetch(url, realm, plan, referrer = nil, counted: false)
+      # (…each landing as long after its fetch began as its server took: `counted_fetch`)
+      def resource_timing_fetch(url, realm, plan, referrer = nil)
         key = resolve_against_current(url.to_s)
         return nil unless key.is_a?(String)
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
         client = client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer)
-        # (…and an image's — a poster's, a background's — or a track's its body, whatever type it is served as, which no
-        # browser goes by; its bytes as they came, which a text body would mangle — an opaque response's too, which it shows)
-        body  = %w[image track].include?(dest.to_s)
-        fetch = -> {
+        # (…and an image's — a background's, an SVG `<use>`'s document — or a track's its body, whatever type it is served as,
+        # which no browser goes by; its bytes as they came, which a text body would mangle — an opaque response's too, which it
+        # shows)
+        body = %w[image track].include?(dest.to_s)
+        counted_fetch {
           result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                               credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                               initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
@@ -4167,7 +4172,6 @@ module Capybara
           end
           meta
         }
-        counted ? counted_fetch(&fetch) : fetch.call
       end
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the

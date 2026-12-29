@@ -902,11 +902,8 @@ impl Painter<'_> {
         let natural = match node.rendering_tag() {
             crate::content_images::TAG => self.arena.content_image_size(el),
             "img" | "input" | "object" | "embed" => node.natural_size,
-            "video" => match self.arena.poster_frame(el).filter(|_| self.arena.video_shows_poster(el)) {
-                Some(poster) => Some([poster.width, poster.height]),
-                None => self.arena.video_source_facts(el).0,
-            }
-            .map(|[w, h]| NaturalSize::sized(f64::from(w), f64::from(h))),
+            "video" if self.arena.video_shows_poster(el) => self.arena.poster_size(el).map(|[w, h]| NaturalSize::sized(w, h)),
+            "video" => self.arena.video_source_facts(el).0.map(|[w, h]| NaturalSize::sized(f64::from(w), f64::from(h))),
             "canvas" if node.natural_size.is_some() => node.natural_size,
             "canvas" => {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
