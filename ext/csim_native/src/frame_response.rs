@@ -580,13 +580,11 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
             crate::dom::u8_array(scope, body.into_bytes())
         }
     };
-    // (…its URL after redirects the response's, as the URL parser serializes it, the one it asked for where none
-    // redirected it; its headers by name, ASCII case-insensitively)
-    if flag(scope, "redirected") {
-        if let Some(url) = string(scope, "url") {
-            let parsed = ada_url::Url::parse(&url, None).ok().map(|u| u.href().to_owned());
-            r.url = parsed.unwrap_or(url);
-        }
+    // (…its URL the one its last request was made of, a redirect's or that of https in its place (mixed_content.rs), as the URL
+    // parser serializes it; its headers by name, ASCII case-insensitively)
+    if let Some(url) = string(scope, "url") {
+        let parsed = ada_url::Url::parse(&url, None).ok().map(|u| u.href().to_owned());
+        r.url = parsed.unwrap_or(url);
     }
     if let Some(headers) = member(scope, resp, "headers").and_then(|h| v8::Local::<v8::Object>::try_from(h).ok()) {
         // (…read as the host's responses are: response_headers.rs `ResponseFields`, document_init.rs)

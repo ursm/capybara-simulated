@@ -216,6 +216,17 @@ RSpec.describe 'mixed content', :every_host_local do
       expect(requests.uniq).to eq(['https /x.html', 'http /y.html'])
     end
 
+    it "has a frame's document at the https URL, whose entry keeps its state as it is loaded again" do
+      session.visit 'http://a.test/'
+      session.execute_script("document.body.insertAdjacentHTML('beforeend', '<iframe name=fr src=\"http://a.test/x.html\"></iframe>')")
+      session.within_frame('fr') do
+        expect(session.evaluate_script('location.href')).to eq('https://a.test/x.html')
+        session.execute_script("history.replaceState('kept', ''); location.reload()")
+      end
+      session.has_no_css?('absent')
+      session.within_frame('fr') { expect(session.evaluate_script('[location.href, history.state]')).to eq(['https://a.test/x.html', 'kept']) }
+    end
+
     it "gives a service worker's own answer the URL it was offered" do
       register 'http://localhost'
       expect(told("fetch('http://b.test/x').then((r) => say(r.url), (e) => say(e.name))", 'http://localhost')).to eq(['https://b.test/x'])
