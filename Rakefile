@@ -22,14 +22,22 @@ end
 # this the one to measure against a browser with.
 #
 # The profile is made in LLVM's format, by a build of its own that counts what it runs: it takes the `llvm-tools` of the
-# Rust toolchain that compiles (`rustup component add llvm-tools`), or an `LLVM_PROFDATA` that reads its version.
+# Rust toolchain that compiles (`rustup component add llvm-tools`), or an `LLVM_PROFDATA` that reads its version. It is of
+# the Rust alone: the cc crate hands rustc's profiling flags on to a clang, whose LLVM is not rustc's — Apple's counted in a
+# layout the one runtime linked didn't share, and the URL parser's C++ crashed at its first URL.
 namespace :optimized do
   dir       = File.expand_path('tmp/pgo')
-  rustflags = "#{dir}/rustflags"
+  env_file  = "#{dir}/env"
   whole     = {'CARGO_PROFILE_RELEASE_CODEGEN_UNITS' => '1', 'CARGO_PROFILE_RELEASE_LTO' => 'thin'}
-  with      = ->(flag) { [ENV['RUSTFLAGS'], flag].compact.join(' ') }
+  profiling = ->(flag) {
+    unprofiled = '-fno-profile-generate -fno-profile-use'
 
-  desc 'Profile what the extension runs, for an optimized build: its RUSTFLAGS, in tmp/pgo/rustflags (no extension is left installed)'
+    {'RUSTFLAGS' => flag, 'CFLAGS' => unprofiled, 'CXXFLAGS' => unprofiled}.to_h {|name, value|
+      [name, [ENV[name], value].compact.join(' ')]
+    }
+  }
+
+  desc 'Profile what the extension runs, for an optimized build: its environment, in tmp/pgo/env (no extension is left installed)'
   task :profile do
     profdata = ENV['LLVM_PROFDATA'] || Dir["#{`rustc --print sysroot`.chomp}/lib/rustlib/*/bin/llvm-profdata"].first
     abort 'rake: no llvm-profdata: `rustup component add llvm-tools`, or set LLVM_PROFDATA' unless profdata
@@ -37,7 +45,7 @@ namespace :optimized do
     rm_rf dir
     begin
       # (…the build's own scripts and macros count too, as they compile: theirs is kept out of the profile)
-      sh whole.merge('RUSTFLAGS' => with.("-Cprofile-generate=#{dir}/build")), 'rake', 'compile'
+      sh whole.merge(profiling.("-Cprofile-generate=#{dir}/build")), 'rake', 'compile'
 
       trainings = {
         'bench' => %w[bench/scenarios.rb],
@@ -57,11 +65,11 @@ namespace :optimized do
     # (…a name of its contents' own: cargo builds anew for other flags, not for another file of the same name)
     path = "#{dir}/#{Digest::SHA256.file("#{dir}/merged.profdata").hexdigest[0, 16]}.profdata"
     mv "#{dir}/merged.profdata", path
-    File.write rustflags, with.("-Cprofile-use=#{path}")
+    File.write env_file, profiling.("-Cprofile-use=#{path}").map {|name, value| "#{name}=#{value}\n" }.join
   end
 
   desc 'Compile the extension as the platform gems ship it (some 20 minutes)'
   task compile: :profile do
-    sh whole.merge('RUSTFLAGS' => File.read(rustflags)), 'rake', 'compile'
+    sh whole.merge(File.readlines(env_file, chomp: true).to_h {|line| line.split('=', 2) }), 'rake', 'compile'
   end
 end

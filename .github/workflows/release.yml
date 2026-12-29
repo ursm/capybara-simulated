@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           rustup component add llvm-tools
           bundle exec rake optimized:profile
-          echo "RUSTFLAGS=$(cat tmp/pgo/rustflags)" >> "$GITHUB_ENV"
+          cat tmp/pgo/env >> "$GITHUB_ENV"
           rm -rf tmp/*-linux tmp/*-darwin*
 
       # pkg/capybara-simulated-<version>-<platform>.gem (a build per Ruby ABI, `extensions` cleared) and the source gem,
