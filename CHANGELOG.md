@@ -129,7 +129,8 @@
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
-- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`.
+- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`. One the page had loaded before
+  the policy came fires it ahead of a timer set after its `src`.
 - An image a CSS rule asks for takes its server's time on the page's clock while the page's timers go on.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.

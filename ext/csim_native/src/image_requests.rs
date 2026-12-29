@@ -743,10 +743,11 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             return;
         }
     }
+    let refused = url.as_ref().is_some_and(|url| lists_one_refused(crate::dom::realm(scope, cid), cid, id, url.href()));
     let r = crate::dom::realm(scope, cid).image_mut(id);
     r.update += 1;
     let update = r.update;
-    if flags & STABLE != 0 {
+    if flags & STABLE != 0 || refused {
         stable_state(scope, cid, id, update, host);
         return;
     }
@@ -767,6 +768,10 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn available(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: Mode, url: &str, host: v8::Local<'_, v8::Function>) -> Option<Data> {
     let data = loaded(scope, cid, mode, url, host)?;
     crate::csp::image_shared(scope, cid, url).then_some(data)
+}
+// …whether it is in the list, and refused.
+fn lists_one_refused(arena: &RealmArena, cid: i32, id: NodeId, url: &str) -> bool {
+    !arena.csp.is_empty() && arena.available_images.get(cid, cors_mode(arena, id), url).is_some() && crate::csp::image_refused(arena, url)
 }
 fn loaded(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: Mode, url: &str, host: v8::Local<'_, v8::Function>) -> Option<Data> {
     let arena = crate::dom::realm(scope, cid);
