@@ -1739,9 +1739,9 @@ pub(crate) struct CssImages {
     next_recent: usize,
     // The elements laid out by the size of an image that has not come, or beside its shape, by its URL (content_images.rs).
     pub(crate) waiting: [rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>; 2],
-    // The SVG documents asked for, each by its URL and whether with CORS, and the elements that name a piece of each still to come.
-    documents: std::collections::HashSet<(String, bool)>,
-    pub(crate) naming: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>,
+    // The SVG documents asked for, and the elements that name a piece of each still to come.
+    documents: std::collections::HashSet<crate::sprites::Asked>,
+    pub(crate) naming: rustc_hash::FxHashMap<crate::sprites::Asked, rustc_hash::FxHashSet<NodeId>>,
     // …and what each URL obtained, for the painter to draw (paint/images.rs).
     pub(crate) pictures: crate::paint::Pictures,
 }
@@ -1858,10 +1858,11 @@ fn note_css_documents(arena: &RealmArena, id: NodeId, style: &ComputedValues) {
     let note = |url: &style::values::computed::url::ComputedUrl, asked: AskedFor| {
         let Some((document, _)) = crate::svg_geometry::external_reference(arena, id, url).filter(|(document, _)| !document.starts_with("data:")) else { return };
         let mut images = arena.css_images.borrow_mut();
-        if !arena.has_document(document) {
-            images.naming.entry(document.to_owned()).or_default().insert(id);
+        let document = (document.to_owned(), asked == AskedFor::Cors);
+        if !arena.has_document(&document) {
+            images.naming.entry(document.clone()).or_default().insert(id);
         }
-        if images.documents.insert((document.to_owned(), asked == AskedFor::Cors)) {
+        if images.documents.insert(document) {
             images.owed.extend(url.url().map(|url| Owed { id, url: url.clone(), of: OwedOf::Document(asked) }));
         }
     };

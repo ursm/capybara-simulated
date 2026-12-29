@@ -24,27 +24,31 @@ pub(crate) struct Held {
     pub(crate) tainted: bool,
 }
 
-// What a document knows of others: a page's, every one its `<use>`s lead to (`own`); one of those, the page's (`of`) — and one
-// shown apart, its own images (`held`).
+// What a document knows of others: a page's, every one its `<use>`s lead to (`own`); one of those, the page's (`of`), and whether it
+// was asked for with CORS — and one shown apart, its own images (`held`).
 #[derive(Default)]
 pub(crate) struct Sprites {
     own: Rc<Shelf>,
     of: Option<Weak<Shelf>>,
+    cors: bool,
     pub(crate) held: Option<FxHashMap<NodeId, Held>>,
 }
 #[derive(Default)]
 struct Shelf {
-    documents: RefCell<FxHashMap<String, Rc<Sprite>>>,
+    documents: RefCell<FxHashMap<Asked, Rc<Sprite>>>,
     images: RefCell<FxHashMap<String, Held>>,
     // The page's `<use>`s of a document not obtained yet, or that leads on to others.
     users: RefCell<FxHashSet<NodeId>>,
     // The references being followed, none of which is in itself.
     followed: RefCell<Vec<Reference>>,
 }
+// A document as it is asked for: its URL, and whether with CORS. What a request of the one mode obtains is none of the other's, which
+// a redirect may refuse and the server answer otherwise.
+pub(crate) type Asked = (String, bool);
 // A document's URL, and the fragment that names a piece of it.
 type Reference = (String, Option<String>);
-// How a document was asked for, which says whose of those obtained it is told of: a `<use>`'s its own origin's alone; a filter's
-// that, or a `data:` URL's (Filter Effects 1 §12 asks "same-origin"; Chrome and Firefox) — and any other resource's another
+// What asks for a document, which says how: a `<use>`'s of its own origin alone; a filter's
+// so, or a `data:` URL's (Filter Effects 1 §12 asks "same-origin"; Chrome and Firefox) — and any other resource's another
 // origin's too that let it be read, asked for with CORS (CSS Masking 1 §5.1, SVG 2 §3.1; Chrome, Firefox its own origin's alone).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum AskedFor {
@@ -88,7 +92,7 @@ impl Drop for Following<'_> {
     }
 }
 impl Shelf {
-    fn make(self: &Rc<Shelf>, sprite: &Sprite, url: &str, viewport: [f64; 2]) -> Option<Styled> {
+    fn make(self: &Rc<Shelf>, sprite: &Sprite, (url, cors): &Asked, viewport: [f64; 2]) -> Option<Styled> {
         let images = self.images.borrow();
         let held = |href: &str| images.get(ada_url::Url::parse(href.trim(), Some(url)).ok()?.href()).cloned();
         // (…in a viewport of no size, which its media queries go by: Chrome and Firefox)
@@ -96,6 +100,7 @@ impl Shelf {
         styled.size_viewport_units(viewport);
         styled.arena.location.set_url(url);
         styled.arena.sprites.of = Some(Rc::downgrade(self));
+        styled.arena.sprites.cors = *cors;
         Some(styled)
     }
 }
@@ -117,16 +122,20 @@ impl RealmArena {
     pub(crate) fn is_sprite(&self) -> bool {
         self.sprites.of.is_some()
     }
-    // The external document `url` obtained `bytes`: what is drawn of it drawn anew.
-    pub(crate) fn sprite_obtained(&mut self, url: String, source: &str) {
-        let naming = self.css_images.get_mut().naming.remove(&url).unwrap_or_default();
-        self.sprites.own.documents.borrow_mut().insert(url, Sprite::of(source));
+    // …as which document it was asked for.
+    pub(crate) fn asked_as(&self) -> Asked {
+        (self.location.href().to_owned(), self.sprites.cors)
+    }
+    // The external document `asked` for obtained: what is drawn of it drawn anew.
+    pub(crate) fn sprite_obtained(&mut self, asked: Asked, source: &str) {
+        let naming = self.css_images.get_mut().naming.remove(&asked).unwrap_or_default();
+        self.sprites.own.documents.borrow_mut().insert(asked, Sprite::of(source));
         self.restyled_by_image(naming);
         self.sprites_changed();
     }
-    // Whether the external document `url` was obtained.
-    pub(crate) fn has_document(&self, url: &str) -> bool {
-        self.sprites.own.documents.borrow().contains_key(url)
+    // Whether the external document `asked` for was obtained.
+    pub(crate) fn has_document(&self, asked: &Asked) -> bool {
+        self.sprites.own.documents.borrow().contains_key(asked)
     }
     // …and an `<image>` in one, `url`.
     pub(crate) fn sprite_image_obtained(&mut self, url: String, bytes: &[u8]) {
@@ -153,7 +162,7 @@ impl RealmArena {
     }
     // Whether all there is to fetch for the page's `<use>` `id` is the document `url`, obtained already.
     pub(crate) fn sprite_leads_nowhere(&self, id: NodeId, url: &str) -> bool {
-        let settled = self.sprites.own.documents.borrow().get(url).is_some_and(|sprite| !sprite.leads_on);
+        let settled = self.sprites.own.documents.borrow().get(&(url.to_owned(), false)).is_some_and(|sprite| !sprite.leads_on);
         if settled {
             self.sprites.own.users.borrow_mut().remove(&id);
         }
@@ -231,9 +240,10 @@ impl RealmArena {
     // as it is named.
     pub(crate) fn in_named_document<R>(&self, from: NodeId, (document, fragment): (&str, &str), asked: AskedFor, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> Option<R>) -> Option<R> {
         let shelf = self.shelf_of(self.get(from)?)?;
-        if document.starts_with("data:") && !shelf.documents.borrow().contains_key(document) {
+        let key = (document.to_owned(), asked == AskedFor::Cors);
+        if document.starts_with("data:") && !shelf.documents.borrow().contains_key(&key) {
             let (_, bytes) = crate::data_url::process(document).filter(|(mime, _)| crate::mime::is_xml(mime))?;
-            shelf.documents.borrow_mut().insert(document.to_owned(), Sprite::of(&String::from_utf8_lossy(&bytes)));
+            shelf.documents.borrow_mut().insert(key, Sprite::of(&String::from_utf8_lossy(&bytes)));
         }
         let reference = (document.to_owned(), Some(fragment.to_owned()));
         self.in_document(&shelf, reference, asked, false, |styled, target| styled.with_faces(|arena, engine, _| ask(arena, engine, target)))?
@@ -241,16 +251,12 @@ impl RealmArena {
     fn shelf_of(&self, n: &NodeData) -> Option<Rc<Shelf>> {
         self.realm_state(n.realm)?.sprites.shelf()
     }
-    // Whether a document of `url` obtained is one what `asked` for it so is told of.
-    fn told_of(&self, url: &str, asked: AskedFor) -> bool {
-        let own = || ada_url::Url::parse(url, None).is_ok_and(|url| url.origin() == self.location.origin());
-        asked == AskedFor::Cors || (asked == AskedFor::SameOrigin && url.starts_with("data:")) || own()
-    }
     fn in_document<R>(&self, shelf: &Rc<Shelf>, reference: Reference, asked: AskedFor, leads_on: bool, ask: impl FnOnce(&mut Styled, NodeId) -> R) -> Option<R> {
-        let sprite = shelf.documents.borrow().get(&reference.0).filter(|sprite| sprite.leads_on || !leads_on)?.clone();
-        if shelf.followed.borrow().contains(&reference) || !self.told_of(&reference.0, asked) {
+        if shelf.followed.borrow().contains(&reference) || (asked == AskedFor::Use && reference.0.starts_with("data:")) {
             return None;
         }
+        let key = (reference.0.clone(), asked == AskedFor::Cors);
+        let sprite = shelf.documents.borrow().get(&key).filter(|sprite| sprite.leads_on || !leads_on)?.clone();
         // (…what a `<use>` shows is the page's, and of its viewport; any other resource of one of no size: Chrome and Firefox)
         let viewport = if asked == AskedFor::Use { self.window_viewport.size() } else { [0.0; 2] };
         let spare = {
@@ -258,7 +264,7 @@ impl RealmArena {
             made.retain(|(of, _)| *of == viewport || *of == [0.0; 2]);
             made.iter().position(|(of, _)| *of == viewport).map(|at| made.swap_remove(at).1)
         };
-        let mut styled = spare.unwrap_or_else(|| shelf.make(&sprite, &reference.0, viewport));
+        let mut styled = spare.unwrap_or_else(|| shelf.make(&sprite, &key, viewport));
         let target = styled.as_ref().and_then(|styled| match &reference.1 {
             Some(fragment) => geometry::referenced(&styled.arena, styled.root, &format!("#{fragment}")),
             None => Some(styled.root),

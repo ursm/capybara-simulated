@@ -538,7 +538,7 @@ fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
     }
     let sprite = facts.status.is_some_and(|s| (200..300).contains(&s)) && crate::mime::is_xml(&facts.content_type);
     let body = body.filter(|_| r.initiator == "image" || sprite).map(<[u8]>::to_vec);
-    let lands = if r.initiator == "image" { Lands::Image(r.url.clone(), body) } else { Lands::Document(r.url.split('#').next().unwrap_or_default().to_owned(), body) };
+    let lands = if r.initiator == "image" { Lands::Image(r.url.clone(), body) } else { Lands::Document((r.url.split('#').next().unwrap_or_default().to_owned(), fields(r.plan).0 == "cors"), body) };
     let (id, data) = landing_task(scope, r.cid, host, lands, entries);
     let gate = queue_gated(scope, None, landed, data, took);
     realm(scope, r.cid).landings.gated(id, gate);
@@ -603,7 +603,7 @@ fn landed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         return;
     }
     let _ = match lands {
-        Lands::Document(url, body) => sprite_landed(scope, cid, host, &url, body),
+        Lands::Document(asked, body) => sprite_landed(scope, cid, host, asked, body),
         Lands::Image(url, body) => {
             if let Some(body) = body {
                 realm(scope, cid).sprite_image_obtained(url, &body);
@@ -616,10 +616,10 @@ fn landed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         Lands::Preload { id, slot, ok, .. } => preload_landed(scope, host, id, slot, ok),
     };
 }
-fn sprite_landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, body: Option<Vec<u8>>) -> Result<(), Terminated> {
+fn sprite_landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, asked: crate::sprites::Asked, body: Option<Vec<u8>>) -> Result<(), Terminated> {
     let ok = body.is_some();
     if let Some(body) = body {
-        realm(scope, cid).sprite_obtained(url.to_owned(), &String::from_utf8_lossy(&body));
+        realm(scope, cid).sprite_obtained(asked.clone(), &String::from_utf8_lossy(&body));
         for user in realm(scope, cid).sprite_users() {
             let arena = realm(scope, cid);
             let doc = arena.shadow_including_root(user);
@@ -628,8 +628,11 @@ fn sprite_landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
             }
         }
     }
-    for el in realm(scope, cid).landings.settle(url, ok) {
-        fire_use(scope, (el, url.to_owned(), ok));
+    // (…none of which asks with CORS)
+    if let (url, false) = asked {
+        for el in realm(scope, cid).landings.settle(&url, ok) {
+            fire_use(scope, (el, url.clone(), ok));
+        }
     }
     Ok(())
 }
@@ -712,7 +715,8 @@ pub(crate) fn landings_stop(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> usize
         }
         let arena = realm(scope, cid);
         match lands {
-            Lands::Document(url, _) => {
+            Lands::Document((_, true), _) => {}
+            Lands::Document((url, false), _) => {
                 for el in arena.landings.waiting(&url) {
                     queue_use_event(scope, (el, url.clone(), false));
                 }

@@ -39,8 +39,9 @@ pub(crate) struct Landing {
     pub(crate) entries: Option<[v8::Global<v8::Value>; 2]>,
 }
 pub(crate) enum Lands {
-    // A document a `<use>` references a piece of, or an image in one: its URL, and its body where it is of use.
-    Document(String, Option<Vec<u8>>),
+    // A document a `<use>` or a property references a piece of, as it was asked for, or an image in one, by its URL: its body
+    // where it is of use.
+    Document(crate::sprites::Asked, Option<Vec<u8>>),
     Image(String, Option<Vec<u8>>),
     // What a `<link>` prefetches, and whether it loads.
     Link { el: NodeId, ok: bool },

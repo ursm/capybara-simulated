@@ -363,11 +363,11 @@ struct Writer<'a> {
     srgb: bool,
 }
 
-// What the writers of a document and of the pieces of others in it share: the resources written of those, by their URLs, the last
+// What the writers of a document and of the pieces of others in it share: the resources written of those, the last
 // id one of them went to, and the images drawn.
 #[derive(Default)]
 struct Shared {
-    made: RefCell<FxHashMap<String, Written>>,
+    made: RefCell<FxHashMap<crate::sprites::Asked, Written>>,
     ids: Cell<usize>,
     images: RefCell<Vec<Shown>>,
 }
@@ -526,13 +526,13 @@ impl<'a> Writer<'a> {
     // What `write` writes with a writer of the document of `from`, another's than this one's, which goes on from this one…
     fn apart<R>(&self, arena: &RealmArena, from: NodeId, write: impl FnOnce(&mut Writer) -> R) -> (Carried, R) {
         let objects = Objects::default();
-        let url = arena.location.href().to_owned();
+        let of = arena.asked_as();
         // (…with none of what was written and dropped, the document asked again once a face it lacked had come: `Styled::with_faces`)
         if self.shared.ids.replace(self.ids) > self.ids {
             let kept = |name: &Option<String>| name.as_ref().is_none_or(|name| name[1..].parse().is_ok_and(|id: usize| id <= self.ids));
             self.shared.made.borrow_mut().values_mut().for_each(|made| made.retain(|_, name| kept(name)));
         }
-        let made = self.shared.made.borrow_mut().remove(&url).unwrap_or_default();
+        let made = self.shared.made.borrow_mut().remove(&of).unwrap_or_default();
         let mut writer = Writer {
             ids: self.ids,
             srgb: self.srgb,
@@ -543,7 +543,7 @@ impl<'a> Writer<'a> {
         };
         let answer = write(&mut writer);
         let Writer { out, defs, made, ids, .. } = writer;
-        self.shared.made.borrow_mut().insert(url, made);
+        self.shared.made.borrow_mut().insert(of, made);
         self.shared.ids.set(ids);
         (Carried { out, defs, ids }, answer)
     }

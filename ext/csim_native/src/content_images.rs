@@ -116,7 +116,7 @@ impl RealmArena {
         let images = self.css_images.get_mut();
         let waiting = images.waiting[usize::from(mode != NO_CORS)].remove(&url).unwrap_or_default();
         // (…a mask's of a document it names a piece of that one's too: sprites.rs)
-        let document = (mode != NO_CORS).then(|| url.split_once('#').map(|(document, _)| document.to_owned())).flatten();
+        let document = (mode != NO_CORS).then(|| url.split_once('#').map(|(document, _)| (document.to_owned(), true))).flatten();
         keep(&mut images.pictures, url.clone());
         let source = document.and_then(|document| Some((document, images.pictures.source(mode, &url)?)));
         self.restyled_by_image(waiting);

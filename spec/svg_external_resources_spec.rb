@@ -45,6 +45,8 @@ RSpec.describe 'an SVG resource of another document', :https, :every_host_local 
       path = env['PATH_INFO']
       next [200, {'content-type' => 'text/html'}, [page]] if path == '/'
 
+      next [302, {'location' => 'https://other.test/cors.svg'}, []] if path == '/moved.svg'
+
       requests << [path, *env.values_at('HTTP_SEC_FETCH_MODE', 'HTTP_SEC_FETCH_DEST', 'HTTP_ORIGIN')]
       headers = {'content-type' => path == '/text.svg' ? 'text/plain' : 'image/svg+xml'}
       headers['access-control-allow-origin'] = '*' if path == '/cors.svg'
@@ -175,6 +177,20 @@ RSpec.describe 'an SVG resource of another document', :https, :every_host_local 
       <div style="filter:url(https://other.test/nocors.svg#f)"></div>
     HTML
     expect(shown(session, 5)).to eq(%w[G- GG G- GG GG])
+  end
+
+  # (…whichever is asked for first: what a filter asks for goes to no other origin)
+  it 'is what its own request obtained' do
+    filtered = '<div style="filter:url(/moved.svg#f)"></div>'
+    clipped  = '<div style="clip-path:url(/moved.svg#c)"></div>'
+    [[filtered, clipped], [clipped, filtered]].each do |divs|
+      session = visit_page(divs.join)
+      expect(shown(session, 2)).to eq(divs.map {|div| div == clipped ? 'G-' : 'GG' })
+    end
+    session = visit_page("#{clipped}<div style='background:none'></div>")
+    session.execute_script("document.querySelectorAll('div')[1].style.cssText = 'filter:url(/moved.svg#f)'")
+    session.evaluate_async_script('setTimeout(arguments[0], 50)')
+    expect(shown(session, 2)).to eq(%w[G- GG])
   end
 
   it 'is not fetched for an element with no box' do
