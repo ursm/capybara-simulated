@@ -209,6 +209,10 @@ impl EventLoop {
     pub(crate) fn now(&self) -> f64 {
         self.clock.max(self.led)
     }
+    // Whether a step of it is under way (`agentStep`).
+    pub(crate) fn stepping(&self) -> bool {
+        !self.steps.is_empty()
+    }
     // The places in its sequence a parse that begins now keeps for the responses its preload scanner's fetches will
     // bring (`SPECULATIVE`), each after the tasks queued by now and before any queued from now on — as many as
     // `SPECULATIVE_PLACES`, past which they are queued as any task is (script_fetch.rs `parserBegins`).

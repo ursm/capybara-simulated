@@ -596,8 +596,8 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>) -> &'a mut NavigationPlan {
 // hyperlink") is its own or its tree's top, superseding what the page planned before where that is the page's own. None
 // for any other the bindings route before they plan (navigables.rs `linkRoute`): a frame's, which they navigate where
 // they reach it (dom-nodes.js `anchorActivateNavigate`), another top-level traversable's, a new one — made as the link is
-// followed — or one its sandbox keeps it from navigating. -> whether it is planned with another under way, which the host
-// asks of it at the navigation turn as that one's response is awaited (browser.rb `take_frame_navigations_due`).
+// followed — or one its sandbox keeps it from navigating. -> whether it is the page's, planned by a task of the event loop's or
+// with another under way, for the host to go on to at the navigation turn (browser.rb `take_frame_navigations_due`).
 fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::navigables::Choice;
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
@@ -645,7 +645,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let (before, ongoing, displaced) = if page { begin_in_plan(arena, cid) } else { (None, 0, None) };
     arena.navigation_plan.displaced = displaced;
     arena.navigation_plan.navigation = Some(Navigation { url, referrer, container, blob, activated, ongoing, replace, asked: false, planned: next_planned(), before });
-    rv.set_bool(before.is_some());
+    rv.set_bool(before.is_some() || page && crate::dom::dom(scope).arena.event_loop.stepping());
 }
 
 // …begun, what the page of realm `cid` planned before it superseded: the navigation under way until then, its number, and what it
@@ -1309,8 +1309,8 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         // (…to be told and asked of alone while a traversal of it is planned: `plan_traversal`)
         let (before, ongoing, _) = if top.navigation_plan.traversal_planned() { (None, 0, None) } else { begin_in_plan(top, cid) };
         top.navigation_plan.submission = Some(Submission { request, ongoing, asked: false, planned: next_planned(), before });
-        // (…asked of at the navigation turn, as the response of the navigation under way is awaited: `plan_navigation`)
-        if before.is_some() {
+        // (…at the navigation turn, as a hyperlink's: `plan_navigation`)
+        if before.is_some() || top.event_loop.stepping() {
             rv.set_uint32(FORM_PLANNED_TURN);
         }
         return;
