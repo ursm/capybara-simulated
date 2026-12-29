@@ -127,7 +127,7 @@ module Capybara
       end
 
       def page_items
-        rows = @items.map { item_row(it) }.join
+        rows = @items.map {|item| item_row(item) }.join
         [200, html, [layout(<<~HTML)]]
           <h1 id="items-heading">items</h1>
           <form action="/items" method="post" id="new-item">
@@ -178,7 +178,7 @@ module Capybara
       end
 
       def increment_item(id)
-        i = @items.find { it[:id] == id.to_i } or return [404, html, ['nope']]
+        i = @items.find {|item| item[:id] == id.to_i } or return [404, html, ['nope']]
         i[:count] += 1
         [200, stream, [<<~HTML]]
           <turbo-stream action="replace" target="count_#{i[:id]}">
@@ -188,14 +188,14 @@ module Capybara
       end
 
       def delete_item(id)
-        @items.reject! { it[:id] == id.to_i }
+        @items.reject! {|item| item[:id] == id.to_i }
         [200, stream, [<<~HTML]]
           <turbo-stream action="remove" target="item_#{id}"></turbo-stream>
         HTML
       end
 
       def frame_edit(id)
-        i = @items.find { it[:id] == id.to_i } or return [404, html, ['nope']]
+        i = @items.find {|item| item[:id] == id.to_i } or return [404, html, ['nope']]
         [200, html, [<<~HTML]]
           <turbo-frame id="edit_#{i[:id]}">
             <form action="/items/#{i[:id]}" method="post" id="edit_form_#{i[:id]}">
@@ -209,7 +209,7 @@ module Capybara
 
       def frame_update(env, id)
         params = parse(env)
-        i = @items.find { it[:id] == id.to_i } or return [404, html, ['nope']]
+        i = @items.find {|item| item[:id] == id.to_i } or return [404, html, ['nope']]
         i[:label] = params['label'].to_s
         [200, html, [<<~HTML]]
           <turbo-frame id="edit_#{i[:id]}">

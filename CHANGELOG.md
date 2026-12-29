@@ -149,6 +149,12 @@
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
 
+### Installation
+
+- The platform gems' extension is optimized by a profile of what it runs: the driver's own work — a visit, a click — takes about a
+  tenth less time, 2 to 4% of the whole of a suite whose app does most of the work. A source install, or a checkout's
+  `rake compile`, builds as before; `rake optimized:compile` makes the same in a checkout.
+
 ## 1.1.0 (2026-12-28)
 
 Ruby 4.1, and the web platform a good deal further: the Navigation API, view transitions, compression streams, content
