@@ -21,6 +21,10 @@ RSpec.describe 'an image several ask for' do
         requests << '/a.png'
         sleep 0.05
         [200, {'content-type' => 'image/png', 'cache-control' => caching}, [png]]
+      when '/late.png'
+        requests << '/late.png'
+        sleep 0.3
+        [200, {'content-type' => 'image/png', 'cache-control' => caching}, [png]]
       when '/' then [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body>#{body}"]]
       when '/sw.js'
         js = "onfetch = (e) => { if (e.request.url.endsWith('a.png')) e.respondWith(fetch('/big.png')) }"
@@ -376,6 +380,43 @@ RSpec.describe 'an image several ask for' do
       JS
       expect(states).to eq([[true, 0], [true, 0], [true, 0], [true, 1], [true, 1]])
     end
+  end
+
+  # …one the document has, refused by a policy it was given since: complete at once, with no data, and its `error` later; one it has
+  # not, once its update has asked (Chrome 159 and Firefox 162, 2026-12-29).
+  it 'is complete, with no data, where a policy refuses one the document has' do
+    session.visit '/'
+    session.execute_script("window.had = new Image(); had.src = '/a.png'")
+    step
+    states = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], got = [];
+      document.head.insertAdjacentHTML('beforeend', '<meta http-equiv=Content-Security-Policy content="img-src &#39;none&#39;">');
+      const one = new Image(), other = new Image(), say = (what) => got.push([what, one.complete, one.naturalWidth, other.complete].join());
+      one.onerror = () => say('error');
+      one.src = '/a.png';
+      other.src = '/b.png';
+      say('at once');
+      queueMicrotask(() => say('microtask'));
+      setTimeout(() => done(got), 200);
+    JS
+    expect(states).to eq(['at once,true,0,false', 'microtask,true,0,true', 'error,true,0,true'])
+  end
+
+  # …a background's, asked for while the page's own tasks go on, and an image element that comes to it as it is under way.
+  it "holds no timer of the page's as it is on its way for a background" do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], got = [];
+      document.body.style.backgroundImage = 'url(/late.png)';
+      setTimeout(() => {
+        got.push('timer:' + performance.getEntriesByType('resource').length);
+        const i = new Image();
+        i.onload = () => { got.push('load'); done([got, performance.getEntriesByType('resource').map((e) => e.initiatorType)]); };
+        i.src = '/late.png';
+      }, 100);
+    JS
+    expect(got).to eq([%w[timer:0 load], %w[css]])
+    expect(requests).to eq(%w[/late.png])
   end
 
   # …its fetch gone with the document.

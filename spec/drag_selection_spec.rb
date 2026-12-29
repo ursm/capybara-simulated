@@ -206,4 +206,18 @@ RSpec.describe 'a drag of what is selected' do
     )
     expect(session.find('#t').value).to eq('abbravocd')
   end
+
+  # (…Chrome 159, 2026-12-29: `dragend` though the document dropped in is gone, and the pointer the page's again)
+  it 'ends the drag of a listener that removes the frame it is dropped in' do
+    session.visit '/framed'
+    session.execute_script(<<~JS)
+      none.draggable = true;
+      const inside = f.contentDocument;
+      inside.addEventListener('dragover', (e) => e.preventDefault());
+      inside.addEventListener('drop', (e) => { e.preventDefault(); f.remove(); });
+    JS
+    expect(drag('', '#none', '#f')).to eq(['dragstart@none none', 'drop@body move', 'dragend@none move'])
+    session.find('#ed').hover
+    expect(session).to have_css('#ed:hover')
+  end
 end

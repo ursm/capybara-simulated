@@ -938,6 +938,9 @@ RSpec.describe 'update the image data' do
       JS
       poll_page(s, 'log.length > 2')
       expect(s.evaluate_script('log')).to eq(['EncodingError', 'true,true', 'true,1,slow.png'])
+      # (…each asked of the worker in vain filed as a network error's: both, 2026-12-29)
+      statuses = s.evaluate_script("performance.getEntriesByType('resource').filter((e) => e.name.endsWith('slow.png')).map((e) => e.responseStatus)")
+      expect(statuses).to eq([0, 200])
     end
 
     it 'asks a service worker once for the images of one URL' do

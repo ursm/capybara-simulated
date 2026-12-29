@@ -1296,9 +1296,6 @@ content-security-policy/securitypolicyviolation/targeting.html:
 - Inline violations target the right element.
 - These tests should not fail.
 - "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/upgrade-insecure-requests-reporting.https.html:
-- Navigated iframe is upgraded and reported
-- "[harness] TIMEOUT"
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
 - non-HTML namespace
 content-security-policy/style-src/style-blocked.html:
@@ -2562,7 +2559,7 @@ css/css-masking/clip-path/clip-path-viewBox-1d.html:
 css/css-masking/mask-image/backdrop-filter-bad-mask-image.html:
 - "== about:blank (both renderings blank)"
 css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html:
-- "== about:blank"
+- "== about:blank (both renderings blank)"
 css/css-masking/mask-image/bad-mask-image-svg.html:
 - "== about:blank"
 css/css-masking/mask-image/bad-mask-image.html:
@@ -7267,8 +7264,6 @@ fetch/api/idlharness.https.any.js:
   RequestInit)"
 - '[serviceworker] WorkerGlobalScope interface: self must inherit property "fetch(RequestInfo,
   optional RequestInit)" with the proper type'
-fetch/api/redirect/redirect-keepalive.https.any.js:
-- "[keepalive][iframe][load] mixed content redirect"
 fetch/api/redirect/redirect-origin.any.js:
 - "[POST] Redirect 307 Same origin to same origin"
 - "[POST] Redirect 308 Same origin to same origin"
@@ -9638,8 +9633,6 @@ service-workers/service-worker/fetch-event-throws-after-respond-with.https.html:
 - Fetch event handler throws after a successful respondWith()
 service-workers/service-worker/fetch-event.https.h2.html:
 - When the streaming request body is used, network fallback fails.
-service-workers/service-worker/fetch-mixed-content-to-inscope.https.html:
-- Verify Mixed content of fetch() in a Service Worker
 service-workers/service-worker/fetch-mixed-content-to-outscope.https.html:
 - Verify Mixed content of fetch() in a Service Worker
 service-workers/service-worker/fetch-request-css-images.https.html:
@@ -10365,10 +10358,6 @@ websockets/cookies/third-party-cookie-accepted.https.html:
 websockets/interfaces/WebSocket/close/close-connecting.html:
 - 'WebSockets: close() when connecting'
 - 'WebSockets: close() when connecting'
-websockets/mixed-content.https.any.js:
-- "[dedicatedworker] opening an insecure WebSocket in a secure context should fail"
-- "[serviceworker] opening an insecure WebSocket in a secure context should fail"
-- opening an insecure WebSocket in a secure context should fail
 websockets/send-many-64K-messages-with-backpressure.any.js:
 - "[dedicatedworker] sending 50 messages of size 65536 with backpressure applied should
   not hang"

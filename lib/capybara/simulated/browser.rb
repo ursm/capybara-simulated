@@ -3978,7 +3978,7 @@ module Capybara
         (@sw_deferred_navigations + @sw_navigations_due).each {|navigation, _| navigation.close }
         @sw_deferred_navigations.clear
         @sw_navigations_due.clear
-        @awaited_navigations.each(&:let_go).clear
+        let_go_of_awaited_navigations
         Native.blob_registry_clear(@blob_window)
         # (…and not the HTTP cache, which a browser's reset keeps: Driver#http_cache)
         # (…the next test's window a new browsing context's, of a group of its own: no origin's agent cluster keyed by a
@@ -7337,7 +7337,11 @@ module Capybara
         host.times ||= NavigationTimes.new
         while (command = navigation.next(answer, cookie_now))
           answer, slept = navigation_step_timed(navigation, host, hop, *command)
-          return await_response(navigation, host, answer, slept) if (awaited = slept.positive? && !host.superseded)
+          next unless slept.positive? && !host.superseded
+
+          await_response navigation, host, answer, slept
+          awaited = true
+          return
         end
         host.result
       ensure
@@ -7360,13 +7364,7 @@ module Capybara
       # side, each navigation landing in its own time, and a page or a frame navigated on is so at once (Chrome 159 and Firefox
       # 162, 2026-12-29). `container` its frame's, by its parent's realm and its handle there, `source` the realm of the
       # document that made it (`from_document`).
-      AwaitedNavigation = Struct.new(:navigation, :host, :answer, :due, :container, :source) do
-        def let_go
-          body = host.hop.rack_body
-          body.close if body.respond_to?(:close)
-          navigation.close
-        end
-      end
+      AwaitedNavigation = Struct.new(:navigation, :host, :answer, :due, :container, :source)
       private def await_response(navigation, host, answer, slept)
         parent    = @runtime.frame_realm_parent(host.realm)
         container = [parent, frame_container_handle(host.realm, parent)]
@@ -7382,7 +7380,7 @@ module Capybara
         while (awaited = @awaited_navigations.select {|a| a.due <= @runtime.clock }.min_by(&:due))
           @awaited_navigations.delete awaited
           host = awaited.host
-          next awaited.let_go unless @runtime.frame_realm_alive?(host.realm)
+          next let_go_of_awaited_navigation(awaited) unless @runtime.frame_realm_alive?(host.realm)
 
           begin
             invalidate_find_cache
@@ -7394,21 +7392,38 @@ module Capybara
           end
         end
       end
-      # …and the rest waited for as the driver's command that planned them ends, or a poll that ran a task which did: as a
+      # …and those there are waited for as the driver's command that planned them ends, or a poll that ran a task which did: as a
       # driver of a browser waits for the frames it navigated — a frame of the event loop's at a time, what its tasks plan taken
-      # as they do.
+      # as they do. (…none that will make nothing, its frame gone or navigated on, and none begun since: a frame that reloads
+      # itself is never done)
       private def wait_for_awaited_navigations
         return if @awaited_navigations.empty? || @waiting_for_responses || @ticking || @event_loop_running || !@runtime.at_top_level?
 
-        @waiting_for_responses = true
-        until @awaited_navigations.empty?
-          now = @runtime.clock
-          tick_real_time(step_ms: (@awaited_navigations.map(&:due).min - now).clamp(1, FRAME_STEP_MS).ceil, drain: false)
-          drain_pending_navigation
-          break if @runtime.clock == now
+        waited_for = @awaited_navigations.dup
+        begin
+          # (…what the loop's tasks plan taken with it set, waiting in turn for nothing)
+          @waiting_for_responses = true
+          while (due = waited_for.select {|a| @awaited_navigations.include?(a) && awaited_navigation_ongoing?(a) }.map(&:due).min)
+            now = @runtime.clock
+            tick_real_time(step_ms: (due - now).clamp(1, FRAME_STEP_MS).ceil, drain: false)
+            drain_pending_navigation
+            break if @runtime.clock == now
+          end
+        ensure
+          @waiting_for_responses = false
         end
+      end
+      private def awaited_navigation_ongoing?(awaited) = awaited.navigation.ongoing? && @runtime.frame_realm_alive?(awaited.host.realm)
+      # …all of them let go, their documents gone.
+      private def let_go_of_awaited_navigations
+        @awaited_navigations.each {|awaited| let_go_of_awaited_navigation(awaited) }.clear
+      end
+      private def let_go_of_awaited_navigation(awaited)
+        close_rack_body(awaited.host.hop.rack_body)
+      rescue StandardError => e
+        log_console('warn', "frame navigation failed: #{e.message}")
       ensure
-        @waiting_for_responses = false
+        awaited.navigation.close
       end
       # What a navigation's hops hold of the last one's response: its status, headers and body — a Rack one unread
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
@@ -7741,7 +7756,8 @@ module Capybara
         @recent_urls&.clear
         @recent_urls_last_push_at = nil
         @action_url_baseline = nil
-        @navigating = true unless navigation.replay?
+        @navigating       = true unless navigation.replay?
+        @response_awaited = true
         note_url_changes
       end
       # …the opener policy a document of a local scheme it makes inherits (coop.rs `inherited`): of the document that made
@@ -7757,6 +7773,7 @@ module Capybara
       # hop's response, where it made one (`blob` a local scheme's `[type, bytes]` where it is a blob's; `made` what a
       # top-level one's document is made of besides its response, `Step::made`).
       private def navigation_committed(navigation, host, step, blob, made)
+        @response_awaited = false if host.kind == :page
         name, = step
         hop = host.hop if host.hop&.status
         if hop&.rack_body && !%w[document download].include?(name)
@@ -11612,7 +11629,7 @@ module Capybara
           apply_planned_traversals_before_navigations(at_turn: true)
           take_planned(TURN_PLANS)
           # (…and the page asked of the link or the form that navigates it on as the response of its navigation is awaited)
-          @navigating ? ask_of_page_plan : tell_planned_submission
+          @response_awaited ? ask_of_page_plan : tell_planned_submission
         ensure
           @taking_frame_navigations = false
         end
@@ -12640,11 +12657,11 @@ module Capybara
       private def navigate_with(navigation, host)
         return run_navigation(navigation, host) unless host.kind == :page
 
-        prior = @navigating
+        prior, awaited = @navigating, @response_awaited
         begin
           run_navigation(navigation, host)
         ensure
-          @navigating = prior
+          @navigating, @response_awaited = prior, awaited
           if host.started
             note_url_changes
             # No document committed (a download, a raise mid-fetch) → the page that flushed is still live and still means
@@ -12870,7 +12887,7 @@ module Capybara
           # would resolve the NEW page's same-numbered fetch with the old page's response — and its workers, its service
           # worker clients and its sockets with it — and the navigations of its frames whose responses were awaited.
           discard:          lambda {
-            @awaited_navigations.each(&:let_go).clear
+            let_go_of_awaited_navigations
             @worker_host.races_clear
             terminate_document_workers
             sw_unload_document_clients

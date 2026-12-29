@@ -557,7 +557,10 @@ impl MousePointer {
             self.steps.push_back(Step::Select(at));
         }
         let moved = self.past_threshold();
-        if let Some(press) = self.in_control.as_mut().filter(|_| selects) {
+        // (…and nothing of a control in what is draggable, pressed on its border: Chrome 159, which drags, and Firefox 162, which
+        // doesn't, 2026-12-29)
+        let held_back = self.press_kept.is_some() && self.press_path.iter().any(|&n| crate::reflect::draggable(arena, n));
+        if let Some(press) = self.in_control.as_mut().filter(|_| selects && !held_back) {
             match press.selecting {
                 InControl::From(..) => self.steps.push_back(Step::Control(press.control, true)),
                 // (…what is selected dragged off, no caret set at the release: Chrome, Firefox)
@@ -716,6 +719,16 @@ impl MousePointer {
             self.steps.push_back(Step::NotifyPicked(None));
         }
         self.steps.push_back(Step::DragEnd);
+    }
+    // The end of a drag planned already (`plan_drag_end`), which the document it was let go over is gone before: what is left of
+    // it is the source's document's.
+    fn end_drag_elsewhere(&mut self) {
+        let Some(realm) = self.drag.as_ref().map(|d| d.realm) else { return };
+        if self.steps.iter().any(|step| matches!(step, Step::DragEnd)) {
+            self.steps.retain(|step| matches!(step, Step::Drag("dragend", ..) | Step::DragEnd));
+            self.phases = 0;
+            self.cid = realm;
+        }
     }
     // The drag given up, the command making it having failed — as the user cancels one (HTML, "the drag-and-drop
     // operation was canceled"), from where its end has come: nothing more after its `dragend`, only that after a `drop`,
@@ -1444,12 +1457,14 @@ fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, 
 // The gesture's next step to the bindings, or — at its end — what it answers (PRESS_PREVENTED | DRAGGING).
 fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let d = crate::dom::dom(scope);
+    let there = |d: &mut crate::dom::Dom, cid: i32| d.arena.enter_known(cid).is_some_and(|arena| arena.navigables.fully_active(cid));
+    // (…none past its document's end, a frame whose listener removed it — but a drag's, of another document, which ends there:
+    // `dragend` at its source, Chrome 159, 2026-12-29)
+    if !there(d, d.mouse.cid) {
+        d.mouse.end_drag_elsewhere();
+    }
     let cid = d.mouse.cid;
-    // (…none past its document's end: a frame whose listener removed it)
-    let next = match d.arena.enter_known(cid).filter(|arena| arena.navigables.fully_active(cid)) {
-        Some(arena) => d.mouse.next(arena),
-        None => None,
-    };
+    let next = if there(d, cid) { d.arena.enter_known(cid).and_then(|arena| d.mouse.next(arena)) } else { None };
     match next {
         Some(step @ (Step::PressPicker(select) | Step::ClosePicker(select))) => {
             let done = if matches!(step, Step::PressPicker(_)) {

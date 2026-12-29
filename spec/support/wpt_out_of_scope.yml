@@ -72866,43 +72866,13 @@ fetch/api/cors/cors-preflight-redirect.any.js:
     Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
     does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
     CLAUDE.md rule 1/2.'
-- name: "[serviceworker] Redirection 301 after preflight failed"
-  reason: 'Asserts a TypeError — the pre-2018 "no redirect after a CORS-preflight"
-    rule. Current Fetch ALLOWS redirects after a preflight (whatwg/fetch#204, commit
-    0d9a4db): the redirect re-triggers a preflight on the target. Traced in google-chrome-stable
-    (a minimal two-origin repro): Chrome re-preflights the redirect target and the
-    fetch SUCCEEDS, so real Chrome does not emit this TypeError either — it fails
-    this stale subtest too. The driver already matches Chromium (follows + re-preflights);
-    satisfying the assertion would require diverging from real-browser behavior. CLAUDE.md
-    rule 1/2.'
-- name: "[serviceworker] Redirection 302 after preflight failed"
-  reason: 'Asserts a TypeError — the pre-2018 "no redirect after a CORS-preflight"
-    rule. Current Fetch ALLOWS redirects after a preflight (whatwg/fetch#204, commit
-    0d9a4db): the redirect re-triggers a preflight on the target. Traced in google-chrome-stable:
-    Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
-    does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
-    CLAUDE.md rule 1/2.'
-- name: "[serviceworker] Redirection 303 after preflight failed"
-  reason: 'Asserts a TypeError — the pre-2018 "no redirect after a CORS-preflight"
-    rule. Current Fetch ALLOWS redirects after a preflight (whatwg/fetch#204, commit
-    0d9a4db): the redirect re-triggers a preflight on the target. Traced in google-chrome-stable:
-    Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
-    does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
-    CLAUDE.md rule 1/2.'
-- name: "[serviceworker] Redirection 307 after preflight failed"
-  reason: 'Asserts a TypeError — the pre-2018 "no redirect after a CORS-preflight"
-    rule. Current Fetch ALLOWS redirects after a preflight (whatwg/fetch#204, commit
-    0d9a4db): the redirect re-triggers a preflight on the target. Traced in google-chrome-stable:
-    Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
-    does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
-    CLAUDE.md rule 1/2.'
-- name: "[serviceworker] Redirection 308 after preflight failed"
-  reason: 'Asserts a TypeError — the pre-2018 "no redirect after a CORS-preflight"
-    rule. Current Fetch ALLOWS redirects after a preflight (whatwg/fetch#204, commit
-    0d9a4db): the redirect re-triggers a preflight on the target. Traced in google-chrome-stable:
-    Chrome re-preflights the redirect target and the fetch SUCCEEDS, so real Chrome
-    does not emit this TypeError either. The driver matches Chromium (follows + re-preflights).
-    CLAUDE.md rule 1/2.'
+fetch/api/policies/referrer-origin-when-cross-origin-service-worker.https.html:
+- name: Request's referrer is origin
+  reason: 'CLAUDE.md rule 1, out of scope 4. The worker, of an https URL,
+    fetches `HTTP_REMOTE_ORIGIN`, an http one: mixed content, "Return blocked"
+    (Mixed Content §4.4). In Chrome 159 and Firefox 162 the fetch() of an https
+    service worker for an http URL rejects with a TypeError (2026-12-29), and no
+    request is made whose referrer the test could read.'
 fetch/api/request/destination/fetch-destination.https.html:
 - name: HTMLLinkElement with rel=preload and as=audio fetches with a "audio" Request.destination
   reason: 'Its preload subtests take every `as` that reflects to be fetched — `as=json`
@@ -73533,7 +73503,15 @@ fetch/metadata/generated/css-images.https.sub.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: border-image sec-fetch-site - HTTPS downgrade-upgrade
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: border-image sec-fetch-storage-access - Cross-site
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: content sec-fetch-site - HTTPS downgrade-upgrade
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -73541,7 +73519,15 @@ fetch/metadata/generated/css-images.https.sub.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: cursor sec-fetch-site - HTTPS downgrade-upgrade
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: cursor sec-fetch-storage-access - Cross-site
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: list-style-image sec-fetch-site - HTTPS downgrade-upgrade
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -73576,11 +73562,51 @@ fetch/metadata/generated/element-area.https.sub.html:
     object, initiator is ''download'', destination is the empty string", its mode
     the default. Chrome 159.0.8154.112 and Firefox 162.0.2 both send Sec-Fetch-Mode
     "navigate" for a link to the page''s own origin (measured 2026-12-24).'
+fetch/metadata/generated/element-audio.https.sub.html:
+- name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
+    then https again, which Mixed Content §4.1 has made of https at the second hop
+    ("upgrade request to an a priori authenticated URL"): an https request to the
+    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
+    both do so (2026-12-29: no request on the plain port), so the last hop, whose
+    header the test reads, is never made.'
+fetch/metadata/generated/element-img.https.sub.html:
+- name: sec-fetch-site - src - HTTPS downgrade-upgrade, no attributes
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
+    then https again, which Mixed Content §4.1 has made of https at the second hop
+    ("upgrade request to an a priori authenticated URL"): an https request to the
+    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
+    both do so (2026-12-29: no request on the plain port), so the last hop, whose
+    header the test reads, is never made.'
+fetch/metadata/generated/element-input-image.https.sub.html:
+- name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
+    then https again, which Mixed Content §4.1 has made of https at the second hop
+    ("upgrade request to an a priori authenticated URL"): an https request to the
+    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
+    both do so (2026-12-29: no request on the plain port), so the last hop, whose
+    header the test reads, is never made.'
+fetch/metadata/generated/element-video.https.sub.html:
+- name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
+    then https again, which Mixed Content §4.1 has made of https at the second hop
+    ("upgrade request to an a priori authenticated URL"): an https request to the
+    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
+    both do so (2026-12-29: no request on the plain port), so the last hop, whose
+    header the test reads, is never made.'
 fetch/metadata/generated/header-link.https.sub.tentative.html:
 - name: sec-fetch-dest rel=stylesheet
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/metadata/generated/svg-image.https.sub.html:
+- name: sec-fetch-site - HTTPS downgrade-upgrade no attributes
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
+    then https again, which Mixed Content §4.1 has made of https at the second hop
+    ("upgrade request to an a priori authenticated URL"): an https request to the
+    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
+    both do so (2026-12-29: no request on the plain port), so the last hop, whose
+    header the test reads, is never made.'
 html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore-iframe.html:
 - name: pagereveal event in iframe fires and in correct order on restoration from
     BFCache
@@ -89954,6 +89980,14 @@ service-workers/service-worker/clients-matchall-frozen.https.html:
     shipped only in Chromium. The test freezes a window and reads its client's lifecycleState,
     which the generated Client omits as that proposal's member. Unratified specs default
     out per CLAUDE.md rule 1. Re-audit if it advances to a ratified standard."
+service-workers/service-worker/fetch-event-referrer-policy.https.html:
+- name: Service Worker responds to fetch event with the referrer policy
+  reason: 'CLAUDE.md rule 1, out of scope 4. From its second request on, the
+    page, of an https URL, fetches `HTTP_ORIGIN` ones and expects the service
+    worker to be asked: mixed content, which Fetch "main fetch" makes a network
+    error of before "HTTP fetch" asks a worker. In Chrome 159 and Firefox 162 the
+    fetch() of an https page a service worker controls for an http URL rejects
+    with a TypeError, its `fetch` event never fired (2026-12-29).'
 service-workers/service-worker/fetch-event.https.html:
 - name: FetchEvent#request.isHistoryNavigation is true (POST + history.go(-1))
   reason: 'Assumes a traversal back to an entry a POST made re-sends the POST, which

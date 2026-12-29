@@ -211,6 +211,7 @@ mod preload_map;
 mod realm_identity;
 mod message_ports;
 mod mime;
+mod mixed_content;
 mod module_map;
 mod motion;
 mod multipart;

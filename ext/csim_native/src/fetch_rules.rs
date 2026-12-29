@@ -509,7 +509,12 @@ fn beacon_cors_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.fetchRoute(url, flags, here) -> `fetch_route`.
 fn fetch_route_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (url, here) = (args.get(0).to_rust_string_lossy(scope), args.get(2).to_rust_string_lossy(scope));
-    let flags = args.get(1).uint32_value(scope).unwrap_or(0);
+    let mut flags = args.get(1).uint32_value(scope).unwrap_or(0);
+    // (…mixed content no service worker's to answer: fetch_request.rs)
+    let cid = crate::dom::realm_id(scope);
+    if flags & FETCH_CONTROLLED != 0 && crate::dom::realm(scope, cid).mixed_content(cid, &url) {
+        flags &= !FETCH_CONTROLLED;
+    }
     rv.set_uint32(fetch_route(&url, flags, &here));
 }
 // __dom.blobResponse(method, range, type, size) -> [status, content type, first byte, end, content range] of

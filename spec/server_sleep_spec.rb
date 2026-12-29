@@ -334,42 +334,42 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
 
   # Any number of them side by side, each landing as its own server answers; one a later navigation of the frame, a `stop()` or
   # its removal ended asked for all the same, and landing nowhere. Chrome 159 and Firefox 162, 2026-12-29: `/s300` a server that
-  # takes 300 ms, `name@ms` a frame's load, within 20 ms of these in both.
+  # takes 300 ms, `name: ms` a frame's load, within 20 ms of these in both.
   {
     'of three frames'                  => [
       "at(100, () => go(one, '/s400')); at(150, () => go(two, '/s200')); at(200, () => go(three, '/s200'))",
       %w[/s400 /s200 /s200],
-      %w[two@350 three@400 one@500]
+      {two: 350, three: 400, one: 500}
     ],
     'of three navigated in one task'   => [
       "at(100, () => { go(one, '/s400'); go(two, '/s300'); go(three, '/s100'); })",
       %w[/s400 /s300 /s100],
-      %w[three@200 two@400 one@500]
+      {three: 200, two: 400, one: 500}
     ],
     'of one navigated twice more'      => [
       "at(100, () => { go(one, '/s400'); go(two, '/s400'); }); at(200, () => go(one, '/s300')); at(300, () => go(one, '/s250'))",
       %w[/s400 /s400 /s300 /s250],
-      %w[two@500 one@550]
+      {two: 500, one: 550}
     ],
     'of one reloaded beside another'   => [
       "at(100, () => go(two, '/s200')); at(400, () => { two.contentWindow.location.reload(); go(three, '/s100'); })",
       %w[/s200 /s200 /s100],
-      %w[two@300 three@500 two@600]
+      [[:two, 300], [:three, 500], [:two, 600]]
     ],
     "of a frame's own form"            => [
       "at(100, () => { one.contentDocument.body.innerHTML = '<form action=\"/s300\"></form>'; one.contentDocument.forms[0].submit(); go(two, '/s200'); })",
       %w[/s300 /s200],
-      %w[two@300 one@400]
+      {two: 300, one: 400}
     ],
     'of one stopped'                   => [
       "at(100, () => { go(one, '/s300'); go(two, '/s300'); }); at(200, () => one.contentWindow.stop())",
       %w[/s300 /s300],
-      %w[two@400]
+      {two: 400}
     ],
     'of one removed'                   => [
       "at(100, () => { go(one, '/s300'); go(two, '/s300'); }); at(200, () => one.remove())",
       %w[/s300 /s300],
-      %w[two@400]
+      {two: 400}
     ]
   }.each do |name, (script, requests, loads)|
     it "takes its time beside others: #{name}" do
@@ -383,13 +383,15 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
       session.visit '/'
       times = session.evaluate_async_script(<<~JS)
         const done = arguments[0], start = performance.now(), times = [];
-        for (const frame of [one, two, three]) frame.onload = () => times.push(frame.id + '@' + Math.round((performance.now() - start) / 50) * 50);
+        for (const frame of [one, two, three]) frame.onload = () => times.push([frame.id, performance.now() - start]);
         const at = (ms, run) => setTimeout(run, ms), go = (frame, url) => { frame.contentWindow.location = url; };
         #{script};
         setTimeout(() => done(times), 800);
       JS
       expect(asked).to eq(requests)
-      expect(times).to eq(loads)
+      # (…the driver's own time over the navigations its clock's too)
+      expect(times.map(&:first)).to eq(loads.map {|frame, _| frame.to_s })
+      expect(times.map(&:last)).to match(loads.map {|_, ms| be_between(ms - 5, ms + 90) })
     end
   end
 
@@ -431,5 +433,68 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
       setTimeout(() => done(loads), 800);
     JS
     expect(loads).to eq(1)
+  end
+
+  # (…a command waits for the frames navigated by its end, and for no more: not for those a frame that reloads itself begins
+  # after, nor for a response that will make nothing)
+  it 'waits for no frame that is never done' do
+    session = simulated_session(lambda {|env|
+      sleep 0.1 if env['PATH_INFO'] == '/slow'
+      page = env['PATH_INFO'] == '/slow' ? '<script>setTimeout(() => location.reload(), 20)</script>' : '<iframe id="one"></iframe><button>go</button>'
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8">', page]]
+    })
+    session.visit '/'
+    session.execute_script("one.contentWindow.location = '/slow'")
+    before = session.evaluate_script('performance.now()')
+    session.click_button 'go'
+    expect(session.evaluate_script('performance.now()') - before).to be < 1000
+  end
+
+  it 'waits for no frames navigated again and again side by side' do
+    session = simulated_session(lambda {|env|
+      sleep 0.1 if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><iframe id="one"></iframe><iframe id="two"></iframe><button>go</button>']]
+    })
+    session.visit '/'
+    session.execute_script(<<~JS)
+      const go = (frame) => { frame.contentWindow.location = '/slow'; };
+      setInterval(go, 150, one);
+      setTimeout(() => setInterval(go, 150, two), 75);
+    JS
+    before = session.evaluate_script('performance.now()')
+    session.click_button 'go'
+    session.has_css?('#none', wait: 0.2)
+    expect(session.evaluate_script('performance.now()') - before).to be < 2000
+  end
+
+  {
+    'navigated on' => "one.contentWindow.location = '/next'",
+    'removed'      => 'one.remove()'
+  }.each do |what, script|
+    it "waits for no response of a frame #{what}" do
+      session = simulated_session(lambda {|env|
+        sleep 1.5 if env['PATH_INFO'] == '/slow'
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><iframe id="one"></iframe>']]
+      })
+      session.visit '/'
+      session.execute_script("one.contentWindow.location = '/slow'; setTimeout(() => { #{script} }, 50)")
+      expect(session.evaluate_script('performance.now()')).to be < 1000
+    end
+  end
+
+  it "navigates the page though the body of a frame's response raises as it is closed" do
+    body = Class.new {
+      def each = yield('')
+      def close = raise('close!')
+    }
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, [env['PATH_INFO'], '<iframe id="one"></iframe>']] unless env['PATH_INFO'] == '/slow'
+
+      sleep 0.3
+      [200, {'content-type' => 'text/html'}, body.new]
+    })
+    session.visit '/'
+    session.execute_script("one.contentWindow.location = '/slow'; setTimeout(() => { location = '/next' }, 100)")
+    expect(session).to have_text('/next')
   end
 end

@@ -75,6 +75,10 @@
   `mousedown` listener that hides its element has the `mouseup` go to what was under it.
 - **A window that loses the system focus** — to a pop-up a click opened, as it closes — has its focused element's `change`, `blur`
   and `focusout` before its own `blur`, `:focus` matches nothing in it, and the element's `focus` and `focusin` come as it is back.
+- **Selected text can be dragged**: `drag_to` from it begins a drag of the selection, as in Chrome and Firefox, and dropped in a text
+  control or an editing host it moves there, with `beforeinput` and `input` of `deleteByDrag` and `insertFromDrop` — or is copied, from
+  another document or from a page's plain text. What a script's `dragstart` listener put in the drag's data is inserted likewise.
+- A closing window's `blur` listener that calls `focus()` no longer brings the focus back to it.
 
 ### Navigation
 
@@ -88,6 +92,12 @@
   a new window that a link before it went to is made.
 - A `javascript:` URL a frame navigates itself to as it loads runs ahead of its `load`, which a string result never fires; and of
   frames inserted together, those of a `javascript:` URL come first, then those of a `srcdoc`.
+- **A frame a link, a form or a script navigates holds nothing up while its server works**: the page's timers and its other frames'
+  navigations go on, and each frame loads when its own server has answered.
+- A navigation the user declines in the `beforeunload` dialog, or a `navigate` listener cancels, leaves the one under way to go on,
+  whose response is awaited too.
+- A page's form submitted after a link into a new window or a frame asks `beforeunload` before the document of that one is made.
+- A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
 
 ### Network
 
@@ -96,6 +106,11 @@
 - A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
+- So has a style sheet's import, a CSS image, and an image a service worker was asked for.
+- **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
+  asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or
+  asked for over `https:` too where the page's policy has `upgrade-insecure-requests`. Hosts of this machine (`localhost`,
+  `127.0.0.1`) are not affected, nor are the page's own navigations.
 
 ### Images
 
@@ -103,6 +118,7 @@
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
 - An image a content security policy refuses, or whose URL has none, is `complete` before its `error`.
+- An image a CSS rule asks for takes its server's time on the page's clock while the page's timers go on.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
 

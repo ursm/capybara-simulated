@@ -541,10 +541,10 @@ fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>,
 pub(crate) fn drop_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, coming: u32, told: bool) {
     let obtains = &mut realm(scope, cid).obtains;
     let Some(token) = obtains.iter().find(|(_, r)| r.kind == crate::subresource_judge::J_IMAGE && r.load == coming).map(|(t, _)| *t) else { return };
-    let Some(request) = obtains.remove(&token).filter(|_| told) else { return };
+    let Some(request) = obtains.remove(&token) else { return };
     let entry = entry_desc(scope, &request, Answered::Network(None));
     file_cancelled(scope, request.cid, entry);
-    let Some(abort) = request.asked.map(|a| a.abort) else { return };
+    let Some(abort) = request.asked.filter(|_| told).map(|a| a.abort) else { return };
     let abort = v8::Local::new(scope, abort);
     let recv = v8::undefined(scope).into();
     abort.call(scope, recv, &[]);
@@ -1518,7 +1518,9 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     let mut r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: "img", started, leg: Cell::default() };
     let Ok(blocked) = blocked(scope, host, &r) else { return };
     // (…and one of a scheme that fetches nothing, `mailto:`)
-    let refused = blocked || network && !(r.url.starts_with("http:") || r.url.starts_with("https:"));
+    // (…and one a `srcset` or a `<picture>` selected that is mixed content)
+    let mixed = realm(scope, cid).mixed_image_set(client.unwrap_or(cid), el, &r.url);
+    let refused = blocked || mixed || network && !(r.url.starts_with("http:") || r.url.starts_with("https:"));
     if !refused && network && crate::image_requests::join(scope, cid, el, load, &r.url) {
         return;
     }

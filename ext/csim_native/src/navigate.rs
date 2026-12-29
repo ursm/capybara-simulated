@@ -40,6 +40,7 @@ use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RMod
 use crate::csp::RequestCheck;
 use crate::navigation_commit::{Commit, Handling, Step};
 use crate::navigation_fetch::{blob_load, hands_off, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
+use crate::mixed_content::Verdict;
 use crate::referrer::http_origin;
 use crate::navigation_timing::NavigationType;
 use crate::response_headers::ResponseFields;
@@ -657,6 +658,12 @@ impl Machine {
                     if self.form_blocks() || self.embedder_blocks() {
                         end_hops!(Outcome::Fail);
                     }
+                    match self.mixed_content() {
+                        Verdict::Allowed => {}
+                        Verdict::Upgraded(url) => self.fetch.as_ref().expect("made").upgrade(url),
+                        Verdict::Blocked if self.plugin() => end_hops!(Outcome::Fail),
+                        Verdict::Blocked => end_hops!(Outcome::HandOff),
+                    }
                     return self.hop(ruby, now);
                 }
                 Phase::Answered => {
@@ -856,6 +863,17 @@ impl Machine {
         let Some(check) = &self.embedder else { return false };
         let fetch = self.fetch.as_ref().expect("made");
         if fetch.redirected() { check.blocks_redirect(&self.url, &fetch.target(), &self.dest) } else { check.blocks(&self.url, &self.dest) }
+    }
+
+    // …and what its next hop is as mixed content under the documents around it, upgraded where its container's document's policy
+    // or its initiator's says: blocked, a frame keeps the document it is at, no `load` of its container's fired, whoever navigated it and however far
+    // redirected — a script's `location`, a link, a form — and an `<object>`'s or an `<embed>`'s is an error (Chrome 159 and
+    // Firefox 162, 2026-12-29, where Fetch's network error would make an error document).
+    fn mixed_content(&self) -> Verdict {
+        let Some(ancestors) = &self.ancestors else { return Verdict::Allowed };
+        let initiator = self.source_policy.as_ref().and_then(|(_, list)| list.as_deref());
+        let upgrades = self.embedder.as_ref().is_some_and(|csp| csp.upgrades) || initiator.is_some_and(crate::csp::list_upgrades_insecure);
+        crate::mixed_content::judge(&self.fetch.as_ref().expect("made").target(), &self.dest, ancestors.iter().flatten().map(String::as_str), upgrades)
     }
 
     // A hop made: to the service worker that controls it where one may (`sw_fetch`, its client reserved in the registry

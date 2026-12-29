@@ -12,6 +12,7 @@ use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RMod
 use crate::fetch_chain::{Followed, Headers, Judged, RequestChain};
 use crate::fetch_hop::{ClientFacts, FetchHops};
 use crate::fetch_rules::{bad_port, redirect_status};
+use crate::mixed_content::Verdict;
 use crate::referrer::RedirectTaint;
 // Request cache modes that never read the store, and those that serve a stored response however stale.
 const SKIP_READ: [&str; 2] = ["no-store", "reload"];
@@ -81,6 +82,10 @@ pub(crate) struct FetchPlan {
     // What its client's Content Security Policy asks of the URLs it is redirected to, and the destination it asks by.
     csp: Option<std::sync::Arc<crate::csp::RequestCheck>>,
     destination: String,
+    // Whether it is a navigation's; and the origins of its client and of the documents above it, where they are known, as
+    // mixed content is judged by (mixed_content.rs).
+    navigation: bool,
+    contexts: Vec<String>,
     // The request's use-CORS-preflight flag (an XHR's whose upload has listeners): a preflight to another origin
     // whatever its method and headers (Fetch main fetch step 12).
     preflight: bool,
@@ -191,6 +196,8 @@ impl FetchPlan {
         let ancestors: Option<RArray> = Option::try_convert(get("ancestors")?)?;
         let top_document = if ancestors.is_some() { None } else { text("top_url")? };
         let ancestors = ancestors.map_or(Ok(Vec::new()), |a| a.into_iter().map(Option::<String>::try_convert).collect::<Result<Vec<_>, _>>())?;
+        // (…a worker's its creator's too, by its site for cookies: a `data:` URL's worker has no other)
+        let contexts = [&client_url, &client_origin, &top_document, &worker_site.clone().flatten()].into_iter().chain(&ancestors).flatten().cloned().collect();
         let mut headers = header_pairs(RArray::try_convert(get("headers")?)?)?;
         // (…an EventSource reconnection's `Last-Event-ID`, the one header a user agent sets that it sends cross-origin
         // with no preflight: HTML sets it in the request's header list and Fetch would preflight it, but Chrome sends
@@ -246,6 +253,8 @@ impl FetchPlan {
             ua_headers,
             csp: Option::<u64>::try_convert(get("csp")?)?.and_then(crate::csp::request_check),
             destination: text("nav_dest")?.or(text("dest")?).unwrap_or_default(),
+            navigation: !get("nav_dest")?.is_nil(),
+            contexts,
             followed_from: text("redirected_from")?,
             preflight: flag("cors_preflight")?,
             preflight_cache: sessions.0,
@@ -346,6 +355,23 @@ impl FetchPlan {
         if st.chain.dispatch().is_none() {
             return Some(command(ruby, "error", &[TOO_MANY.into_value_with(ruby)]));
         }
+        // (…its first hop checked as the request was made, before any leg of it)
+        if let Some(csp) = plan.csp.as_ref().filter(|_| plan.followed_from.is_some() || st.chain.redirected()) {
+            let made_for = plan.followed_from.as_ref().or(st.chain.passed.first()).unwrap_or(&st.chain.target);
+            if csp.blocks_redirect(made_for, &st.chain.target, &plan.destination) {
+                return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
+            }
+        }
+        // (…mixed content by the URL that policy was asked of, as Fetch "main fetch" has it — a navigation's never here: a
+        // frame's is judged as its navigation makes it, navigate.rs `mixed_content`)
+        if !plan.navigation {
+            let upgrades = plan.csp.as_ref().is_some_and(|csp| csp.upgrades);
+            match crate::mixed_content::judge(&st.chain.target, &plan.destination, plan.contexts.iter().map(String::as_str), upgrades) {
+                Verdict::Allowed => {}
+                Verdict::Upgraded(url) => st.chain.target = url,
+                Verdict::Blocked => return Some(command(ruby, "error", &[ruby.qnil().as_value()])),
+            }
+        }
         // (…cross-origin-ness for the request's mode and its response's type, latched: a tainted origin is of none)
         let target_origin = http_origin(&st.chain.target);
         let tainted_origin = st.chain.effective_origin.as_deref() == Some("null");
@@ -357,13 +383,6 @@ impl FetchPlan {
         }
         if plan.same_origin && st.crossed {
             return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
-        }
-        // (…its first hop checked as the request was made, before any leg of it)
-        if let Some(csp) = plan.csp.as_ref().filter(|_| plan.followed_from.is_some() || st.chain.redirected()) {
-            let made_for = plan.followed_from.as_ref().or(st.chain.passed.first()).unwrap_or(&st.chain.target);
-            if csp.blocks_redirect(made_for, &st.chain.target, &plan.destination) {
-                return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
-            }
         }
         // Fetch "fetch" step 12-13 / "HTTP-network-or-cache fetch": a bodyless request sends Content-Length: 0 only where
         // its method is POST or PUT (send-entity-body-none, request-headers custom-method).

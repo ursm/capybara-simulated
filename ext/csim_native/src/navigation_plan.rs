@@ -500,6 +500,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeNavigation", take_navigation);
     register(scope, ns, "takenAsked", taken_asked);
     register(scope, ns, "takeSubmission", take_submission);
+    register(scope, ns, "declineSubmission", decline_submission);
     register(scope, ns, "plannedSubmission", planned_submission);
     register(scope, ns, "takeDownload", take_download);
     register(scope, ns, "clickPlanned", click_planned);
@@ -674,6 +675,14 @@ fn take_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
     rv.set(request);
 }
 
+// __dom.declineSubmission(): that submission let go, its `navigate` event canceled: the navigation under way before it goes on.
+fn decline_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    if let Some(planned) = arena.navigation_plan.submission.as_ref().map(|s| s.planned) {
+        declined(arena, cid, planned);
+    }
+}
 // __dom.plannedSubmission() -> …that request, planned still.
 fn planned_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
