@@ -175,9 +175,9 @@ impl RealmArena {
     fn reference_url(&self, id: NodeId, n: &NodeData) -> Option<ada_url::Url> {
         let href = n.svg_href().map(str::trim).filter(|href| !href.is_empty() && !href.starts_with('#'))?;
         let doc = self.shadow_including_root(id);
-        let own = self.document_url(doc, false);
-        let base = crate::url_ops::base_element_url(self, doc, &own, None).and_then(|(_, base)| base);
-        ada_url::Url::parse(href, Some(base.as_deref().unwrap_or(&own))).ok()
+        let fallback = self.document_url(doc, true);
+        let base = crate::url_ops::base_element_url(self, doc, &fallback, None).and_then(|(_, base)| base);
+        ada_url::Url::parse(href, Some(base.as_deref().unwrap_or(&fallback))).ok()
     }
     // …the piece of a document the `<use>` `id` references.
     fn sprite_reference(&self, id: NodeId, n: &NodeData) -> Option<Reference> {

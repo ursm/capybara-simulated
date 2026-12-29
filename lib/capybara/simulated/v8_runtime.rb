@@ -568,8 +568,8 @@ module Capybara
           out['gen'] = settle_gen if navigated
           break unless cut || r['asked'] || navigated
 
-          # (…over where that has the page go on to another navigation than the one whose response it awaits)
-          break if navigated && @browser.navigation_overtaken?
+          # (…over where that has the page go on: `ending_at_page_plan`, `navigation_overtaken?`)
+          break if navigated && (@browser.navigation_overtaken? || @browser.step_cut?)
 
           waited   += @browser.run_workers_due if cut || r['asked']
           left     -= r['asked'] || navigated ? clock - began : cut

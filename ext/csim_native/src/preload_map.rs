@@ -3,7 +3,8 @@
 // a preloaded resource", which Fetch's "fetch" runs before its main fetch: the consumer's request then reaches no
 // service worker and no network, and files no Resource Timing entry). An entry is in the map from the moment the
 // preload's fetch is planned, its response pending until that fetch has run — which a consumer that finds it runs then
-// (subresource_obtain.rs `run_preload`). Kept in the arena (`RealmArena::preloads`) until it is consumed, or its document
+// (subresource_obtain.rs `run_preload`) — and in as late as its server took, which its consumer waits for ("on response
+// available"). Kept in the arena (`RealmArena::preloads`) until it is consumed, or its document
 // goes or loads anew (`forget_preloads`).
 
 use crate::dom::{member, NodeId, RealmArena};
@@ -23,10 +24,18 @@ pub(crate) struct Preloaded {
 }
 
 // What a preload had: its fetch yet to run — the request its link made, which a consumer that wants its response first
-// runs — or its response, None for a network error, which a consumer takes as its own.
+// runs — or its response, None for a network error, which a consumer takes as its own, and when it is in, on the event
+// loop's clock.
 enum Had {
     Pending(Box<crate::subresource_obtain::Request>),
-    Response(Option<Response>),
+    Response(Option<Response>, f64),
+}
+
+// What a consumer takes of a preload: its response, None for a network error, and how many ms after now it is in, whole ones
+// (timers.rs `whole_ms_until`) — 0 for one that is.
+pub(crate) struct Taken {
+    pub(crate) response: Option<Response>,
+    pub(crate) wait: f64,
 }
 
 // The response a preload had, as its consumer reads it.
@@ -76,9 +85,19 @@ impl RealmArena {
     pub(crate) fn preload_begin(&mut self, key: Key, integrity: String, request: crate::subresource_obtain::Request) {
         self.preloads.insert(key, Preloaded { integrity, response: Had::Pending(Box::new(request)) });
     }
-    // …its response committed, None for a network error.
-    pub(crate) fn preload_commit(&mut self, key: Key, integrity: String, response: Option<Response>) {
-        self.preloads.insert(key, Preloaded { integrity, response: Had::Response(response) });
+    // …its response committed, None for a network error, which is in at `due_at`.
+    pub(crate) fn preload_commit(&mut self, key: Key, integrity: String, response: Option<Response>, due_at: f64) {
+        self.preloads.insert(key, Preloaded { integrity, response: Had::Response(response, due_at) });
+    }
+    // …a network error in its place where no consumer has taken it: its fetch was cancelled.
+    pub(crate) fn preload_cancelled(&mut self, key: &Key) {
+        if let Some(entry) = self.preloads.get_mut(key).filter(|entry| matches!(entry.response, Had::Response(..))) {
+            entry.response = Had::Response(None, 0.0);
+        }
+    }
+    // Whether a response of `key` is in the map, no consumer having taken it.
+    pub(crate) fn preload_kept(&self, key: &Key) -> bool {
+        self.preloads.get(key).is_some_and(|entry| matches!(entry.response, Had::Response(..)))
     }
     // …the pending entry of `key` taken out of the map, where it is the one `is_it` names: its request, to run or to
     // let go of (its link planned another before it ran).
@@ -91,7 +110,6 @@ impl RealmArena {
             _ => None,
         }
     }
-    // …and every entry of `doc`'s, as it loads anew (an in-place reload keeps its node): a new document's map is empty.
     // Whether a preload of `url` is in the map, of whichever document and destination: what a look at a font's cached file
     // leaves to the request (subresource_obtain.rs `font_known`).
     pub(crate) fn preload_of(&self, url: &str) -> bool {
@@ -115,25 +133,26 @@ impl RealmArena {
 }
 
 // "Consume a preloaded resource" for a request of `doc` — `url`, its `destination`, its `plan`'s mode and credentials
-// mode — of `integrity` metadata: the response, None for a network error — a preload whose fetch is yet to run running
-// it first (subresource_obtain.rs `run_preload`, through the bindings' `host`), the response the consumer waits for — or
-// None where none matches.
+// mode — of `integrity` metadata: the response and how long its consumer waits for it — a preload whose fetch is yet to
+// run running it first (subresource_obtain.rs `run_preload`, through the bindings' `host`) — or None where none matches.
 pub(crate) fn consume(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
     (doc, url, destination, plan): (NodeId, &str, &str, u32),
     integrity: &str,
     host: v8::Local<'_, v8::Function>,
-) -> Result<Option<Option<Response>>, crate::font_files::Terminated> {
+) -> Result<Option<Taken>, crate::font_files::Terminated> {
     let key = Key::new(doc, url, destination, plan);
-    let pending = match crate::dom::realm(scope, cid).preload_consume(&key, integrity) {
-        None => return Ok(None),
-        Some(Had::Response(r)) => return Ok(Some(r)),
-        Some(Had::Pending(r)) => r,
+    let had = match crate::dom::realm(scope, cid).preload_consume(&key, integrity) {
+        Some(Had::Pending(r)) => {
+            crate::subresource_obtain::run_preload(scope, host, *r)?;
+            crate::dom::realm(scope, cid).preload_consume(&key, integrity)
+        }
+        had => had,
     };
-    crate::subresource_obtain::run_preload(scope, host, *pending)?;
-    Ok(match crate::dom::realm(scope, cid).preload_consume(&key, integrity) {
-        Some(Had::Response(r)) => Some(r),
+    let clock = crate::dom::realm(scope, cid).event_loop.now();
+    Ok(match had {
+        Some(Had::Response(response, due_at)) => Some(Taken { response, wait: crate::timers::whole_ms_until(clock, due_at) }),
         _ => None,
     })
 }
@@ -225,24 +244,21 @@ impl Response {
 // credentials gave it either): the preload of it the calling realm's document has — a window's, for a GET that is no
 // navigation and has no header of its author's — the response the preload had (`consume`), its fetch run first where it
 // was yet to, through the bindings' `host` (subresource-host.js): `{status, statusText, type, url, redirected, tainted,
-// headers, body_bytes}`, null for a network error; None for a request that takes none.
+// headers, body_bytes}`, null for a network error — and how many ms after now it is in; None for a request that takes none.
 pub(crate) fn preloaded<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     cid: i32,
     request: &crate::request_state::Request,
     authored: bool,
     host: v8::Local<'_, v8::Function>,
-) -> Option<v8::Local<'s, v8::Value>> {
+) -> Option<(v8::Local<'s, v8::Value>, f64)> {
     if request.method != "GET" || request.mode == "navigate" || authored {
         return None;
     }
     let doc = crate::dom::realm(scope, cid).realm_document(cid)?;
     let plan = crate::subresource_plan::request_bits(&request.mode, &request.credentials);
-    let r = match consume(scope, cid, (doc, &request.url, &request.destination, plan), &request.integrity, host) {
-        Ok(None) | Err(_) => return None,
-        Ok(Some(None)) => return Some(v8::null(scope).into()),
-        Ok(Some(Some(r))) => r,
-    };
+    let Taken { response, wait } = consume(scope, cid, (doc, &request.url, &request.destination, plan), &request.integrity, host).ok()??;
+    let Some(r) = response else { return Some((v8::null(scope).into(), wait)) };
     let obj = v8::Object::new(scope);
     let headers = v8::Object::new(scope);
     for (name, value) in &r.headers {
@@ -263,7 +279,7 @@ pub(crate) fn preloaded<'s>(
         let Some(name) = v8::String::new(scope, name) else { continue };
         obj.create_data_property(scope, name.into(), value);
     }
-    Some(obj.into())
+    Some((obj.into(), wait))
 }
 
 #[cfg(test)]

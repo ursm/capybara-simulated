@@ -1332,8 +1332,8 @@ fn settle_coming(scope: &mut v8::PinScope<'_, '_>, coming: u32) -> Result<(), cr
     }
     Ok(())
 }
-// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, now.
-pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool) {
+// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, `due` ms from now.
+pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool, due: f64) {
     if !crate::dom::dom(scope).arena.image_awaited(coming) {
         return;
     }
@@ -1341,7 +1341,7 @@ pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decode
         None => Landed::Broken,
         Some(b) => Landed::Image(data_of(scope, b, tainted)),
     };
-    land_coming(scope, coming, landed, 0.0);
+    land_coming(scope, coming, landed, due);
 }
 fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tainted: bool) -> Data {
     let bitmap = if b.rgba.is_empty() {
@@ -1479,8 +1479,10 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             data.is_some()
         }
     };
-    // (…a poster frame's no event of its video's: HTML's steps fire none)
-    if crate::dom::dom(scope).arena.get(id).and_then(kind_of) == Some(Kind::Poster) {
+    // (…a poster frame's no event of its video's: HTML's steps fire none; nor a `<feImage>`'s, which is none of SVG 2's
+    // "structurally external elements": Chrome 159, where Firefox 162 fires them)
+    let n = crate::dom::dom(scope).arena.get(id);
+    if n.is_some_and(|n| kind_of(n) == Some(Kind::Poster) || &*n.local_name == "feImage") {
         return;
     }
     settle_decodes(scope, el, loaded, "");

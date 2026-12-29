@@ -187,6 +187,11 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     };
     let due = match &fetch {
         Some((url, request)) => {
+            for other in crate::sheet_fetch::fetches_elsewhere_cancel(scope, cid, el)? {
+                if let Some(loads) = loads_of(realm(scope, cid), other) {
+                    loads.owners.remove(&el);
+                }
+            }
             let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
             crate::sheet_fetch::fetch_begin(scope, cid, host, el, url, *request, scanned)?
         }
@@ -313,10 +318,14 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Func
         }
         return run(scope, cid, host, id, task, steps);
     }
-    if task.blocking != 0 && !loads.owners.contains_key(&task.el) {
+    if loads.owners.contains_key(&task.el) {
+        return Ok(());
+    }
+    if task.blocking != 0 {
         steps.push(Action::EndBlock(task.el, task.blocking));
     }
-    Ok(())
+    // (…its fetch in for no one: a later load of the same URL makes its own)
+    crate::sheet_fetch::forget_flight(scope, cid, host, task.el)
 }
 fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, id: u32, task: Task, steps: &mut Vec<Action>) -> Result<(), Terminated> {
     let Task { el, blocking, step, .. } = task;
@@ -382,22 +391,20 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
     Ok(())
 }
 // A link's load task, its fetch in: what is left of its `@import`s' servers' time, in ms — its `load` once its whole import
-// tree is in — or none, its event fired, or none to fire (a disconnected link's, a superseded preload's, a prefetch's that
-// a service worker answers, or whose server took its time: subresource_obtain.rs `link_from_network`).
+// tree is in — or none, its event fired, or none to fire (a disconnected link's, though a style sheet's fetch, begun, files
+// its entry: Chrome 159 and Firefox 162; a superseded preload's, a prefetch's that
+// a service worker answers, or a hint's whose server took its time: subresource_obtain.rs `link_from_network`, `run_preload`).
 fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, load: &LinkLoad, steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
-    if !crate::dom::dom(scope).arena.is_connected(el) {
+    let connected = crate::dom::dom(scope).arena.is_connected(el);
+    if !connected && load.fetch.is_none() {
         return Ok(None);
     }
     if load.preload_plan.is_some() && crate::subresource_obtain::link_preload_id(realm(scope, cid), el) != load.preload_plan {
         return Ok(None);
     }
     let ok = load.plan.verdict != PLAN_FAIL && {
-        let ran = match load.preload_plan {
+        let got = match load.preload_plan {
             Some(_) => crate::subresource_obtain::link_preload_run(scope, cid, host, el)?,
-            None => None,
-        };
-        let got = match ran {
-            Some(ok) => Some(ok),
             None => {
                 // (…the fetch it began, a style sheet's — its URL and request as they were then — or, another's, as it is
                 // now: its URL resolved against its own document's base)
@@ -415,7 +422,7 @@ fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 }
             }
         };
-        let Some(got) = got else { return Ok(None) };
+        let Some(got) = got.filter(|_| connected) else { return Ok(None) };
         got
     };
     // (…its sheet made now, which asks for its `@import`s — the cascade, made stale as its fetch landed, has it at the next

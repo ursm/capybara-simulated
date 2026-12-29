@@ -102,6 +102,8 @@
 - A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
 - **A link clicked is requested at once**: up to 100 ms of the page's timers ran first, so one that navigated elsewhere meanwhile had
   the link never requested, and a poller ran a tenth of a second more than in a browser.
+- **So is a navigation a timer begins** — a `location`, a link, a form, a reload: the rest of a 100 ms step of the page's timers ran
+  first, in every window of the session. What is left of a test's `sleep` passes on the page it leads to.
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
 
@@ -118,6 +120,14 @@
   its URL, and a `<use>` fires `load` and `error`, as in Chrome.
 - **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
   response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
+  image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
+  `no-store` — two links of one URL make one too. (One a service worker answers itself still has its time pass inside the append.)
+- A `<link>` moved into a frame, or changed there by the page's script, as its style sheet loads styles the frame, and has the one
+  `load`. What its sheet `@import`s is applied in whichever document it is moved to.
+- An SVG `<use>` in an `about:srcdoc` or `about:blank` frame fetches the document it references.
+- A `<feImage>` fires no `load` or `error`, an image given to an `<audio>` is an `error`, and a style sheet whose link is removed
+  as it loads has its Resource Timing entry.
 - The Resource Timing entry of a video's, an audio's or a text track's file ends when its response does.
 - **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or

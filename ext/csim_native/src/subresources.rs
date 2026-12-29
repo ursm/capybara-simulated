@@ -15,7 +15,7 @@ use crate::sprites::Wanted;
 // after. (An SVG `<use>`'s external document is a resource of another type, kept apart: `use`.)
 pub(crate) type TimedResources = HashSet<(&'static str, String)>;
 
-// The responses still to land of what the document's `<use>`s, prefetches and media elements fetched (`Landing`), each by a number
+// The responses still to land of what the document's `<use>`s, hints and media elements fetched (`Landing`), each by a number
 // of its own until its task has run — what each document of a `<use>` came to, by its URL: whether it is one a `<use>` can
 // reference a piece of (kept, as the page fetches it once) — and the document each `<use>` waits for, whose `load` or
 // `error` it fires then; none for one that has fired, till its `href` changes.
@@ -46,6 +46,9 @@ pub(crate) enum Lands {
     Link { el: NodeId, ok: bool },
     // The entry alone of what a media element or a track fetched, which its own task takes.
     Entry(NodeId),
+    // What a `<link>` preloads: its fetch's number, its key, the host's slot its response is in, when that is in, on the clock,
+    // and whether it loads (subresource_obtain.rs `run_preload`).
+    Preload { id: u32, key: crate::preload_map::Key, slot: u32, due_at: f64, ok: bool },
 }
 impl Landings {
     pub(crate) fn begin(&mut self, landing: Landing) -> u32 {
@@ -66,6 +69,20 @@ impl Landings {
         let mut all: Vec<_> = self.landing.drain().collect();
         all.sort_unstable_by_key(|(id, _)| *id);
         all.into_iter().map(|(_, landing)| landing).collect()
+    }
+    // …the preloads' whose responses are in by `clock`, their tasks yet to run, in the order they began: each one's slot, and the
+    // entries it has yet to file, taken.
+    pub(crate) fn preloads_in(&mut self, clock: f64) -> Vec<(u32, Option<[v8::Global<v8::Value>; 2]>)> {
+        let mut all: Vec<_> = self
+            .landing
+            .iter_mut()
+            .filter_map(|(&id, l)| match l.lands {
+                Lands::Preload { slot, due_at, .. } if due_at <= clock => Some((id, slot, l.entries.take())),
+                _ => None,
+            })
+            .collect();
+        all.sort_unstable_by_key(|&(id, ..)| id);
+        all.into_iter().map(|(_, slot, entries)| (slot, entries)).collect()
     }
     // …the one of what the `<link>`, the media element or the track `el` fetched.
     pub(crate) fn take_of(&mut self, el: NodeId) -> Option<Landing> {

@@ -189,7 +189,7 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Valu
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.fetchRequest(source, headers, challenge, controller, host) -> [route, request, worker, preloaded]: the request of
+// __dom.fetchRequest(source, headers, challenge, controller, host) -> [route, request, worker, preloaded, wait]: the request of
 // `source` — a Request's state (`RequestStateBase`) or an XHR's (`XhrBase`) — its author's `headers` (a header list),
 // `challenge` the credentials an XHR's open() brought (null none), `controller` the handle of the service worker
 // controlling the calling realm (0 none), `host` the steps of the engine's own fetches (a preload's fetch runs through
@@ -197,7 +197,8 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Valu
 // the source, undefined for its client's); the number of its chain of hops through the controlling service worker, which
 // the calling realm keeps (sw_request.rs `SwChain`: each hop's fetch event's request, its referrer the one its policy
 // sends; undefined but for a request a service worker answers);
-// and the response a preload had where one answers it — null for a network error (preload_map.rs `preloaded`).
+// and the response a preload had where one answers it — null for a network error — and how many ms after now it is in
+// (preload_map.rs `preloaded`).
 fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     // (…a Request's promise settles at an opaque response's head, which an XHR's events never wait on: workers.js)
@@ -259,8 +260,9 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         (w.keepalive, w.head_first) = (request.keepalive, head_first);
         chain(scope, cid, w, &client)
     });
-    let preloaded = preloaded.unwrap_or_else(|| v8::undefined(scope).into());
-    answer(scope, rv, route, described, worker, &[preloaded]);
+    let (preloaded, wait) = preloaded.unwrap_or_else(|| (v8::undefined(scope).into(), 0.0));
+    let wait = v8::Number::new(scope, wait).into();
+    answer(scope, rv, route, described, worker, &[preloaded, wait]);
 }
 
 // __dom.eventSourceRequest(state, controller) -> [route, request, worker]: the request an EventSource's connection makes

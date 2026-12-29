@@ -105,7 +105,7 @@ RSpec.describe 'the time of beforeunload' do
   {
     'a link after a link'          => ["a.click(); b.click()", '/x'],
     'a link a task after a link'   => ["a.click(); setTimeout(() => b.click(), 0)", '/x'],
-    'a link 30 ms after a link'    => ["a.click(); setTimeout(() => b.click(), 30)", '/x'],
+    'a link 30 ms after a link'    => ["a.href = '/slow'; a.click(); setTimeout(() => b.click(), 30)", '/slow'],
     'a link after a location'      => ["location.href = '/x'; b.click()", '/x'],
     'a form after a link'          => ["a.click(); f.submit()", '/start']
   }.each do |name, (js, path)|

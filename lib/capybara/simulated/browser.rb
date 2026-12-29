@@ -512,6 +512,9 @@ module Capybara
         @awaited_navigations     = []
         @requests_alone          = false
         @navigation_overtaken    = false
+        @step_ends_at_plan       = false
+        @step_cut                = false
+        @documents_made          = 0
         # (The service-worker clients — every frame/window and worker client, what a service
         # worker's Clients and an opaque child's inherited controller read — are the engine's
         # registry's, partition `@sw_partition`: sw_note_client. Forgotten when the last worker exits.)
@@ -1315,11 +1318,12 @@ module Capybara
         return if window_busy? || !(steps_pending? || async_io_pending?)
 
         taking_window_tasks do
-          r = @runtime.run_loop_step(ms)
-          @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-          drain_async_channels
-          take_window_tasks!
-          drain_task_intents unless discard_due?
+          step_in_passes(ms, whole: true) {|left, ends|
+            passed = ending_at_page_plan(ends) { run_for(left, framed: false) }
+            drain_async_channels
+            take_window_tasks!
+            [passed, left] unless discard_due?
+          }
         end
       end
 
@@ -1511,14 +1515,7 @@ module Capybara
           # via `tick_real_time`: post-drain `@timers_active` is
           # false and it bails before its own consume_pending_*
           # drains.)
-          # Most clicks don't queue any timers; bail as soon as a
-          # round drains nothing rather than burning the full 8 engine
-          # round-trips. Profile (Avo actions_spec / V8): the
-          # unconditional loop cost ~7.7 % of wall time.
-          8.times do
-            @runtime.drain_microtasks
-            break if @runtime.drain_timers(50).to_i.zero?
-          end
+          drain_click_work
           # …and what those left to do, inside the click action: Discourse's `lib/click-track.js` preventDefaults link
           # clicks and routes navigation through `DiscourseURL.redirectTo → window.location = href` (an attachment's
           # download), and a timer may follow a link or submit a form.
@@ -1540,17 +1537,26 @@ module Capybara
           # `window.location.href = '/auth/sign_in'`. Without the
           # drain, we'd submit the form (no `action` attr → current
           # URL, e.g. `/start`) before the XHR resolves, landing on
-          # the wrong page. Loop matches the navigate branch — bail
-          # as soon as a drain round fires nothing.
-          8.times do
-            @runtime.drain_microtasks
-            break if @runtime.drain_timers(50).to_i.zero?
-          end
+          # the wrong page.
+          drain_click_work(PAGE_DEPARTURES & ~PAGE_SUBMISSIONS)
           # (…then what the page planned taken, in the plan's order: a navigation planned since — a `location`'s, a
           # reload — superseded the submission as it was planned, HTML "navigate" aborting the one ongoing
           # (navigation_plan.rs `supersede`) — a reload, a traversal, a hyperlink's, whatever it planned taken, in the order
           # it was planned — and one that landed meanwhile took the page's plan with its document)
           drain_pending_navigation
+        end
+      end
+
+      # The work a click's handlers queued run, some rounds of it. Most clicks don't queue any timers; bail as soon as a
+      # round drains nothing rather than burning the full 8 engine round-trips — Profile (Avo actions_spec / V8): the
+      # unconditional loop cost ~7.7 % of wall time — or once the page goes on to another document (`ending_at_page_plan`): by a plan
+      # of `departures`, a submitting click's by none of a form's, the submission its rounds run ahead of.
+      private def drain_click_work(departures = PAGE_DEPARTURES)
+        8.times do
+          break if step_cut?
+
+          @runtime.drain_microtasks
+          break if @runtime.drain_timers(50).to_i.zero? || page_goes_on?(departures)
         end
       end
 
@@ -2059,7 +2065,7 @@ module Capybara
         # 500 ms debounces park behind a setTimeout that hasn't fired
         # yet. Drain one 600 ms window so input → debounce → parent
         # state propagation completes before the next Capybara call.
-        @runtime.drain_timers(USER_ACTION_DRAIN_MS) if @timers_active
+        @runtime.drain_timers(USER_ACTION_DRAIN_MS) if @timers_active && !step_cut?
         # (…and what the tasks that drain ran left to do: a timer's `link.click()` / `form.submit()`)
         drain_task_intents
       end
@@ -2080,6 +2086,7 @@ module Capybara
       # window real browsers paint at.
       def settle
         settle_idle_style
+        @step_cut = false
         start_gen = @runtime.settle_gen
         prev_gen  = start_gen
         worker_wait_deadline = nil
@@ -2094,9 +2101,9 @@ module Capybara
           # bump (yield_on_gen), which preserves the one-observable-boundary-per-poll
           # contract. maxMs 0 when no timer is active just flushes microtasks +
           # render for the work the deliveries above queued.
-          @runtime.run_loop_step(@timers_active ? SETTLE_DRAIN_MS : 0, SETTLE_MAX_ITER_TASKS, yield_on_gen: true)
+          ending_at_page_plan { @runtime.run_loop_step(@timers_active ? SETTLE_DRAIN_MS : 0, SETTLE_MAX_ITER_TASKS, yield_on_gen: true) }
           deliver_async_channels
-          break if @runtime.settle_gen > start_gen
+          break if @runtime.settle_gen > start_gen || step_cut?
           # A background worker thread owes us a CONTRACTUAL reply (a swack / bcack /
           # fetch_response is posted under `ensure`, so it always comes) but hasn't posted it
           # yet. With no timer, `run_loop_step(0)` returns instantly, so busy-spinning the
@@ -3262,79 +3269,120 @@ module Capybara
         # action or a find made for its own reasons.
         @read_owes_tick = false
         step_ms += owed_ms if step_ms
+        timed    = !step_ms.nil?
+        return step_windows(step_ms, timed:, ends: false) unless drain
+
+        step_in_passes(step_ms, whole: timed) {|left, ends| step_windows(left, timed:, ends:) }
+      end
+
+      # A step of `ms` of this window's — none given a poll's — taken a pass at a time by the block, given what is left of it and
+      # whether the pass is to end where the page goes on to another document (`ending_at_page_plan`): how long it ran, and how
+      # long it was to — none of a window that is to be discarded, which is done with it. What the handlers that fired in it left
+      # to do (e.g. `setTimeout(() => location.pathname = X)`) is done after each, outside the @ticking guard, so the navigate's
+      # rebuild_ctx is well-clear of the V8 call just made.
+      private def step_in_passes(ms, whole:)
+        document = @documents_made
+        left     = ms
+        briefly  = 0
+        loop do
+          # (…ending where the page goes on no more once that came soon again and again — a page that reloads itself at once,
+          # which leaves a plan each time; one whose `setInterval(…, 4)` follows a `mailto:` link: the rest is one step)
+          passed, polled = yield(left, briefly < PLAN_PASSES_PER_POLL)
+          break unless passed
+
+          cut, slept = step_cut?, server_slept
+          drain_task_intents
+          take_plans_left
+          # (…and what is left of a step that ended as the page went on, once the server took its part of it: a poll's where
+          # the page stayed — a `mailto:` URL, a 204 — a time the test itself let pass, a `sleep`'s, or one another window's
+          # step took, the next page's too: a `whole` one)
+          left     = polled - passed - (server_slept - slept)
+          briefly += @plans_left ? PLAN_PASSES_PER_POLL : 1 if passed < FRAME_STEP_MS
+          break unless cut && left.positive? && (whole || document == @documents_made)
+        end
+      end
+
+      # The session's windows stepped `ms` on, this one's page first — none given a poll's step, `horizon_fast_forward_step`:
+      # how long the page ran, less where its going on to another document ended the step, if that `ends` it
+      # (`ending_at_page_plan`), and how long it was to. (…`timed` time the test let pass, or a server took)
+      private def step_windows(ms, timed:, ends:)
         @ticking = true
         note_url_changes
         begin
           # (…what a service worker changed of its clients' control held for the window's step, which this advance is —
           # one of no step at all, the page with no timer, too: `apply_controller_changes`)
           apply_controller_changes
-          effective_step = step_ms || horizon_fast_forward_step
-          if (step_ms || timers_pending?) && effective_step > 0
-            # (…an explicit step — a `sleep`'s, a server's — is real time spent already: none of it paced again)
-            pace_image_fetches(step_ms ? 0 : effective_step)
-            # When the page has work runnable NOW (a rAF chain / timer burst — set
-            # by `horizon_fast_forward_step`), run the poll's worth of virtual time
-            # in frame-sized chunks so the page renders at real-browser cadence
-            # rather than one `POLL_TICK_STEP_MS` super-frame. The `step_ms` path
-            # (explicit `sleep` / `wait_for_timeout`) and idle/parked/fast-forward
-            # polls keep the single step — nothing is rendering frame-by-frame, so
-            # sub-stepping would only spin empty render phases. The tail-jump bails
-            # the moment a frame goes quiet, so a chain that settles early (or the
-            # rare quiet sub-step) doesn't pay for the unused remainder.
-            if step_ms.nil? && @page_runnable_now && effective_step > FRAME_STEP_MS
-              remaining = effective_step
-              # Share ONE task-iteration budget across the chunks so the per-poll
-              # cap matches the single-step path (each `run_loop_step` otherwise
-              # gets a fresh `RUN_LOOP_MAX_ITER`, so an always-due `setInterval(0)`
-              # busy loop could run N× the work). Exhausting it ends the poll —
-              # the clock is stuck on that loop either way.
-              iter_budget = RUN_LOOP_MAX_ITER
-              while remaining > 0 && iter_budget > 0
-                chunk = remaining < FRAME_STEP_MS ? remaining : FRAME_STEP_MS
-                r = @runtime.run_loop_step(chunk, iter_budget)
-                @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-                remaining    -= chunk
-                iter_budget  -= r['fired'].to_i
-                # Idle frame → nothing left to render frame-by-frame this poll: jump
-                # the remaining advance in one step (fires any timer parked within
-                # it). A still-queued rAF (`r['raf']`) is NOT idle — a non-mutating
-                # animation chain fires no timer and dirties nothing yet keeps
-                # rendering, so keep sub-stepping it at frame cadence.
-                if remaining > 0 && r['fired'].to_i.zero? && !r['dirtied'] && !r['raf']
-                  r = @runtime.run_loop_step(remaining, iter_budget)
-                  @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-                  break
-                end
-              end
-            else
-              began = @runtime.clock
-              r     = @runtime.run_loop_step(effective_step)
-              effective_step = @runtime.clock - began if navigation_overtaken?
-              # `dirtied` (settleGen changed) catches a render-phase rAF / microtask-
-              # delivered MutationObserver that mutated the DOM without firing a timer
-              # (fired == 0) — a fired-count-only test would leave a stale find cache.
-              @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-            end
+          polled = ms || horizon_fast_forward_step
+          passed = polled
+          if (timed || timers_pending?) && polled > 0
+            # (…an explicit step — a `sleep`'s, a server's — is real time spent already, and what is left of a poll's paced
+            # with the whole of it: none of either paced again)
+            pace_image_fetches(ms ? 0 : polled)
+            passed = ending_at_page_plan(ends) { run_for(polled, framed: !timed && @page_runnable_now) }
           end
           # …and the session's other windows the same advance, whose event loops run with this one's (an OAuth or payment
           # pop-up whose timer reports back to its opener as a wait polls the opener)
-          step_background_windows(effective_step.positive? ? effective_step : POLL_TICK_STEP_MS)
+          step_background_windows(polled.positive? ? passed : POLL_TICK_STEP_MS)
           # Pull any pending Worker / EventSource messages into JS
           # state. Without this, `evaluate_script` after kicking off
           # a worker round-trip would see stale state — the inbox
           # outbox only drains during `settle`, which doesn't run
           # for direct `execute_script` / `evaluate_script` calls.
           drain_async_channels
+          [passed, polled]
         ensure
           @ticking = false
           note_url_changes
         end
-        # What the handlers that fired during the drain left to do (e.g. `setTimeout(() => location.pathname = X)`).
-        # Outside the @ticking guard so the navigate's rebuild_ctx is well-clear of the V8 call we just made.
-        return unless drain
+      end
 
-        drain_task_intents
-        take_plans_left
+      # The event loop run for `ms` of a poll's, `framed` where it renders as it goes: how long it ran, less where the page's
+      # going on to another document ended it (`ending_at_page_plan`).
+      private def run_for(ms, framed:)
+        began = @runtime.clock
+        # When the page has work runnable NOW (a rAF chain / timer burst — set
+        # by `horizon_fast_forward_step`), run the poll's worth of virtual time
+        # in frame-sized chunks so the page renders at real-browser cadence
+        # rather than one `POLL_TICK_STEP_MS` super-frame. The `step_ms` path
+        # (explicit `sleep` / `wait_for_timeout`) and idle/parked/fast-forward
+        # polls keep the single step — nothing is rendering frame-by-frame, so
+        # sub-stepping would only spin empty render phases. The tail-jump bails
+        # the moment a frame goes quiet, so a chain that settles early (or the
+        # rare quiet sub-step) doesn't pay for the unused remainder.
+        if framed && ms > FRAME_STEP_MS
+          remaining = ms
+          # Share ONE task-iteration budget across the chunks so the per-poll
+          # cap matches the single-step path (each `run_loop_step` otherwise
+          # gets a fresh `RUN_LOOP_MAX_ITER`, so an always-due `setInterval(0)`
+          # busy loop could run N× the work). Exhausting it ends the poll —
+          # the clock is stuck on that loop either way.
+          iter_budget = RUN_LOOP_MAX_ITER
+          while remaining > 0 && iter_budget > 0
+            chunk = remaining < FRAME_STEP_MS ? remaining : FRAME_STEP_MS
+            r = @runtime.run_loop_step(chunk, iter_budget)
+            @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
+            remaining    -= chunk
+            iter_budget  -= r['fired'].to_i
+            break if step_cut?
+            # Idle frame → nothing left to render frame-by-frame this poll: jump
+            # the remaining advance in one step (fires any timer parked within
+            # it). A still-queued rAF (`r['raf']`) is NOT idle — a non-mutating
+            # animation chain fires no timer and dirties nothing yet keeps
+            # rendering, so keep sub-stepping it at frame cadence.
+            if remaining > 0 && r['fired'].to_i.zero? && !r['dirtied'] && !r['raf']
+              r = @runtime.run_loop_step(remaining, iter_budget)
+              @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
+              break
+            end
+          end
+        else
+          r = @runtime.run_loop_step(ms)
+          # `dirtied` (settleGen changed) catches a render-phase rAF / microtask-
+          # delivered MutationObserver that mutated the DOM without firing a timer
+          # (fired == 0) — a fired-count-only test would leave a stale find cache.
+          @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
+        end
+        step_cut? || navigation_overtaken? ? @runtime.clock - began : ms
       end
 
       # What the last pass of the plan queue left (`take_planned`) — a page's inline script redirecting the document a
@@ -4346,10 +4394,20 @@ module Capybara
       # …and what it answers, kept by the memos it may be kept by.
       private def asset_answer(request, fetched)
         meta = Thread.current[:csim_asset_meta] = fetched[:meta]
-        body = fetched[:body]
-        body ? asset_kept(request, fetched, meta, body) : [nil, meta, nil]
+        fetched[:body] ? asset_kept(request, fetched) : [nil, meta, nil]
       end
-      private def asset_kept(request, fetched, meta, body)
+      private def asset_kept(request, fetched)
+        answer = asset_text(fetched)
+        text, meta, bytes = answer
+        @asset_memos.keep(request.document, request.memo_key, answer) if request.document && !fetched[:no_store]
+        # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
+        kept = !fetched[:no_store] && @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list])
+        hold_text(text) if kept && request.dest == 'script'
+        answer
+      end
+      # …`[its text, its facts, its bytes where they are not its text's]`.
+      private def asset_text(fetched)
+        body = fetched[:body]
         # Script / stylesheet source is TEXT, but the raw Rack / binread body
         # arrives BINARY-tagged (see `RuntimeShared.utf8_text`). (…its bytes kept beside it where the text is not them:
         # `rack_fetch_body`)
@@ -4361,11 +4419,7 @@ module Capybara
           text.freeze
           bytes&.freeze
         end
-        @asset_memos.keep(request.document, request.memo_key, [text, meta, bytes]) if request.document && !fetched[:no_store]
-        # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
-        kept = !fetched[:no_store] && @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list])
-        hold_text(text) if kept && request.dest == 'script'
-        [text, meta, bytes]
+        [text, fetched[:meta], bytes]
       end
 
       # ── EventSource (SSE) ──────────────────────────────────────────
@@ -9321,6 +9375,14 @@ module Capybara
 
         held_text_answer(asset_answer(request, result), request.dest)
       end
+      # …read ahead of its landing, a preload's, whose consumers wait for it to land: nothing kept or stored of it yet.
+      def script_fetch_peek(id)
+        slot = @script_fetches[id.to_i] or return nil
+        fetched = slot[:result]
+        return fetched unless slot[:request] && fetched
+
+        fetched[:body] ? asset_text(fetched) : [nil, fetched[:meta], nil]
+      end
       # The answer of the parser's classic script's request from the asset cache, `[text, facts, bytes]` — its text sent by
       # its number where the session's HTTP cache keeps it (`hold_text`), which the engine takes the text it holds of
       # (subresource_obtain.rs `held_text_in`), asking for it (`held_text`) where it holds none: the cache answers every
@@ -11687,6 +11749,7 @@ module Capybara
             @navigation_overtaken = !@runtime.call('plannedNext', PAGE_NAVIGATIONS, 0).negative?
           else
             tell_planned_submission
+            @step_cut ||= @step_ends_at_plan && page_goes_on?
           end
         ensure
           @taking_frame_navigations = false
@@ -11698,6 +11761,20 @@ module Capybara
       # made at once in Chrome 159 and Firefox 162 (2026-12-29), so at the time it was begun here, the server's rest of the time
       # over the first no time of the page's.
       def navigation_overtaken? = @navigation_overtaken
+      # …and a poll's step or a settle's, taken in the block, ends there as well: its request is made at the time a task of it
+      # began it, the page's timers running on only as its server takes its time (Chrome 159 and Firefox 162, 2026-12-29). The
+      # clock is where that task's own time put it, a time of the page's alone, as at any step's end. Whether it did is
+      # `step_cut?`'s, until what the page planned is taken (`drain_pending_navigation`).
+      private def ending_at_page_plan(ends = true)
+        prior, @step_ends_at_plan = @step_ends_at_plan, ends
+        @step_cut                 = false
+        yield
+      ensure
+        @step_ends_at_plan = prior
+      end
+      def step_cut? = @step_cut
+      # …whether the page has planned to go on to another document, or to its own again.
+      private def page_goes_on?(departures = PAGE_DEPARTURES) = !@runtime.call('plannedNext', departures, 0).negative?
       # A reload's history step unloads the document by a task HTML "apply the history step" queues (step 12) on its event
       # loop after those queued on it by then — a `javascript:` URL's begun in the same task among them, before the reload or
       # after it: those run first, in the realm `realm` whose document it reloads, until none queued by the mark the take
@@ -12453,6 +12530,8 @@ module Capybara
         take_awaited_navigations unless @awaited_navigations.empty?
         take_planned
         wait_for_awaited_navigations
+        # (…the step that ended for one of them over with it: `ending_at_page_plan`)
+        @step_cut = false
       end
       # What the documents of this isolate planned taken as the one queue it is, plan by plan in the order it was planned
       # (navigation_plan.rs `plannedNext`): the plan made first taken, the queue asked again — what that one's document
@@ -12515,6 +12594,10 @@ module Capybara
       PAGE_PLANS = %i[consume_pending_location consume_pending_reload consume_pending_page_submission consume_pending_form_submit consume_pending_navigation consume_pending_download].sum {|k| 1 << PLAN_TAKES.index(k) }
       # …those that go on from it, ending the navigation under way as they were begun.
       PAGE_NAVIGATIONS = PAGE_PLANS & ~%i[consume_pending_reload consume_pending_download].sum {|k| 1 << PLAN_TAKES.index(k) }
+      # …and with those that make its own document again.
+      PAGE_DEPARTURES = PAGE_PLANS & ~(1 << PLAN_TAKES.index(:consume_pending_download))
+      # …and the forms' among them.
+      PAGE_SUBMISSIONS = %i[consume_pending_page_submission consume_pending_form_submit].sum {|k| 1 << PLAN_TAKES.index(k) }
       # …those the event loop's navigation turn makes due: the frames' and the windows'.
       TURN_PLANS = %i[consume_pending_frame_nav consume_pending_frame_reload consume_pending_frame_submit consume_pending_window_nav].sum {|k| 1 << PLAN_TAKES.index(k) }
 
@@ -13019,6 +13102,7 @@ module Capybara
         opts['mail'] = @mailbox.id
         opts['popupBlocking'] = true if @popup_blocking
         @document_handle = @runtime.call('bootContext', opts).to_i
+        @documents_made += 1
         # Drain the app's deferred external-script (chunk) boot chain to quiescence.
         # A dynamically-inserted external <script> runs async (setTimeout 0; HTML
         # "prepare the script" force-async), so a module/chunk loader's scripts
