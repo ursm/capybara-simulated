@@ -54,7 +54,7 @@ pub(crate) mod text;
 mod widgets;
 pub(crate) use widgets::{part_at, ControlPart};
 
-pub(crate) use images::{content_size, natural_size, Pictures};
+pub(crate) use images::{content_size, natural_size, Opaque, Pictures, ShapePicture};
 
 use effects::isolated_by;
 
@@ -887,7 +887,7 @@ impl Painter<'_> {
         let scale = crate::canvas::axes_scale(&m.map_or(self.view.map, |m| affine_product(&self.view.map, &m)));
         let brush = match arena.sprites.held.as_ref().and_then(|held| held.get(&el)) {
             Some(held) => images::Brush::image(&held.bitmap, &s, size, scale)?,
-            None => arena.content_image(el, |image| images::source(image)?.0.brush(arena, &s, size, scale))?,
+            None => arena.content_image(el, |image| images::source(image, crate::image_requests::NO_CORS)?.0.brush(arena, &s, size, scale))?,
         };
         let rings = edges::Rounded::square([at[0], at[1], size[0], size[1]]).rings();
         self.list.tiles.push(images::Tile { brush, from: [0.0; 2], scale: [1.0; 2], at, size, step: [None; 2] });

@@ -5151,6 +5151,8 @@ fn laid_out_change(old: &ComputedValues, new: &ComputedValues) -> bool {
         && same_but!(get_ui)
         && same_but!(get_border, border_top_color, border_right_color, border_bottom_color, border_left_color)
         && same_but!(get_effects, box_shadow, opacity, filter)
+        // (…but the `color` a shape's gradient may be of)
+        && (!matches!(new.get_box().shape_outside, style::values::generics::basic_shape::ShapeOutside::Image(_)) || old.get_inherited_text().color == new.get_inherited_text().color)
         && same_but!(get_inherited_text, color, text_shadow, text_emphasis_color, _webkit_text_fill_color, _webkit_text_stroke_color)
         && same_but!(get_inherited_ui, accent_color, caret_color, cursor, scrollbar_color)
         && same_but!(get_text, text_decoration_color, text_decoration_style))

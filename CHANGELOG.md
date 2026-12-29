@@ -27,6 +27,10 @@
 
 ### Layout
 
+- **The lines beside a float go round its `shape-outside`** — a basic shape, `margin-box` and the other boxes with their rounded
+  corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its `shape-margin`; they went round its box.
+  The image is asked for with CORS, and the page's `load` waits for it.
+- A line that comes out taller than its text, with an image in it, and is so beside another float is narrowed by that float too.
 - **Ruby is laid out**: the `<rt>` of a `<ruby>` is over its base, small, and not in the line after it — paired with it, making room
   in its line, on the side `ruby-position` says, spread by `ruby-align` and hanging over the text beside it by `ruby-overhang` — so
   is what is written with `<rb>`, `<rtc>` or the `ruby` displays. A click on an annotation, its boxes and its carets are where it is

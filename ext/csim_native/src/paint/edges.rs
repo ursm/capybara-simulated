@@ -52,15 +52,14 @@ impl Rounded {
             corners: [less(tl, left, top), less(tr, right, top), less(br, right, bottom), less(bl, left, bottom)],
         }
     }
-    // The curve `by` outside it all round: a sharp corner stays sharp, and one less round than `by` grows by less, "to
-    // preserve the box's shape" (§7.1.1); inside it where `by` is negative.
+    // The curve `by` outside it all round: a sharp corner stays sharp, and one less round than `by` grows by less
+    // (`clip_path::outset_radii`); inside it where `by` is negative.
     pub(super) fn outset(&self, by: f64) -> Rounded {
         if by <= 0.0 {
             return self.inset([-by; 4]);
         }
         let [x, y, w, h] = self.rect;
-        let grown = |r: f64| if r >= by { r + by } else { r + by * (1.0 + (r / by - 1.0).powi(3)) };
-        let corner = |[rx, ry]: [f64; 2]| if rx > 0.0 && ry > 0.0 { [grown(rx), grown(ry)] } else { [0.0; 2] };
+        let corner = |radii: [f64; 2]| if radii.iter().all(|&r| r > 0.0) { crate::clip_path::outset_radii(radii, [w, h], [by; 2]) } else { [0.0; 2] };
         Rounded { rect: [x - by, y - by, w + 2.0 * by, h + 2.0 * by], corners: self.corners.map(corner) }
     }
 }

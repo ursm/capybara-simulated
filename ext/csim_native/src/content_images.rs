@@ -9,6 +9,7 @@ use style::values::computed::Image;
 use style::values::generics::counters::{GenericContent, GenericContentItem};
 
 use crate::dom::{NaturalSize, NodeData, NodeId, RealmArena, IMAGE};
+use crate::image_requests::{Mode, NO_CORS};
 
 // The tag HTML's rendering rules know such a box by.
 pub(crate) const TAG: &str = "::image";
@@ -109,11 +110,11 @@ impl RealmArena {
         };
         self.list_image_size(id).map(|[_, h]| h).or_else(content).unwrap_or(0.0)
     }
-    // The image `url` names obtained, as `keep` keeps it among the painter's: what waited for it to know its size laid out
+    // The image `url` names obtained under the CORS mode `mode`, as `keep` keeps it among the painter's: what waited for it to know its size laid out
     // again.
-    pub(crate) fn css_image_obtained(&mut self, url: String, keep: impl FnOnce(&mut crate::paint::Pictures, String)) {
+    pub(crate) fn css_image_obtained(&mut self, mode: Mode, url: String, keep: impl FnOnce(&mut crate::paint::Pictures, String)) {
         let images = self.css_images.get_mut();
-        let waiting = images.waiting.remove(&url).unwrap_or_default();
+        let waiting = images.waiting[usize::from(mode != NO_CORS)].remove(&url).unwrap_or_default();
         keep(&mut images.pictures, url);
         for id in waiting {
             if self.get(id).is_some() {

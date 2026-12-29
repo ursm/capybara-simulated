@@ -3404,6 +3404,9 @@ impl<'a> Walk<'a> {
         rec.bottom_adjoins = rec.height.is_nan();
         rec.clear = fresh.clear;
         rec.float_kind = fresh.floated;
+        if rec.float_kind != 0 {
+            rec.shape = crate::float_shapes::FloatShapes::of(self.arena, id, &self.raw_style(id)?, self.outer_wm(id));
+        }
         rec.starts_bfc = fresh.bfc;
         rec.breaks = breaks(&style) | if fresh.spans { crate::layout::columns::SPANNER } else { 0 };
         // (…the pass root's the direction it USES, the principal writing mode's: `principal_rtl`)
@@ -7338,6 +7341,7 @@ pub(crate) fn fresh_record() -> Input {
         strut_lh: 0.0,
         strut_asc: 0.0,
         float_kind: 0,
+        shape: 0,
         clear: 0,
         starts_bfc: false,
         flex_justify: 0,

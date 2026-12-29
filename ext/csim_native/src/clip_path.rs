@@ -363,8 +363,8 @@ fn inset_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], inside: [f64; 4]) -> Re
 pub(crate) fn declared_radii(s: &ComputedValues, [w, h]: [f64; 2], [top, right, bottom, left]: [f64; 4]) -> [[f64; 2]; 4] {
     let b = s.get_border();
     let radius = |c: &BorderCornerRadius, dx: f64, dy: f64| {
-        let [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
-        if rx > 0.0 && ry > 0.0 { [(rx - dx).max(0.0), (ry - dy).max(0.0)] } else { [0.0; 2] }
+        let radius @ [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
+        if rx > 0.0 && ry > 0.0 { outset_radii(radius, [w, h], [-dx, -dy]) } else { [0.0; 2] }
     };
     [
         radius(&b.border_top_left_radius, left, top),
@@ -372,6 +372,18 @@ pub(crate) fn declared_radii(s: &ComputedValues, [w, h]: [f64; 2], [top, right, 
         radius(&b.border_bottom_right_radius, right, bottom),
         radius(&b.border_bottom_left_radius, left, bottom),
     ]
+}
+// The radii of a corner whose edge, of a box of `size`, is moved out by `by` each way — in, where that is negative: the
+// "outset-adjusted border radius" of CSS Borders 4 §3, a small one growing by less than the edge moves.
+pub(crate) fn outset_radii(radii: [f64; 2], size: [f64; 2], by: [f64; 2]) -> [f64; 2] {
+    let coverage = 2.0 * (radii[0] / size[0]).min(radii[1] / size[1]);
+    std::array::from_fn(|k| {
+        let (r, by) = (radii[k], by[k]);
+        if r >= by || coverage > 1.0 {
+            return (r + by).max(0.0);
+        }
+        r + by * (1.0 - (1.0 - r / by).powi(3) * (1.0 - coverage.powi(3)))
+    })
 }
 // The used radii of the corners of a border box of style `s` at `rect`, from the top left clockwise.
 pub(crate) fn border_radii(s: &ComputedValues, rect: [f64; 4]) -> [[f64; 2]; 4] {
@@ -461,8 +473,10 @@ pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Ou
     let outline = match shape {
         generic::GenericBasicShape::Rect(inset) => {
             let sides = &inset.rect;
-            // (…insets that overlap leave no area)
             let [top, right, bottom, left] = [px(&sides.0, h), px(&sides.1, w), px(&sides.2, h), px(&sides.3, w)];
+            // (…insets that overlap leave no area, and are reduced as corners are for where its edge is: a float's shape has it)
+            let fit = |a: f64, b: f64, side: f64| if a + b > side && a + b > 0.0 { [a, b].map(|v| v * side / (a + b)) } else { [a, b] };
+            let ([left, right], [top, bottom]) = (fit(left, right, w), fit(top, bottom, h));
             let rect = [left, top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
             let radius = |c: &BorderCornerRadius| [px(&c.0.width.0, w), px(&c.0.height.0, h)];
             let round = &inset.round;

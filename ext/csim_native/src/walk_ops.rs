@@ -231,6 +231,9 @@ fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, paints: b
     }
 }
 const FACE_ROUNDS: u32 = 3;
+// …and how often it is laid out again with the SVG images its floats' shapes are drawn (float_shapes.rs), each of which may leave a
+// float of another size for the next.
+const SHAPE_ROUNDS: u32 = 4;
 
 // The layouts of a realm's document since its page began: how many passes, how many of them the Rust walk built, and its
 // declines by reason.
@@ -364,7 +367,17 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let mut measure = std::mem::take(&mut reuse.measure);
     let maths = std::mem::take(&mut reuse.maths);
     let cache = Some((&mut measure, roots, check));
-    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl, cache, true));
+    let mut out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl, cache, true));
+    // (…again where a float has the shape of an SVG image, which is drawn as large as the float is laid out: with no measure kept,
+    // which was made without it)
+    for _ in 0..SHAPE_ROUNDS {
+        if !crate::float_shapes::draw_wanted(scope) {
+            break;
+        }
+        measure = Default::default();
+        inputs.clone_from(&built_inputs);
+        out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl, None, true));
+    }
     let tall = match &out {
         crate::layout::Outcome::LaidOut(laid) => tall_glyphs(&laid.texts, &paint, &inputs),
         _ => Vec::new(),
@@ -473,6 +486,7 @@ pub(crate) fn lay_out_apart(arena: &mut RealmArena, engine: &crate::style::Style
     let walk_reuse::Pass { ends, ids, .. } = reuse.chunks(&streams);
     let built_inputs = inputs.clone();
     let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &reuse.maths.values, f64::NAN, f64::NAN, w, h, icb_wm, root_rtl, None, true));
+    crate::float_shapes::forget_wanted();
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(None) };
     let tall = tall_glyphs(&laid.texts, &paint, &inputs);
     let traits: Vec<walk::Traits> = extents.iter().map(|e| e.traits).collect();

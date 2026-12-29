@@ -758,6 +758,10 @@ impl Image<'_> {
 }
 
 impl Paint<'_> {
+    // How opaque it is at the user-space point.
+    pub(crate) fn alpha(&self, ux: f64, uy: f64) -> f64 {
+        self.sample(ux, uy, false).map_or(0.0, |(_, a)| a)
+    }
     // Whether the paint needs the user-space point of a pixel (the CTM inverted).
     fn sampled(&self) -> bool {
         !matches!(self, Paint::Solid { .. } | Paint::Clear)

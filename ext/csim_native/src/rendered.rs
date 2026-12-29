@@ -1713,7 +1713,8 @@ fn box_kind(arena: &RealmArena, id: NodeId) -> i32 {
 // order the restyles reached them (the style traversal's, breadth first).
 // (…and the computed URLs it saw last, by identity — every element one declaration styles shares its — kept so no other
 // takes the address: a restyle of many elements under one rule finds them there without hashing the URL)
-// …a mask's a CORS one (CSS Masking 1 §4.1: "potentially CORS-enabled fetch", Anonymous), any other no-cors.
+// …a mask's (CSS Masking 1 §4.1: "potentially CORS-enabled fetch", Anonymous) and a float's shape's (CSS Shapes 1 §6.1: "must use the
+// CORS protocol") CORS ones, any other no-cors — and a URL's of the two two fetches, whose images are two.
 struct Owed {
     id: NodeId,
     url: style::servo_arc::Arc<url::Url>,
@@ -1722,11 +1723,11 @@ struct Owed {
 #[derive(Default)]
 pub(crate) struct CssImages {
     owed: Vec<Owed>,
-    seen: std::collections::HashSet<String>,
-    recent: [Option<style::servo_arc::Arc<url::Url>>; 8],
+    seen: [std::collections::HashSet<String>; 2],
+    recent: [Option<(style::servo_arc::Arc<url::Url>, bool)>; 8],
     next_recent: usize,
-    // The elements laid out by the size of an image that has not come, by its URL (content_images.rs).
-    pub(crate) waiting: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>,
+    // The elements laid out by the size of an image that has not come, or beside its shape, by its URL (content_images.rs).
+    pub(crate) waiting: [rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>; 2],
     // …and what each URL obtained, for the painter to draw (paint/images.rs).
     pub(crate) pictures: crate::paint::Pictures,
 }
@@ -1741,7 +1742,7 @@ impl CssImages {
 
 // A restyle gave element `id` the values `style` — its own, or (`pseudo`) a `::before` / `::after` box's: the images
 // they use, which a browser fetches at the rendering update that renders them — every `url()` image of the computed
-// `background-image`, `cursor`, `list-style-image`, `border-image-source`, `mask-image` and `content` (a `cross-fade()`'s
+// `background-image`, `cursor`, `list-style-image`, `border-image-source`, `mask-image`, `shape-outside` and `content` (a `cross-fade()`'s
 // inputs, an `image-set()`'s selected candidate, no `data:` URL, and no reference to a `<mask>` of its own document), where it generates a box (no restyle reaches a `display: none` element's
 // subtree; a pseudo-element's box is its `content`) — are owed a fetch, those the page has not fetched yet.
 pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedValues, pseudo: bool) {
@@ -1799,26 +1800,31 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
     for image in style.get_svg().mask_image.0.iter() {
         image_urls(image, &mut urls);
     }
+    let shapes = urls.len();
+    if let style::values::generics::basic_shape::ShapeOutside::Image(image) = &style.get_box().shape_outside {
+        image_urls(image, &mut urls);
+    }
     if urls.is_empty() {
         return;
     }
     let mut images = arena.css_images.borrow_mut();
     for (k, url) in urls.into_iter().enumerate() {
-        if placed.contains(&k) && !images.pictures.has(url.as_str()) {
-            images.waiting.entry(url.as_str().to_owned()).or_default().insert(id);
-        }
         let cors = k >= masks;
-        if cors && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
+        let mode = if cors { crate::image_requests::ANONYMOUS } else { crate::image_requests::NO_CORS };
+        if (placed.contains(&k) || k >= shapes) && !images.pictures.has(mode, url.as_str()) {
+            images.waiting[usize::from(cors)].entry(url.as_str().to_owned()).or_default().insert(id);
+        }
+        if (masks..shapes).contains(&k) && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
             continue;
         }
-        if images.recent.iter().flatten().any(|r| style::servo_arc::Arc::ptr_eq(r, url)) {
+        if images.recent.iter().flatten().any(|(r, asked)| *asked == cors && style::servo_arc::Arc::ptr_eq(r, url)) {
             continue;
         }
         let at = images.next_recent;
-        images.recent[at] = Some(url.clone());
+        images.recent[at] = Some((url.clone(), cors));
         images.next_recent = (at + 1) % images.recent.len();
-        if !images.seen.contains(url.as_str()) {
-            images.seen.insert(url.as_str().to_owned());
+        if !images.seen[usize::from(cors)].contains(url.as_str()) {
+            images.seen[usize::from(cors)].insert(url.as_str().to_owned());
             images.owed.push(Owed { id, url: url.clone(), cors });
         }
     }

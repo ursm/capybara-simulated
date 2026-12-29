@@ -16,10 +16,13 @@ use super::edges::{Piece, Rounded};
 use super::images::{source, Tile};
 use super::{affine_product, Cmd, Group, Page, Painter, IDENTITY};
 use crate::dom::{NaturalSize, NodeId};
+use crate::image_requests::{Mode, ANONYMOUS, NO_CORS};
 
 // One layer, of a background or a mask.
 pub(super) struct Layer<'a> {
     pub(super) image: &'a CssImage,
+    // The CORS mode its URL was asked for under.
+    mode: Mode,
     position: [&'a LengthPercentage; 2],
     size: &'a BackgroundSize,
     repeat: BackgroundRepeat,
@@ -164,7 +167,7 @@ impl Painter<'_> {
 
     // One layer in one piece of a box, inside its edge `shown`.
     pub(super) fn paint_layer(&mut self, s: &ComputedValues, layer: &Layer<'_>, piece: &Piece, shown: &Rounded, m: Option<[f64; 6]>) {
-        let Some((source, density)) = source(layer.image) else { return };
+        let Some((source, density)) = source(layer.image, layer.mode) else { return };
         let Some(natural) = source.natural(self.arena, density) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let whole = Rounded::square(piece.whole);
@@ -255,6 +258,7 @@ fn background_layer(s: &ComputedValues, i: usize, moved: bool) -> Layer<'_> {
     let bg = s.get_background();
     Layer {
         image: &bg.background_image.0[i],
+        mode: NO_CORS,
         position: [nth(&bg.background_position_x.0, i), nth(&bg.background_position_y.0, i)],
         size: nth(&bg.background_size.0, i),
         repeat: nth(&bg.background_repeat.0, i).clone(),
@@ -268,6 +272,7 @@ pub(super) fn mask_layer(s: &ComputedValues, i: usize) -> Layer<'_> {
     let svg = s.get_svg();
     Layer {
         image: &svg.mask_image.0[i],
+        mode: ANONYMOUS,
         position: [nth(&svg.mask_position_x.0, i), nth(&svg.mask_position_y.0, i)],
         size: nth(&svg.mask_size.0, i),
         repeat: nth(&svg.mask_repeat.0, i).clone(),

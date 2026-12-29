@@ -379,7 +379,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
         if let Some(shared) = shared {
             arena.css_image_shared(cid, shared, &r.url, &body, fresh_until);
         }
-        arena.css_image_obtained(r.url, |pictures, url| pictures.obtained(url, body, shared));
+        arena.css_image_obtained(mode, r.url, |pictures, url| pictures.obtained(mode, url, body, shared));
     }
     Ok(())
 }

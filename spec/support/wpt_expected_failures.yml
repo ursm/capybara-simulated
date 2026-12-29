@@ -2456,8 +2456,6 @@ css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html:
 - "== css/css-masking/clip-path/reference/green-100x100.html"
 css/css-masking/clip-path/clip-path-inline-007.html:
 - "== css/css-masking/clip-path/clip-path-inline-007-ref.html"
-css/css-masking/clip-path/clip-path-marginBox-1c.html:
-- "== css/css-masking/clip-path/reference/green-circle-100x100.html"
 css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-strokeBox-1a.html:
@@ -8861,11 +8859,6 @@ service-workers/service-worker/fetch-event-throws-after-respond-with.https.html:
 - Fetch event handler throws after a successful respondWith()
 service-workers/service-worker/fetch-event.https.h2.html:
 - When the streaming request body is used, network fallback fails.
-service-workers/service-worker/fetch-request-css-images.https.html:
-- Verify FetchEvent for css image (shapeOutside).
-- Verify FetchEvent for css image-set (backgroundImage).
-- Verify FetchEvent for css image-set (shapeOutside).
-- "[harness] TIMEOUT"
 service-workers/service-worker/immutable-prototype-serviceworker.https.html:
 - worker prototype chain should be immutable
 service-workers/service-worker/local-url-inherit-controller.https.html:

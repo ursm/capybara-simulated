@@ -11,12 +11,13 @@ use style::values::computed::Image as CssImage;
 use crate::canvas::{Blending, Blurred, Gradient, Image, Paint, Past, Rgb, Stop};
 use crate::dom::{NaturalSize, RealmArena};
 use crate::image_decode::{Bitmap, Decoded};
-use crate::image_requests::Mode;
+use crate::image_requests::{Mode, ANONYMOUS, NO_CORS};
 use crate::svg_image::Vector;
 
-// Each URL's.
+// Each URL's, those asked for with CORS — a mask's, a float's shape — apart from the others: another origin may let the one be
+// seen and not the other.
 #[derive(Default)]
-pub(crate) struct Pictures(HashMap<String, Picture>);
+pub(crate) struct Pictures([HashMap<String, Picture>; 2]);
 struct Picture {
     bytes: Vec<u8>,
     // …the CORS mode they came under, and whether they taint a canvas: what an image element asking under it shows too. None
@@ -29,16 +30,16 @@ struct Picture {
 }
 impl Pictures {
     // `url` obtained `bytes`, which `shared` says an image element may show.
-    pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>, shared: Option<(Mode, bool)>) {
-        self.0.insert(url, Picture { bytes, shared, decoded: None, shrunk: None });
+    pub(crate) fn obtained(&mut self, mode: Mode, url: String, bytes: Vec<u8>, shared: Option<(Mode, bool)>) {
+        self.under(mode).insert(url, Picture { bytes, shared, decoded: None, shrunk: None });
     }
     // …or it is `bitmap`, which an image element of the document has.
-    pub(crate) fn had(&mut self, url: String, bitmap: Bitmap) {
-        self.0.insert(url, Picture { bytes: Vec::new(), shared: None, decoded: Some(Some(Arc::new(bitmap.in_srgb()))), shrunk: None });
+    pub(crate) fn had(&mut self, mode: Mode, url: String, bitmap: Bitmap) {
+        self.under(mode).insert(url, Picture { bytes: Vec::new(), shared: None, decoded: Some(Some(Arc::new(bitmap.in_srgb()))), shrunk: None });
     }
     // The image `url` obtained under the CORS mode `mode`, decoded for an image element, and whether it is tainted.
     pub(crate) fn shared(&self, url: &str, mode: Mode) -> Option<(Bitmap, bool)> {
-        let picture = self.0.get(url)?;
+        let picture = self.0[usize::from(mode != NO_CORS)].get(url)?;
         let (_, tainted) = picture.shared.filter(|&(under, _)| under == mode)?;
         match crate::image_decode::decode(&picture.bytes, None) {
             Decoded::Bitmap(bitmap) => Some((bitmap, tainted)),
@@ -46,18 +47,21 @@ impl Pictures {
         }
     }
     // Whether it obtained anything.
-    pub(crate) fn has(&self, url: &str) -> bool {
-        self.0.contains_key(url)
+    pub(crate) fn has(&self, mode: Mode, url: &str) -> bool {
+        self.0[usize::from(mode != NO_CORS)].contains_key(url)
     }
-    fn held(&mut self, url: &str) -> Option<&mut Picture> {
-        if !self.0.contains_key(url) {
+    fn under(&mut self, mode: Mode) -> &mut HashMap<String, Picture> {
+        &mut self.0[usize::from(mode != NO_CORS)]
+    }
+    fn held(&mut self, mode: Mode, url: &str) -> Option<&mut Picture> {
+        if !self.has(mode, url) {
             let (_, bytes) = url.starts_with("data:").then(|| crate::data_url::process(url)).flatten()?;
-            self.obtained(url.to_owned(), bytes, None);
+            self.obtained(mode, url.to_owned(), bytes, None);
         }
-        self.0.get_mut(url)
+        self.under(mode).get_mut(url)
     }
-    fn decoded(&mut self, url: &str) -> Option<Arc<Bitmap>> {
-        let picture = self.held(url)?;
+    fn decoded(&mut self, mode: Mode, url: &str) -> Option<Arc<Bitmap>> {
+        let picture = self.held(mode, url)?;
         let bytes = &picture.bytes;
         picture
             .decoded
@@ -68,9 +72,9 @@ impl Pictures {
             .clone()
     }
     // …as it is drawn (`Drawn::of`).
-    fn at(&mut self, url: &str, size: [f64; 2], scale: [f64; 2], crisp: bool) -> Option<Drawn> {
-        let whole = self.decoded(url)?;
-        let picture = self.0.get_mut(url)?;
+    fn at(&mut self, mode: Mode, url: &str, size: [f64; 2], scale: [f64; 2], crisp: bool) -> Option<Drawn> {
+        let whole = self.decoded(mode, url)?;
+        let picture = self.under(mode).get_mut(url)?;
         Drawn::of(&whole, size, scale, crisp, &mut picture.shrunk)
     }
 }
@@ -103,20 +107,21 @@ impl Drawn {
 
 // What of an image shows: a computed `<image>` narrowed to what draws it.
 pub(super) enum Source<'a> {
-    Url(&'a str),
+    Url(&'a str, Mode),
     Gradient(&'a style::values::computed::image::Gradient),
     Color(&'a style::values::computed::Color),
 }
 // …and the px of the image a CSS px is — an `image-set()`'s candidate's resolution, else 1. None for one that draws nothing:
-// `none`, a `paint()`, a `cross-fade()`, which neither engine draws unprefixed.
-pub(super) fn source(image: &CssImage) -> Option<(Source<'_>, f64)> {
+// `none`, a `paint()`, a `cross-fade()`, which neither engine draws unprefixed. A URL's is what it obtained under the CORS mode
+// `mode`.
+pub(super) fn source(image: &CssImage, mode: Mode) -> Option<(Source<'_>, f64)> {
     match image {
-        CssImage::Url(url) => Some((Source::Url(url.url()?.as_str()), 1.0)),
+        CssImage::Url(url) => Some((Source::Url(url.url()?.as_str(), mode), 1.0)),
         CssImage::Gradient(gradient) => Some((Source::Gradient(gradient), 1.0)),
         CssImage::Image(color) => Some((Source::Color(color), 1.0)),
         CssImage::ImageSet(set) => {
             let item = set.items.get(set.selected_index)?;
-            let (source, density) = source(&item.image)?;
+            let (source, density) = source(&item.image, mode)?;
             Some((source, density * f64::from(item.resolution.dppx())))
         }
         _ => None,
@@ -124,20 +129,20 @@ pub(super) fn source(image: &CssImage) -> Option<(Source<'_>, f64)> {
 }
 // The natural size of `image`: None for one that draws nothing, or has not come.
 pub(crate) fn natural_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
-    let (source, density) = source(image)?;
+    let (source, density) = source(image, NO_CORS)?;
     source.natural(arena, density)
 }
 // …as a box that shows it is sized by it (content_images.rs): None for a gradient too.
 pub(crate) fn content_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
-    let (source, density) = source(image)?;
-    matches!(source, Source::Url(_)).then(|| source.natural(arena, density)).flatten()
+    let (source, density) = source(image, NO_CORS)?;
+    matches!(source, Source::Url(..)).then(|| source.natural(arena, density)).flatten()
 }
 impl Source<'_> {
     // Its natural size: none for a gradient or a colour, which have none; None for a URL that obtained no image.
     pub(super) fn natural(&self, arena: &RealmArena, density: f64) -> Option<NaturalSize> {
         match self {
-            Source::Url(url) => {
-                let n = arena.css_images.borrow_mut().pictures.decoded(url)?.natural;
+            Source::Url(url, mode) => {
+                let n = arena.css_images.borrow_mut().pictures.decoded(*mode, url)?.natural;
                 Some(NaturalSize { width: n.width.map(|w| w / density), height: n.height.map(|h| h / density), view_box: n.view_box })
             }
             _ => Some(NaturalSize { width: None, height: None, view_box: None }),
@@ -146,19 +151,65 @@ impl Source<'_> {
     // The brush it is drawn with at `size`, on a canvas of `scale` pixels a px each way: None for one that paints nothing.
     pub(super) fn brush(&self, arena: &RealmArena, s: &ComputedValues, size: [f64; 2], scale: [f64; 2]) -> Option<Brush> {
         match self {
-            Source::Url(url) => {
+            Source::Url(url, mode) => {
                 let crisp = is_crisp(s);
-                Some(Brush::drawn(arena.css_images.borrow_mut().pictures.at(url, size, scale, crisp)?, size, crisp))
+                Some(Brush::drawn(arena.css_images.borrow_mut().pictures.at(*mode, url, size, scale, crisp)?, size, crisp))
             }
-            Source::Gradient(gradient) => {
-                let (kind, stops, repeats) = super::gradients::gradient(gradient, s, size)?;
-                (!stops.is_empty()).then_some(Brush::Gradient { kind, stops, repeats })
-            }
-            Source::Color(color) => {
-                let c = crate::canvas_state::Color::of(s.resolve_color(color));
-                (c.a > 0.0).then_some(Brush::Solid(c))
-            }
+            Source::Gradient(gradient) => Brush::gradient(gradient, s, size),
+            Source::Color(color) => Brush::solid(color, s),
         }
+    }
+}
+
+// The image a float's `shape-outside` names (float_shapes.rs): the one its URL obtained with CORS, or none for one that is drawn of
+// what its style says, a gradient.
+pub(crate) struct ShapePicture(Option<Arc<Bitmap>>);
+impl ShapePicture {
+    // None for one that has not come, or is no image.
+    pub(crate) fn of(arena: &RealmArena, image: &CssImage) -> Option<ShapePicture> {
+        match source(image, ANONYMOUS)?.0 {
+            Source::Url(url, mode) => arena.css_images.borrow_mut().pictures.decoded(mode, url).map(|bitmap| ShapePicture(Some(bitmap))),
+            _ => Some(ShapePicture(None)),
+        }
+    }
+    pub(crate) fn same(&self, o: &ShapePicture) -> bool {
+        match (&self.0, &o.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+    // The document of an SVG one, which is drawn before it has pixels.
+    pub(crate) fn vector(&self) -> Option<&Arc<Vector>> {
+        self.0.as_ref()?.vector.as_ref()
+    }
+    // Which of its pixels, stretched to `size` — `image`, in an element of style `s`, and `drawn` an SVG one's — are more opaque
+    // than `threshold`: None for one that has none.
+    pub(crate) fn opaque(&self, image: &CssImage, s: &ComputedValues, drawn: Option<&Arc<Bitmap>>, size: [f64; 2], threshold: f64) -> Option<Opaque> {
+        let bitmap = drawn.or(self.0.as_ref());
+        let brush = match (source(image, ANONYMOUS)?.0, bitmap) {
+            (Source::Url(..), None) => None,
+            (Source::Url(..), Some(bitmap)) => (!bitmap.rgba.is_empty()).then(|| Brush::drawn(Drawn::Pixels(bitmap.clone()), size, true)),
+            (Source::Gradient(gradient), _) => Brush::gradient(gradient, s, size),
+            (Source::Color(color), _) => Brush::solid(color, s),
+        }?;
+        let paint = brush.paint(bitmap.map(|bitmap| &**bitmap))?;
+        let grid = size.map(|n| n.round().clamp(1.0, MOST_SHAPE_PIXELS) as usize);
+        let [w, h] = [0, 1].map(|k| size[k] / grid[k] as f64);
+        let alpha = |i: usize, j: usize| paint.alpha((i as f64 + 0.5) * w, (j as f64 + 0.5) * h);
+        let bits = (0..grid[1]).flat_map(|j| (0..grid[0]).map(move |i| (i, j))).map(|(i, j)| alpha(i, j) > threshold).collect();
+        Some(Opaque { grid, bits })
+    }
+}
+// The most pixels across and down a shape is taken of: a larger one's stand for more than a px each.
+const MOST_SHAPE_PIXELS: f64 = 2048.0;
+// …the pixels, row by row.
+pub(crate) struct Opaque {
+    pub(crate) grid: [usize; 2],
+    pub(crate) bits: Vec<bool>,
+}
+impl Opaque {
+    pub(crate) fn at(&self, i: usize, j: usize) -> bool {
+        self.bits[j * self.grid[0] + i]
     }
 }
 
@@ -196,6 +247,15 @@ impl Brush {
     pub(super) fn image(bitmap: &Arc<Bitmap>, s: &ComputedValues, size: [f64; 2], scale: [f64; 2]) -> Option<Brush> {
         let crisp = is_crisp(s);
         Some(Brush::drawn(Drawn::of(bitmap, size, scale, crisp, &mut None)?, size, crisp))
+    }
+    // …a gradient's, over a box of `size`, and a plain colour's.
+    fn gradient(gradient: &style::values::computed::image::Gradient, s: &ComputedValues, size: [f64; 2]) -> Option<Brush> {
+        let (kind, stops, repeats) = super::gradients::gradient(gradient, s, size)?;
+        (!stops.is_empty()).then_some(Brush::Gradient { kind, stops, repeats })
+    }
+    fn solid(color: &style::values::computed::Color, s: &ComputedValues) -> Option<Brush> {
+        let c = crate::canvas_state::Color::of(s.resolve_color(color));
+        (c.a > 0.0).then_some(Brush::Solid(c))
     }
     fn drawn(drawn: Drawn, size: [f64; 2], crisp: bool) -> Brush {
         let pixels = match &drawn {
