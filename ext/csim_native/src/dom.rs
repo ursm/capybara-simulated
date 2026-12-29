@@ -1496,6 +1496,8 @@ pub(crate) struct RealmState {
     pub(crate) unfelt_marks: std::cell::Cell<u32>,
     // …and what the last hit test found, with what it saw (hit_test.rs `topmost`).
     pub(crate) last_hit: Option<(crate::hit_test::Seen, Option<NodeId>)>,
+    // …and the boxes in tree order, as the last painting of a layout that keeps them found them (`TreeOrder::of`).
+    pub(crate) tree_order: std::cell::RefCell<crate::hit_test::KeptOrder>,
     // …and the one being activated — carrying STATE_ACTIVE — from which `:active` walks up. Each with the labeled controls
     // of the labels among them, which match too (HTML §4.16.3: "any element that is the labeled control of a label element
     // that is currently matching :hover / :active"; Chrome, Firefox), as they were when it was set (`set_state`).
@@ -2414,6 +2416,7 @@ impl RealmArena {
         self.pointed_at = None;
         self.look_asked = false;
         self.last_hit = None;
+        self.tree_order = Default::default();
         self.active = None;
         self.hover_controls.clear();
         self.active_controls.clear();

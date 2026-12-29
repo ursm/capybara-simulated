@@ -582,14 +582,14 @@ pub(crate) const CONTROL_VALUE: u8 = 4;
 
 // What the walk knows of a record beyond the record: where the run, grid and inline streams stood as it went in, and —
 // for one a subtree was walked from — where its records and streams ended when the walk returned from it; for a block
-// child of a block container, what its walk read from outside it (`Ctx`). A subtree emits all it emits between its root
-// going in and the walk returning from it.
+// child of a block container, what its walk read from outside it (`Ctx`), which a splice shares. A subtree emits all it emits
+// between its root going in and the walk returning from it.
 // …and what the geometry asks of its box that no layout reads (`Traits`).
 #[derive(Clone)]
 pub(crate) struct Extent {
     pub(crate) start: [usize; 3],
     pub(crate) end: Option<[usize; 4]>,
-    pub(crate) ctx: Option<Ctx>,
+    pub(crate) ctx: Option<Rc<Ctx>>,
     pub(crate) traits: Traits,
 }
 
@@ -636,7 +636,7 @@ impl Traits {
 // a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
 // record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
 // containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub(crate) struct Ctx {
     columned: bool,
     parent_rtl: bool,
@@ -944,7 +944,7 @@ struct Generated<'a> {
 pub(crate) type Unlinked = (NodeId, usize, usize);
 #[derive(Default)]
 struct GeneratedState<'a> {
-    // Each element resolved so far, with its rendering boxes, by which each is (`dom::BEFORE`…)…
+    // Each element resolved so far that may have one (`may_generate`), with its rendering boxes, by which each is (`dom::BEFORE`…)…
     of: FxHashMap<NodeId, [Option<NodeId>; PICKER]>,
     // …and each box's element, which of them it is, and its text (none for an empty one) — or the first of what it holds, one
     // with images in it, `more` the rest.
@@ -997,14 +997,18 @@ const NO_GENERATED_CONTENT: [&str; 18] = [
 
 impl<'a> Generated<'a> {
     // An element's rendering boxes, by which each is — but a select's picker, a box as its elements' are — resolved the first
-    // time it is asked.
+    // time it is asked, but for one that can have none.
     fn boxes_of(&self, id: NodeId) -> [Option<NodeId>; PICKER] {
+        let mut boxes = [None; PICKER];
+        // (…on a page with no customizable select no element has a part of one)
+        let has_parts = !self.arena.part_styles.borrow().is_empty();
+        if !has_parts && !self.may_generate(id) {
+            return boxes;
+        }
+        let kinds = if has_parts { PICKER } else { CHECKMARK };
         if let Some(&boxes) = self.state.borrow().of.get(&id) {
             return boxes;
         }
-        let mut boxes = [None; PICKER];
-        // (…on a page with no customizable select no element has a part of one)
-        let kinds = if self.arena.part_styles.borrow().is_empty() { CHECKMARK } else { PICKER };
         if let Some(node) = self.arena.get(id) {
             for which in 0..kinds {
                 let contents = if which == MARKER { self.marker_contents(id) } else { self.pseudo_contents(id, which) };
@@ -1033,6 +1037,12 @@ impl<'a> Generated<'a> {
         }
         self.state.borrow_mut().of.insert(id, boxes);
         boxes
+    }
+    // Whether an element may have a `::before`, an `::after` or a `::marker` to render, as few do: the page styles a pseudo-element of
+    // its — any, a `::first-line` too — or it is a list item.
+    fn may_generate(&self, id: NodeId) -> bool {
+        crate::style::element_styles(self.arena, id)
+            .is_some_and(|data| !data.styles.pseudos.is_empty() || data.styles.get_primary().is_some_and(|item| is_list_item(self.arena, id, item)))
     }
     // A text node of `parent`'s.
     fn add_text(&self, parent: NodeId, text: Vec<u16>) -> NodeId {
@@ -3623,7 +3633,7 @@ impl<'a> Walk<'a> {
         let at = self.inputs.len();
         self.record_as(c, parent, if matches!(part, Part::Cell(_)) { Role::Cell } else { Role::Flow })?;
         if at < self.inputs.len() {
-            self.extents[at].ctx = Some(ctx);
+            self.extents[at].ctx = Some(Rc::new(ctx));
         }
         Ok(())
     }
@@ -3669,7 +3679,7 @@ impl<'a> Walk<'a> {
         }
         let was = &prior.extents[j];
         let (Some(end), Some(was_ctx)) = (was.end, &was.ctx) else { return false };
-        if was_ctx != ctx || prior.reach[j].outside {
+        if **was_ctx != *ctx || prior.reach[j].outside {
             return false;
         }
         // (…nor where a box in it placed against the viewport or the root has another containing block now)
