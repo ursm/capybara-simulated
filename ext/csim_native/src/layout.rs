@@ -2216,6 +2216,7 @@ fn pieces_in(rows: &[TextRow], rs: usize, dx: f64, dy: f64) -> Vec<TextRow> {
 // box's own opening margin), the right edge of what it placed, and of what HANGS at the line's end (a collapsible
 // space a break may still eat). `top` / `base` are the line's own, where it starts and how far its baseline is from
 // there, stamped when it closes, which is what puts the fragment on the line's baseline.
+#[derive(Clone)]
 struct FragLine {
     line_no: usize,
     top: f64,
@@ -2249,6 +2250,7 @@ impl LineHang {
 // …and the box itself as the line layout sees it: where it OPENED (`open_x` / `open_top` / `open_line`, which an
 // EMPTY box's fragment is read off), and — where the line it opened on became a line — how far that line's baseline is
 // from its start (`on_line`), which hangs it from the baseline like any fragment.
+#[derive(Clone)]
 struct Frag {
     idx: usize,
     ib: InlineBox,
@@ -2273,6 +2275,7 @@ struct Frag {
 // One box still OPEN on the line layout's stack: its opening edge (margin + border + padding), whether that has gone
 // down on a line yet — on the line the flow is on, for a box that takes its edges on every line (`InlineBox::clone`) — its
 // `Frag`, its own `white-space` mode (`Run::ws_mode`), and such a box's closing edge.
+#[derive(Clone)]
 struct OpenBox {
     w: f64,
     placed: bool,
@@ -2292,6 +2295,7 @@ fn unplaced(open: &[OpenBox]) -> f64 {
 // A soft hyphen's piece placed WITHOUT its hyphen: the hyphen's width, in the piece's own font, and the boxes that were
 // open at the piece — the ones that hold the hyphen where a break shows it, though they may have closed since and
 // others opened.
+#[derive(Clone)]
 struct PendingHyphen {
     w: f64,
     frags: Vec<usize>,
@@ -2740,6 +2744,48 @@ fn measure_word(run: &Run, word: &[u16]) -> Option<f64> {
     measure_at(run, word, 0.0)
 }
 
+// How tall a line that reaches `[above, below]` its baseline comes to with what of `runs`, from the character `at` of the first on,
+// may be in the `room` left on it — or taller, their spaces and their boxes' edges left out: None for a font there is none of.
+fn height_with((runs, texts, at): (&[Run], &[RunText], usize), mut room: f64, [mut above, mut below]: [f64; 2]) -> Option<f64> {
+    let mut hung = 0.0f64;
+    'line: for (k, (run, text)) in runs.iter().zip(texts).enumerate() {
+        let mut grow = || {
+            if run.line_mode == 0 {
+                above = above.max(run.asc);
+                below = below.max(run.line_height - run.asc);
+            } else {
+                hung = hung.max(run.line_height);
+            }
+        };
+        match run.kind {
+            RUN_BR => break,
+            RUN_ATOMIC => {
+                room -= run.metric;
+                if overflows(0.0, room) {
+                    break;
+                }
+                grow();
+            }
+            RUN_TEXT => {
+                let rest = text.as_deref().map_or(&[][..], |text| &text[if k == 0 { at } else { 0 }..]);
+                for word in rest.split(|&u| is_ws_u16(u)).filter(|word| !word.is_empty()) {
+                    room -= measure_word(run, word)?;
+                    if overflows(0.0, room) {
+                        break 'line;
+                    }
+                    // (…a text in several faces as tall as any of them)
+                    if run.other_faces.is_some() {
+                        return Some(f64::INFINITY);
+                    }
+                    grow();
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(hung.max(above + below))
+}
+
 // The direction of the bidi paragraph starting at character `at` of run `ri` (UAX #9 P2–P3): right-to-left where its
 // first strong character is R or AL, left-to-right where it is L — the characters an isolate holds skipped, whether an
 // isolating inline box's (`Run::isolated`) or one its text opens itself, an atomic inline a neutral — up to the forced
@@ -2789,7 +2835,7 @@ struct Extent {
 const NO_EXTENT: Extent = Extent { hung: 0, asc: f64::NEG_INFINITY, desc: f64::NEG_INFINITY };
 // Those of the boxes hung from a line, in the order something in each first went down on it — and by the box, where among
 // them its own is, or was on a line before.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Hanging {
     extents: Vec<Extent>,
     at: Vec<usize>,
@@ -2887,8 +2933,8 @@ struct LineStyle<'a> {
 // FLOATS (§9.5): when `floats` is non-empty the block's lines route around them. Each line's usable width
 // is the band at its flow position `top + total` (owner frame; `cl`/`cr` are the block's content edges
 // there), queried at `strut_lh` tall (the block's own line-height) — or as tall as the line came to, where the band
-// is narrower beside all of it (`TakenTall`); an empty line
-// whose first word won't fit the band DROPS below the shallowest float squeezing it (line_fit_y). When
+// is narrower beside all of it (`TakenTall`); an empty line whose first word won't fit the band DROPS to where it does, below
+// a float or further down a shape (line_fit_y). When
 // `floats` is empty the width is `content_w` exactly, so the no-float path does no band arithmetic at all.
 // A FLOAT in the stream itself (RUN_FLOAT, its box already measured in `inline_floats`, in stream order) is
 // placed into `floats` where the flow reaches it, so every band asked for after it sees it.
@@ -2909,61 +2955,149 @@ fn line_layout(
     // How tall the lines from the first on are taken to be, where that is not the strut.
     let mut tall: Vec<TakenTall> = Vec::new();
     let before = floats.len();
+    let (mut opened, mut kept) = (0, None);
     loop {
-        match lay_lines(runs, run_texts, strut_lh, strut_asc, content_w, floats, inline_floats, cl, cr, top, style, &tall)? {
+        match lay_lines(runs, run_texts, strut_lh, strut_asc, content_w, floats, inline_floats, cl, cr, top, style, &tall, opened, &mut kept)? {
             Lines::Laid(laid) => return Some(*laid),
-            Lines::Again(no, taken) => {
-                floats.truncate(before);
-                tall.resize(no, TakenTall::of(strut_lh));
-                tall.push(taken);
+            Lines::Again(line) => {
+                floats.truncate(kept.as_ref().map_or(before, |kept| kept.floats));
+                tall.resize(line.no, TakenTall::guessed(strut_lh));
+                tall.push(line.taken);
+                opened = line.opened;
             }
         }
     }
 }
-// What laying the lines out comes to: a line that is not as tall as it was taken to be, and beside other floats for that, has all
-// of them laid out again, that one taken to be so tall.
+// What laying the lines out comes to: a line that is not as tall as it was taken to be, and beside other floats for that, is laid
+// out again, taken to be so tall, and what comes after it with it.
 enum Lines {
     Laid(std::boxed::Box<LineLayout>),
-    Again(usize, TakenTall),
+    Again(LineAgain),
+}
+// …that line: which it is, how tall it is, and the run the line before it closed in, which it is laid out again from.
+struct LineAgain {
+    no: usize,
+    taken: TakenTall,
+    opened: usize,
 }
 // How tall a line is taken to be beside the floats: the strut at first, then as tall as it came to. Where that left its tall
 // content to the next line it is as tall as what is left (Chrome) — if the wider band that has does not bring the content back:
-// then it stays as tall as it was (`before`; Chrome and Firefox).
+// then it is as tall as that makes it, and no taller than it was (`before`), whatever is left on it (Chrome and Firefox).
 #[derive(Clone, Copy)]
 struct TakenTall {
+    // Whether it is as yet the strut, or what the line has come to since: as nothing laid out says otherwise.
+    guessed: bool,
     h: f64,
     before: Option<f64>,
     settled: bool,
+    // How far below the line before it starts, having had no room higher up; and how much was on it as it came to `h`.
+    down: f64,
+    held: f64,
 }
 impl TakenTall {
     fn of(h: f64) -> TakenTall {
-        TakenTall { h, before: None, settled: false }
+        TakenTall { guessed: false, h, before: None, settled: false, down: 0.0, held: f64::INFINITY }
+    }
+    fn guessed(h: f64) -> TakenTall {
+        TakenTall { guessed: true, ..TakenTall::of(h) }
     }
     // …next, the line having come to `h`: None where it stands as it is.
     fn next(self, h: f64, strut: f64) -> Option<TakenTall> {
+        let next = TakenTall { guessed: false, before: None, settled: false, ..self };
         match self.before {
-            Some(before) if h > self.h => Some(TakenTall { h: before, before: None, settled: true }),
+            Some(before) if h > self.h => Some(TakenTall { h: h.min(before), settled: true, ..next }),
             Some(_) if h < self.h => Some(TakenTall { h, ..self }),
-            None if h > self.h => Some(TakenTall::of(h)),
-            None if h < self.h && self.h > strut && !self.settled => Some(TakenTall { h, before: Some(self.h), settled: false }),
+            None if h > self.h => Some(TakenTall { h, ..next }),
+            None if h < self.h && self.h > strut && !self.settled => Some(TakenTall { h, before: Some(self.h), ..next }),
             _ => None,
         }
     }
 }
+// All that `lay_lines` has come to as it goes on to run `run`, with `floats` floats placed: each part is explained where it
+// declares it.
+struct KeptLines<'a> {
+    run: usize,
+    floats: usize,
+    line_rtl: bool,
+    indent_now: f64,
+    taken_tall: TakenTall,
+    cloned: [f64; 2],
+    line_lead: f64,
+    broken_wide: bool,
+    line_segs: Vec<crate::bidi::Placed>,
+    line_x: f64,
+    hang: f64,
+    hang_at: f64,
+    hang_no: u32,
+    hang_segs: usize,
+    hang_pre: f64,
+    wide_hang: bool,
+    hang_gap: Option<usize>,
+    pre_gap: Option<usize>,
+    total: f64,
+    dropped: f64,
+    lines: Vec<CountedLine>,
+    line_no: usize,
+    line_asc: f64,
+    line_desc: f64,
+    line_outer_min: f64,
+    line_hung: Hanging,
+    hung: usize,
+    line_placed: bool,
+    line_has_content: bool,
+    line_has_wbr: bool,
+    next_float: usize,
+    line_floats: usize,
+    floats_before: usize,
+    frags: Vec<Frag>,
+    open: Vec<OpenBox>,
+    line_frags: Vec<usize>,
+    line_empties: Vec<usize>,
+    line_hangs: Vec<usize>,
+    line_gaps: LineGaps,
+    line_pieces: Vec<LinePiece>,
+    last_piece: Option<(usize, bool)>,
+    texts: Vec<TextRow>,
+    pending_space: Option<PendingSpace>,
+    space_segs: usize,
+    after: After,
+    boundary_depth: usize,
+    unit_fits: bool,
+    last_oof: usize,
+    shy_pending: Option<PendingHyphen>,
+    first_line: Option<(f64, f64)>,
+    last_line: Option<(f64, f64)>,
+    reach: [f64; 2],
+    line_atomics: Vec<LineAtomic>,
+    atomics: Vec<PlacedAtomic>,
+    line_oofs: Vec<(usize, f64, f64, f64, u8, usize, bool)>,
+    under_line: Vec<(usize, f64, f64)>,
+    oofs: Vec<(usize, f64, f64, f64, bool)>,
+    over_line: Vec<usize>,
+    pending_oofs: Vec<PendingMarker>,
+    placed_floats: Vec<(usize, f64, f64)>,
+    on_first: Vec<usize>,
+    after_space: Vec<(usize, f64)>,
+    floats_under_line: Vec<(usize, &'a FloatBox)>,
+    forced_break: Option<(usize, u8)>,
+}
+// Lays the lines out from what is `kept` on, keeping what it comes to at run `keep`.
 #[allow(clippy::too_many_arguments)]
-fn lay_lines(
+fn lay_lines<'a>(
     runs: &[Run],
     run_texts: &[RunText],
     strut_lh: f64,
     strut_asc: f64,
     content_w: f64,
     floats: &mut Vec<FloatItem>,
-    inline_floats: &[FloatBox],
+    inline_floats: &'a [FloatBox],
     cl: f64,
     cr: f64,
     top: f64,
     style: LineStyle,
     tall: &[TakenTall],
+    keep: usize,
+    kept: &mut Option<KeptLines<'a>>,
 ) -> Option<Lines> {
     let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first, first_rubies, marker, cuts} = style;
     let plaintext = crate::bidi::is_plaintext(unicode_bidi);
@@ -3024,7 +3158,7 @@ fn lay_lines(
     let indent_first = !indent_spent;
     let indent_now = std::cell::Cell::new(if indent_first != indent_hanging { indent_px } else { 0.0 });
     // How tall the line the flow is on is taken to be beside the floats.
-    let taken_tall = std::cell::Cell::new(tall.first().copied().unwrap_or(TakenTall::of(strut_lh)));
+    let taken_tall = std::cell::Cell::new(tall.first().copied().unwrap_or(TakenTall::guessed(strut_lh)));
     let line_tall = || taken_tall.get().h;
     // The usable width of the line whose top is at `top + t` — the float band there, or the full content
     // width when there are no floats (kept exact, not `cr - cl`, so the no-float path never drifts) — less
@@ -3101,6 +3235,8 @@ fn lay_lines(
     // …and which the preserved one (`hang_pre`) did.
     let mut pre_gap: Option<usize> = None;
     let mut total = 0.0f64;
+    // How far the line being filled has gone down below floats it has no room beside (`drop_below_floats!`).
+    let mut dropped = 0.0f64;
     // …and each line box, from the content top — a line only where something made one (`on_line`) — kept only where a
     // line-clamp container counts them or columns break between them.
     let counts_lines = line_clamping() || on_strip();
@@ -3108,6 +3244,8 @@ fn lay_lines(
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
+    // …and the run the flow is in, and the one it was in as the last of them closed.
+    let (mut at_run, mut opened) = (0usize, 0usize);
     // The runs and their texts as the line the flow is on has them: on a first line a `::first-line` styles, in its fonts and
     // its case (`on_first_line`).
     let (mut styled, styled_texts) = on_first_line(runs, run_texts, first);
@@ -3158,15 +3296,17 @@ fn lay_lines(
     // there, as it would be laid out again to — `line_lead` moving what it holds, but tabs, which stop where they stood, and where no
     // float of its own has gone by the band it had.
     let (mut next_float, mut line_floats) = (0usize, 0usize);
+    // (…and how many floats there were before those with something ahead of them on the line)
+    let mut floats_before = floats.borrow().len();
     let tabbed = std::cell::OnceCell::new();
     let taller = |h: f64, t: f64, on_it: f64| {
         let taken = taken_tall.get();
         let has_tab = || run_texts.iter().flatten().any(|text| text.contains(&0x09));
-        if h <= taken.h || taken.before.is_some() || taken.settled || *tabbed.get_or_init(has_tab) {
+        if h <= taken.h || !taken.guessed || *tabbed.get_or_init(has_tab) {
             return;
         }
         let before = raw_band_l(t);
-        taken_tall.set(TakenTall::of(h));
+        taken_tall.set(TakenTall { h, ..taken });
         if overflows(on_it, line_w(t) - cloned.get()[1]) {
             taken_tall.set(taken);
         } else {
@@ -3179,6 +3319,33 @@ fn lay_lines(
                 taller($h, total, line_x - hang - hang_pre);
             }
         };
+    }
+    // …which does not stand where something taller has room beside the line's first pixel, though none beside all of it: a line is
+    // broken there first, and then beside as much as that comes to, whatever is left on it (Chrome and Firefox).
+    let broken_wide = std::cell::Cell::new(false);
+    let refused = |from: (&[Run], &[RunText], usize), pen: f64, t: f64, line: [f64; 2]| -> Option<()> {
+        let taken = taken_tall.get();
+        if !taken.guessed || broken_wide.get() || floats.borrow().is_empty() {
+            return Some(());
+        }
+        taken_tall.set(TakenTall { h: 0.0, ..taken });
+        let room = line_w(t) - cloned.get()[1] - pen;
+        taken_tall.set(taken);
+        // (…nor is it another line where it has as much room beside all of that)
+        let h = height_with(from, room, line)?;
+        let band = |h: f64| line_band(&floats.borrow(), top + t, h, cl, cr);
+        broken_wide.set(h > line[0] + line[1] && band(h) != band(taken.h));
+        Some(())
+    };
+    // Whether what ends at `$end` is past the line's `$band`, it and what comes after it from `$at` on in the run at hand.
+    macro_rules! no_room {
+        ($end:expr, $band:expr, $ri:expr, $at:expr) => {{
+            let over = overflows($end, $band);
+            if over {
+                refused((&now[$ri..], &now_texts[$ri..], $at), line_x, total, [line_asc, line_desc])?;
+            }
+            over
+        }};
     }
     macro_rules! may_end {
         () => {
@@ -3629,11 +3796,12 @@ fn lay_lines(
             }
             let line_h = line_asc + line_desc;
             taller!(line_h);
-            // (…and one that what came after goes past, for want of a place to break since it narrowed, is laid out as narrow from its start)
-            let started = tall.get(line_no).map_or(strut_lh, |taken| taken.h);
-            if on_line && line_tall() != started && overflows(line_x - hang - hang_pre, line_w(total)) {
-                return Some(Lines::Again(line_no, taken_tall.get()));
+            // (…and one that what came after goes past, for want of a place to break since it narrowed, is no such line either)
+            let outgrown = || taken_tall.get().guessed && line_tall() != strut_lh && overflows(line_x - hang - hang_pre, line_w(total));
+            if on_line && (broken_wide.get() || outgrown()) {
+                return Some(Lines::Again(LineAgain { no: line_no, taken: TakenTall { down: dropped, ..TakenTall::of(0.0) }, opened }));
             }
+            broken_wide.set(false);
             // (…how far its baseline is from the side it starts at)
             let line_base = if over_is_end { line_desc } else { line_asc };
             // …and those of what hangs from the line in an inline box: how far its baseline is below the line's over
@@ -3955,28 +4123,38 @@ fn lay_lines(
             }
             line_empties.clear();
             line_gaps.clear();
-            // (…where the macro closes the last line, nothing reads it after: the reset is for the line to come)
-            #[allow(unused_assignments)]
-            {
-                (hang_gap, now, now_texts, line_floats) = (None, runs, run_texts, next_float);
-            }
             if on_line && counts_lines {
                 lines.push(CountedLine { top: total, baseline: total + line_base, bottom: total + line_h });
             }
             if on_line && line_h != line_tall() && !floats.borrow().is_empty() {
-                let band = |h: f64| line_band(&floats.borrow(), top + total, h, cl, cr);
-                if let Some(next) = taken_tall.get().next(line_h, strut_lh).filter(|next| band(next.h) != band(line_tall())) {
-                    return Some(Lines::Again(line_no, next));
+                // (…beside one of its own or not, which goes under it where it is laid out again with less room)
+                let beside = |floats: &[FloatItem], next: f64| [next, line_tall()].map(|h| line_band(floats, top + total, h, cl, cr));
+                let narrows = |next: &TakenTall| {
+                    let floats = floats.borrow();
+                    [&floats[..floats_before], &floats[..]].iter().any(|floats| matches!(beside(floats, next.h), [then, now] if then != now))
+                };
+                if let Some(next) = taken_tall.get().next(line_h, strut_lh).filter(narrows) {
+                    let held = line_x - hang - hang_pre + indent_now.get() + cloned.get()[1];
+                    return Some(Lines::Again(LineAgain { no: line_no, taken: TakenTall { down: dropped, held, ..next }, opened }));
                 }
             }
             total += line_h;
             line_no += 1;
-            taken_tall.set(tall.get(line_no).copied().unwrap_or(TakenTall::of(strut_lh)));
+            taken_tall.set(tall.get(line_no).copied().unwrap_or(TakenTall::guessed(strut_lh)));
+            // (…where the macro closes the last line, nothing reads it after: the reset is for the line to come)
+            #[allow(unused_assignments)]
+            {
+                (hang_gap, now, now_texts, line_floats, dropped, opened) = (None, runs, run_texts, next_float, 0.0, at_run);
+            }
             next_line_indent(!$wrap); // a soft wrap is not a forced break
             line_lead.set(0.0);
             for (ci, f) in floats_under_line.drain(..) {
                 let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
                 placed_floats.push((ci, x, y));
+            }
+            #[allow(unused_assignments)] // (as above)
+            {
+                floats_before = floats.borrow().len();
             }
         }};
     }
@@ -4085,32 +4263,46 @@ fn lay_lines(
     // it (§9.5), growing the block by the gap. A line holding only an inline box's EDGES is such a line too, and
     // Chrome leaves the edge on it and sends the content below the float at its left, so that line closes first
     // (a wrap) and the fresh one drops (x 0, where overflowing in place gave 35).
-    // `$w` is what has to fit, open edges included; the indent is added here, as the band leaves it out.
+    // `$w` is what has to fit, open edges included; the indent is added here, as the band leaves it out. One laid out again goes on
+    // from where it had got to, and one that has no room there for being as tall as it came to is broken anew further down (Chrome
+    // and Firefox).
+    macro_rules! go_down {
+        ($by:expr) => {{
+            let by: f64 = $by;
+            if by > 0.0 {
+                // (…and what the line noted for its reordering — its isolates and edges, none of them content —
+                // with the band it moves to)
+                let was = band_l!(total);
+                total += by;
+                dropped += by;
+                let shift = band_l!(total) - was;
+                for p in &mut line_segs {
+                    p.at += shift;
+                    p.to += shift;
+                }
+            }
+        }};
+    }
     macro_rules! drop_below_floats {
         ($w:expr) => {{
             let (mut w, waiting) = ($w, unplaced(&open));
             // (…from where the pen stands on an edge-only line: a negative edge moves it back, and a word behind
             // one fits a band its width alone does not.)
             let used = if line_placed { line_x } else { 0.0 };
-            if !floats.borrow().is_empty() && !line_has_content && overflows(used + w, band_w!(total)) {
-                let fy = top + total;
-                let taken = || indent_now.get() + cloned.get()[1];
-                if line_fit_y(&floats.borrow(), fy, w + taken(), cl, cr, line_tall()) > fy {
-                    if line_placed {
-                        soft_break!();
-                        w += unplaced(&open) - waiting; // (…the edges the fresh line has again)
-                    }
-                    let fy = top + total;
-                    let at = line_fit_y(&floats.borrow(), fy, w + taken(), cl, cr, line_tall());
-                    if at > fy {
-                        // (…and what the line noted for its reordering — its isolates and edges, none of them content —
-                        // with the band it moves to)
-                        let was = band_l!(total);
-                        total += at - fy;
-                        let shift = band_l!(total) - was;
-                        for p in &mut line_segs {
-                            p.at += shift;
-                            p.to += shift;
+            if !floats.borrow().is_empty() && !line_has_content {
+                go_down!(taken_tall.get().down - dropped);
+                if overflows(used + w, band_w!(total)) {
+                    let fits_at = |fy: f64, w: f64| line_fit_y(&floats.borrow(), fy, w + indent_now.get() + cloned.get()[1], [cl, cr], taken_tall.get(), strut_lh);
+                    if fits_at(top + total, w) > top + total {
+                        if line_placed {
+                            soft_break!();
+                            w += unplaced(&open) - waiting; // (…the edges the fresh line has again)
+                            go_down!(taken_tall.get().down - dropped);
+                        }
+                        let at = fits_at(top + total, w);
+                        if at > top + total {
+                            go_down!(at - top - total);
+                            taken_tall.set(TakenTall { down: dropped, ..TakenTall::guessed(strut_lh) });
                         }
                     }
                 }
@@ -4164,7 +4356,60 @@ fn lay_lines(
         }};
     }
 
-    for ri in 0..runs.len() {
+    // What is kept of where the flow has got to, by `$do`: every `let mut` above that outlives a run — one left out has a line laid
+    // out again go on from what it was at the start.
+    macro_rules! state {
+        ($do:ident) => {
+            $do!(
+                line_segs, line_x, hang, hang_at, hang_no, hang_segs, hang_pre, wide_hang, hang_gap, pre_gap,
+                total, dropped, lines, line_no, line_asc, line_desc, line_outer_min, line_hung, hung, line_placed,
+                line_has_content, line_has_wbr, next_float, line_floats, floats_before, frags, open, line_frags,
+                line_empties, line_hangs, line_gaps, line_pieces, last_piece, texts, pending_space, space_segs,
+                after, boundary_depth, unit_fits, last_oof, shy_pending, first_line, last_line, reach,
+                line_atomics, atomics, line_oofs, under_line, oofs, over_line, pending_oofs, placed_floats,
+                on_first, after_space, floats_under_line, forced_break
+            )
+        };
+    }
+    macro_rules! keep {
+        ($($name:ident),*) => {
+            KeptLines {
+                run: at_run,
+                floats: floats.borrow().len(),
+                line_rtl: line_rtl.get(),
+                indent_now: indent_now.get(),
+                taken_tall: taken_tall.get(),
+                cloned: cloned.get(),
+                line_lead: line_lead.get(),
+                broken_wide: broken_wide.get(),
+                $($name: $name.clone()),*
+            }
+        };
+    }
+    if let Some(kept) = kept {
+        macro_rules! go_on {
+            ($($name:ident),*) => {
+                ($($name),*) = ($(kept.$name.clone()),*)
+            };
+        }
+        state!(go_on);
+        line_rtl.set(kept.line_rtl);
+        indent_now.set(kept.indent_now);
+        taken_tall.set(kept.taken_tall);
+        cloned.set(kept.cloned);
+        line_lead.set(kept.line_lead);
+        broken_wide.set(kept.broken_wide);
+        opened = kept.run;
+        if line_no > 0 {
+            (now, now_texts) = (runs, run_texts);
+        }
+    }
+    let from = kept.as_ref().map_or(0, |kept| kept.run);
+    for ri in from..runs.len() {
+        at_run = ri;
+        if ri == keep && keep > from {
+            *kept = Some(state!(keep));
+        }
         if runs[ri].kind != RUN_CLOSE {
             end_forced_line!();
         }
@@ -4214,7 +4459,7 @@ fn lay_lines(
                 if empty && (last_oof > frags[own].run || flushes && awaits_content(&open, &runs[ri + 1..], &run_texts[ri + 1..])) {
                     let ow = unplaced(&open);
                     let (end, space) = before_space!(0.0);
-                    unit_fits = !overflows(end + ow + glued!(ri - 1, After::Nothing, Some(space)), band_w!(total));
+                    unit_fits = !no_room!(end + ow + glued!(ri - 1, After::Nothing, Some(space)), band_w!(total), ri, 0);
                     if !unit_fits {
                         place_pending_space!();
                         take_break!();
@@ -4552,7 +4797,7 @@ fn lay_lines(
                             }
                             unit_fits = true;
                         }
-                        if breaks && (has_body || unit > 0.0) && overflows(line_x + pending_w + ow + unit, room) {
+                        if breaks && (has_body || unit > 0.0) && no_room!(line_x + pending_w + ow + unit, room, ri, 0) {
                             // The collapsed space still pending goes down first, as a HANG: it counts as placed
                             // where the flow met it, and that placement ends any run of preserved spaces before
                             // it — dropped with the line instead, the wrapped line would be aligned as if they
@@ -4634,13 +4879,7 @@ fn lay_lines(
                                             // starts — so the unit is the segment alone)
                                             if seg_end > from {
                                                 let seg_w = measure_at(run, &text[from..seg_end], band_l!(total) + line_x)?;
-                                                if overflows(seg_w, band_w!(total)) {
-                                                    let fy = top + total;
-                                                    let at = line_fit_y(&floats.borrow(), fy, seg_w + indent_now.get() + cloned.get()[1], cl, cr, line_tall());
-                                                    if at > fy {
-                                                        total += at - fy;
-                                                    }
-                                                }
+                                                drop_below_floats!(seg_w);
                                             }
                                         }
                                     }
@@ -4932,9 +5171,10 @@ fn lay_lines(
                         let glued_on = !space_before && !opens;
                         let fills = line_has_content
                             && (break_all || wrap_mode != 0 && glued_on)
-                            && band.is_some_and(|b| {
-                                overflows(line_x + unplaced(&open) + width + glued_tail, b)
-                            });
+                            && match band {
+                                Some(b) => no_room!(line_x + unplaced(&open) + width + glued_tail, b, ri, start),
+                                None => false,
+                            };
                         // (…where break-all's rules glue it, or its boundary does not wrap, an `overflow-wrap` breaks it all the same,
                         // the two having no line that holds them; an ideographic space hangs)
                         let glued_break = fills && glued_on && (!break_all || wrap_mode >= 4) && text[start] != IDEOGRAPHIC_SPACE;
@@ -5071,7 +5311,7 @@ fn lay_lines(
                                             go_on_restyled!('text, u);
                                         }
                                         let mut pen = line_x + unplaced(&open) + cw;
-                                        let broke = (may_end!()) && may_break && overflows(pen + next_w, band_w!(total)) && (held.is_some() || overflows(pen + hy, band_w!(total)));
+                                        let broke = (may_end!()) && may_break && no_room!(pen + next_w, band_w!(total), ri, u) && (held.is_some() || overflows(pen + hy, band_w!(total)));
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
@@ -5087,7 +5327,7 @@ fn lay_lines(
                                     } else {
                                         // (…an ideographic space alone hangs with the preserved ones before it)
                                         let hanging = if cw == past_end { hang_pre } else { 0.0 };
-                                        let broke = (may_end!()) && may_break && overflows(line_x + ow_now + cw - past_end - hanging + glued, band_w!(total));
+                                        let broke = (may_end!()) && may_break && no_room!(line_x + ow_now + cw - past_end - hanging + glued, band_w!(total), ri, u);
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
@@ -5177,7 +5417,7 @@ fn lay_lines(
                             // (…asked of the whole unit, where the word goes on in the runs after it)
                             let decides = !no_wrap && if may_end!() { may_break } else { !floats.borrow().is_empty() };
                             let width_glued = width + if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, after.text(&text[..i], within, !no_wrap), None) } else { space_after };
-                            if !no_wrap && (may_end!()) && may_break && overflows(line_x + ow + width_glued, band_w!(total)) {
+                            if !no_wrap && (may_end!()) && may_break && no_room!(line_x + ow + width_glued, band_w!(total), ri, start) {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 go_on_restyled!('text, start);
                                 broke = true;
@@ -5260,7 +5500,7 @@ fn lay_lines(
                 // — has to fit beside it, and goes with it where it does not (…none after a ruby whose base ends in a space).
                 let beside = !spaced && (may_break_here && (may_end!()) || !space_is_hard && outer_wraps);
                 let mut glued = if beside { glued!(ri, ends_in, None) } else { 0.0 };
-                if may_break_here && (may_end!()) && overflows(line_x + ow + width + glued, band_w!(total)) {
+                if may_break_here && (may_end!()) && no_room!(line_x + ow + width + glued, band_w!(total), ri, 0) {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                     // (…on a line of the block's own style, after a styled first one: both as they are there)
@@ -5406,6 +5646,7 @@ fn lay_lines(
                 if line_placed {
                     line_lead.set(line_lead.get() + lead);
                 } else {
+                    floats_before = floats.borrow().len();
                     // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move)
                     for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                         let f = &mut frags[fi];
@@ -5881,6 +6122,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
 // alone (`note_white!`) — `rel` the relative offset of the inlines around it, `levels` its bidi level
 // and those either side, `item` which of the line's reordered stretches it is, `follows` whether anything on the line is
 // before it, `hung` the vertical alignment it has and `gaps` which of the line's justification gaps its word has (`LineGaps::piece`).
+#[derive(Clone)]
 struct LinePiece {
     run: usize,
     start: usize,
@@ -5899,6 +6141,7 @@ struct LinePiece {
 // An out-of-flow marker waiting on an inline's unplaced opening edge (`line_layout`): its record, the relative offset of
 // the inlines around it, how many inlines are open around it, the pen and line it was written at, and whether its box is
 // block-level.
+#[derive(Clone)]
 struct PendingMarker {
     ci: usize,
     rx: f64,
@@ -5915,6 +6158,7 @@ struct PendingMarker {
 // are the LINE's, not the box's: a baseline-aligned box needs `line_base`, one hanging from a line EDGE
 // (`vertical-align: top` / `bottom`) needs `line_h` instead, and neither can be recovered afterwards because
 // the line is gone by then.
+#[derive(Clone)]
 struct PlacedAtomic {
     run: usize,
     x: f64,
@@ -5931,6 +6175,7 @@ struct PlacedAtomic {
 // …and an atomic on the line being laid out: its run, where it is, how many gaps are before it and in it (`LineGaps::ruby`), its
 // place among the line's items, the box it is hung in, how far its margin box starts from there, and whether it is in a
 // right-to-left text.
+#[derive(Clone)]
 struct LineAtomic {
     run: usize,
     x: f64,
@@ -6588,17 +6833,18 @@ fn band_beside(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> Op
 fn float_edges(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
     edges_beside(items, y, h, left, right, |f, _, _| Some([f.left, f.right]))
 }
-// …by what `reach` says a float takes from the one height to the other: none for nothing.
+// …by what `reach` says a float takes from the one height to the other, of a line of no height as good as none: none for nothing.
 fn edges_beside(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64, reach: impl Fn(&FloatItem, f64, f64) -> Option<[f64; 2]>) -> (f64, f64) {
     let mut l = left;
     let mut r = right;
     let bottom = y + h.max(1.0);
+    let down_to = y + h.max(1.0 / 64.0);
     for f in items {
         // (…one of no width narrows nothing, wherever it is: Chrome, Firefox)
         if f.bottom <= y || f.top >= bottom || f.right <= f.left {
             continue;
         }
-        let Some([from, to]) = reach(f, y, bottom) else { continue };
+        let Some([from, to]) = reach(f, y, down_to) else { continue };
         if f.side == FLOAT_LEFT {
             if to > l {
                 l = to;
@@ -6617,14 +6863,25 @@ fn float_fit_y(items: &[FloatItem], y: f64, w: f64, left: f64, right: f64, h: f6
     fit_y(y, w, exceeds, [left, right], |at| float_band(items, at, h, left, right), |at| next_float_bottom(items, at))
 }
 // …and where a line too narrow for its first word starts: beside a shape it widens anywhere, and is tried a px further down each
-// time (Chrome and Firefox) — or, past a hundred thousand of them, as many more.
-fn line_fit_y(items: &[FloatItem], y: f64, w: f64, left: f64, right: f64, h: f64) -> f64 {
+// time (Chrome and Firefox) — or, past a hundred thousand of them, as many more. One that had come to more than its strut has as
+// little as that again further down: from where it holds less than it `held`, which made it as tall.
+fn line_fit_y(items: &[FloatItem], y: f64, w: f64, [left, right]: [f64; 2], taken: TakenTall, strut: f64) -> f64 {
+    let h = taken.h;
+    let band = |at: f64| {
+        let tall = line_band(items, at, h, left, right);
+        let holds = |w: f64, (l, r): (f64, f64)| !overflows(w, r - l);
+        if at > y && h > strut && !holds(w, tall) && !holds(taken.held, line_band(items, at, 0.0, left, right)) {
+            line_band(items, at, strut, left, right)
+        } else {
+            tall
+        }
+    };
     let next = |at: f64| {
         let below = next_float_bottom(items, at);
         let shaped = items.iter().any(|f| f.shape.is_some() && f.top < at + h.max(1.0) && f.bottom > at);
         if shaped { below.min(at + ((at - y) / 1e5).max(1.0)) } else { below }
     };
-    fit_y(y, w, overflows, [left, right], |at| line_band(items, at, h, left, right), next)
+    fit_y(y, w, overflows, [left, right], band, next)
 }
 // …each by its own measure (`too_wide`), its own band and where the next place to try is.
 fn fit_y(y: f64, w: f64, too_wide: fn(f64, f64) -> bool, [left, right]: [f64; 2], band: impl Fn(f64) -> (f64, f64), next: impl Fn(f64) -> f64) -> f64 {

@@ -347,7 +347,8 @@ fn reach([a, b]: [[f64; 2]; 2], grown: f64, top: f64, bottom: f64) -> Option<[f6
     (out[0] <= out[1]).then_some(out)
 }
 // The rows of an image's `pixels`, laid at `at` over `size` of the margin box, as the lines of the float's flow meet them — grown
-// by whole pixels, as both engines do.
+// by the whole margin along each, and by whole pixels round its ends (Chrome and Firefox, of whom the one has a margin of part of a
+// pixel larger and the other smaller).
 fn rows(pixels: &Opaque, frame: &Frame, at: [f64; 2], size: [f64; 2], grown: f64) -> Option<Extents> {
     // (…the frame's own rows, each from its first opaque pixel to its last)
     let vertical = is_vertical(frame.wm);
@@ -372,14 +373,13 @@ fn rows(pixels: &Opaque, frame: &Frame, at: [f64; 2], size: [f64; 2], grown: f64
     if own.iter().all(Option::is_none) {
         return None;
     }
-    let around = (grown / step).ceil().clamp(0.0, frame.logical()[1] / step + 1.0) as usize;
+    let around = (grown / step + 1e-6).floor().clamp(0.0, frame.logical()[1] / step + 1.0) as usize;
     let mut rows = vec![[f64::INFINITY, f64::NEG_INFINITY]; count + 2 * around];
     for (j, own) in own.iter().enumerate() {
         let Some([first, last]) = *own else { continue };
         for (k, row) in rows[j..=j + 2 * around].iter_mut().enumerate() {
             let d = k.abs_diff(around) as f64 * step;
-            let reach = grown.ceil();
-            let more = if d == 0.0 { reach } else { (reach * reach - d * d).max(0.0).sqrt().floor() };
+            let more = if d == 0.0 { grown } else { (grown * grown - d * d).max(0.0).sqrt().floor() };
             *row = meet(*row, [left + first as f64 * across - more, left + last as f64 * across + more]);
         }
     }

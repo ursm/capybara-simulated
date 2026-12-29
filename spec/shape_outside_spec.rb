@@ -15,6 +15,7 @@ require_relative 'support/layout_golden'
 #   height are the same as the element's used content box size" (Firefox; Chrome has it at its natural size);
 # - a box that starts a formatting context keeps clear of the margin box (Chrome; Firefox lets it in to the shape), and so does
 #   another float, which goes as high as it can (Firefox; Chrome takes one written in a line below it where the line is beside);
+# - a margin of part of a pixel round an image is as large as it is (Chrome has the next whole one, Firefox the one before);
 # - a shape of no width is where its edges are (Firefox: "the shape's edges are still used"), and one of no height nowhere
 #   (Chrome: "a horizontal line").
 RSpec.describe 'shape-outside' do
@@ -74,6 +75,7 @@ RSpec.describe 'shape-outside' do
     'a diagonal gradient'                      => 'shape-outside:linear-gradient(45deg, #000 50%, transparent 50%)',
     'a radial gradient'                        => 'shape-outside:radial-gradient(circle at 0 0, #000 60px, transparent 60px)',
     'an image'                                 => "shape-outside:#{half}",
+    'an image and a margin of part of a px'    => "margin-right:40px;shape-outside:#{half};shape-margin:10.5px",
     'an image and a margin'                    => "margin-right:40px;shape-outside:#{half};shape-margin:10px",
     'an image in the content box'              => "padding:20px;shape-outside:#{half}",
     'an image smaller than the box'            => "shape-outside:#{small}",
@@ -108,6 +110,22 @@ RSpec.describe 'shape-outside' do
     expect_layout_golden %(<div style="width:200px;font:10px/20px Arial">#{shape}mmmmm mmmmm mm #{image.call(90)} mmm</div>)
     # (…beside a float with no shape too: it lies below the line as tall as its text is)
     expect_layout_golden %(<div style="width:200px;font:10px/20px Arial"><div style="float:left;width:20px;height:25px"></div><div style="float:left;clear:left;width:60px;height:100px"></div>mmm #{image.call(60)} mmm</div>)
+    # (…it is broken beside its first pixel, and then beside as much as that comes to, though its tall content goes to the next)
+    corner = %(<div style="float:left;width:118px;height:66px;shape-outside:polygon(0 0,100% 100%,0 100%)"></div><div style="float:right;width:63px;height:52px;shape-outside:circle()"></div>)
+    [100, 142, 156].each do |width|
+      tall = '<span style="display:inline-block;width:25px;height:28px"></span><b style="line-height:47px">mm mm</b>'
+      expect_layout_golden %(<div style="width:289px;font:10px/20px Arial">#{corner}<span style="display:inline-block;width:#{width}px;height:5px"></span> #{tall}</div>)
+    end
+    # (…tried a px further down where it has no room as tall as that, and there broken beside its first pixel again; a float amid it
+    # placed as in what is left of it; and as tall as it last came to where it comes to and fro)
+    wedge = ->(width, height) { %(<div style="float:left;width:#{width}px;height:#{height}px;shape-outside:polygon(0 0,100% 100%,0 100%)"></div>) }
+    solid = ->(side, width, height) { %(<div style="float:#{side};width:#{width}px;height:#{height}px"></div>) }
+    light = '<b style="line-height:15px;border:1px solid">mm mm</b>'
+    expect_layout_golden %(<div style="width:232px;font:10px/20px Arial">#{solid.('right', 73, 48)}#{wedge.(117, 51)}wwwwwww wwwwwww <span style="display:inline-block;width:48px;height:58px"></span></div>)
+    ahead, amid, heavy = solid.('left', 112, 52), solid.('left', 27, 20), light.sub('15', '26')
+    expect_layout_golden %(<div style="width:294px;font:10px/20px Arial;white-space:pre-wrap">#{ahead}#{wedge.(79, 66)}\t#{light}<span style="display:inline-block;width:51px;height:20px"></span>m \tii #{amid}\t#{heavy}</div>)
+    fro = "#{solid.('right', 106, 29)}#{solid.('left', 81, 43)}#{solid.('left', 33, 20).sub('float', 'clear:left;float')}#{wedge.(150, 66)}"
+    expect_layout_golden %(<div style="width:270px;font:10px/20px Arial">#{fro}wwwwwww wwwwwww m m m mmmm mmmm mmmm mmmm mmmm mm mm mm <span style="display:inline-block;width:16px;height:43px;vertical-align:top"></span> m m m m <span style="font-size:8px;padding:0 3px">mm </span> <b style="line-height:50px;border:1px solid">mm mm</b></div>)
     # (…and a word that has begun before the line is as tall as that goes to the next with the rest of it)
     expect_layout_golden %(<div style="width:100px;font:10px/20px Arial"><div style="float:right;width:10px;height:56px"></div><div style="float:right;clear:right;width:60px;height:40px"></div> <b style="font-weight:400;line-height:36px">mmmmmm mm</b>mmmm</div>)
   end
@@ -235,5 +253,23 @@ RSpec.describe 'shape-outside' do
       expect(after.call('{shapeImageThreshold: 1}')).to eq([0] * 5)
       expect(after.call("{shapeImageThreshold: '', width: '50px'}")).to match([10, 20, 30, 40, 50].map {|x| be_within(1).of(x) })
     end
+  end
+
+  # (…a line that comes to be taller than it was taken to be laid out again with what comes after it, not the block from its start.
+  # The process's CPU time, the best of three of each size taken by turns: 8 times as many take 6 to 11 times as long, and 50 to 60
+  # times from the start.)
+  it 'lays out lines beside shapes in time linear in their number' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><div id="d" style="font: 14px/20px Arial"></div>']] })
+    session.visit '/'
+    message = '<i style="float: left; width: 40px; height: 40px; margin: 4px; shape-outside: circle()"></i>Lorem ipsum dolor <img style="width: 24px; height: 24px"> ' \
+              'sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua '
+    time = ->(n) {
+      session.execute_script("d.innerHTML = `#{message}`.repeat(#{n}); d.offsetHeight")
+      began = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      session.evaluate_script("(d.style.width = d.style.width == '600px' ? '601px' : '600px', d.offsetHeight)")
+      Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - began
+    }
+    small, large = Array.new(3) { [time.(50), time.(400)] }.transpose.map(&:min)
+    expect(large / small).to be < 24
   end
 end

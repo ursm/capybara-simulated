@@ -87,7 +87,7 @@ pub(super) fn gaps_of(gaps: &[LineGap], among: [usize; 2], start: usize, end: us
 }
 
 // The gaps of the line being laid out, in the order of its content. None of one nothing justifies, which pays nothing for them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct LineGaps {
     on: bool,
     placed: Vec<LineGap>,
