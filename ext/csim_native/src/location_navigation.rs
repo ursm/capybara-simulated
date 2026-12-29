@@ -21,7 +21,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "navigateByOpen", navigate_by_open_op);
     register(scope, ns, "navigateToFragment", navigate_to_fragment_op);
     register(scope, ns, "reloadDocument", reload_document_op);
-    register(scope, ns, "navigatesInPlace", navigates_in_place_op);
+    register(scope, ns, "replacesEntry", replaces_entry_op);
     register(scope, ns, "navigationNavigate", navigation_navigate_op);
     register(scope, ns, "askOfPlanned", ask_of_planned_op);
     register(scope, ns, "askOfPagePlan", ask_of_page_plan);
@@ -118,7 +118,7 @@ fn location_part_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Funct
 }
 
 // A navigation's history handling (HTML "navigate", `historyHandling`): `Auto` replaces the entry of a document at that URL
-// already (navigables.rs `navigates_in_place`) and pushes one after any other, `Push` a script's asked for by name
+// already (navigables.rs `replaces_entry`) and pushes one after any other, `Push` a script's asked for by name
 // (`navigation.navigate(url, {history: 'push'})`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Handling {
@@ -260,13 +260,14 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     if [cid, initiator].iter().any(|&r| !realm(scope, cid).navigables.fully_active(r)) {
         return Some(());
     }
-    let replace = match begun.handling {
-        Handling::Auto => realm(scope, cid).navigates_in_place(Some(initiator), cid, &begun.url),
-        handling => handling == Handling::Replace,
+    let arena = realm(scope, cid);
+    let (in_place, replace) = match begun.handling {
+        Handling::Auto => (arena.navigates_in_place(Some(initiator), cid, &begun.url), arena.replaces_entry(Some(initiator), cid, &begun.url)),
+        handling => (handling == Handling::Replace, handling == Handling::Replace),
     };
     // (…a declarative refresh to the document's own URL a reload to it: Chrome 159 and Firefox 162, HTML's a `replace`)
     let refreshed = begun.initiator.is_none() && replace && realm(scope, cid).location.href() == begun.url;
-    let kind = if refreshed { "reload" } else if replace { "replace" } else { "push" };
+    let kind = if refreshed { "reload" } else if in_place { "replace" } else { "push" };
     // (…what the navigation takes of the document that begins it — the Referer it sends, its policy container, a `blob:` URL's
     // blob — taken ahead of the listeners it is told to and asked by, which may change its policy and revoke the blob: Chrome
     // 159, Firefox 162. A frame's blob its container's to carry: `carry_blob`)
@@ -407,13 +408,13 @@ fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     rv.set_bool(fragment(scope, cid, &url, Handling::replacing(args.get(1).is_true()), cid).unwrap_or(false));
 }
 
-// __dom.navigatesInPlace(source, target, url) -> navigables.rs `navigates_in_place`, of a navigation the host makes: a form's,
+// __dom.replacesEntry(source, target, url) -> navigables.rs `replaces_entry`, of a navigation the host makes: a form's,
 // by realm `source`'s document, or — null — the user's.
-fn navigates_in_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn replaces_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let source = if args.get(0).is_null() { None } else { args.get(0).int32_value(scope) };
     let target = args.get(1).int32_value(scope).unwrap_or(0);
     let url = args.get(2).to_rust_string_lossy(scope);
-    rv.set_bool(dom(scope).arena.navigates_in_place(source, target, &url));
+    rv.set_bool(dom(scope).arena.replaces_entry(source, target, &url));
 }
 
 // __dom.reloadDocument(): HTML's Location `reload()` — a frame's planned for the host as its navigation is — and a top-level

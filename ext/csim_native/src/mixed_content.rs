@@ -86,6 +86,24 @@ impl RealmArena {
     pub(crate) fn mixed_content_refused(&self, realm: i32, url: &str, destination: &str) -> bool {
         !upgradeable(destination) && self.mixed_content_blocked(realm, url)
     }
+    // The URL a navigation of realm `target`'s navigable to `url` by realm `source`'s document has its request made of in its
+    // place, none where it is made of `url` (navigate.rs `mixed_content`).
+    pub(crate) fn upgraded_navigation(&self, source: i32, target: i32, url: &str) -> Option<String> {
+        if !insecure(url) {
+            return None;
+        }
+        let above = self.ancestor_realms(target);
+        if !std::iter::once(&source).chain(&above).any(|&r| self.upgrades_by_itself(r)) {
+            return None;
+        }
+        let upgrading = Upgrading { loopback_stand_in: self.loopback_stand_in(source) };
+        let origin = |r: i32| self.realm_state(r).map(|s| s.location.origin());
+        let verdict = match above.is_empty() {
+            true => upgrading.navigation(url, origin(source), false),
+            false => judge(url, "iframe", above.iter().filter_map(|&r| origin(r)), Some(upgrading)),
+        };
+        if let Verdict::Upgraded(url) = verdict { Some(url) } else { None }
+    }
     // …for the image element `el`, one that is blocked: selected by a `srcset` or a `<picture>` (Fetch's initiator
     // "imageset").
     pub(crate) fn mixed_image_set(&self, realm: i32, el: NodeId, url: &str) -> bool {

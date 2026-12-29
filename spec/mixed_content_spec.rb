@@ -227,6 +227,40 @@ RSpec.describe 'mixed content', :every_host_local do
       session.within_frame('fr') { expect(session.evaluate_script('[location.href, history.state]')).to eq(['https://a.test/x.html', 'kept']) }
     end
 
+    # (…where HTML compares the URL as it was written, and pushes: Chrome 159 and Firefox 162, which tell `navigation` of a `push`)
+    {
+      'the page by a link'             => ['', "make('a', {href: at}).click()"],
+      'the page by its location'       => ['', 'location.href = at'],
+      'a frame by a link'              => ['f', "make('a', {href: at, target: 'f'}).click()"],
+      'a frame by its location'        => ['f', 'frames[0].location.href = at'],
+      'a frame by its src'             => ['f', "document.querySelector('iframe').src = at"]
+    }.each do |what, (target, js)|
+      ['', '#x'].each do |fragment|
+        it "replaces the entry of #{what} at https:, gone to over http: again#{' at its fragment' unless fragment.empty?}" do
+          at = "http://a.test/x.html#{fragment}"
+          if target.empty?
+            upgrading << '/x.html'
+            session.visit at.sub('http:', 'https:')
+          else
+            session.visit 'https://a.test/'
+            session.execute_script("document.body.insertAdjacentHTML('beforeend', `<iframe name=f src='${arguments[0]}'></iframe>`)", at)
+          end
+          session.has_no_css?('absent')
+          requests.clear
+          before = session.evaluate_script('history.length')
+          session.execute_script(<<~JS, target, at)
+            const [target, at] = arguments;
+            const make = (name, members) => document.body.appendChild(Object.assign(document.createElement(name), members));
+            (target ? frames[0] : window).navigation.onnavigate = (e) => { sessionStorage.kind = e.navigationType; };
+            #{js};
+          JS
+          session.has_no_css?('absent')
+          expect(session.evaluate_script('[history.length, sessionStorage.kind]')).to eq([before, 'push'])
+          expect(requests).to eq(['https /x.html'])
+        end
+      end
+    end
+
     it "gives a service worker's own answer the URL it was offered" do
       register 'http://localhost'
       expect(told("fetch('http://b.test/x').then((r) => say(r.url), (e) => say(e.name))", 'http://localhost')).to eq(['https://b.test/x'])

@@ -1496,21 +1496,22 @@ const ATTR_NAV_NO_ENTRY: u32 = 0;
 const ATTR_NAV_FRAGMENT: u32 = 1;
 const ATTR_NAV_PUSH: u32 = 2;
 const ATTR_NAV_REPLACE: u32 = 3;
-// __dom.frameAttributesNavigate(container) -> `[ATTR_NAV_*, url]`, `url` what the navigation goes to, its `srcdoc`'s
-// about:srcdoc, about:blank for none. Replaced where its document is not completely loaded (HTML "navigate an iframe or
-// frame"), and where the URL is its document's own and of its origin (HTML "navigate", `auto`): `f.src = f.src` loads again
-// and adds nothing, nor does a `srcdoc` set on one at about:srcdoc (Chrome and Firefox, `h` flat).
+// __dom.frameAttributesNavigate(container) -> `[ATTR_NAV_*, url, kind]`, `url` what the navigation goes to, its `srcdoc`'s
+// about:srcdoc, about:blank for none, `kind` what the frame's `navigation` is told it is (navigables.rs `replaces_entry`).
+// Replaced where its document is not completely loaded (HTML "navigate an iframe or frame"), and where the URL is its
+// document's own and of its origin (HTML "navigate", `auto`): `f.src = f.src` loads again and adds nothing, nor does a
+// `srcdoc` set on one at about:srcdoc (Chrome and Firefox, `h` flat).
 fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, code: u32, url: &str| {
-        let items = [v8::Integer::new_from_unsigned(scope, code).into(), crate::subresource_obtain::text(scope, url)];
+    let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, code: u32, url: &str, kind: &str| {
+        let items = [v8::Integer::new_from_unsigned(scope, code).into(), crate::subresource_obtain::text(scope, url), crate::subresource_obtain::text(scope, kind)];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     };
-    let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
+    let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "", "") };
     let doc = crate::node_handle::document_nid(scope, args.get(0));
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    let Some(realm) = arena.frame_realm(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
-    let Some(node) = arena.get(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
+    let Some(realm) = arena.frame_realm(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "", "") };
+    let Some(node) = arena.get(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "", "") };
     let srcdoc = srcdoc(node).is_some();
     let src = attribute_src(arena, container).filter(|s| !s.is_empty() && !srcdoc);
     let root = arena.root_of(container);
@@ -1529,11 +1530,12 @@ fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     // about: one's opaque URL origin none of its own)
     let inherits = here.starts_with("about:") || origin.as_ref().is_some_and(|o| *o == served);
     if !srcdoc && inherits && crate::url_ops::is_fragment_navigation(&here, &url) {
-        return answer(scope, rv, ATTR_NAV_FRAGMENT, &url);
+        return answer(scope, rv, ATTR_NAV_FRAGMENT, &url, "");
     }
     let loaded = arena.realm_document(realm).is_none_or(|d| arena.document_states.lifecycle(d).is_completely_loaded());
-    let replace = !loaded || (here == url && origin.is_none_or(|o| o == served));
-    answer(scope, rv, if replace { ATTR_NAV_REPLACE } else { ATTR_NAV_PUSH }, &url);
+    let in_place = !loaded || (here == url && origin.is_none_or(|o| o == served));
+    let code = if in_place || arena.replaces_entry(Some(cid), realm, &url) { ATTR_NAV_REPLACE } else { ATTR_NAV_PUSH };
+    answer(scope, rv, code, &url, if in_place { "replace" } else { "push" });
 }
 
 // __dom.renavigateFrame(containerNid, navFrom, isReload, historyUrl, byAttributes, src, begun, prompted, coming, srcdoc) -> whether

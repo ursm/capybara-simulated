@@ -619,11 +619,11 @@ module Capybara
         # location_navigation.rs `navigateToFragment`)
         # (…a document's navigation of an absolute URL as it is: a `mailto:` one is no path)
         url = resolve_visit_url(url) unless initiator
-        # (…and the user's to the URL the page is at replaces its entry: `navigates_in_place?`)
+        # (…and the user's to the URL the page is at replaces its entry: `replaces_entry?`)
         if window_has_document?
           return if in_top_context { @runtime.call('fragmentNavigate', url, replace, initiator.nil?) } == true
 
-          replace ||= initiator.nil? && navigates_in_place?(nil, 0, url)
+          replace ||= initiator.nil? && replaces_entry?(nil, 0, url)
         end
 
         navigate(
@@ -6982,7 +6982,7 @@ module Capybara
       # document it is at then, a navigation's another than it was at.
       private def navigate_client_realm(realm_id, url)
         # (…HTML "navigate": an entry of its own, but for the URL its document is at already)
-        replace = navigates_in_place?(nil, realm_id, url)
+        replace = replaces_entry?(nil, realm_id, url)
         if realm_id.zero?
           navigate url, referer: nil, initiator: nil, user_activated: source_activated?(0), history_handling: replace ? 'replace' : 'push'
           return 0
@@ -8501,7 +8501,7 @@ module Capybara
       def window_realm_title(realm) = @runtime.realm_call(realm, 'documentTitle').to_s
       # The user's navigation of it (Capybara's `visit` in it): a new document at `url`, no document its initiator.
       def visit_window_realm(realm, url)
-        navigate_window_realm(realm, 'location', [url.to_s, navigates_in_place?(nil, realm, url), nil, nil, nil, true, nil], by_user: true)
+        navigate_window_realm(realm, 'location', [url.to_s, replaces_entry?(nil, realm, url), nil, nil, nil, true, nil], by_user: true)
         settle
       end
       # …and its reload (Capybara's `refresh`).
@@ -12042,7 +12042,7 @@ module Capybara
         # (…its own navigable's entry replaced where its document is not completely loaded yet — HTML "plan to navigate" —
         # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load — or a
         # GET's to the URL the navigable is at: a POST's, which HTML would have replace too, Chrome 159 and Firefox 162 push)
-        replace = (route[:own] && spec['replace'] == true) || (!post && navigates_in_place?(realm_id, at, url))
+        replace = (route[:own] && spec['replace'] == true) || (!post && replaces_entry?(realm_id, at, url))
         # (…told the document it navigates first, whose `navigate` listener may cancel it or make it one within itself:
         # navigation.js `submissionNavigates`, of a page some document of which has a `navigation`)
         return unless submission_navigates?(realm_id, spec, route, url, !post.nil?)
@@ -12087,9 +12087,9 @@ module Capybara
         @runtime.call 'submissionTold', kept, goes_on, route[:referrer]
       end
       # Whether a navigation of realm `target`'s navigable to `url`, by realm `source`'s document — nil the user's — is to the
-      # URL it is at, its session history entry replaced (navigables.rs `navigates_in_place`).
-      private def navigates_in_place?(source, target, url)
-        @runtime.realm_direct_call(0, 'navigatesInPlace', source, target.to_i, url.to_s) == true
+      # URL it is at, its session history entry replaced (navigables.rs `replaces_entry`).
+      private def replaces_entry?(source, target, url)
+        @runtime.realm_direct_call(0, 'replacesEntry', source, target.to_i, url.to_s) == true
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
       # entry made with an error document at the form's action.

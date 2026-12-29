@@ -1105,7 +1105,7 @@ impl RealmArena {
     pub(crate) fn upgrades_insecure_requests(&self, realm: i32) -> bool {
         std::iter::once(realm).chain(self.ancestor_realms(realm)).any(|r| self.upgrades_by_itself(r))
     }
-    fn upgrades_by_itself(&self, realm: i32) -> bool {
+    pub(crate) fn upgrades_by_itself(&self, realm: i32) -> bool {
         self.realm_state(realm).is_some_and(|s| upgrades_insecure(&s.csp.policies))
     }
     // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy, nor

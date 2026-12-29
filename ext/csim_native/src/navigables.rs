@@ -1402,6 +1402,13 @@ impl RealmArena {
     pub(crate) fn navigates_in_place(&self, source: Option<i32>, target: i32, url: &str) -> bool {
         self.realm_state(target).is_some_and(|s| s.location.href() == url) && source.is_none_or(|source| self.same_origin(source, target))
     }
+    // …whether that entry is replaced: by one to that document's URL spelled `http:`, too, whose request is made of the https one
+    // (mixed_content.rs `upgraded_navigation`) — told as a `push` all the same. Chrome 159 and Firefox 162, where the text has it
+    // push (2026-12-29).
+    pub(crate) fn replaces_entry(&self, source: Option<i32>, target: i32, url: &str) -> bool {
+        let upgraded = || self.upgraded_navigation(source?, target, url);
+        self.navigates_in_place(source, target, url) || upgraded().is_some_and(|url| self.navigates_in_place(source, target, &url))
+    }
     // HTML "familiar with": whether realm `a`'s browsing context is familiar with realm `b`'s — their documents of one
     // origin; `a`'s top-level traversable `b`; `b` an auxiliary one (a window `window.open` made) whose opener `a` is
     // familiar with; or `b` a frame an ancestor of which has a document of `a`'s origin.

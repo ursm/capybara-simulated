@@ -27,7 +27,7 @@ pub(crate) struct Navigation {
     // …the number of the navigation it is, its navigable's ongoing one as it was planned (`Location::ongoing`) — 0 of one
     // no document of the page's planned: what a navigation begun before the host goes on with it ends it by.
     ongoing: u64,
-    // …whether it replaces the session history entry (navigables.rs `navigates_in_place`).
+    // …whether it replaces the session history entry (navigables.rs `replaces_entry`).
     replace: bool,
     // …and whether its document was asked if it may be unloaded, another navigation having begun after it
     // (location_navigation.rs `ask_of_planned`), which the host then does not ask again.
@@ -620,7 +620,8 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         }
     }
     let arena = realm(scope, cid);
-    let replace = chosen.is_some_and(|chosen| arena.navigates_in_place(Some(cid), chosen, &url));
+    let in_place = chosen.is_some_and(|chosen| arena.navigates_in_place(Some(cid), chosen, &url));
+    let replace = chosen.is_some_and(|chosen| arena.replaces_entry(Some(cid), chosen, &url));
     // (…what it takes of its document taken ahead of the listeners it is told to: location_navigation.rs `navigate`)
     let referrer = crate::referrer::navigation_referrer(arena, cid, &referrer_policy);
     let container = crate::referrer::policy_container(arena, cid);
@@ -628,7 +629,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let arena = realm(scope, cid);
     // (…told its `navigation`, but by a navigable traversing, which HTML "navigate" ignores it of)
     if let Some(chosen) = chosen.filter(|&chosen| !traversal_begun(arena, chosen)) {
-        let kind = if replace { "replace" } else { "push" };
+        let kind = if in_place { "replace" } else { "push" };
         if fire(scope, chosen, Firing { kind, url: &url, same_document: false, initiator: cid, download: None }) != Some(true) {
             return;
         }
@@ -805,7 +806,7 @@ pub(crate) fn plan_hidden(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: i3
     }
     let origin = arena.location.origin().to_owned();
     let referrer = crate::referrer::navigation_referrer(arena, source, policy);
-    let replace = replace || arena.navigates_in_place(Some(source), cid, &url);
+    let replace = replace || arena.replaces_entry(Some(source), cid, &url);
     let blob = crate::blob_urls::navigation_blob(scope, &url);
     realm(scope, cid).navigables.walks.hidden = Some(Hidden { url, replace, referrer, activated, blob, origin });
 }
