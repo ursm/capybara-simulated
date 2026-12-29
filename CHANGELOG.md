@@ -122,6 +122,7 @@
   first, in every window of the session. What is left of a test's `sleep` passes on the page it leads to.
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
+- A `<style>` moved into a frame with an `@import` under way fires one `load`, not two.
 
 ### Network
 
