@@ -95,7 +95,9 @@
 - **A frame a link, a form or a script navigates holds nothing up while its server works**: the page's timers and its other frames'
   navigations go on, and each frame loads when its own server has answered.
 - A navigation the user declines in the `beforeunload` dialog, or a `navigate` listener cancels, leaves the one under way to go on,
-  whose response is awaited too.
+  whose response is awaited too — a declined link the link or the `location` before it, though begun in the same task.
+- A link, a form or a `location` begun while the server works on a page's navigation is requested at once, and what a script
+  navigates a frame to in the task that leaves the page is requested too.
 - A page's form submitted after a link into a new window or a frame asks `beforeunload` before the document of that one is made.
 - A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
 
@@ -111,6 +113,10 @@
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or
   asked for over `https:` too where the page's policy has `upgrade-insecure-requests`. Hosts of this machine (`localhost`,
   `127.0.0.1`) are not affected, nor are the page's own navigations.
+- **`upgrade-insecure-requests` works on an `http:` page** too: what it asks for, its forms and its links to its own origin go over
+  `https:`, but to a host of this machine, the default host `www.example.com` among them.
+- A service worker is offered an upgraded request, by its `https:` URL, and `WindowClient.navigate()` takes a frame of a
+  `localhost` page to an `http:` host.
 
 ### Images
 

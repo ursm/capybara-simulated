@@ -409,6 +409,52 @@ RSpec.describe 'a frame navigation as tasks' do
     end
   end
 
+  # The page going on to another document with a navigation of its frame begun in the same task: the frame's request is made all the
+  # same, and nothing of its response (after a location Chrome 159 and Firefox 162; after a form Chrome and HTML; 2026-12-29).
+  {
+    'a link after a location'           => ["location.href = '/next'; ln.click()", %w[/next /child?viaL]],
+    'its location after a location'     => ["location.href = '/next'; f.contentWindow.location.href = '/child?b'", %w[/next /child?b]],
+    'its reload after a location'       => ["location.href = '/next'; f.contentWindow.location.reload()", %w[/next /child?old]],
+    "a form's POST after a location"    => ["location.href = '/next'; fm.method = 'post'; fm.submit()", ['/next', 'POST /child']],
+    'its location after a form'         => ["fm.target = ''; fm.action = '/next'; fm.submit(); f.contentWindow.location.href = '/child?b'", %w[/next?viaF=1 /child?b]]
+  }.each do |what, (run, expected)|
+    it "makes the request of a frame's navigation by #{what} of the page" do
+      requests = []
+      s = simulated_session(->(env) {
+        path = env['PATH_INFO'] + (env['QUERY_STRING'].to_s.empty? ? '' : "?#{env['QUERY_STRING']}")
+        requests << (env['REQUEST_METHOD'] == 'GET' ? path : "#{env['REQUEST_METHOD']} #{path}")
+        body = path == '/' ? <<~HTML : 'x'
+          <iframe id="f" name="fr" src="/child?old"></iframe><a id="ln" target="fr" href="/child?viaL">l</a>
+          <form id="fm" target="fr" action="/child"><input type="hidden" name="viaF" value="1"></form>
+        HTML
+        [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{body}"]]
+      })
+      s.visit '/'
+      s.assert_selector('iframe')
+      requests.clear
+      s.execute_script("setTimeout(() => { #{run} }, 10)")
+      s.assert_current_path(%r{\A/next})
+      expect(requests).to eq(expected)
+    end
+  end
+
+  # …and a pop-up's frame, which the page doesn't take with it, goes on to its document (Chrome 159 and Firefox 162; 2026-12-29).
+  it "shows what a navigation of a pop-up's frame goes to, begun as the page leaves" do
+    s = simulated_session(->(env) {
+      body = env['PATH_INFO'] == '/popup' ? '<iframe name="fr" src="/child"></iframe>' : 'x'
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{body}"]]
+    })
+    s.visit '/'
+    popup = s.window_opened_by { s.execute_script("window.w = open('/popup')") }
+    s.within_window(popup) { s.assert_selector('iframe') }
+    s.execute_script("setTimeout(() => { location.href = '/next'; w.fr.location.href = '/later'; }, 10)")
+    s.assert_current_path('/next')
+    s.within_window(popup) do
+      s.assert_selector('iframe')
+      expect(s.evaluate_script('frames[0].location.pathname')).to eq('/later')
+    end
+  end
+
   # A frame removed with its location set: nothing of it runs. Chrome and Firefox: `… ret … removed M P0 P5 P40`, its
   # pagehide and unload apart (above).
   it 'drops the navigation the host plans with its frame removed' do

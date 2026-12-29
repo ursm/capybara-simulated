@@ -616,6 +616,14 @@ fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set(node_value(scope, old));
 }
 
+// Whether node `id`, put in, taken out or its children changed, may lay something out: not a comment, nor an element HTML's sheet
+// hides wherever it is, unless the page's shows it.
+fn lays_out(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_none_or(|node| {
+        let hidden = || ["style", "script", "link", "meta", "title", "template"].iter().any(|name| node.is_html_named(name));
+        node.kind != NodeKind::Comment && (!hidden() || crate::geometry::has_box(arena, id))
+    })
+}
 // DOM "queue a tree mutation record" for a change of `target`'s children — `added` put in, `removed` taken out, the
 // siblings either side (`siblings`; for an insertion alone, those of the nodes it put in where they still are) — and what
 // moves with it: the target realm's layout marks (the target, its subtree where it is an element or a shadow root — what
@@ -637,6 +645,9 @@ pub(crate) fn record_child_list(
     let Some(cid) = crate::dom::dom(scope).arena.get(target).map(|n| n.realm) else { return true };
     let arena = realm(scope, cid);
     arena.note_children_change(target, added, removed, siblings);
+    if lays_out(arena, target) && added.iter().chain(removed).any(|&n| lays_out(arena, n)) {
+        arena.note_felt();
+    }
     let generations = &arena.generations;
     generations.bump(GEN_DIRTY);
     if arena.get(target).is_some_and(|n| n.kind == NodeKind::Element || n.host.is_some()) {

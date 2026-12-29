@@ -259,6 +259,9 @@ pub(crate) fn replace_data(
     let arena = realm(scope, cid);
     let parent = arena.parent_of(id);
     if changed {
+        if arena.get(id).is_some_and(|n| n.kind != crate::dom::NodeKind::Comment) {
+            arena.note_felt();
+        }
         arena.generations.bump(GEN_DIRTY);
         if (length == 0) != (new_length == 0) && parent.is_some_and(|p| arena.is_element(p)) {
             arena.generations.bump(GEN_SUBTREE_MARKS);

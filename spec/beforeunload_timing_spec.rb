@@ -100,6 +100,43 @@ RSpec.describe 'the time of beforeunload' do
     expect(requests).not_to include('/y')
   end
 
+  # …a link too, planned as the task ended or being taken by then — but a form's submission declined leaves the page where it is,
+  # HTML's "set the ongoing navigation" and Chrome's, where Firefox goes on (2026-12-29).
+  {
+    'a link after a link'          => ["a.click(); b.click()", '/x'],
+    'a link a task after a link'   => ["a.click(); setTimeout(() => b.click(), 0)", '/x'],
+    'a link 30 ms after a link'    => ["a.click(); setTimeout(() => b.click(), 30)", '/x'],
+    'a link after a location'      => ["location.href = '/x'; b.click()", '/x'],
+    'a form after a link'          => ["a.click(); f.submit()", '/start']
+  }.each do |name, (js, path)|
+    it "ends at #{path} where the user declines #{name}" do
+      session.find('body').click
+      session.execute_script(<<~JS)
+        let asked = 0;
+        handler = (e) => { if (asked++) e.preventDefault(); };
+        const b = document.body.appendChild(Object.assign(document.createElement('a'), {href: '/y'}));
+        f.action = '/z';
+        window.run = () => { #{js} };
+      JS
+      session.dismiss_confirm { session.execute_script('setTimeout(run, 0)') }
+      session.has_no_css?('absent')
+      expect(session).to have_current_path(path)
+      expect(requests - %w[/start /f]).to eq([path] - ['/start'])
+    end
+  end
+
+  # …but none the user declined before.
+  it 'stays where the user declines a link and, later, another' do
+    session.find('body').click
+    session.execute_script('handler = (e) => e.preventDefault()')
+    2.times do
+      session.dismiss_confirm { session.execute_script('setTimeout(() => a.click(), 0)') }
+      session.has_no_css?('absent')
+    end
+    expect(session).to have_current_path('/start')
+    expect(requests).not_to include('/x')
+  end
+
   # …and so where a navigate listener cancels the later, one whose server takes its time on its way (both, 2026-12-29).
   {
     "location.href = '/y'"            => 'location',

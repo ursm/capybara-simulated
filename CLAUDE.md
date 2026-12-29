@@ -719,7 +719,15 @@ Firefox 162, but for those that give a date:
   what is there now (`pointer_still_spec.rb`; 2026-12-28).
 - What an http page of a loopback host asks for is no mixed content, where Mixed Content §4.3 has any potentially trustworthy
   document prohibit it; and a frame whose navigation is blocked as mixed content keeps its document and fires no `load`, where the
-  network error makes one of its own (`mixed_content_spec.rb`; 2026-12-29).
+  network error makes one of its own; nor is what a service worker's `WindowClient.navigate()` takes a frame of such a page to
+  (`mixed_content_spec.rb`, `sw_client_navigate_mixed_content_spec.rb`; 2026-12-29).
+- `upgrade-insecure-requests` leaves the URLs of loopback hosts as they are, where Upgrade Insecure Requests §4.1 exempts no host
+  (`mixed_content_spec.rb`; 2026-12-29).
+- A document at an `https:` URL navigated to that URL spelled `http:`, which `upgrade-insecure-requests` upgrades, has its entry
+  replaced, though `navigation` is told of a `push`, where HTML compares the URL as written, and pushes (`mixed_content_spec.rb`;
+  2026-12-29).
+- A link the user declines to leave the page for lets the link or `location` navigation it took the place of go on, where HTML's
+  navigate has ended that one before it asks (`beforeunload_timing_spec.rb`; 2026-12-29).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

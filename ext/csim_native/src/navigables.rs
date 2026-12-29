@@ -989,49 +989,21 @@ impl RealmArena {
     pub(crate) fn encloses(&self, outer: i32, realm: i32) -> bool {
         std::iter::successors(Some(realm), |&r| self.parent_realm(r)).any(|r| r == outer)
     }
-    // Whether realm `realm`'s settings prohibit mixed security contexts (Mixed Content §4.3): its own document's origin
-    // is potentially trustworthy, or one of its ancestor navigables' documents' is — an https frame of an http page
-    // among them, and a loopback page's frames, whatever their scheme (Secure Contexts §3.1; Blink asks the
-    // origin's scheme alone — `MixedContentChecker::IsMixedContent`, `ShouldTreatURLSchemeAsRestrictingMixedContent`
-    // of its protocol: third_party/blink/renderer/core/loader/mixed_content_checker.cc, read 2026-12-09 — so an http
-    // loopback page's frames are none there). By the URL each has: the origin a session visits at by default is no loopback one here, as its requests
-    // and cookies are judged (`url_ops::secure_top_level`).
-    pub(crate) fn prohibits_mixed_security_contexts(&self, realm: i32) -> bool {
-        let mut at = Some(realm);
-        let mut steps = 0;
-        while let Some(r) = at.filter(|_| steps <= MAX_NESTING) {
-            if self.realm_state(r).is_some_and(|s| crate::url_ops::potentially_trustworthy(s.location.origin())) {
-                return true;
-            }
-            at = self.parent_realm(r);
-            steps += 1;
-        }
-        false
-    }
-    // Whether navigating realm `realm`'s navigable to `url` is blocked as mixed content (Mixed Content §4.4 "Should
-    // fetching request be blocked as mixed content?"): never a top-level one's — a navigation request whose target has
-    // no parent is let through — nor to a URL potentially trustworthy (a loopback host's is); a frame's to an http URL,
-    // where its settings prohibit mixed security contexts.
-    pub(crate) fn mixed_content_navigation(&self, realm: i32, url: &str) -> bool {
-        self.parent_realm(realm).is_some()
-            && url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("http:"))
-            && !crate::url_ops::potentially_trustworthy_url(url)
-            && self.prohibits_mixed_security_contexts(realm)
-    }
     // What `WindowClient.navigate(url)` of the client at realm `realm` comes to (Service Workers §4.3): "refused" — a
-    // TypeError — a `data:` URL of a top-level traversable, navigated to none (Chrome 159 alike, 2026-12-14); "blocked" one
-    // that is mixed content, made of no request, its document left as it was, which resolves with null: HTML's navigate
+    // TypeError — a `data:` URL of a top-level traversable, navigated to none (Chrome 159 alike, 2026-12-14); "blocked" a frame's
+    // that is mixed content (a top-level navigation is none: Mixed Content §4.4), made of no request, its document left as it was, which resolves with null: HTML's navigate
     // throws nothing for it (its fetch is a network error), so navigate(url) rejects at no step 7.4, and
     // w3c/ServiceWorker#1500 (TPAC 2026) and PR #1867 resolve such a blocked navigation with null — Firefox 162's; Chrome
     // rejects, as WPT client-navigate's "mixed-content iframe" asks, allowlisted (measured 2026-12-11); "opaque" a frame's
     // `data:` URL, whose document is of an opaque origin, no client of the worker's wherever it lands, which is a task later:
     // navigated, and null; else "navigate".
     fn client_navigation(&self, realm: i32, url: &str) -> &'static str {
-        if self.mixed_content_navigation(realm, url) {
+        let nested = self.parent_realm(realm).is_some();
+        if nested && self.mixed_content_blocked(realm, url) {
             return "blocked";
         }
         match url.starts_with("data:") {
-            true if self.parent_realm(realm).is_none() => "refused",
+            true if !nested => "refused",
             true => "opaque",
             false => "navigate",
         }
@@ -1429,6 +1401,13 @@ impl RealmArena {
     // Chrome pushes.
     pub(crate) fn navigates_in_place(&self, source: Option<i32>, target: i32, url: &str) -> bool {
         self.realm_state(target).is_some_and(|s| s.location.href() == url) && source.is_none_or(|source| self.same_origin(source, target))
+    }
+    // …whether that entry is replaced: by one to that document's URL spelled `http:`, too, whose request is made of the https one
+    // (mixed_content.rs `upgraded_navigation`) — told as a `push` all the same. Chrome 159 and Firefox 162, where the text has it
+    // push (2026-12-29).
+    pub(crate) fn replaces_entry(&self, source: Option<i32>, target: i32, url: &str) -> bool {
+        let upgraded = || self.upgraded_navigation(source?, target, url);
+        self.navigates_in_place(source, target, url) || upgraded().is_some_and(|url| self.navigates_in_place(source, target, &url))
     }
     // HTML "familiar with": whether realm `a`'s browsing context is familiar with realm `b`'s — their documents of one
     // origin; `a`'s top-level traversable `b`; `b` an auxiliary one (a window `window.open` made) whose opener `a` is

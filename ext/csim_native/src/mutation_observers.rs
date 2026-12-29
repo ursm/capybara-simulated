@@ -555,6 +555,7 @@ pub(crate) fn mark_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
             state.generations.bump(crate::dom::GEN_SUBTREE_MARKS);
         }
         state.generations.bump(crate::dom::GEN_DIRTY);
+        state.felt.update(|n| n.wrapping_add(1));
     }
     if !parents.is_empty() {
         let generations = &crate::dom::realm(scope, cid).generations;

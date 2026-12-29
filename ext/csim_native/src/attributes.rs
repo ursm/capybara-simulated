@@ -413,19 +413,16 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
     };
     let Some(changed) = change(scope, cid, caller, element, id, &key, value.as_deref(), record) else { return };
-    noted(scope, cid, caller, id, changed.0);
-    if felt_by_rules_alone(&key) {
-        realm(scope, cid).unfelt_marks.update(|n| n.wrapping_add(1));
-    }
+    noted(scope, cid, caller, id, &key, changed.0);
     let changed = Changed { element: id, steps: changed.0, key, old: changed.1, local: changed.2 };
     let value = changed_value(scope, &changed);
     rv.set(value);
 }
 // Whether a write of the attribute `key` moves no box but as the rules that read it say, whose restyle tells a pointer that stays
-// of it (pointer.rs `places`): Chrome 159 and Firefox 162 look at what is under it for none of a `title` or a class nothing
-// names (2026-12-29).
+// of it (pointer.rs `places`): Chrome 159 and Firefox 162 look at what is under it for none of a `title`, a class nothing
+// names or a colour (2026-12-29).
 fn felt_by_rules_alone(key: &str) -> bool {
-    matches!(key, "title" | "class" | "role") || key.starts_with("data-") || key.starts_with("aria-")
+    matches!(key, "title" | "class" | "style" | "role" | "hidden" | "tabindex" | "disabled") || key.starts_with("data-") || key.starts_with("aria-")
 }
 // (…what the element shows, and what is inside it — a `class` or `style` written, or an attribute a selector reads,
 // reaches what is measured inside it too — moved in the realm whose tree it is in, and the change observable there and
@@ -433,7 +430,7 @@ fn felt_by_rules_alone(key: &str) -> bool {
 // engine's makes inside it — a type change's value, a parser's details closed — which the change around it covers)
 // …and a `<picture>`'s `<source>` that selects or sizes its images each sibling `<img>`'s box, which its dimension
 // attributes map onto (`STEP_PICTURE`).
-fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, steps: u32) {
+fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, key: &str, steps: u32) {
     let arena = realm(scope, cid);
     let images = if steps & STEP_PICTURE != 0 {
         let siblings = arena.parent_of(id).and_then(|p| arena.get(p)).map_or(&[][..], |p| &p.children[..]);
@@ -441,14 +438,18 @@ fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, st
     } else {
         0
     };
-    arena.note_shown_changed(1 + images);
+    arena.mark_shown(1 + images);
+    arena.note_changed();
+    if !felt_by_rules_alone(key) {
+        arena.note_felt();
+    }
     if steps & STEP_PICTURE_SOURCE != 0 {
         if let Some(picture) = arena.parent_of(id) {
             arena.owe_picture_images(picture, &[Some(id)]);
         }
     }
     if caller != cid {
-        realm(scope, caller).note_state_changed();
+        realm(scope, caller).note_changed();
     }
 }
 // An attribute's change as the bindings finish it (dom-nodes.js `attributeChanged`): `[steps, key, old | null, local]`.
@@ -475,7 +476,7 @@ pub(crate) fn write(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id:
         return None;
     }
     let (steps, old, local) = change(scope, cid, caller, element, id, key, value, record)?;
-    noted(scope, cid, caller, id, steps);
+    noted(scope, cid, caller, id, key, steps);
     Some(Changed { element: id, steps, key: key.to_owned(), old, local })
 }
 // Each attribute of `id`: its key, its value as the page wrote it, and its record where it is in a namespace.

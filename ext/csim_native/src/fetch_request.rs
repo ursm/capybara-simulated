@@ -219,8 +219,8 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let policy = if request.referrer_policy.is_empty() { client.policy } else { &request.referrer_policy };
     let referrer = if request.referrer == "about:client" { client.referrer.clone() } else { Some(request.referrer.clone()) };
     let blocked = blocked(scope, cid, &request.url, &request.destination);
-    // (…mixed content no worker's: Fetch "main fetch" judges it before "HTTP fetch" asks one)
-    let mixed = realm(scope, cid).mixed_content(cid, &request.url);
+    // (…mixed content that is blocked no worker's: Fetch "main fetch" judges it before "HTTP fetch" asks one)
+    let mixed = realm(scope, cid).mixed_content_refused(cid, &request.url, &request.destination);
     let preloaded = host.filter(|_| !blocked).and_then(|host| crate::preload_map::preloaded(scope, cid, &request, authored, host));
     let route = if blocked {
         ROUTE_REFUSED
@@ -281,7 +281,7 @@ fn event_source_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     if !last_event_id.is_empty() {
         headers.push(("Last-Event-ID", &last_event_id));
     }
-    let controlled = controlled && !realm(scope, cid).mixed_content(cid, &url);
+    let controlled = controlled && !realm(scope, cid).mixed_content_refused(cid, &url, "");
     let route = match crate::fetch_rules::request_route(&url, "cors", &client.origin, controlled, false) {
         _ if blocked(scope, cid, &url, "") => ROUTE_REFUSED,
         ROUTE_SERVICE_WORKER => ROUTE_SERVICE_WORKER,

@@ -183,8 +183,8 @@ module Capybara
         # nothing has been asked of but the QUIET_STEPS: those a session's reset ends with and a visit begins with, which
         # read the realm, collect what the last one left, or write what the document that loads into it is told anew.
         QUIET_STEPS = %w[
-          clockTell collectDiscarded documentInit forgetOrigins navigationAwaited realmIdentify setBrowsingContextGroup
-          setTraceActive timersActive timersIdle
+          clockTell collectDiscarded documentInit forgetOrigins frameNavigationLeft navigationAwaited realmIdentify
+          setBrowsingContextGroup setTraceActive timersActive timersIdle
         ].to_set.freeze
         def untouched? = @untouched
         def untouched! = @untouched = true
@@ -562,6 +562,9 @@ module Capybara
           navigated = r['navigation'] && @call_depth.to_i.zero? && !@stepping && @browser.take_frame_navigations_due
           out['gen'] = settle_gen if navigated
           break unless cut || r['asked'] || navigated
+
+          # (…over where that has the page go on to another navigation than the one whose response it awaits)
+          break if navigated && @browser.navigation_overtaken?
 
           waited   += @browser.run_workers_due if cut || r['asked']
           left     -= r['asked'] || navigated ? clock - began : cut

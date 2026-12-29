@@ -245,6 +245,7 @@ fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     // (…and what is laid out in it, or read of what is rendered there, with any of the two: its size, or that it has none)
     if moved {
         realm.generations.bump(crate::dom::GEN_DIRTY);
+        realm.note_felt();
     }
     // (…its animations canceled as it is hidden, whatever is read of it, for new ones to start as it is shown again: Chrome and
     // Firefox. What the flush threw is the script's to see)

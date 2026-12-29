@@ -365,7 +365,7 @@ impl FetchPlan {
         // (…mixed content by the URL that policy was asked of, as Fetch "main fetch" has it — a navigation's never here: a
         // frame's is judged as its navigation makes it, navigate.rs `mixed_content`)
         if !plan.navigation {
-            let upgrades = plan.csp.as_ref().is_some_and(|csp| csp.upgrades);
+            let upgrades = plan.csp.as_ref().and_then(|csp| csp.upgrades);
             match crate::mixed_content::judge(&st.chain.target, &plan.destination, plan.contexts.iter().map(String::as_str), upgrades) {
                 Verdict::Allowed => {}
                 Verdict::Upgraded(url) => st.chain.target = url,

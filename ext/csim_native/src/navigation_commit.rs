@@ -143,6 +143,8 @@ pub(crate) struct Commit {
     url: String,
     data: Data,
     redirected: bool,
+    // …or that of https its request was made of in its place (mixed_content.rs).
+    upgraded: bool,
     to_get: bool,
     // Whether a redirect took its request to another origin (`navigation_api.rs`: its `pageswap` tells nothing of it).
     crossed: bool,
@@ -182,6 +184,7 @@ impl Commit {
             url: String::new(),
             data: data.unwrap_or_default(),
             redirected: false,
+            upgraded: false,
             to_get: false,
             crossed: false,
             leaving_origin,
@@ -231,6 +234,12 @@ impl Commit {
         url.clone_into(&mut self.url);
         self.redirected = true;
         self.to_get |= get;
+    }
+
+    // The request made of the https `url` in its place: its entry's URL, as a redirect's is.
+    pub(crate) fn upgraded(&mut self, url: &str) {
+        self.at(url);
+        self.upgraded = true;
     }
 
     // The entry a replay goes to: a reload's the active one of its navigable — a frame's replay is one, whose
@@ -382,8 +391,10 @@ impl Commit {
     // not the one the entry's document was of (HTML "apply the history step", afterDocumentPopulated, `oldOrigin`); the
     // origin its document state is of kept.
     fn made_again(&self, id: u64, origin: Option<&str>) {
-        if self.redirected {
+        if self.redirected || self.upgraded {
             self.history.redirect_entry(id, &self.url, self.to_get);
+        }
+        if self.redirected {
             self.history.forget_state_of(id);
         }
         let before = self.history.text_of(id, "document_origin");
@@ -403,7 +414,7 @@ impl Commit {
     // of kept — or a replay's active one made again (`made_again`).
     fn commit_frame(&mut self, origin: Option<&str>) {
         self.history.frame_document_made(self.nav);
-        let redirect = self.redirected.then_some((self.url.as_str(), self.to_get));
+        let redirect = (self.redirected || self.upgraded).then_some((self.url.as_str(), self.to_get));
         match self.token.take() {
             Some(token) => {
                 let mut data = std::mem::take(&mut self.data);

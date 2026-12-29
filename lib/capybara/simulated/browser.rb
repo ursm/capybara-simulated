@@ -509,6 +509,8 @@ module Capybara
         @sw_navigations_due      = []
         # …and those of frames whose response is yet to come in (`AwaitedNavigation`).
         @awaited_navigations     = []
+        @requests_alone          = false
+        @navigation_overtaken    = false
         # (The service-worker clients — every frame/window and worker client, what a service
         # worker's Clients and an opaque child's inherited controller read — are the engine's
         # registry's, partition `@sw_partition`: sw_note_client. Forgotten when the last worker exits.)
@@ -617,11 +619,11 @@ module Capybara
         # location_navigation.rs `navigateToFragment`)
         # (…a document's navigation of an absolute URL as it is: a `mailto:` one is no path)
         url = resolve_visit_url(url) unless initiator
-        # (…and the user's to the URL the page is at replaces its entry: `navigates_in_place?`)
+        # (…and the user's to the URL the page is at replaces its entry: `replaces_entry?`)
         if window_has_document?
           return if in_top_context { @runtime.call('fragmentNavigate', url, replace, initiator.nil?) } == true
 
-          replace ||= initiator.nil? && navigates_in_place?(nil, 0, url)
+          replace ||= initiator.nil? && replaces_entry?(nil, 0, url)
         end
 
         navigate(
@@ -2220,6 +2222,7 @@ module Capybara
           container:      pending['container'],
           user_activated: pending['userActivated'] == true,
           replace:        pending['replace'] == true,
+          ongoing:        pending['ongoing'].to_i.nonzero?,
           prompted:       pending['prompted'] == true
         )
       end
@@ -3269,7 +3272,9 @@ module Capybara
                 end
               end
             else
-              r = @runtime.run_loop_step(effective_step)
+              began = @runtime.clock
+              r     = @runtime.run_loop_step(effective_step)
+              effective_step = @runtime.clock - began if navigation_overtaken?
               # `dirtied` (settleGen changed) catches a render-phase rAF / microtask-
               # delivered MutationObserver that mutated the DOM without firing a timer
               # (fired == 0) — a fired-count-only test would leave a stale find cache.
@@ -3707,17 +3712,19 @@ module Capybara
       # (script_fetch.rs): the tasks due before it run, and the clock moved on to it with none of those due then: Chrome and
       # Firefox run a parser-blocking script before an `async` one whose server took as long, csim-bench r13 `rv_abf`)
       # (…its last millisecond the clock's alone, the loop stepping whole ones: V8Runtime#run_loop_step)
+      # (…and no time passes the page once another navigation took the place of the one it is a request of, which goes on then:
+      # `navigation_overtaken?`)
       SERVER_TIE_MS = 1
       def server_slept_ms(ms)
         return unless ms.positive?
 
         @server_slept += ms
-        return if (@ticking && !@runtime.at_top_level?) || @runtime.call('scriptOnStack')
+        return if navigation_overtaken? || (@ticking && !@runtime.at_top_level?) || @runtime.call('scriptOnStack')
 
         if ms > SERVER_TIE_MS
           @ticking ? step_within_tick(ms - SERVER_TIE_MS) : tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false)
         end
-        @runtime.call('clockOn', [ms, SERVER_TIE_MS].min)
+        @runtime.call('clockOn', [ms, SERVER_TIE_MS].min) unless navigation_overtaken?
       end
       # …of a request made between two steps of a tick — a frame's navigation a timer of the page's planned, taken as its turn
       # comes (`take_frame_navigations_due`) — the event loops run on within that tick.
@@ -3733,7 +3740,7 @@ module Capybara
           r     = @runtime.run_loop_step(left)
           left -= @runtime.clock - began
           @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-          break if left <= 0 || !r['navigation']
+          break if left <= 0 || !r['navigation'] || navigation_overtaken?
         end
         step_background_windows(ms)
       ensure
@@ -6975,7 +6982,7 @@ module Capybara
       # document it is at then, a navigation's another than it was at.
       private def navigate_client_realm(realm_id, url)
         # (…HTML "navigate": an entry of its own, but for the URL its document is at already)
-        replace = navigates_in_place?(nil, realm_id, url)
+        replace = replaces_entry?(nil, realm_id, url)
         if realm_id.zero?
           navigate url, referer: nil, initiator: nil, user_activated: source_activated?(0), history_handling: replace ? 'replace' : 'push'
           return 0
@@ -7607,6 +7614,9 @@ module Capybara
           hop_offered host
           host.result = {'deferred' => true, 'offered' => host.times.offered_at}
           nil
+        when 'leave_frames'
+          request_frames_left
+          nil
         when 'commit'
           step, hop.client_id, type, = args
           hop.document_type = type if type
@@ -7736,7 +7746,11 @@ module Capybara
       # window's `beforeunload` (and their frames'), a frame's — one gone since none — for a navigation to `url`.
       private def navigation_prompt(host, url)
         case host.kind
-        when :page then prompt_page_to_unload(url: url) != false
+        when :page
+          may_unload = prompt_page_to_unload(url: url) != false
+          # (…a link it followed before that one going on: navigation_plan.rs `Displaced`)
+          @runtime.call 'navigationDeclined' unless may_unload
+          may_unload
         when :window then @runtime.realm_call(host.realm, 'promptToUnload', false, url) != false
         when :frame then @runtime.frame_realm_alive?(host.realm) && prompt_to_unload_frame(host.realm, url: url) ? true : false
         end
@@ -8487,7 +8501,7 @@ module Capybara
       def window_realm_title(realm) = @runtime.realm_call(realm, 'documentTitle').to_s
       # The user's navigation of it (Capybara's `visit` in it): a new document at `url`, no document its initiator.
       def visit_window_realm(realm, url)
-        navigate_window_realm(realm, 'location', [url.to_s, navigates_in_place?(nil, realm, url), nil, nil, nil, true, nil], by_user: true)
+        navigate_window_realm(realm, 'location', [url.to_s, replaces_entry?(nil, realm, url), nil, nil, nil, true, nil], by_user: true)
         settle
       end
       # …and its reload (Capybara's `refresh`).
@@ -11321,6 +11335,7 @@ module Capybara
       # self-navs are realm navs too — where the caller took them already, not)
       def consume_pending_frame_nav
         @runtime.call('takeFrameNavigations', 'navigate', true).each do |realm_id, url, replace, initiator, source, policy, sandbox, activated, superseded, prompted|
+          superseded ||= @requests_alone
           parent    = @runtime.frame_realm_parent(realm_id)
           container = frame_container_handle(realm_id, parent)
           referrer  = [source, policy]
@@ -11341,7 +11356,7 @@ module Capybara
       # taken before the navigation ran (its realm may be another's after). (…none of a container a navigation of which still
       # awaits its response: `take_awaited_navigations`)
       private def frame_navigation_finalized(parent, container)
-        return if @awaited_navigations.any? {|a| a.container == [parent, container] && a.navigation.ongoing? }
+        return if @requests_alone || @awaited_navigations.any? {|a| a.container == [parent, container] && a.navigation.ongoing? }
 
         frame_realm_host_call(parent, 'frameNavigationFinalizedAt', container) unless parent.nil? || container.to_i.zero?
       rescue StandardError
@@ -11629,13 +11644,22 @@ module Capybara
           apply_planned_traversals_before_navigations(at_turn: true)
           take_planned(TURN_PLANS)
           # (…and the page asked of the link or the form that navigates it on as the response of its navigation is awaited)
-          @response_awaited ? ask_of_page_plan : tell_planned_submission
+          if @response_awaited
+            ask_of_page_plan
+            @navigation_overtaken = !@runtime.call('plannedNext', PAGE_NAVIGATIONS, 0).negative?
+          else
+            tell_planned_submission
+          end
         ensure
           @taking_frame_navigations = false
         end
         @runtime.call('queueNavigationTurn') if own_planned.anybits?(Native::OWN_FRAMES_PLANNED)
         true
       end
+      # Whether the page is to go on to a navigation begun as the response of another was awaited, which that ended: its request is
+      # made at once in Chrome 159 and Firefox 162 (2026-12-29), so at the time it was begun here, the server's rest of the time
+      # over the first no time of the page's.
+      def navigation_overtaken? = @navigation_overtaken
       # A reload's history step unloads the document by a task HTML "apply the history step" queues (step 12) on its event
       # loop after those queued on it by then — a `javascript:` URL's begun in the same task among them, before the reload or
       # after it: those run first, in the realm `realm` whose document it reloads, until none queued by the mark the take
@@ -11657,10 +11681,10 @@ module Capybara
           # referred as its document state keeps (`navigate_realm_self`); any other by its container's own path, which reuses
           # the bytes it kept — a blob's surviving a revoke, a srcdoc's)
           _, id = frame_entry(realm_id)
-          leave_frame_entry(realm_id, reload_url)
+          leave_frame_entry(realm_id, reload_url) unless @requests_alone
           if id && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
-            navigate_realm_self(realm_id, reload_url, handling: 'reload', replayed: id, initiator: realm_id, prompted: true)
-          else
+            navigate_realm_self(realm_id, reload_url, handling: 'reload', replayed: id, initiator: realm_id, superseded: @requests_alone, prompted: true)
+          elsif !@requests_alone
             # (…by the realm whose document holds its container: a nested frame's, its parent frame's)
             frame_realm_host_call(parent, 'reloadFrameByRealm', realm_id, reload_url)
           end
@@ -11686,7 +11710,7 @@ module Capybara
       # navigation finalized with it, as `consume_pending_frame_nav`'s, what it made or not, by its container taken before
       # it ran.
       def consume_pending_frame_submit
-        if (realm_id, spec, *route = @runtime.call('takeRoutedSubmission'))
+        if (realm_id, spec, *route = @runtime.call('takeRoutedSubmission', @requests_alone))
           invalidate_find_cache
           route = submission_route(*route)
           frame = route[:at] if route[:how] == :frame
@@ -12018,7 +12042,7 @@ module Capybara
         # (…its own navigable's entry replaced where its document is not completely loaded yet — HTML "plan to navigate" —
         # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load — or a
         # GET's to the URL the navigable is at: a POST's, which HTML would have replace too, Chrome 159 and Firefox 162 push)
-        replace = (route[:own] && spec['replace'] == true) || (!post && navigates_in_place?(realm_id, at, url))
+        replace = (route[:own] && spec['replace'] == true) || (!post && replaces_entry?(realm_id, at, url))
         # (…told the document it navigates first, whose `navigate` listener may cancel it or make it one within itself:
         # navigation.js `submissionNavigates`, of a page some document of which has a `navigation`)
         return unless submission_navigates?(realm_id, spec, route, url, !post.nil?)
@@ -12032,7 +12056,7 @@ module Capybara
           # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
           return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
 
-          navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
+          navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check, superseded: @requests_alone)
         when :page
           submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check, prompted: spec['prompted'] == true)
         end
@@ -12063,9 +12087,9 @@ module Capybara
         @runtime.call 'submissionTold', kept, goes_on, route[:referrer]
       end
       # Whether a navigation of realm `target`'s navigable to `url`, by realm `source`'s document — nil the user's — is to the
-      # URL it is at, its session history entry replaced (navigables.rs `navigates_in_place`).
-      private def navigates_in_place?(source, target, url)
-        @runtime.realm_direct_call(0, 'navigatesInPlace', source, target.to_i, url.to_s) == true
+      # URL it is at, its session history entry replaced (navigables.rs `replaces_entry`).
+      private def replaces_entry?(source, target, url)
+        @runtime.realm_direct_call(0, 'replacesEntry', source, target.to_i, url.to_s) == true
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
       # entry made with an error document at the form's action.
@@ -12451,6 +12475,8 @@ module Capybara
       ALL_PLANS  = (1 << PLAN_TAKES.size) - 1
       # …those that go on from the page's document, or keep it.
       PAGE_PLANS = %i[consume_pending_location consume_pending_reload consume_pending_page_submission consume_pending_form_submit consume_pending_navigation consume_pending_download].sum {|k| 1 << PLAN_TAKES.index(k) }
+      # …those that go on from it, ending the navigation under way as they were begun.
+      PAGE_NAVIGATIONS = PAGE_PLANS & ~%i[consume_pending_reload consume_pending_download].sum {|k| 1 << PLAN_TAKES.index(k) }
       # …those the event loop's navigation turn makes due: the frames' and the windows'.
       TURN_PLANS = %i[consume_pending_frame_nav consume_pending_frame_reload consume_pending_frame_submit consume_pending_window_nav].sum {|k| 1 << PLAN_TAKES.index(k) }
 
@@ -12657,11 +12683,12 @@ module Capybara
       private def navigate_with(navigation, host)
         return run_navigation(navigation, host) unless host.kind == :page
 
-        prior, awaited = @navigating, @response_awaited
+        prior, awaited, overtaken = @navigating, @response_awaited, @navigation_overtaken
+        @navigation_overtaken = false
         begin
           run_navigation(navigation, host)
         ensure
-          @navigating, @response_awaited = prior, awaited
+          @navigating, @response_awaited, @navigation_overtaken = prior, awaited, overtaken
           if host.started
             note_url_changes
             # No document committed (a download, a raise mid-fetch) → the page that flushed is still live and still means
@@ -12672,6 +12699,17 @@ module Capybara
           # it would leave living on — what the page planned meanwhile taken: a timer's `location` in the wait)
           drain_pending_navigation if navigation.superseded? || navigation.deferred?
         end
+      end
+      # The navigations of the page's frames planned by the time it goes on to its next document, whose requests are made all the
+      # same, nothing made of their responses: Chrome 159 and Firefox 162 for one begun after a `location` or a link of the page's,
+      # Chrome for one after its form too, as HTML has it (2026-12-29).
+      private def request_frames_left
+        @requests_alone = true
+        until (kind = @runtime.call('frameNavigationLeft')).negative?
+          __send__(PLAN_TAKES[kind])
+        end
+      ensure
+        @requests_alone = false
       end
       # The page's navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
       # says): the document it makes committed — of its last hop `hop`'s response (`document` its body), or of a local

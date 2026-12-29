@@ -107,6 +107,23 @@ RSpec.describe 'a server that takes its time' do
 
     it_behaves_like 'a top-level navigable'
 
+    # (…its request made as it is begun, not as the response of the one it ended would have been in: the timers the page has left
+    # until then are those of both servers' time in Chrome 159 and Firefox 162, 2026-12-29)
+    {
+      'a location' => "location = '/other'",
+      'a link'     => "Object.assign(document.createElement('a'), {href: '/other'}).click()",
+      'a form'     => "document.body.append(Object.assign(document.createElement('form'), {id: 'f', action: '/other'})); f.submit()"
+    }.each do |name, js|
+      it "goes on to #{name} begun as a response was awaited without waiting for it" do
+        go('/a')
+        run("sessionStorage.n = 0; setInterval(() => sessionStorage.n++, 20); location = '/slow'; setTimeout(() => { #{js} }, 30)")
+        expect(poll_until { read('location.pathname') == '/other' }).to be(true)
+        # (…a poll of the driver's, 100 ms, the most between)
+        expect(read('sessionStorage.n').to_i).to be <= 8
+        expect(requests).to eq(%w[/a /slow /other])
+      end
+    end
+
     it 'holds a script of the page to completion through a fetch it made' do
       session.visit('/a')
       session.execute_script(<<~JS)
