@@ -342,12 +342,14 @@ impl FrameNavigations {
     pub(crate) fn put_off(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.1.put_off.iter().map(|p| p.container)
     }
-    // A form's submission into container `c`'s navigable begun: what the document it makes takes of its container
-    // (`TargetSnapshot`) taken now — as it is when the submission's navigation begins, not as an earlier
-    // navigation that made no document (a download) began.
-    pub(crate) fn begin_submission(arena: &mut crate::dom::RealmArena, c: NodeId) {
+    // A submission of a form of realm `source`'s document into container `c`'s navigable begun: what the document it makes
+    // takes of its container (`TargetSnapshot`) and of the form's document, its policy container, taken now — as they are when
+    // the submission's navigation begins, not as an earlier navigation that made no document (a download) began.
+    pub(crate) fn begin_submission(arena: &mut crate::dom::RealmArena, c: NodeId, source: i32) {
         let target = arena.target_snapshot(c);
-        arena.frame_navigation(c).target = Some(target);
+        let container = crate::referrer::policy_container(arena, source);
+        let nav = arena.frame_navigation(c);
+        (nav.target, nav.source) = (Some(target), Some(container));
     }
     // Whether the host plans a navigation of any frame that is due now.
     pub(crate) fn hosted(&self) -> bool {
@@ -1497,7 +1499,8 @@ const ATTR_NAV_FRAGMENT: u32 = 1;
 const ATTR_NAV_PUSH: u32 = 2;
 const ATTR_NAV_REPLACE: u32 = 3;
 // __dom.frameAttributesNavigate(container) -> `[ATTR_NAV_*, url, kind]`, `url` what the navigation goes to, its `srcdoc`'s
-// about:srcdoc, about:blank for none, `kind` what the frame's `navigation` is told it is (navigables.rs `replaces_entry`).
+// about:srcdoc, about:blank for none, `kind` what the frame's `navigation` is told it is (navigables.rs `replaces_entry`) —
+// or, a fragment's, `load` where the container fires its own for it all the same.
 // Replaced where its document is not completely loaded (HTML "navigate an iframe or frame"), and where the URL is its
 // document's own and of its origin (HTML "navigate", `auto`): `f.src = f.src` loads again and adds nothing, nor does a
 // `srcdoc` set on one at about:srcdoc (Chrome and Firefox, `h` flat).
@@ -1525,12 +1528,12 @@ fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     };
     let here = arena.enter_known(realm).map(|a| a.location.href().to_owned()).unwrap_or_default();
     let served = arena.served_origin(cid);
-    // (…a document of the container's document's origin: another origin's, whose URL no script of this one may read, loads
-    // again and fires its `load`, as Chrome and Firefox — WPT navigate-cross-origin-iframe-to-same-url-with-fragment — an
-    // about: one's opaque URL origin none of its own)
-    let inherits = here.starts_with("about:") || origin.as_ref().is_some_and(|o| *o == served);
-    if !srcdoc && inherits && crate::url_ops::is_fragment_navigation(&here, &url) {
-        return answer(scope, rv, ATTR_NAV_FRAGMENT, &url, "");
+    // (…one of another origin than the container's document's told by the container's `load`, or the page could learn of its
+    // URL by none coming: Chrome 159 and WPT navigate-cross-origin-iframe-to-same-url-with-fragment-fire-load-event, where
+    // HTML and Firefox 162 fire none)
+    if !srcdoc && crate::url_ops::is_fragment_navigation(&here, &url) {
+        let inherits = here.starts_with("about:") || origin.is_some_and(|o| o == served);
+        return answer(scope, rv, ATTR_NAV_FRAGMENT, &url, if inherits { "" } else { "load" });
     }
     let loaded = arena.realm_document(realm).is_none_or(|d| arena.document_states.lifecycle(d).is_completely_loaded());
     let in_place = !loaded || (here == url && origin.is_none_or(|o| o == served));
@@ -1545,7 +1548,7 @@ fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 // slot `navFrom` (-1: none, its URL fetched), the URL it starts with — `src` (null for none), whatever a beforeunload
 // handler writes into the attribute after — `byAttributes` where its attributes' processing makes it (`srcdoc` read again),
 // a reload (`isReload`), the session history entry it pushes as it commits (`historyUrl`, null for none), the sandboxing
-// its host navigation began with (`begun`), its document asked already (`prompted`); the navigation under way superseded.
+// its host navigation began with (`begun` `[sandbox]`, empty for a form's submission, which `begin_submission` began), its document asked already (`prompted`); the navigation under way superseded.
 // (…`srcdoc` its attribute's value as the attributes' processing began it, null for none)
 fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(false);
@@ -1558,8 +1561,7 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let src = args.get(5);
     let src = if src.is_null_or_undefined() { None } else { Some(utf16_arg(scope, src)) };
     let begun = v8::Local::<v8::Array>::try_from(args.get(6)).ok().map(|a| {
-        let v = a.get_index(scope, 0).filter(|v| !v.is_null_or_undefined());
-        v.map(|v| v.to_rust_string_lossy(scope))
+        (a.length() > 0).then(|| a.get_index(scope, 0).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope)))
     });
     let (prompted, coming) = (args.get(7).is_true(), args.get(8).is_true());
     let srcdoc = args.get(9);
@@ -1599,7 +1601,10 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     nav.srcdoc = by_attributes.then_some(srcdoc);
     match begun {
         Some(sandbox) => {
-            nav.target.get_or_insert(now).sandbox = sandbox;
+            let target = nav.target.get_or_insert(now);
+            if let Some(sandbox) = sandbox {
+                target.sandbox = sandbox;
+            }
             nav.referrer = None;
             nav.activated = false;
         }

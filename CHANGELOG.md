@@ -154,6 +154,13 @@
 
 - **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
   `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
+- **An image, an audio or a video opened as a page, or in a frame, is shown in one**, where its bytes were shown as text.
+- **A page the server gave an `ETag` or a `Last-Modified` is asked for again with it**, and a `304` shows the stored page.
+- A `javascript:` URL that navigates another frame runs only if that frame's `Content-Security-Policy` allows it too, a form that
+  posts to another frame takes its own page's policy there, and a `blob:` page gone back to has its creator's still.
+- A `<script>` with two attributes of one name has no nonce, and the `nonce` attribute emptied as an element is inserted is told to
+  a `MutationObserver` and to `attributeChangedCallback`.
+- Setting the `src` of a frame of another origin to its own URL with a fragment keeps its document, and the `<iframe>` hears `load`.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.

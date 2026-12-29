@@ -99,13 +99,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 content-security-policy/font-src/font-stylesheet-font-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 - "[harness] TIMEOUT"
-content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-star-allow.html:
-- A 'frame-ancestors' CSP directive with a value '*' should render in nested frames.
-content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
-- A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
-  in nested frames as appropriate.
-content-security-policy/frame-src/frame-src-cross-origin-same-document-navigation.window.js:
-- frame-src-cross-origin-same-document-navigation
 content-security-policy/frame-src/frame-src-redirect.html:
 - Redirected iframe src should evaluate both enforced and report-only policies on
   both original request and when following redirect
@@ -1150,27 +1143,15 @@ content-security-policy/gen/top.meta/worker-src-wildcard/worklet-paint.https.htm
   and no-redirect redirection from https context.'
 - 'Content Security Policy: Expects allowed for worklet-paint to same-https origin
   and swap-origin redirection from https context.'
-content-security-policy/generic/304-response-should-update-csp.sub.html:
-- Test that the second frame does not use nonce abc
-- Test that the second frame uses nonce def
 content-security-policy/generic/filesystem-urls-do-not-match-self.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem"]'
 - "[harness] TIMEOUT"
 - filesystem-urls-do-not-match-self
 content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 - 'Expecting logs: ["PASS (1/1)"]'
-content-security-policy/generic/image-document-applies-csp.html:
-- Image document correctly applies CSP to other subresources.
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/history.sub.html:
-- 'History navigation: blob URL document is navigated back from history (without bfcache
-  on Firefox) cross-origin.'
-- 'History navigation: blob URL document is navigated back from history (without bfcache
-  on Firefox) same-origin.'
-- 'History navigation: blob URL document is navigated back from history cross-origin.'
-- 'History navigation: blob URL document is navigated back from history same-origin.'
 content-security-policy/inheritance/inheritance-from-initiator.sub.html:
 - 'blob: Changing contentWindow.location inherits from who changed it (apart from
   javascript:, which keeps target policies, and blob:, which always inherits from
@@ -1179,37 +1160,9 @@ content-security-policy/inheritance/inheritance-from-initiator.sub.html:
   which keeps target policies, and blob:, which always inherits from creator).'
 - 'blob: window.open() inherits from caller (apart from javascript:, which keeps target
   policies, and blob:, which always inherits from creator).'
-- 'data: Form submission through button click inherits from owner of form (apart from
-  javascript:, which keeps target policies).'
-- 'data: Form submission through submit() inherits  from owner of form (apart from
-  javascript:, which keeps target policies).'
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
 - "[harness] TIMEOUT"
-content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html:
-- |-
-  Should not have executed the javascript URL for
-          a[target=iframeWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          area[target=iframeWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          area[target=otherTabWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          iframe.contentWindow.location.href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          iframe.src with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          otherTabWithScriptSrcNone.location.href with child's CSP "script-src 'none'"
-- "[harness] TIMEOUT"
-content-security-policy/nonce-hiding/dangling-html-or-body.html:
-- Nonces don't leak via CSS side-channels when a dangling html is injected.
-content-security-policy/nonce-hiding/script-nonces-hidden.html:
-- Custom elements expose the correct events.
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
 - Report is observable to ReportingObserver
 content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
@@ -1237,8 +1190,6 @@ content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
-content-security-policy/script-src/nonce-enforce-blocked.html:
-- Unnonced scripts generate reports.
 content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html:
 - "[harness] TIMEOUT"
 - "[harness] no subtests"
@@ -1255,14 +1206,6 @@ content-security-policy/securitypolicyviolation/blockeduri-inline.html:
 - Inline violations have a blockedURI of 'inline'
 content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
 - redirect
-content-security-policy/securitypolicyviolation/inside-dedicated-worker.html:
-- SecurityPolicyViolation event fired on global with the correct blockedURI.
-- SecurityPolicyViolation event fired on global.
-- "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/inside-shared-worker.html:
-- SecurityPolicyViolation event fired on global with the correct blockedURI.
-- SecurityPolicyViolation event fired on global.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image.sub.html:
@@ -7286,7 +7229,6 @@ fetch/http-cache/post-patch.any.js:
   Content-Location and cache-allowing header"
 fetch/http-cache/split-cache.html:
 - HTTP cache is not shared between same-site frames with cross-site top-level frames
-- "[harness] TIMEOUT"
 fetch/http-cache/vary.any.js:
 - HTTP cache doesn't invalidate existing Vary response
 - "[dedicatedworker] HTTP cache doesn't invalidate existing Vary response"
@@ -8291,6 +8233,8 @@ html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 html/interaction/focus/sequential-focus-navigation-starting-point.html:
 - Focus navigation starting point should be maintained when slotted focused element
   is removed.
+html/interaction/focus/the-autofocus-attribute/same-origin-autofocus.html:
+- Autofocus should not work in the same origin grand child iframe
 html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
 - getComputedStyle(<input type=email>).lineHeight should return a used value that
   is no smaller than 'normal' (but should not literally be 'normal')
@@ -8723,14 +8667,17 @@ intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
 - document.scrollingElement.scrollTop = document.documentElement.clientHeight + 300
-# IN SCOPE, against the test: it holds a target in a cross-origin frame to the scroll margin of the scrollers up to
-# the first cross-origin boundary (an implementation note of w3c/IntersectionObserver#431). Current Intersection
-# Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a same-origin-domain target" —
-# none for a cross-origin-domain one, as Chrome 159 and the driver have it; Firefox 162 does as the test asserts
-# (measured 2026-12-22). Re-check when the test or the text changes.
+# IN SCOPE, against the test: it holds the scroll margin to the scrollers up to the first cross-origin boundary (an
+# implementation note of w3c/IntersectionObserver#431), of a target in a frame of the page's own origin inside one of
+# another. Current Intersection Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a
+# same-origin-domain target" — which that target is, of the top-level origin — with no word of the frames between, as the
+# driver has it; Firefox 162 does as the test asserts, and Chrome 159 fails all three (measured 2026-12-30). Re-check when
+# the test or the text changes.
 intersection-observer/scroll-margin-propagation.html:
-- Scroll margin is applied to iframe 2, because it's same-origin-domain with iframe
-  3
+- Scroll margin is not applied to iframe 1, because it's cross-origin-domain with
+  iframe 3
+- Scroll margin is not applied to top page, because scroll margin doesn't propagate
+  past cross-origin-domain iframe 1
 # IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection
 # Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the
 # previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured
@@ -9819,9 +9766,6 @@ websockets/unload-a-document/002.html:
 - 'WebSockets: navigating top-level browsing context with closed websocket'
 websockets/unload-a-document/004.html:
 - 'WebSockets: navigating nested browsing context with closed websocket'
-webstorage/localstorage-share-data-unrelated-origins.html:
-- Ensure two about:srcdoc origins cannot share localstorage
-- "[harness] TIMEOUT"
 xhr/access-control-basic-allow-preflight-cache-timeout.any.js:
 - Preflight cache should be invalidated on timeout
 - "[dedicatedworker] Preflight cache should be invalidated on timeout"

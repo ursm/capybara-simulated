@@ -52,10 +52,12 @@ pub(crate) fn policy_container(url: &str, history: Option<&PolicyContainer>, ini
     response.unwrap_or_default()
 }
 
-// HTML: "A URL requires storing the policy container in history" — a local one but a `blob:` URL's, whose document a
-// traversal makes again of its blob, not of its initiator: the entry keeps its document's policy container.
+// HTML: "A URL requires storing the policy container in history" — a local one, whose entry keeps its document's policy
+// container for a traversal or a reload to make the document with again. (…a `blob:` URL's too, where HTML goes by the
+// policies of the document that made the blob: Chrome 159 and Firefox 162 make its document with its initiator's in the
+// first place, 2026-12-30)
 pub(crate) fn stores_policy_container(url: &str) -> bool {
-    is_local(url) && !url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:"))
+    is_local(url)
 }
 
 // The origin of `url` serialized — a `blob:` URL's its inner URL's — None where it is opaque.
@@ -614,7 +616,7 @@ mod tests {
         let kept = pc("unsafe-url");
         assert_eq!(policy_container("about:blank", Some(&kept), Some(&initiator), None, None), kept);
         assert!(stores_policy_container("about:blank") && stores_policy_container("data:text/html,x"));
-        assert!(!stores_policy_container("blob:https://a.test/x") && !stores_policy_container("https://a.test/"));
+        assert!(stores_policy_container("blob:https://a.test/x") && !stores_policy_container("https://a.test/"));
         // (…a local URL no document initiated: its response's, else a new one)
         assert_eq!(policy_container("about:blank", None, None, None, None), PolicyContainer::default());
     }

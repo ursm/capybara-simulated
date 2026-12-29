@@ -80,7 +80,8 @@ pub(crate) const NAVIGATION_MS: f64 = 1.0;
 // may show (`redirects`), and whether all were of its own origin, which Level 1 and the unload of the document it
 // replaces ask — its body's size on the wire and decoded, its Content-Encoding and Server-Timing fields, and how long,
 // in milliseconds, its redirects took their servers, its last response's headers after them, and its body after those;
-// and whether it came of a cache, the HTTP cache's or its session history entry's, none of it over the wire — and, its
+// and whether it came of a cache ("cache"), the HTTP cache's or its session history entry's, none of it over the wire, or was
+// revalidated there ("validated": resource_timing.rs) — and, its
 // last hop offered to a service worker, how long after that its fetch event was dispatched and it answered or let it go
 // (`worker`), whose answer the response is, and when the navigation began, on its window's clock (agent_clock.rs
 // `navigation_clock`).
@@ -94,7 +95,7 @@ pub(crate) struct Fetched {
     pub(crate) content_encoding: Option<String>,
     pub(crate) server_timing: Option<String>,
     pub(crate) took: [f64; 3],
-    pub(crate) cached: bool,
+    pub(crate) cached: Option<String>,
     // …its last hop's fetch event dispatched, none of a worker gone in the wait for it, and answered or let go.
     pub(crate) worker: Option<(Option<f64>, f64)>,
     pub(crate) answered: Option<Answer>,
@@ -139,7 +140,7 @@ pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: Naviga
         items.extend([f.encoded, f.decoded].map(|n| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, n).into() }));
         items.extend([&f.content_encoding, &f.server_timing].map(|t| text_or_null(scope, t.as_deref())));
         items.extend(f.took.map(|ms| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, ms).into() }));
-        items.push(v8::Boolean::new(scope, f.cached).into());
+        items.push(text_or_null(scope, f.cached.as_deref()));
         let [dispatched, left] = f.worker.map_or([None; 2], |(dispatched, left)| [dispatched, Some(left)]);
         let mut number = |n: Option<f64>| n.map_or_else(|| v8::null(scope).into(), |n| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, n).into() });
         let [dispatched, left, began] = [dispatched, left, f.began].map(&mut number);
@@ -161,7 +162,7 @@ pub(crate) fn navigated_of(scope: &mut v8::PinScope<'_, '_>, facts: v8::Local<'_
         content_encoding: item(6).map(|(.., t)| t),
         server_timing: item(7).map(|(.., t)| t),
         took: [8, 9, 10].map(number),
-        cached: item(11).is_some_and(|(_, yes, _)| yes),
+        cached: item(11).map(|(.., t)| t),
         worker: item(13).map(|(left, ..)| (item(12).map(|(at, ..)| at), left)),
         answered: item(14).and_then(|(.., name)| Answer::of(&name)),
         began: item(15).map(|(at, ..)| at),
@@ -257,7 +258,7 @@ impl NavigationTiming {
         vec![
             ("name", Text(url)),
             ("initiatorType", words("navigation")),
-            ("deliveryType", words(if fetched.cached { "cache" } else { "" })),
+            ("deliveryType", words(if fetched.cached.is_some() { "cache" } else { "" })),
             ("nextHopProtocol", words(if http && fetched.answered.is_none() { "http/1.1" } else { "" })),
             ("workerStart", Number(self.worker_start)),
             ("redirectStart", time(REDIRECT_START)),
@@ -278,7 +279,12 @@ impl NavigationTiming {
             ("workerCacheLookupStart", Number(0.0)),
             ("workerMatchedRouterSource", words("")),
             ("workerFinalRouterSource", words("")),
-            ("transferSize", Number(if self.fetched.is_some() && !fetched.cached && fetched.answered != Some(Answer::Made) { fetched.encoded + 300.0 } else { 0.0 })),
+            ("transferSize", Number(match fetched.cached.as_deref() {
+                _ if self.fetched.is_none() || fetched.answered == Some(Answer::Made) => 0.0,
+                Some("validated") => 300.0,
+                Some(_) => 0.0,
+                None => fetched.encoded + 300.0,
+            })),
             ("encodedBodySize", Number(fetched.encoded)),
             ("decodedBodySize", Number(fetched.decoded)),
             ("responseStatus", Number(f64::from(fetched.status))),

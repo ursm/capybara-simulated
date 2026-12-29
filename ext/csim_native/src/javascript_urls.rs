@@ -24,7 +24,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // Chrome and Firefox run no script: whatwg/html#12120), nor of a navigable traversing, which HTML "navigate" ignores it
 // for. Nothing in a document sandboxed against scripts, where scripting is disabled — nor where the Content Security
 // Policy of the document that began it, realm `source`'s, blocks it (§4.2.4 "should navigation request of type be
-// blocked", its violation reported; None for one a frame's `src` began, whose container's document `frame_url_op` asked).
+// blocked", its violation reported; None for one a frame's `src` began, whose container's document `frame_url_op` asked), nor
+// where that of the document it is run in does, asked after: over the text, which asks the first alone (whatwg/html#4651),
+// Chrome 159 and Firefox 162.
 // None where the bindings' steps were terminated.
 pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source: Option<i32>) -> Option<()> {
     // (…the policy asked first: HTML "navigate to a javascript: URL" step 4, before the evaluation finds scripting
@@ -40,6 +42,10 @@ pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source:
     if container.is_some_and(|c| arena.hold_javascript(c, url)) {
         return Some(());
     }
+    if source != Some(cid) && blocked(scope, cid, url, None) {
+        return Some(());
+    }
+    let arena = realm(scope, cid);
     arena.let_lazy_frame_go(cid);
     let navigation = begin_javascript_of(arena, cid);
     if let Some(state) = container.and_then(|_| arena.realm_state_mut(cid)) {

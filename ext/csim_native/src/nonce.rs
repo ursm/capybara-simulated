@@ -1,6 +1,6 @@
 // An element's [[CryptographicNonce]] (HTML §2.6.4 "nonce attributes"): what its `nonce` content attribute was set to
 // — kept by the attribute's change steps (attributes.rs), carried over by its cloning steps (cloning.rs) — which the
-// `nonce` IDL attribute reads and writes, and which stays when connecting the element hides the attribute (`hideNonce`).
+// `nonce` IDL attribute reads and writes, and which stays when connecting the element hides the attribute (`hiddenNonce`).
 // An element whose attribute was never written since it was made has none of its own: its attribute is its nonce.
 
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
@@ -16,6 +16,16 @@ impl RealmArena {
     // …set.
     pub(crate) fn set_nonce(&mut self, id: NodeId, nonce: Vec<u16>) {
         self.nonces.insert(id, nonce);
+    }
+    // The nonce of `attrs`, what a second `<html>` or `<body>` tag gives the element `id` beside `existing`, emptied there where
+    // the element is in a document that hides it. (HTML has the attribute added and hides none after the element's
+    // connection; Chrome 159 and Firefox 162 let no selector read it.)
+    pub(crate) fn hidden_nonce(&self, id: NodeId, attrs: &mut [crate::html_parse::TokenAttribute], existing: &[(String, String)]) -> Option<Vec<u16>> {
+        let (.., nonce, _) = attrs.iter_mut().find(|(name, ..)| name == "nonce")?;
+        if nonce.is_empty() || existing.iter().any(|(name, _)| name == "nonce") || !self.csp.has_header_policy() || !self.is_connected(id) {
+            return None;
+        }
+        Some(std::mem::take(nonce).encode_utf16().collect())
     }
     // …`copy`'s, a clone of `source`: the source's.
     pub(crate) fn clone_nonce(&mut self, source: NodeId, copy: NodeId) {
@@ -33,7 +43,7 @@ pub(crate) fn hides_nonce(n: &NodeData) -> bool {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "nonce", nonce);
     crate::dom::register(scope, ns, "setNonce", set_nonce);
-    crate::dom::register(scope, ns, "hideNonce", hide_nonce);
+    crate::dom::register(scope, ns, "hiddenNonce", hidden_nonce);
 }
 
 // The element of a node argument, and its realm.
@@ -56,18 +66,16 @@ fn set_nonce(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     crate::dom::realm(scope, cid).set_nonce(id, value);
 }
 
-// __dom.hideNonce(element) — an element with a nonce connected (HTML "becomes browsing-context connected"), its document's
-// CSP list holding a policy a header delivered: its `nonce` attribute emptied, so no selector can read it, its nonce
-// kept; none hidden on a page no header gave a policy (Chrome and Firefox keep `getAttribute('nonce')` there). The
-// attribute is emptied quietly — no record, no reaction.
-fn hide_nonce(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.hiddenNonce(element) -> the nonce of an element just connected (HTML "becomes browsing-context connected"), its
+// document's CSP list holding a policy a header delivered: the bindings then empty its `nonce` attribute, so no selector
+// can read it, and set the element's nonce back to this. Undefined for one that hides none, as on a page no header gave a
+// policy (Chrome and Firefox keep `getAttribute('nonce')` there).
+fn hidden_nonce(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some((id, cid)) = element(scope, args.get(0)) else { return };
     let arena = crate::dom::realm(scope, cid);
-    if !arena.csp.has_header_policy() {
+    if !arena.csp.has_header_policy() || !arena.get(id).is_some_and(hides_nonce) {
         return;
     }
-    let Some(key) = arena.get(id).filter(|n| hides_nonce(n)).and_then(|n| n.key_by_ns("", "nonce")).map(str::to_owned) else { return };
     let nonce = arena.nonce(id);
-    arena.set_nonce(id, nonce);
-    crate::dom::store_attribute(scope, cid, id, &key, Some(&[]), None);
+    rv.set(crate::dom::utf16_value(scope, &nonce));
 }

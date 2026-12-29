@@ -817,6 +817,15 @@ fn obtained(scope: &mut v8::PinScope<'_, '_>, realm: i32, mode: Mode, url: Strin
     }
     crate::dom::dom(scope).arena.available_images.add(realm, mode, url, data);
 }
+// The image at `url`, whose bytes are `bytes`, which realm `cid`'s document is of (media_document.rs) in that list, for the
+// `<img>` it is shown in: its natural size, none where they are no image.
+pub(crate) fn image_of_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, bytes: &[u8]) -> Option<[u32; 2]> {
+    let bitmap = crate::subresource_obtain::decode_image(bytes)?;
+    let data = data_of(scope, bitmap, false);
+    let size = data.size;
+    obtained(scope, cid, NO_CORS, url.to_owned(), data);
+    Some(size)
+}
 // The CORS mode of the request of an image CSS names (subresource_plan.rs), as an image element's `crossorigin` has it.
 pub(crate) fn css_mode(kind: u32) -> Mode {
     if kind == crate::subresource_plan::J_CSS_MASK { ANONYMOUS } else { NO_CORS }

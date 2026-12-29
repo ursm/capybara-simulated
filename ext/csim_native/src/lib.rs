@@ -286,6 +286,7 @@ mod svg_values;
 mod tables;
 mod attributes;
 mod selected_content;
+mod media_document;
 mod nonce;
 mod permissions_policy;
 mod popovers;

@@ -147,8 +147,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // target be the element's node document. If target is not fully active, then return. If target's active sandboxing
 // flag set has the sandboxed automatic features browsing context flag, then return. If the allow focus steps given target
 // return false, then return. Let topDocument be target's node navigable's top-level traversable's active document"
-// (`autofocus_insert`) — and nothing in a document of another origin than that one's, whatever its frame's `allow` grants it
-// (Chrome 159, Firefox 162, 2026-12-28; HTML says so by the focus steps alone, their feature's default allowlist 'self').
+// (`autofocus_insert`) — and nothing in a document of another origin than any of those round its frame, whatever its frame's
+// `allow` grants it (Chrome 159, Firefox 162, 2026-12-28; HTML says so by the focus steps alone, their feature's default
+// allowlist 'self').
 fn insert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(node) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let arena = &mut crate::dom::dom(scope).arena;
@@ -158,7 +159,7 @@ fn insert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return rv.set_bool(false);
     }
     let top = arena.top_level_realm(realm);
-    if !crate::realm_location::realms_same_origin(scope, realm, top) {
+    if !arena.ancestor_realms(realm).into_iter().all(|ancestor| crate::realm_location::realms_same_origin(scope, realm, ancestor)) {
         return rv.set_bool(false);
     }
     let arena = &mut crate::dom::dom(scope).arena;

@@ -163,17 +163,20 @@ pub(crate) fn is_json(essence: &str) -> bool {
 // What document a navigation response of the MIME type `essence` loads as (HTML "loading a document"): an XML one for an
 // XML MIME type the two engines don't agree on another use for (`XML_DOCUMENTS`); a text one — the text in a `<pre>`, "convert
 // to a preformatted document" — for a JavaScript or a JSON MIME type and for any `text/*` but the few of an application of
-// their own (`HANDED_OFF_TEXT`), where HTML names `text/css`, `text/plain` and `text/vtt` alone; an HTML one for any other
-// a document is made of (`makes_document`).
-// (OPEN: a media document for an image, video or audio type is not modelled; such a response is HTML-parsed.)
+// their own (`HANDED_OFF_TEXT`), where HTML names `text/css`, `text/plain` and `text/vtt` alone; a media one
+// (media_document.rs) for a supported image, audio or video type: the image types the decoder reads, image_decode.rs, and
+// the media types `canPlayType` answers, media.rs; an HTML one for any other a document is made of (`makes_document`).
 pub(crate) const DOCUMENT_HTML: u32 = 0;
 pub(crate) const DOCUMENT_XML: u32 = 1;
 pub(crate) const DOCUMENT_TEXT: u32 = 2;
+pub(crate) const DOCUMENT_MEDIA: u32 = 3;
 pub(crate) fn document_kind(essence: &str) -> u32 {
     if XML_DOCUMENTS.contains(&essence) {
         DOCUMENT_XML
     } else if is_shown_text(essence) || crate::script::is_javascript_mime(essence) || is_json(essence) {
         DOCUMENT_TEXT
+    } else if is_image(essence) || is_playable(essence) {
+        DOCUMENT_MEDIA
     } else {
         DOCUMENT_HTML
     }
@@ -225,8 +228,7 @@ fn is_shown_text(essence: &str) -> bool {
 }
 // How a navigation's response loads (HTML "load a document"): by its computed MIME type (MIME Sniffing §7.1, `computed`)
 // — a document of an HTML, XML, JavaScript or JSON MIME type, a `text/*` one,
-// `multipart/x-mixed-replace`, or a supported image, audio or video type (a media document: the image types the decoder
-// reads, image_decode.rs, and the media types `canPlayType` answers, media.rs); a PDF (`application/pdf`, `text/pdf`)
+// `multipart/x-mixed-replace`, or a supported image, audio or video type (a media document); a PDF (`application/pdf`, `text/pdf`)
 // a document for inline content that doesn't have a DOM, its PDF viewer's (`Load::Inline`: "PDF viewer supported" is
 // implementation-defined, and Chrome and Firefox both view PDFs — `navigator.pdfViewerEnabled` true); any other handed
 // off as a download (`Load::Download`). Chrome and Firefox download
@@ -234,11 +236,13 @@ fn is_shown_text(essence: &str) -> bool {
 // and `text/csv` as HTML says.
 // …whether the document a type `essence` (a computed one) makes is one.
 pub(crate) fn makes_document(essence: &str) -> bool {
-    essence == "text/html"
-        || document_kind(essence) != DOCUMENT_HTML
-        || essence == "multipart/x-mixed-replace"
-        || SUPPORTED_IMAGES.contains(&essence)
-        || ((matches!(essence.split_once('/').map(|(k, _)| k), Some("audio" | "video")) || essence == "application/ogg") && !crate::media::can_play_type(essence).is_empty())
+    essence == "text/html" || document_kind(essence) != DOCUMENT_HTML || essence == "multipart/x-mixed-replace"
+}
+pub(crate) fn is_image(essence: &str) -> bool {
+    SUPPORTED_IMAGES.contains(&essence)
+}
+fn is_playable(essence: &str) -> bool {
+    (matches!(essence.split_once('/').map(|(k, _)| k), Some("audio" | "video")) || essence == "application/ogg") && !crate::media::can_play_type(essence).is_empty()
 }
 const SUPPORTED_IMAGES: [&str; 9] = [
     "image/png",
@@ -451,6 +455,9 @@ mod tests {
         assert_eq!(document_kind("application/vnd.wap.xhtml+xml"), DOCUMENT_XML);
         for text in ["text/plain", "text/css", "text/vtt", "text/javascript", "application/json", "application/ld+json", "text/markdown", "text/x-foo", "text/foo+xml"] {
             assert_eq!(document_kind(text), DOCUMENT_TEXT, "{text}");
+        }
+        for media in ["image/png", "image/webp", "video/webm", "audio/mpeg", "application/ogg"] {
+            assert_eq!(document_kind(media), DOCUMENT_MEDIA, "{media}");
         }
         assert_eq!(document_kind("application/jsonx"), DOCUMENT_HTML);
         assert_eq!(document_kind(""), DOCUMENT_HTML);

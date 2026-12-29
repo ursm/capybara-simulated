@@ -673,7 +673,7 @@ impl NavigationFetch {
     // How the document its last response makes came, its body of `encoded` bytes on the wire and `decoded` undone — a local
     // scheme's of no response of the network's, its status 200 — its servers having taken `took` over it
     // (navigation_timing.rs), its service worker's part of it the host's to add (navigate.rs `navigated`).
-    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> crate::navigation_timing::Fetched {
+    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: Option<String>) -> crate::navigation_timing::Fetched {
         let st = self.st.borrow();
         let hidden = st.chain.ref_policy.as_deref() == Some("no-referrer");
         let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.allow, hidden);

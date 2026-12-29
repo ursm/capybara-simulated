@@ -7392,7 +7392,7 @@ module Capybara
         end
         # (…a response the host cannot hand on — a NUL in a header — a network error at its URL, as one of no response is)
         # (…a PDF's body none of its document's, unread: closed with the hop)
-        out = Native.response_wire(hop.status.to_i, hop.headers, step == 'inline' ? '' : document.to_s, target, redirected: fetch.redirected?, status_text: hop.status_text, cached: ('cache' if hop.cached), encoded: hop.encoded_size) or return failed
+        out = Native.response_wire(hop.status.to_i, hop.headers, step == 'inline' ? '' : document.to_s, target, redirected: fetch.redirected?, status_text: hop.status_text, cached: hop.cached, encoded: hop.encoded_size) or return failed
         # The final reserved client id — the JS frame builder hands it to the new realm
         # (create_frame_realm tells the realm its client id + records the adoption).
         out['resulting_client_id'] = hop.client_id
@@ -7528,7 +7528,8 @@ module Capybara
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
       # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`), its body's size as the
-      # server sent it (`encoded_size`), whether it came of a cache (`cached`), and what a GET sent to the network
+      # server sent it (`encoded_size`), whether it came of a cache (`cached`: 'cache', or
+      # 'validated' there), and what a GET sent to the network
       # presented, which the HTTP cache stores its response by.
       NavigationHop = Struct.new(
         :status,
@@ -7673,7 +7674,7 @@ module Capybara
         when 'kept'
           # (…the response its session history entry kept of a POST: http_cache.rs `Posted`)
           hop.status, hop.headers, hop.document = args
-          hop.cached = true
+          hop.cached = 'cache'
           [hop.status, hop.headers]
         when 'read_body'
           # (…its content codings undone as the network's body is read — a worker's its Response's already — false a
@@ -7725,7 +7726,7 @@ module Capybara
         times = host.times
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = hop.presented = nil
-        hop.cached = false
+        hop.cached = nil
         # (…none with no `fetch` listener, nor one gone in the wait for it)
         handle, scope = sw_host.sw_navigation_match(target, request[:site])
         return unless handle
@@ -7754,9 +7755,10 @@ module Capybara
       NAVIGATION_DESTINATIONS = %w[document iframe frame embed object].freeze
       # …and to the network (`network`): its response `[status, headers]`, its body held unread — nil a network error (a
       # host the app does not serve one by default: `dispatched`).
-      # (…one the HTTP cache has fresh its answer where it may be, `cacheable` — any but a reload's and one that
-      # began as a POST: Chrome 159 and Firefox 162, a page a prefetch or a script fetched as one navigated to before, a
-      # `visit`'s too; `embedded` a frame's under another site's page)
+      # (…one the HTTP cache has its answer where it may be, `cacheable` — any but a reload's and one that began as a POST:
+      # Chrome 159 and Firefox 162, a page a prefetch or a script fetched as one navigated to before, a `visit`'s too —
+      # with no request where it is fresh, else once the server, asked with its validators, says it is not modified (RFC 9111
+      # §4.3); `embedded` a frame's under another site's page)
       private def navigation_network_hop(hop, times, target, method, headers, body, content_type, cookie_context, cacheable, embedded)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = nil
@@ -7765,41 +7767,50 @@ module Capybara
         hop.presented = method == 'GET' ? presented_fields(env, target) : nil
         hop.embedded = embedded
         kept = cached_document(target, hop) if cacheable && hop.presented
-        hop.cached = !kept.nil?
-        if kept
-          hop.status, hop.headers, hop.document, hop.encoded_size, hop.status_text = kept
-          return [hop.status, hop.headers]
-        end
+        hop.cached = nil
+        return answer_from_cache(hop, kept, 'cache') if kept&.fresh?
+
+        validators = kept&.revalidation_headers
+        apply_request_headers(env, validators) if validators
+        resets   = @http_cache.resets
         response = dispatch_navigation_hop(target, env, method, body: body) or return nil
         times.responded response[4]
         hop.status, hop.headers, hop.rack_body, hop.status_text, = response
         app_served(target) if reaches_app?(target)
+        if hop.status == 304 && validators&.any?
+          close_rack_body(hop.rack_body)
+          hop.rack_body = nil
+          @http_cache.refresh(target, kept, hop.headers, hop.presented, resets)
+          return answer_from_cache(hop, kept, 'validated')
+        end
         # (…a redirect stored as it is followed, no body of its own read)
         if hop.presented && hop.status.between?(300, 399) && Native.http_fresh(hop.status, hop.headers)
           @http_cache.store(target, hop.status, hop.status_text, hop.headers, '', nil, hop.presented, embedded, @http_cache.resets)
         end
         [hop.status, hop.headers]
       end
-      # What the HTTP cache has of `target` that answers the GET of `hop` with no request — its status, fields, body,
-      # the size that had on the wire and its reason phrase — none of before the session's last reset (http_cache.rs
-      # `lookup_page`), nor one stale: the page is asked for again whole — nor where another site's page asked for one
-      # of the two and not for the other (http_cache.rs `Stored::embedded`). (…OPEN: Chrome and Firefox ask with its
-      # validators)
+      # What the HTTP cache has of `target` that may answer the GET of `hop` — none of before the session's last reset
+      # (http_cache.rs `lookup_page`), nor where another site's page asked for one of the two and not for the other
+      # (http_cache.rs `Stored::embedded`).
       private def cached_document(target, hop)
         return if network_refused?(target)
 
         kept = @http_cache.lookup_page(target) or return
-        return unless kept.fresh? && kept.embedded? == hop.embedded && (!kept.varies? || kept.answers?(hop.presented))
-
-        [kept.status, kept.headers, kept.body.dup, kept.encoded, kept.status_text]
+        kept if kept.embedded? == hop.embedded && (!kept.varies? || kept.answers?(hop.presented))
+      end
+      # …and `hop` answered by it.
+      private def answer_from_cache(hop, kept, cached)
+        hop.cached = cached
+        hop.status, hop.headers, hop.document, hop.encoded_size, hop.status_text = kept.status, kept.headers, kept.body.dup, kept.encoded, kept.status_text
+        [hop.status, hop.headers]
       end
       # …let go of, where the page at `url` refreshes itself (location.js `declarativeRefresh`).
       def forget_cached_document(url) = @http_cache.forget(url.to_s)
 
-      # …and a document's response, its body read, kept there where it stays fresh past now: its next navigation's, or a
-      # script's fetch of it.
+      # …and a document's response, its body read, kept there where it may be: its next navigation's, or a script's fetch of
+      # it.
       private def store_document(target, hop)
-        return unless hop.document && hop.presented && !hop.rack_body.is_a?(CutShortBody) && Native.http_fresh(hop.status.to_i, hop.headers)
+        return unless hop.document && hop.presented && !hop.rack_body.is_a?(CutShortBody)
 
         @http_cache.store(target, hop.status.to_i, hop.status_text, hop.headers, hop.document.dup, hop.encoded_size, hop.presented, hop.embedded, @http_cache.resets)
       end
@@ -7906,7 +7917,7 @@ module Capybara
         body    = document || payload || blob&.fetch(:bytes)
         decoded = body.is_a?(String) ? body.bytesize : 0
         times   = hop ? host.times : NavigationTimes.new
-        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(host.slept || server_slept), !!hop&.cached, times.worker, times.answer, times.began)
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(host.slept || server_slept), hop&.cached, times.worker, times.answer, times.began)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -12173,9 +12184,9 @@ module Capybara
         when :frame
           # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the
           # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
-          return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
+          return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false, false, realm_id) == true
 
-          navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check, superseded: @requests_alone)
+          navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, sandbox: [], form_check: form_check, superseded: @requests_alone)
         when :page
           submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check, prompted: spec['prompted'] == true)
         end
@@ -12307,7 +12318,8 @@ module Capybara
       # follows its navigable to the document it makes (`follow_frame_scope`). None of a frame gone since — an ancestor
       # that navigated in the same drain discarded it — whose fetch's cookie and server side effects would be for a
       # navigation that never commits.
-      # (…`sandbox` the container's sandboxing its plan began with: frame_navigation.rs `begin`)
+      # (…`sandbox` the container's sandboxing its plan began with, `[sandbox]` — empty for a form's submission:
+      # frame_navigation.rs `renavigate_frame`)
       # (…`superseded` one a form's submission superseded after its fetch began: its request made, nothing made of its
       # response — none at all of a URL no request is made of)
       def navigate_frame_realm(realm_id, url, post = nil, handling: :push, referrer: nil, initiator: realm_id, user_activated: false, sandbox: nil, superseded: false, form_check: nil, prompted: false)

@@ -1546,6 +1546,8 @@ pub(crate) struct RealmState {
     pub(crate) location: crate::realm_location::RealmLocation,
     // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
     pub(crate) csp: crate::csp::Csp,
+    // …the list set aside while a media document's elements are made (media_document.rs).
+    pub(crate) media_document_csp: Option<crate::csp::Csp>,
     // The endpoints its response named for its reports (reporting.rs).
     pub(crate) reporting: crate::reporting::Reporting,
     // …and that response's status, a document's.
@@ -4358,6 +4360,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::typed_om::install(scope, ns);
     crate::registered_properties::install(scope, ns);
     crate::mime::install(scope, ns);
+    crate::media_document::install(scope, ns);
     crate::font_faces::install(scope, ns);
     crate::canvas::install(scope, ns);
     crate::canvas_state::install(scope, ns);

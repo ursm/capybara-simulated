@@ -334,6 +334,8 @@ fn carry_blob(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, navigator: 
 // for the entry that made, by its bindings (location.js `navigatedToFragment`) — whether it is one.
 // (…by the document of realm `initiator`, once its `navigate` event let it)
 fn fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, handling: Handling, initiator: i32) -> Option<bool> {
+    // (…the URL it is at already an entry of its own where the initiator is of another origin: HTML "navigate")
+    let handling = if handling == Handling::Auto && !realm(scope, cid).same_origin(initiator, cid) { Handling::Push } else { handling };
     let Some((old, new, push)) = crate::session_history::fragment_navigation(realm(scope, cid), url, handling) else { return Some(false) };
     let kind = if push { "push" } else { "replace" };
     if !fire(scope, cid, Firing { kind, url: &new, same_document: true, initiator, download: None })? {
@@ -401,12 +403,14 @@ fn navigation_navigate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let activated = realm(scope, cid).transiently_activated(cid);
     navigate(scope, cid, Begun { url, handling, initiator: Some(cid), policy: String::new(), activated, asks: true });
 }
-// __dom.navigateToFragment(url, replace) -> whether `url` is a fragment of the calling realm's document's own, navigated to at
-// once (`fragment`): an anchor's or an area's click, a frame's attributes', the host's.
+// __dom.navigateToFragment(url, replace, initiatorRealm) -> whether `url` is a fragment of the calling realm's document's own,
+// navigated to at once (`fragment`): an anchor's or an area's click, a frame's attributes', the host's — by the document of
+// realm `initiatorRealm`, its own where that is undefined.
 fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
-    rv.set_bool(fragment(scope, cid, &url, Handling::replacing(args.get(1).is_true()), cid).unwrap_or(false));
+    let initiator = if args.get(2).is_undefined() { cid } else { args.get(2).int32_value(scope).unwrap_or(cid) };
+    rv.set_bool(fragment(scope, cid, &url, Handling::replacing(args.get(1).is_true()), initiator).unwrap_or(false));
 }
 
 // __dom.replacesEntry(source, target, url) -> navigables.rs `replaces_entry`, of a navigation the host makes: a form's,

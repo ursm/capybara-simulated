@@ -1132,10 +1132,13 @@ impl RealmArena {
         self.csp.cloned_list(self.location.href())
     }
     // The element `id`'s nonce, where it is nonceable (§6.7.3.1 "Is element nonceable?"): its [[CryptographicNonce]]
-    // not empty, and — a script — none of its attributes' names or values naming `<link`, `<script` or `<style`.
+    // not empty, and — a script — none of its attributes' names or values naming `<link`, `<script` or `<style`, nor one of
+    // them twice in its tag. (…a script's alone, where the draft has any element's: a `<style>`'s nonce counts in Chrome 159
+    // and Firefox 162 whatever its tag repeats)
+    // (…the nonce a script's request presents too, whose text is the draft's for an inline one: both engines)
     // (…the slot read where the draft reads a `nonce` attribute, as Blink does and WPT asks — `nonce-hiding/`: a nonce
     // HTML hid has an empty attribute, which no nonce-source the draft's text matches, and one set by the IDL attribute
-    // alone none; the duplicate-attribute step waits on a hook HTML lacks, whatwg/html#3257)
+    // alone none)
     pub(crate) fn csp_nonce(&self, id: NodeId) -> Option<String> {
         let n = self.get(id)?;
         if crate::attributes::is_script(n) {
@@ -1143,7 +1146,8 @@ impl RealmArena {
                 let lower = s.to_ascii_lowercase();
                 lower.contains("<link") || lower.contains("<script") || lower.contains("<style")
             };
-            if n.attributes.iter().any(|(k, v)| dangling(k) || dangling(v)) {
+            let twice = n.script_flags & crate::script::SCRIPT_DUPLICATE_ATTRIBUTES != 0;
+            if twice || n.attributes.iter().any(|(k, v)| dangling(k) || dangling(v)) {
                 return None;
             }
         }
@@ -1424,7 +1428,7 @@ pub(crate) fn script_element_request_blocked(scope: &mut v8::PinScope<'_, '_>, e
     if arena.csp.is_empty() {
         return false;
     }
-    let (nonce, integrity) = (String::from_utf16_lossy(&arena.nonce(el)), integrity(arena));
+    let (nonce, integrity) = (arena.csp_nonce(el).unwrap_or_default(), integrity(arena));
     let origin = arena.csp_self_origin();
     let request = Request { url, destination: "script", nonce: &nonce, integrity: &integrity, parser_inserted: parser, ..Request::default() };
     let blocked = arena.csp.request_blocked(&request, origin.as_ref());
@@ -1443,7 +1447,7 @@ pub(crate) fn request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &
     }
     let (destination, prefetch) = (crate::subresource_plan::destination(plan), crate::subresource_plan::prefetch(plan));
     let (nonce, integrity) = match el.filter(|_| matches!(destination, "script" | "style")) {
-        Some(el) => (String::from_utf16_lossy(&arena.nonce(el)), arena.get(el).and_then(|n| n.plain_attr("integrity")).unwrap_or("").to_owned()),
+        Some(el) => (arena.csp_nonce(el).unwrap_or_default(), arena.get(el).and_then(|n| n.plain_attr("integrity")).unwrap_or("").to_owned()),
         None => Default::default(),
     };
     let origin = arena.csp_self_origin();

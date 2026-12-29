@@ -210,7 +210,7 @@ RSpec.describe 'Focus across frames' do
 
   # HTML gives a frame of another origin "focus-without-user-activation" by its `allow` alone (default allowlist 'self'); Chrome
   # and Firefox let it focus what is in it. `'none'` denies it in Chrome, as the text has it, Firefox reading no policy. Its
-  # `autofocus` neither engine heeds, whatever `allow` says.
+  # `autofocus` neither engine heeds, whatever `allow` says, nor that of a frame of the page's own origin in it.
   it 'lets a frame of another origin take the focus, but not with autofocus', :every_host_local do
     inner = "<input id=fi><script>addEventListener('message', () => fi.focus())</script>"
     page  = ->(attrs, src) { "<button id=a>a</button><iframe id=f #{attrs} src='https://b.focus.example.test/#{src}'></iframe>" }
@@ -218,8 +218,10 @@ RSpec.describe 'Focus across frames' do
       '/plain'  => page.('', 'f'),
       '/denied' => page.(%q(allow="focus-without-user-activation 'none'"), 'f'),
       '/auto'   => page.('allow="focus-without-user-activation *"', 'fa'),
+      '/nested' => page.('', 'fn'),
       '/f'      => inner,
-      '/fa'     => '<input autofocus>'
+      '/fa'     => '<input autofocus>',
+      '/fn'     => '<iframe src="https://a.focus.example.test/fa"></iframe>'
     }
     s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [log + pages.fetch(env['PATH_INFO'], '')]] })
     s.visit 'https://a.focus.example.test/plain'
@@ -237,8 +239,10 @@ RSpec.describe 'Focus across frames' do
     s.execute_script('a.focus(); frames[0].postMessage(0, "*")')
     s.evaluate_async_script('setTimeout(arguments[0], 50)')
     expect(s.evaluate_script('document.activeElement.id')).to eq('a')
-    s.visit 'https://a.focus.example.test/auto'
-    s.evaluate_async_script('setTimeout(arguments[0], 50)')
-    expect(s.evaluate_script('document.activeElement.nodeName')).to eq('BODY')
+    %w[auto nested].each do |path|
+      s.visit "https://a.focus.example.test/#{path}"
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(s.evaluate_script('document.activeElement.nodeName')).to eq('BODY')
+    end
   end
 end
