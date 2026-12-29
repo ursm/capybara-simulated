@@ -48,10 +48,13 @@ jobs:
     # Four ABIs' builds of the extension. cibuildgem builds through a plain Rake::ExtensionTask of its own — the
     # Rakefile's RbSys one, which would set it, never runs — so each Ruby's Makefile would keep a cargo target of its
     # own under tmp/: one shared target directory reuses the dependencies across them (rb-sys rebuilds what
-    # depends on the Ruby it builds for), and rust-cache carries it across runs.
-    timeout-minutes: 90
+    # depends on the Ruby it builds for).
+    # (…each built for speed, which takes several times as long as `rake compile` does: Rakefile `optimized`)
+    timeout-minutes: 240
     env:
       RB_SYS_CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+      CARGO_PROFILE_RELEASE_LTO: thin
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +78,24 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
 
+      # (…the prebuilt V8 alone kept: each run's profile is new, and what is built by it no later run's)
       - uses: ./.github/actions/rust-cache
+        with:
+          save-if: 'false'
+
+      # The profile every ABI's build is optimized by: made once, by this job's Ruby — what it compiles for that left out
+      # of the gems. (The specs it runs measure text, for which macOS ships no fontconfig.)
+      - name: fontconfig
+        if: runner.os == 'macOS'
+        run: brew install fontconfig
+      - name: Profile the extension
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools
+          bundle exec rake optimized:profile
+          echo "RUSTFLAGS=$(cat tmp/pgo/rustflags)" >> "$GITHUB_ENV"
+          rm -rf tmp/*-linux tmp/*-darwin*
 
       # pkg/capybara-simulated-<version>-<platform>.gem (a build per Ruby ABI, `extensions` cleared) and the source gem,
       # uploaded as the artifact stage-<os>-<arch>.
