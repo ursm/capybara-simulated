@@ -69,11 +69,10 @@ RSpec.describe 'ruby' do
     }
   end
 
-  # (Chrome's ink, whose blocks a pixel or two wider: from 24 to 43 and 20 to 31, over 20 to 47 and 30 to 53. Firefox takes them
-  # of another face.)
+  # (Chrome's ink; Firefox takes the blocks of another face.)
   it 'is drawn with its annotation over its base, spread as wide' do
     over, base = ink('<div style="margin-top: 20px">あ<ruby style="color: #00f">██<rt style="color: #f00">███</rt></ruby>', [255, 0, 0], [0, 0, 255])
-    expect([over, base]).to eq([[[23, 40], [21, 31]], [[20, 43], [32, 53]]])
+    expect([over, base]).to eq([[[24, 43], [20, 31]], [[20, 47], [30, 53]]])
   end
 
   # (…the ruby on the second line in none of it, and the letter in none of the annotation: Chrome and Firefox)
@@ -85,7 +84,7 @@ RSpec.describe 'ruby' do
     line, second = drawn.('div::first-line { color: #f00 }')
     letter, rest = drawn.('div::first-letter { color: #f00 }')
 
-    expect([line, second]).to eq([[[0, 23], [21, 53]], [[0, 23], [61, 93]]])
-    expect([letter, rest]).to eq([[[0, 11], [32, 53]], [[0, 23], [21, 93]]])
+    expect([line, second]).to eq([[[0, 27], [20, 53]], [[0, 27], [60, 93]]])
+    expect([letter, rest]).to eq([[[0, 13], [30, 53]], [[0, 27], [20, 93]]])
   end
 end

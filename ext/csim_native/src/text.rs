@@ -28,6 +28,9 @@ struct Face {
     location: Location,
     instance: ShaperInstance,
     vertical: Option<crate::font::VerticalMetrics>,
+    // Its weight, and whether it is slanted (font.rs `weight_and_slant`), which what it synthesizes as text falls back to it goes by.
+    weight: f64,
+    slanted: bool,
     // Whether the shaper sets a character by another glyph than the one mapped there (its GSUB's `FeatureVariations`).
     substitutes: bool,
     // The figures a `font-size-adjust` goes by, found as one falls back to it.
@@ -64,14 +67,14 @@ impl FontFile {
 impl Face {
     // The face `name` (`font::face_name`) of `file`.
     fn of(file: Arc<FontFile>, name: &str) -> Option<Face> {
-        let (location, instance, vertical, substitutes) = {
+        let (location, instance, vertical, (weight, slanted), substitutes) = {
             let (font, location) = crate::font::font_in(&file.data, name)?;
             let instance = ShaperInstance::from_coords(&font, location.coords().iter().copied());
             let substitutes = !LocationRef::from(&location).is_default() && varies_glyphs(&font);
             let vertical = crate::font::vertical_metrics(&font, (&location).into());
-            (location, instance, vertical, substitutes)
+            (location, instance, vertical, crate::font::weight_and_slant(&font, name), substitutes)
         };
-        Some(Face { file, location, instance, vertical, substitutes, figures: OnceLock::new() })
+        Some(Face { file, location, instance, vertical, weight, slanted, substitutes, figures: OnceLock::new() })
     }
     fn font(&self) -> FontRef<'_> {
         self.file.font()
@@ -292,6 +295,16 @@ struct Run {
     synthesis: Synthesis,
     palette: Option<Arc<Palette>>,
 }
+impl Run {
+    // Whether the letter it ends in and the marks on it make one character its face has with the mark `c` after them (NFC).
+    fn composes(&self, c: char) -> bool {
+        let is_mark = |c: char| crate::unicode::is_combining_mark(c.into());
+        let Some((from, _)) = self.text.char_indices().rfind(|&(_, c)| !is_mark(c)) else { return false };
+        let letter = self.text[from..].chars().chain([c]);
+        let mut composed = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize_iter(letter);
+        matches!((composed.next(), composed.next()), (Some(one), None) if self.face.maps(one))
+    }
+}
 
 // A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
 // 0.8, and CSS Fonts 4 §6.6 says only "scaled").
@@ -443,7 +456,7 @@ fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> S
         let taken = match next {
             '\u{FE0E}' | '\u{FE0F}' => out.is_empty() || out.contains('\u{200D}'),
             '\u{1F3FB}'..='\u{1F3FF}' => joins,
-            '\u{20E3}' => out == "\u{FE0F}" && !joins,
+            '\u{20E3}' => out == "\u{FE0F}" && matches!(c, '#' | '*' | '0'..='9'),
             '\u{200D}' => joins && rest.clone().nth(1).is_some_and(pictograph),
             _ => out.ends_with('\u{200D}'),
         };
@@ -462,7 +475,7 @@ fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> S
 // fontconfig), else the line's own still (its `.notdef`); and by how that face sets it under the capitals the handle
 // sets (`caps_plan`): with its features, or a letter as its capital at `SMALL_CAPS_SIZE`.
 fn runs(text: &str, handle: i32) -> Vec<Run> {
-    let (caps, adjust) = crate::font::with_font(handle, |fm| (fm.caps(), fm.adjust())).unwrap_or_default();
+    let (caps, adjust, wanted) = crate::font::with_font(handle, |fm| (fm.caps(), fm.adjust(), fm.wanted())).unwrap_or_default();
     let mut out: Vec<Run> = Vec::new();
     // (…the plan asked again only as the face changes, which within a run it rarely does)
     let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
@@ -471,8 +484,21 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
         let sequence = sequence_after(c, &mut chars);
         let next = sequence.chars().next().map(u32::from);
+        // (…a mark whose letter's face has the two as one character, which the shaper sets: `n\u{303}` is the face's own `ñ`)
+        if let Some(run) = out.last_mut().filter(|run| crate::unicode::is_combining_mark(c.into()) && run.composes(c)) {
+            run.text.push(c);
+            run.text.push_str(&sequence);
+            continue;
+        }
         let Some((own, scale, synthesis, palette)) = face_of_handle(handle, c, next) else { continue };
-        let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| f.adjusted(adjust));
+        let (face, scale, synthesis) = match fallback_for(&own, c, presentation(next)) {
+            Some(fallback) => {
+                let (face, scale) = fallback.adjusted(adjust);
+                let synthesis = wanted.of(face.weight, face.slanted);
+                (face, scale, synthesis)
+            }
+            None => (own, scale, synthesis),
+        };
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }
@@ -543,6 +569,8 @@ pub(crate) struct Set {
 // laid down from its end; no two letters a ligature where a spacing parts them (CSS Text 3 §8.2).
 fn shape(text: &str, set: &Set) -> (Vec<Placed>, f64) {
     let &Set { handle, size, rtl, .. } = set;
+    // (…upright in a vertical line, as its font has it there)
+    let vertical = crate::font::with_font(handle, |fm| fm.is_upright()).unwrap_or(false);
     let off = [(!set.kerning, b"kern"), (set.letter != 0.0, b"liga"), (set.letter != 0.0, b"clig")].into_iter().filter(|&(off, _)| off).map(|(_, tag)| tag);
     let mut placed = Vec::new();
     let mut pen = 0.0;
@@ -568,7 +596,7 @@ fn shape(text: &str, set: &Set) -> (Vec<Placed>, f64) {
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.guess_segment_properties();
-        let features: Vec<Feature> = off.clone().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
+        let features: Vec<Feature> = off.clone().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().chain(vertical.then_some(b"vert")).map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
         let mut cluster = None;
         // (…what follows the character the pen is in)
@@ -989,6 +1017,12 @@ pub(crate) struct GlyphPicture {
     pub(crate) size: [u32; 2],
     pub(crate) rgba: Vec<u8>,
 }
+impl GlyphPicture {
+    // …its shape in `rgb`, as its shadow is.
+    pub(crate) fn in_colour(&self, rgb: [u8; 3]) -> GlyphPicture {
+        GlyphPicture { rgba: self.rgba.chunks_exact(4).flat_map(|px| [rgb[0], rgb[1], rgb[2], px[3]]).collect(), ..*self }
+    }
+}
 
 // How much wider a glyph drawn at `size` px is, all of it, in a synthesized bold: Skia's fake bold, which Chrome draws — the
 // outline stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them
@@ -1084,7 +1118,7 @@ pub(crate) fn line(text: &str, set: &Set, place: Option<&Placement>) -> Option<L
     // draws at)
     let (asc, desc) = vertical.map_or((0.8 * face_scale, 0.2 * face_scale), |v| (v.asc, v.desc));
     let face_size = size * face_scale;
-    let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r).round(), (face_size * (1.0 - r)).round()));
+    let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r.above).round(), (face_size * (1.0 - r.above)).round()));
     let mut line = Line {
         advance,
         ink: [0.0; 4],
@@ -1230,13 +1264,24 @@ impl Line {
 }
 
 // …of the primary face of `handle`, and the size its em box is drawn at to the font's.
-pub(crate) fn em_box(handle: i32) -> Option<(f64, f64)> {
+pub(crate) fn em_box(handle: i32) -> Option<(EmSplit, f64)> {
     let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
-    Some((em_split(&*face(&name)?).unwrap_or(1.0), scale))
+    Some((em_split(&*face(&name)?).unwrap_or(EmSplit { above: 1.0, whole: true }), scale))
 }
-// The fraction of the em square above the baseline: the face's typographic ascender over its ascender and descender
-// (OS/2, else hhea) — None where they span nothing.
-fn em_split(face: &Face) -> Option<f64> {
+// Whether the primary face of `handle` has a glyph of `c`.
+pub(crate) fn maps(handle: i32, c: char) -> bool {
+    crate::font::with_font(handle, |fm| fm.source().0).and_then(|name| face(&name)).is_some_and(|face| face.maps(c))
+}
+
+// The fraction of the em square above the baseline — the face's typographic ascender over its ascender and descender (OS/2, else
+// hhea) — and whether those two are the em square as they are.
+#[derive(Clone, Copy)]
+pub(crate) struct EmSplit {
+    pub(crate) above: f64,
+    pub(crate) whole: bool,
+}
+// …None where they span nothing.
+fn em_split(face: &Face) -> Option<EmSplit> {
     use skrifa::raw::TableProvider;
     let font = face.font();
     let (asc, desc) = match font.os2() {
@@ -1245,7 +1290,7 @@ fn em_split(face: &Face) -> Option<f64> {
     };
     let at = |units: i16, tag: &[u8; 4]| f64::from(units) + crate::font::metric_delta(&font, face.at(), tag);
     let (asc, desc) = (at(asc, b"hasc"), at(desc, b"hdsc"));
-    (asc - desc > 0.0).then(|| asc / (asc - desc))
+    (asc - desc > 0.0).then(|| EmSplit { above: asc / (asc - desc), whole: asc - desc == face.upem() })
 }
 
 // The hanging and ideographic baselines a face's `BASE` table gives (its horizontal axis, the DFLT or latn script, else

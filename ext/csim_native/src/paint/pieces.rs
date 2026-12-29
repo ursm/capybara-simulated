@@ -4,13 +4,13 @@
 
 use super::{CutLine, FirstLine, Painted, IN_FIRST_LINE, IN_PLACEHOLDER};
 use crate::dom::{NodeId, RealmArena};
-use crate::layout::{text_row_matrix, text_row_rect, Input, Laid, TextRow, BESIDE_BEFORE, ON_FIRST_LINE, TEXT_ROW_MARKS, TEXT_ROW_WM};
+use crate::layout::{text_row_matrix, text_row_rect, Input, Laid, TextRow, DISPLAY_RUBY, ON_FIRST_LINE, TEXT_ROW_MARKS, TEXT_ROW_WM};
 use crate::text_geometry::TextView;
 use crate::walk;
 
 impl Painted {
-    // …of the pass that `laid` out `inputs`.
-    pub(crate) fn of(arena: &RealmArena, g: &TextView, laid: &Laid, inputs: &[Input]) -> Painted {
+    // …of the pass that `laid` out `inputs`, whose inline boxes are `inline_nids`.
+    pub(crate) fn of(arena: &RealmArena, g: &TextView, laid: &Laid, inputs: &[Input], inline_nids: &[f64]) -> Painted {
         let mut out = Painted { first_lines: first_lines_of(&laid.first_lines, inputs), ..Painted::default() };
         // (…where the pieces of each row the layout left are, and of each white space alone, asked where a line may be cut)
         let cuts = !laid.cut_lines.is_empty();
@@ -34,25 +34,39 @@ impl Painted {
             white_at.extend(cuts.then_some(out.texts.len()));
             out.push(g, white, true);
         });
-        let mut end = 0;
-        for line in laid.cut_lines.iter().filter(|line| line.room[TEXT_ROW_WM] == 0.0) {
+        for line in &laid.cut_lines {
             let Some(block) = block_of(&inputs[line.record], inputs) else { continue };
-            let pieces = row_at.get(line.texts.clone()).unwrap_or(&[]).iter().cloned().chain(white_at.get(line.whites.clone()).unwrap_or(&[]).iter().map(|&at| at..at + 1));
-            // (…none on it: where the next line's start)
-            let pieces = pieces.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)).unwrap_or_else(|| {
-                let next = row_at.get(line.texts.start).map_or(out.texts.len(), |next| next.start).max(end);
-                next..next
-            });
-            end = pieces.end;
             let r = &line.room;
+            // (…each by its run)
+            let (inlines, atomics): (Vec<&TextRow>, Vec<&TextRow>) = line.boxes.iter().partition(|b| b[7] != 0.0);
+            let at = |b: &TextRow| usize::try_from(g.run_of(b)?.font).ok();
+            let node = |nid: f64| NodeId::from_i64(nid as i64).filter(|_| nid >= 0.0);
+            let mut pieces: Vec<usize> = row_at.get(line.texts.clone()).unwrap_or(&[]).iter().cloned().flatten().collect();
+            pieces.extend(white_at.get(line.whites.clone()).unwrap_or(&[]));
+            let (mut boxes, mut annotated) = (Vec::new(), Vec::new());
+            for b in atomics {
+                let record = at(b).filter(|&at| at < inputs.len());
+                // (…a ruby's base text of the line, as what is in no ruby is: Chrome, Firefox)
+                let [base, over] = record.filter(|&at| inputs[at].display == DISPLAY_RUBY).map_or_else(Default::default, |at| ruby_pieces(g, r, at, inputs, &row_at));
+                if base.is_empty() {
+                    boxes.push((record.and_then(|at| node(inputs[at].nid)), [b[3], b[6]]));
+                } else {
+                    pieces.extend(&base);
+                    annotated.push([base, over]);
+                }
+            }
             out.cut_lines.push(CutLine {
                 block,
                 pieces,
                 edges: [r[3], r[3] + r[6]],
                 content: [r[3] + r[1], r[3] + r[2]],
                 baseline: r[5],
+                boxes,
+                annotated,
+                inlines: inlines.into_iter().filter_map(|b| node(*inline_nids.get(at(b)?)?)).collect(),
+                turn: text_row_matrix(r),
+                mode: r[TEXT_ROW_WM] as u8,
                 rtl: inputs[line.record].from_right(),
-                begun: g.rows.get(line.texts.clone()).and_then(|rows| rows.first()).is_some_and(|first| first[10] as u8 & BESIDE_BEFORE != 0),
                 clamped: line.is_clamped(),
                 scrolled: false,
             });
@@ -133,13 +147,28 @@ fn words(g: &TextView, r: &TextRow, parts: &mut Vec<(TextRow, bool)>) {
 fn block_of(n: &Input, inputs: &[Input]) -> Option<NodeId> {
     std::iter::successors(Some(n), |n| inputs.get(n.parent as usize)).find(|n| n.nid >= 0.0).and_then(|n| NodeId::from_i64(n.nid as i64))
 }
+// The pieces of the ruby of record `at` on the line of the room `room`, where each row's are in `row_at`: its base's, on the line's
+// baseline, and its annotations'. (None in a vertical line, whose figures are not the ruby's.)
+fn ruby_pieces(g: &TextView, room: &TextRow, at: usize, inputs: &[Input], row_at: &[std::ops::Range<usize>]) -> [Vec<usize>; 2] {
+    let mut out: [Vec<usize>; 2] = Default::default();
+    let within = inputs[at + 1..].iter().take_while(|n| n.parent >= at as i32).filter(|n| n.run_count > 0);
+    let runs = within.map(|n| n.run_start..n.run_start + n.run_count).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
+    let Some(runs) = runs.filter(|_| room[TEXT_ROW_WM] == 0.0) else { return out };
+    for (r, pieces) in g.rows.iter().zip(row_at).filter(|(r, _)| runs.contains(&(r[0] as i32))) {
+        out[usize::from((r[5] - room[5]).abs() > 0.5)].extend(pieces.clone());
+    }
+    out
+}
 // The first lines a `::first-line` styles (`layout::Laid::first_lines`, in the records' order): the block of each the one whose
-// record has its run, or is around the anonymous one that has.
+// record has its run, or is around the anonymous one that has. (None of a base or an annotation of a ruby, on the line of that.)
 fn first_lines_of(rows: &[TextRow], inputs: &[Input]) -> Vec<FirstLine> {
     let mut rows = rows.iter().peekable();
     let mut out = Vec::new();
     for n in inputs.iter().filter(|n| n.first_line) {
         let Some(r) = rows.next_if(|r| (n.run_start..n.run_start + n.run_count).contains(&(r[0] as i32))) else { continue };
+        if inputs.get(n.parent as usize).is_some_and(|around| around.display == DISPLAY_RUBY) {
+            continue;
+        }
         out.extend(block_of(n, inputs).map(|block| FirstLine {
             block,
             rect: text_row_rect(r, [r[3], r[4], r[6], r[9]]),

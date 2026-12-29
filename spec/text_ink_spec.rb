@@ -332,6 +332,27 @@ RSpec.describe "a text's ink" do
     expect(session.evaluate_script("[...document.querySelectorAll('p')].map(p => p.getBoundingClientRect().height)")).to eq([40, 60, 60, 120, 60, 40])
   end
 
+  # (…a font whose line is taller than its em box has part of that room: 50px of CJK, 72 high, is 75 with marks over it in Firefox,
+  # and in Chrome but for a block's first line, 83 with nothing over it. Under it, 89 in Chrome; Firefox has as much as over it)
+  it "makes no more room for the marks over a block's own text than the font's line leaves to make" do
+    session = page(<<~HTML)
+      <style>p { position: static; font: 50px "Noto Sans CJK JP"; text-emphasis: dot; }</style>
+      <p>漢</p><p style="line-height: 1.448">漢</p><p style="line-height: 1">漢</p><p style="text-emphasis-position: under right">漢</p><p style="font: 50px Arial">a</p>
+    HTML
+
+    expect(session.evaluate_script("[...document.querySelectorAll('p')].map(p => p.getBoundingClientRect().height)")).to eq([75, 75, 72, 89, 75])
+  end
+
+  # (Chrome's of a first line; Firefox's, 86 and 34.5, are of any.)
+  it "makes room for the marks over an inline box's text past the font's line" do
+    session = page(<<~HTML)
+      <style>p { position: static; margin: 0; font: 50px "Noto Sans CJK JP"; } span { text-emphasis: dot; }</style>
+      <p>a<span>漢</span></p><p style="font-size: 20px">a<span>漢</span></p><p style="line-height: 1.5"><span>漢</span></p>
+    HTML
+
+    expect(session.evaluate_script("[...document.querySelectorAll('p')].map(p => p.getBoundingClientRect().height)")).to eq([83, 34, 85])
+  end
+
   # (…though css-pseudo-4 has it apply there; Firefox's lines of no mark are 48 high, its others 60)
   it 'takes no text-emphasis from ::first-line and ::first-letter' do
     session = page(<<~HTML)
@@ -403,6 +424,14 @@ RSpec.describe "a text's ink" do
     ])
   end
 
+  # (…a glyph of colours of its own as its shape in the shadow's)
+  it 'draws the shadow of a colour glyph of an SVG text in its one colour' do
+    expect(inks([
+      [svg('text-shadow: 0 -50px lime'), [45, 10], [95, 10], [45, 80], [95, 80]],
+      [svg('text-shadow: 0 -50px lime; fill: none'), [45, 10], [45, 80]]
+    ])).to eq([%i[lime lime blue red], %i[white white]])
+  end
+
   # The offsets are across the page and down it: Firefox's. Chrome turns them with the line, but those of an upright character.
   it 'draws the shadow of a vertical text, and of its marks, as far from them as it says' do
     style = "font: 40px/60px Boxes; writing-mode: vertical-rl; text-emphasis: 'X' red; text-shadow: 10px 60px lime"
@@ -426,8 +455,72 @@ RSpec.describe "a text's ink" do
     expect(red.(100...210, 0...150)).to match([be_within(2).of(177), be_within(2).of(204)])
   end
 
+  # (…where the font has no such mark, but has the letter with it: Chrome and Firefox)
+  it 'draws a letter and a mark as the one character they make' do
+    decomposed = ['n&#x303;', 'e&#x302;', 'A&#x30A;']
+    composed   = %w[ñ ê Å]
+    cells      = (decomposed + composed).map.with_index {|c, i| %(<p style="left: #{(i % 3) * 100}px; top: #{(i / 3) * 100}px; font: 40px/100px monospace">#{c}</p>) }
+    image      = screenshot(page(cells.join))
+    ink        = ->(top) { (0...300).to_a.product((0...100).to_a).select {|x, y| image[x, top + y][0] < 128 } }
+
+    expect(ink.(0)).to eq(ink.(100))
+    expect(ink.(0)).not_to be_empty
+  end
+
+  # (…a stroke down the line, the corner of a bracket and the dot of a comma: Chrome and Firefox, within 2px)
+  it 'draws an upright character in its vertical form' do
+    chars  = %w[ー 「 、]
+    boxes  = chars.map.with_index {|c, i| %(<p style="left: #{i * 100}px; top: 0; font: 60px 'Noto Sans CJK JP'; line-height: 60px; writing-mode: vertical-rl; text-orientation: upright">#{c}</p>) }
+    image  = screenshot(page(boxes.join))
+    extent = ->(i) { (0...60).to_a.product((0...60).to_a).select {|x, y| image[(i * 100) + x, y][2] > 200 && image[(i * 100) + x, y][0] < 100 }.transpose.map(&:minmax) }
+
+    forms  = [[[27, 32], [6, 52]], [[17, 58], [39, 57]], [[41, 56], [4, 18]]]
+    expect(chars.each_index.map(&extent)).to match(forms.map {|sides| sides.map {|side| side.map {|v| be_within(2).of(v) } } })
+  end
+
+  # …and on the line's middle, whatever the font: Firefox's. Chrome has it there in the CJK font alone, 7px off it in Arial.
+  it 'draws an upright character on the central baseline of its line' do
+    # (…one of an ascent of its own too, whose middle the line goes by)
+    fonts  = ['Noto Sans CJK JP', 'Arial', 'Noto Serif', 'Raised']
+    boxes  = fonts.map.with_index {|font, i| %(<p style="left: #{i * 100}px; top: 0; font: 60px '#{font}'; line-height: 60px; writing-mode: vertical-rl">漢</p>) }
+    texts  = fonts.map.with_index {|font, i| %(<text x="#{(i * 100) + 30}" y="100" style="font: 60px '#{font}'; writing-mode: vertical-rl">漢</text>) }
+    raised = '<style>@font-face { font-family: Raised; src: local("Noto Sans CJK JP"); ascent-override: 150%; descent-override: 20% }</style>'
+    image  = screenshot(page("#{raised}#{boxes.join}<svg width='400' height='200' style='position: absolute; left: 0; top: 0; fill: #00f'>#{texts.join}</svg>"))
+    middle = ->(i, top) { (0...99).select {|x| (top...top + 60).any? {|y| image[(i * 100) + x, y][0] < 100 } }.minmax.sum / 2.0 }
+
+    expect([0, 100].product([0, 1, 2, 3]).map {|top, i| middle.(i, top) }).to all(be_within(1).of(29.5))
+  end
+
+  # (…as Chrome and Firefox do: css-writing-modes-4 §5.1)
+  it 'draws upright Arabic letters each by itself' do
+    upright = 'top: 0; font: 40px Arial; line-height: 60px; writing-mode: vertical-rl; text-orientation: upright'
+    image   = screenshot(page(['بب', 'ب'].map.with_index {|text, i| %(<p style="left: #{i * 100}px; #{upright}">#{text}</p>) }.join))
+    ink     = ->(left) { (0...60).to_a.product((0...150).to_a).sum {|x, y| 255 - image[left + x, y][0] } }
+
+    expect(ink.(100)).to be > 10_000
+    expect(ink.(0).fdiv(ink.(100))).to be_within(0.02).of(2)
+  end
+
+  # (…whose direction is left to right whatever it declares: Firefox, and css-writing-modes-4 §5.1)
+  it "writes an upright item's marker in the one direction" do
+    list   = 'position: absolute; left: 0; top: 0; margin: 0; padding: 50px 0; font: 30px Arial; writing-mode: vertical-rl; text-orientation: upright'
+    images = %w[ltr rtl].map {|direction| screenshot(page(%(<ol style="#{list}; direction: #{direction}"><li>a</ol>))).rgba }
+
+    expect(images[1]).to eq(images[0])
+  end
+
+  # …a keycap's mark in the emoji face that has it: Firefox's figures. Chrome draws a box of none, 20 wide.
+  it "gives a keycap's mark the width it has after a character that is no emoji" do
+    session = page(<<~HTML)
+      <style>span { font: 20px "Noto Sans CJK JP"; }</style>
+      <span>1</span><span>1&#x20E3;</span><span>1&#xFE0F;&#x20E3;</span><span>a&#x20E3;</span><span>a&#xFE0F;&#x20E3;</span>
+    HTML
+
+    expect(session.evaluate_script("[...document.querySelectorAll('span')].map(s => s.getBoundingClientRect().width)")).to match([11.1, 36.1, 25, 36.3, 36.3].map {|width| be_within(0.2).of(width) })
+  end
+
   # The line of a control's value has the room its marks need, and is centred in the field with it: the text is lower, and the
-  # marks show as far as the field goes. Chrome's figures, but that its `<button>`s are 36 high, as Firefox's are: Firefox leaves a
+  # marks show as far as the field goes. Chrome's figures, and Firefox's of the button, 36 high; Firefox leaves a
   # field's text where it is without marks. A field with nothing in it has none.
   it "makes room for emphasis marks in a control's line" do
     session = page(<<~HTML)
@@ -442,7 +535,7 @@ RSpec.describe "a text's ink" do
       })
     JS
 
-    expect(figures).to eq([[29, 25], [66, 43.5], [29, 21], [37, 29]])
+    expect(figures).to eq([[29, 25], [66, 43.5], [29, 21], [36, 28]])
   end
 
   # The mark is an X of Boxes at 25px, 12.5 wide and 17.5 high, its middle over the middle of its letter, and its em box on

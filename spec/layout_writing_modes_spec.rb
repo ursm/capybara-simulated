@@ -299,6 +299,31 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # …and its line runs from the top down whatever its characters or its `direction`: `upright` "causes the used value of direction
+  # to be ltr, and for the purposes of bidi reordering, causes all characters to be treated as strong LTR" (§5.1). Firefox's
+  # figures; Chrome has the letters of the Hebrew from the bottom up (66, 44, 22 and 0), and the block of the last at 70.
+  it 'lays an upright line out from the top, whatever its direction' do
+    upright = 'writing-mode:vertical-rl;text-orientation:upright;width:60px;height:120px;font:20px/60px Noto Sans CJK JP'
+    _, session = rects(
+      %(<div id="a" style="#{upright}">שלום</div><div id="b" dir="rtl" style="#{upright}">ab</div><div id="c" dir="rtl" style="#{upright};text-align:end">ab</div>) +
+      %(<div dir="rtl" style="#{upright}"><p id="d" style="height:40px;margin:0;margin-inline-start:10px">x</p></div>),
+      []
+    )
+    tops = session.evaluate_script(<<~JS)
+      ['a', 'b', 'c', 'd'].map(id => {
+        const text = document.getElementById(id).firstChild, top = text.parentNode.closest('div').getBoundingClientRect().top;
+        return [...text.data].map((_, i) => {
+          const range = document.createRange();
+          range.setStart(text, i);
+          range.setEnd(text, i + 1);
+          return Math.round(range.getBoundingClientRect().top - top);
+        });
+      })
+    JS
+
+    expect(tops).to eq([[0, 22, 44, 66], [0, 20], [80, 100], [10]])
+  end
+
   # An orthogonal item's percentage height and keyword bounds are of the inline space it has, its area's height (CSS
   # Writing Modes 4 §7.3.1): in the one `auto` row of a 200px-tall grid, `height: 50%` is 100 — laid out again at that
   # once the row is sized, not left as the `auto` it was while it was — and `max-height: 30%` 60; `min-height: stretch`

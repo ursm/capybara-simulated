@@ -2424,9 +2424,8 @@ fn content_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 fn containing_extent(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
     if let Some(frags) = line_frags(arena, node).filter(|f| f.len() > 1) {
-        use style::computed_values::direction::T as Direction;
         let (first, last) = (frags[0], frags[frags.len() - 1]);
-        let rtl = box_style(arena, id).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+        let rtl = box_style(arena, id).is_some_and(|s| !s.writing_mode.is_bidi_ltr());
         let (l, r) = if rtl { (last[0], first[0] + first[2]) } else { (first[0], last[0] + last[2]) };
         return Some([l, first[1], r - l, last[1] + last[3] - first[1]]);
     }
@@ -2435,7 +2434,6 @@ fn containing_extent(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 // Does `id`'s containing block run right to left — the nearest block around it, an inline box being no containing
 // block (and one broken around the block it holds still an inline box here)?
 fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
-    use style::computed_values::direction::T as Direction;
     let mut at = flat_parent(arena, id);
     while let Some(p) = at.filter(|&p| arena.get(p).is_some_and(|n| n.kind == NodeKind::Element)) {
         // (…the root's the direction it uses, the principal writing mode's: walk.rs `flow_relative_rtl`)
@@ -2445,7 +2443,7 @@ fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
         let Some(style) = box_style(arena, p) else { return false };
         let d = style.get_box().walk_display(arena.get(p).map_or("", |n| n.rendering_tag()));
         if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
-            return style.get_inherited_box().direction == Direction::Rtl;
+            return !style.writing_mode.is_bidi_ltr();
         }
         at = flat_parent(arena, p);
     }

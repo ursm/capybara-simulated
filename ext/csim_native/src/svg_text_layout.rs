@@ -422,8 +422,8 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                     let space = face.space * size;
                     measured(spacing, [crate::walk::tab_stop(&os, (space + spacing[0] + spacing[1]) * zoom, spacing[0] * zoom) / zoom, space / 2.0])?
                 }
-                // (…an upright character an em down the line: Firefox, where Chrome has a letter its line's height)
-                _ if upright => size + spacing[0],
+                // (…an upright character as far down the line as its face has it: a letter its line's height, an ideograph an em)
+                _ if upright => crate::font::with_font(crate::font::register_upright(face.handle), |m| m.measure_run(&chars, size, 0.0, 0.0, 0.0, 0.0, 0.0))? + spacing[0],
                 _ => measured(spacing, [0.0; 2])?,
             };
             run += advance + moved;

@@ -197,16 +197,17 @@ RSpec.describe 'range rects' do
   # White space with no text of its own node beside it — alone in an inline box, between two images — is where the line has it,
   # inside its box's margins whichever way the text runs; what only goes on from a space before it is there with no width, and
   # what the line took out whole has no rect. (The rect of its first character and the carets either side, `[x, width]`:
-  # Chrome 159 and Firefox 162 alike, but for the last: Firefox has a rect of no width.)
+  # Chrome 159 and Firefox 162 alike, but for the Hebrew, two pixels wider in Firefox's monospace, and the last: Firefox has a rect
+  # of no width.)
   it 'has the white space alone in its text node where the line has it' do
     image  = '<img width=10 height=10>'
     shapes = {
       ['ltr', 'a<b> </b>b']                                         => [[[10, 10]], [[10, 0]], [[19, 0]]],
       ['rtl', 'a<b> </b>b']                                         => [[[281, 10]], [[281, 0]], [[290, 0]]],
-      ['ltr', 'א<b> </b>ב']                                         => [[[10, 10]], [[19, 0]], [[10, 0]]],
+      ['ltr', 'א<b> </b>ב']                                         => [[[8, 10]], [[17, 0]], [[8, 0]]],
       ['rtl', 'א<b> </b>ב']                                         => [[[281, 10]], [[290, 0]], [[281, 0]]],
       ['ltr', "#{image} #{image}"]                                  => [[[10, 10]], [[10, 0]], [[20, 0]]],
-      ['ltr', 'א<b style="margin:0 9px 0 4px"> </b>ב']              => [[[14, 10]], [[23, 0]], [[14, 0]]],
+      ['ltr', 'א<b style="margin:0 9px 0 4px"> </b>ב']              => [[[12, 10]], [[21, 0]], [[12, 0]]],
       ['rtl', 'א<b style="margin:0 9px 0 4px"> </b>ב']              => [[[272, 10]], [[281, 0]], [[272, 0]]],
       ['rtl', 'a<b style="white-space:pre">  </b>b']                => [[[271, 10]], [[271, 0]], [[281, 0]]],
       ['ltr', 'a <b> b</b>']                                        => [[[19, 0]], [[19, 0]], [[19, 0]]],

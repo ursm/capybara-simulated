@@ -92,18 +92,26 @@ struct FirstLine {
     block: NodeId,
     rect: [f64; 4],
 }
-// A line of the block `block` that may be cut: which of the pieces are on it, the room it has between `edges`, in the document,
-// where the content of it is there, its baseline, whether it starts at the right one, whether something before its first piece
-// shows, whether it is the last its block's `line-clamp` has, and whether the block is scrolled along it (`in_room`).
+// A line of the block `block` that may be cut.
 #[derive(Clone)]
 struct CutLine {
     block: NodeId,
-    pieces: std::ops::Range<usize>,
+    pieces: Vec<usize>,
+    // The room it has, and where its content is, from one edge to the other in the document; and its baseline there.
     edges: [f64; 2],
     content: [f64; 2],
     baseline: f64,
+    // The atomic inlines on it, each its margin box's left edge and its width.
+    boxes: Vec<(Option<NodeId>, [f64; 2])>,
+    // The inline boxes on it.
+    inlines: Vec<NodeId>,
+    // The pieces of each ruby's base, which are among its own, with those of its annotations.
+    annotated: Vec<[Vec<usize>; 2]>,
+    // The matrix that puts it on the page, and its writing mode.
+    turn: [f64; 6],
+    mode: u8,
+    // Whether it starts at its right edge, is the last its block's `line-clamp` has, and has its block scrolled along it (`in_room`).
     rtl: bool,
-    begun: bool,
     clamped: bool,
     scrolled: bool,
 }

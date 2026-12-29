@@ -187,7 +187,7 @@ RSpec.describe 'a caret by the lines of preserved text' do
     s = session("<textarea id=q rows=6>\u05d0\u05d1\u05d2 abc\n#{' ' * 14}</textarea>")
     s.execute_script('q.focus(); q.setSelectionRange(3, 3)')
     s.send_keys :down
-    # (…Chrome a place to the left of it, 2: its Hebrew is narrower)
-    expect(s.evaluate_script('q.selectionStart') - 8).to eq(3)
+    # (…Chrome's; Firefox a place to the right of it, 3: its Hebrew is wider)
+    expect(s.evaluate_script('q.selectionStart') - 8).to eq(2)
   end
 end

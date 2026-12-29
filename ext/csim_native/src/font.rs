@@ -90,6 +90,8 @@ pub(crate) struct FontMetrics {
     weight: f64,
     slanted: bool,
     synthesis: Synthesis,
+    // …and what the style asks for of those, which a face it falls back to is drawn by (text.rs `runs`).
+    wanted: Synthesis,
     // Whether its file is a variable font's, and what the text's own style sets of one an `@font-face` gives
     // (`register_varying`) — none of an installed one, which is set at the named instance fontconfig answers with.
     variable: bool,
@@ -202,6 +204,17 @@ impl Figures {
     }
 }
 
+// The weight of the face `name` that `font` is — its weight class — and whether it is slanted: whether its OS/2 or `head` calls
+// it italic or oblique (fsSelection's bits 0 and 9, macStyle's bit 1); a named instance's its own coordinates.
+pub(crate) fn weight_and_slant(font: &FontRef, name: &str) -> (f64, bool) {
+    use skrifa::raw::TableProvider;
+    let instance = named_instance(font, name);
+    let coordinate = |axis: Tag| instance.iter().find(|&&(tag, _)| tag == axis).map(|&(_, value)| f64::from(value));
+    let weight = coordinate(WEIGHT).or_else(|| font.os2().ok().map(|os2| f64::from(os2.us_weight_class()))).unwrap_or(400.0);
+    let slanted = [SLANT, ITALIC].into_iter().filter_map(coordinate).any(|value| value != 0.0);
+    (weight, slanted || font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0))
+}
+
 // A bold and a slant a face draws without having them (CSS Fonts 4 §5.2, `font-synthesis`): its outlines emboldened, and
 // sheared by `skew` — the tangent of the oblique angle, positive leaning right.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -226,6 +239,10 @@ impl Synthesis {
             bold: font.font_weight.value() >= 600.0 && font.font_synthesis_weight == FontSynthesis::Auto,
             skew: if slants { slant.degrees().to_radians().tan() } else { 0.0 },
         }
+    }
+    // …what of it a face of that weight, slanted or not, has to draw.
+    pub(crate) fn of(self, weight: f64, slanted: bool) -> Synthesis {
+        Synthesis { bold: self.bold && weight < 600.0, skew: if slanted { 0.0 } else { self.skew } }
     }
 }
 
@@ -396,10 +413,11 @@ impl FontMetrics {
         self.split_units = ByChar::default();
     }
     // The advance in ems of a character the ASCII table has none for, as the face sets it (text.rs `advance`): its glyph's,
-    // else its fallback face's — none of a format character or a nonspacing mark — and the mean for one of a face not read.
+    // else its fallback face's — none of a format character or a nonspacing mark, where one that encloses goes as far as its face has it:
+    // `1\u{20E3}` is the digit and a colour keycap beside it (Chrome, Firefox) — and the mean for one of a face not read.
     fn advance(&self, cp: u32) -> f64 {
         self.advances.of(cp, || {
-            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) {
+            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) && !crate::unicode::is_enclosing_mark(cp) {
                 return 0.0;
             }
             self.set(cp, "").unwrap_or(self.avg)
@@ -639,13 +657,7 @@ impl FontMetrics {
         let vertical = vertical_metrics(&font, location);
         let Figures { x_height, cap_height, ideographic, .. } = Figures::of(&font, location);
         let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
-        // (…its weight class, and whether OS/2 or `head` calls it italic or oblique — fsSelection's bits 0 and 9, macStyle's
-        // bit 1; a named instance's its own coordinates)
-        let instance = named_instance(&font, name);
-        let coordinate = |axis: Tag| instance.iter().find(|&&(tag, _)| tag == axis).map(|&(_, value)| f64::from(value));
-        let weight = coordinate(WEIGHT).or_else(|| font.os2().ok().map(|os2| f64::from(os2.us_weight_class()))).unwrap_or(400.0);
-        let slanted = [SLANT, ITALIC].into_iter().filter_map(coordinate).any(|value| value != 0.0);
-        let slanted = slanted || font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0);
+        let (weight, slanted) = weight_and_slant(&font, name);
         let avg = total / count as f64;
         let char_widths = [
             font.os2().ok().map(|os2| f64::from(os2.x_avg_char_width()) / upem).filter(|&w| w > 0.0).unwrap_or(avg),
@@ -674,6 +686,7 @@ impl FontMetrics {
             weight,
             slanted,
             synthesis: Synthesis::default(),
+            wanted: Synthesis::default(),
             variable: font.fvar().is_ok(),
             varying: None,
             adjust: None,
@@ -752,7 +765,7 @@ impl FontMetrics {
     // Whether its own face sets every character of `text` itself, ASCII all of them (`ascii_own`).
     fn sets_whole(&self, text: &[u16]) -> bool {
         let own = self.ascii_own;
-        text.iter().all(|&u| u < 0x80) && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
+        text.iter().fold(0, |any, &u| any | u) < 0x80 && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
     }
     // …its characters each by the advance it has (`measured`), or as this face sets it.
     #[allow(clippy::too_many_arguments)]
@@ -846,7 +859,7 @@ pub(crate) fn is_wide_char(cp: u32) -> bool {
 // Does `cp` draw with no advance of its own — a control, a soft hyphen, a joiner, a bidi control, a variation selector, a
 // combining mark? Every code point is decidable: the ranges below from structure, and the rest from
 // `\p{M}` (see the last arm).
-fn zero_width(cp: u32) -> bool {
+pub(crate) fn zero_width(cp: u32) -> bool {
     if cp < 0x20 {
         return true;
     }
@@ -916,24 +929,34 @@ pub(crate) fn takes_spacing(cp: u32, prev: i64) -> bool {
 // Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
 // a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a
 // pictograph — `👍🏽` is one glyph and one letter-spacing (Chrome), where a modifier alone is a swatch of its own — and the
-// second REGIONAL INDICATOR of a flag.
+// second REGIONAL INDICATOR of a flag, and what makes a digit in its emoji presentation a keycap.
 fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
-    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
+    (cp == 0x20E3 && prev.unsigned_abs() == 0xFE0F) || (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
 }
 // (…a pictograph's modifier and its variation selector with it)
 fn ends_pictograph(prev: i64) -> bool {
     let cp = prev.unsigned_abs() as u32;
     matches!(cp, 0xFE0F | 0x1F3FB..=0x1F3FF) || crate::unicode::is_extended_pictographic(cp)
 }
+fn is_keycap_base(prev: i64) -> bool {
+    matches!(prev, 0x23 | 0x2A | 0x30..=0x39)
+}
 fn flag(cp: u32, prev: i64) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
 }
 // What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
-// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph.
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag, or is a joiner after no pictograph, or an emoji
+// variation selector after nothing that has such a presentation.
+#[inline]
 fn after(cp: u32, prev: i64) -> i64 {
+    // (…a character that goes on no sequence, as nearly every one is: a letter of Latin, an ideograph)
+    if cp < 0xA0 || (0x2E80..0xFE00).contains(&cp) && prev != 0x200D { i64::from(cp) } else { after_sequence(cp, prev) }
+}
+fn after_sequence(cp: u32, prev: i64) -> i64 {
     match () {
         _ if flag(cp, prev) || cp == 0x200D && !ends_pictograph(prev) => -1,
+        _ if cp == 0xFE0F && !ends_pictograph(prev) && !is_keycap_base(prev) => -1,
         _ if joined(cp, prev) => -i64::from(cp),
         _ => i64::from(cp),
     }
@@ -1276,6 +1299,9 @@ pub(crate) fn register_upright(handle: i32) -> i32 {
     if handle < 0 {
         return handle;
     }
+    if with_font(handle, FontMetrics::is_upright) == Some(true) {
+        return handle;
+    }
     let key = format!("u:{handle}");
     if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
         return h;
@@ -1383,9 +1409,8 @@ fn varied(handle: i32, size: Option<f32>, settings: &[Axis], adjust: Option<Adju
 // The face `handle` drawing the bold and the slant a style asks for (`Synthesis::wanted`) where it has none of its own
 // (CSS Fonts 4 §5.2: "user agents may synthesize bold faces for families that lack bold faces", an oblique "by
 // artificially sloping the glyphs of the regular face"): a face of a weight under 600 drawn bold, an upright one
-// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself. Its own handle, shared
-// per (face, what is wanted) — a split's members are what tells two asks apart that the face itself answers alike —
-// the face's own where it synthesizes nothing.
+// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself, as does a face it falls
+// back to. Its own handle, shared per (face, what is wanted).
 pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
     if wanted == Synthesis::default() || handle < 0 {
         return handle;
@@ -1396,12 +1421,8 @@ pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
     }
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split: Option<Vec<StackMember>> = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_synthesis(m.handle, wanted), ..m.clone() }).collect());
-    let synthesis = Synthesis { bold: wanted.bold && fm.weight < 600.0, skew: if fm.slanted { 0.0 } else { wanted.skew } };
-    if synthesis == fm.synthesis && split == fm.split {
-        FONT_IDX.with(|m| m.borrow_mut().insert(key, handle));
-        return handle;
-    }
-    keep(key, Some(FontMetrics { split, synthesis, ..fm }))
+    let synthesis = wanted.of(fm.weight, fm.slanted);
+    keep(key, Some(FontMetrics { split, synthesis, wanted, ..fm }))
 }
 
 // The face `handle` setting the capitals `caps` (`register_caps`) and drawing what it lacks of `wanted`
@@ -1499,6 +1520,10 @@ impl FontMetrics {
     fn figures(&self) -> Figures {
         Figures { x_height: Some(self.x_height), cap_height: self.cap_height.or(self.vertical.map(|v| v.asc)), zero: self.ascii[b'0' as usize], ideographic: self.ideographic }
     }
+    // …whether its characters stand upright in a vertical line (`register_upright`)…
+    pub(crate) fn is_upright(&self) -> bool {
+        self.across.is_some()
+    }
     // …and the capitals it sets (`register_caps`).
     pub(crate) fn caps(&self) -> Caps {
         self.caps
@@ -1506,6 +1531,10 @@ impl FontMetrics {
     // …and the bold and slant it synthesizes (`register_synthesis`).
     pub(crate) fn synthesis(&self) -> Synthesis {
         self.synthesis
+    }
+    // …and what of those was asked for, which a face it falls back to draws as it lacks it.
+    pub(crate) fn wanted(&self) -> Synthesis {
+        self.wanted
     }
 }
 

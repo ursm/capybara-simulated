@@ -25,8 +25,6 @@ const ACCENT: [u8; 3] = [0, 117, 255];
 // How thick the bar of a range, a progress bar or a meter is, and how wide a range's thumb, in px.
 const BAR: f64 = 8.0;
 const THUMB: f64 = 16.0;
-// The room a drop-down's arrow takes at the end of its line.
-const ARROW: f64 = 16.0;
 // The side of a checkbox and a radio button as their figures below are.
 const TICK_BOX: f64 = 13.0;
 
@@ -98,15 +96,26 @@ pub(super) fn widget(arena: &RealmArena, el: NodeId, s: &ComputedValues) -> Opti
     drawn.then_some(Widget { kind, framed })
 }
 
-// Where the text of the drop-down select `el` shows: beside its arrow. None for any other box, whose own clip is all there is.
+// Where the text of a drop-down select shows, beside its arrow, or a number field's, beside its spinner. None for any other box,
+// whose own clip is all there is.
 pub(super) fn text_room(arena: &RealmArena, el: NodeId) -> Option<[f64; 4]> {
-    arena.get(el).filter(|n| n.is_html_named("select"))?;
+    arena.get(el).filter(|n| matches!(n.rendering_tag(), "select" | "input"))?;
     let s = crate::geometry::box_style(arena, el)?;
-    widget(arena, el, &s).filter(|w| w.kind == Kind::DropDown)?;
-    let ([x, y, w, h], edges) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
-    let arrow = ARROW * f64::from(s.effective_zoom.value());
+    let mut edges = crate::geometry::edges(arena, el)?;
+    let beside = match crate::walk::spinner_room(arena, el, &s) {
+        room if room > 0.0 && s.writing_mode.is_horizontal() => {
+            // (…inside its padding)
+            [1, 3].into_iter().for_each(|side| edges[4 + side] += edges[side]);
+            room
+        }
+        _ => {
+            widget(arena, el, &s).filter(|w| w.kind == Kind::DropDown)?;
+            crate::walk::DROP_DOWN_ARROW * f64::from(s.effective_zoom.value())
+        }
+    };
+    let [x, y, w, h] = crate::geometry::laid_out_box(arena, el)?;
     // (…its border on that side with it)
-    Some(if s.writing_mode.is_bidi_ltr() { [x, y, w - edges[5] - arrow, h] } else { [x + edges[7] + arrow, y, w - edges[7] - arrow, h] })
+    Some(if s.writing_mode.is_bidi_ltr() { [x, y, w - edges[5] - beside, h] } else { [x + edges[7] + beside, y, w - edges[7] - beside, h] })
 }
 
 // What a press on a control is on besides its text: a half of a number field's spinner, or a part of a date or time
@@ -132,7 +141,7 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
     if number {
         let (above, below) = ascent(arena, &s)?;
         let (middle, half) = ((top + bottom) / 2.0, ((above + below) / 2.0).ceil());
-        let wide = crate::walk::NUMBER_SPINNER * unit;
+        let wide = crate::walk::spinner_room(arena, el, &s);
         let across = if s.writing_mode.is_bidi_ltr() { right - wide..right } else { left..left + wide };
         let native = !matches!(s.get_box().clone_appearance(), Appearance::None | Appearance::Textfield | Appearance::Base);
         return (native && across.contains(&x) && (middle - half..middle + half).contains(&y)).then_some(ControlPart::Spinner { up: y < middle });
@@ -368,10 +377,21 @@ impl Painter<'_> {
         label_width(font, text)
     }
     fn label(&mut self, s: &ComputedValues, font: Font, text: &str, x: f64, [_, y, _, h]: [f64; 4]) {
+        let [over, under] = self.label_sides(s, font);
+        self.label_on(s, font, text, [x, y + ((h - over - under) / 2.0).floor() + over]);
+    }
+    // …on the baseline `y`, with its emphasis marks (Chrome and Firefox).
+    fn label_on(&mut self, s: &ComputedValues, font: Font, text: &str, [x, y]: [f64; 2]) {
         let Some(color) = self.color(s.get_inherited_text().color) else { return };
+        self.list.cmds.push(Cmd::Text { color, font, rtl: false, text: text.to_owned(), at: [x, y], max: None, stroke: None });
+        self.mark_label(s, font, text, [x, y], label_width(font, text));
+    }
+    // How far a label reaches over and under its baseline, its marks with it.
+    fn label_sides(&self, s: &ComputedValues, font: Font) -> [f64; 2] {
         let (over, under) = ascent(self.arena, s).unwrap_or((0.8 * font.size, 0.2 * font.size));
-        let baseline = y + ((h - over - under) / 2.0).floor() + over;
-        self.list.cmds.push(Cmd::Text { color, font, rtl: false, text: text.to_owned(), at: [x, baseline], max: None, stroke: None });
+        let marks = crate::emphasis::room(s, font.face, font.size);
+        let [tall, over] = marks.line(over + under, over);
+        [over, tall - over]
     }
 
     // A file input's button — its `::file-selector-button`, which a page may style — and what it says of the files chosen.
@@ -386,8 +406,9 @@ impl Painter<'_> {
         // (…from the start of the line)
         let at = |from: f64, width: f64| if reversed { x + w - from - width } else { x + from };
         self.within(Rounded::square(rect).rings(), |p| {
-            // (…its line at the top of it, as tall as its button)
-            let (mut from, mut line) = (0.0, 0.0f64);
+            // (…its line at the top of it, `line` from there to its baseline)
+            let font = p.font(own);
+            let (mut from, mut line) = (0.0, font.map_or(0.0, |font| p.label_sides(s, font)[0]));
             let style = p.style(el, button.pseudo).filter(|b| !b.get_box().clone_display().is_none());
             if let Some((b, font)) = style.and_then(|b| Some((b, p.font(button)?))) {
                 let label = if several { "Choose Files" } else { "Choose File" };
@@ -397,11 +418,13 @@ impl Painter<'_> {
                     std::array::from_fn(|side| edges[k + side].map_or(0.0, |lp| f64::from(lp.resolve(style::values::computed::Length::new(w as f32)).px())))
                 });
                 let width = p.label_width(font, label).ceil() + borders[1] + borders[3] + padding[1] + padding[3];
-                let (over, under) = ascent(p.arena, &b).unwrap_or((font.size, 0.0));
+                let [over, under] = p.label_sides(&b, font);
                 let height = (over + under + borders[0] + borders[2] + padding[0] + padding[2]).min(h);
+                // (…on the baseline of the line)
+                let above = margin[0] + borders[0] + padding[0] + over;
+                line = line.max(above);
                 let (before, after) = if reversed { (margin[1], margin[3]) } else { (margin[3], margin[1]) };
-                let edge = super::edges::snapped([at(before, width), y, width, height], [p.view.map[4], p.view.map[5]]);
-                line = line.max(height);
+                let edge = super::edges::snapped([at(before, width), y + line - above + margin[0], width, height], [p.view.map[4], p.view.map[5]]);
                 let piece = Piece::unbroken(&b, edge, borders, padding);
                 if b.flags.contains(ComputedValueFlags::HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND) {
                     p.paint_background(None, el, &b, std::slice::from_ref(&piece), None);
@@ -413,9 +436,9 @@ impl Painter<'_> {
                 p.label(&b, font, label, edge[0] + borders[3] + padding[3], edge);
                 from = before + width + after;
             }
-            if let Some(font) = p.font(own) {
+            if let Some(font) = font {
                 let width = p.label_width(font, &chosen);
-                p.label(s, font, &chosen, at(from, width), [x, y, w, if line > 0.0 { line } else { h }]);
+                p.label_on(s, font, &chosen, [at(from, width), y + line]);
             }
         });
     }

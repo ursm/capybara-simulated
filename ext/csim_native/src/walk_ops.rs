@@ -423,7 +423,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if paints {
-        let painted = crate::text_geometry::with_text(scope, cid, |arena, g| crate::paint::Painted::of(arena, g, &laid, &inputs));
+        let painted = crate::text_geometry::with_text(scope, cid, |arena, g| crate::paint::Painted::of(arena, g, &laid, &inputs, &inline_nids));
         if let Some(arena) = dom(scope).arena.enter_known(cid) {
             arena.painted.replace(painted);
         }
@@ -479,7 +479,7 @@ pub(crate) fn lay_out_apart(arena: &mut RealmArena, engine: &crate::style::Style
     mark_traits(&mut laid, &traits);
     store(arena, root, basis, &mut laid, &inputs, &inline_nids, &tall, walked);
     reuse.keep(walk_reuse::KeptPass { inputs: built_inputs, runs, run_texts, grids, inlines, extents, inline_nids, walked, paint, counted }, ends, ids);
-    let painted = || arena.with_text(reuse.last(), |g| crate::paint::Painted::of(arena, g, &laid, &inputs));
+    let painted = || arena.with_text(reuse.last(), |g| crate::paint::Painted::of(arena, g, &laid, &inputs, reuse.last().map_or(&[], |last| &last.inline_nids)));
     Ok(crate::svg_geometry::with_instance_styles(engine, painted))
 }
 

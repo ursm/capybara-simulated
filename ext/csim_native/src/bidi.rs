@@ -21,6 +21,12 @@ pub(crate) const BIDI_ISOLATE: u8 = 2;
 pub(crate) const BIDI_OVERRIDE: u8 = 3;
 pub(crate) const BIDI_ISOLATE_OVERRIDE: u8 = 4;
 pub(crate) const BIDI_PLAINTEXT: u8 = 5;
+// …plaintext, what is in it overridden all the same: of a box whose characters stand upright.
+pub(crate) const BIDI_PLAINTEXT_OVERRIDE: u8 = 6;
+// Whether `code` has each paragraph find its own direction.
+pub(crate) fn is_plaintext(code: u8) -> bool {
+    matches!(code, BIDI_PLAINTEXT | BIDI_PLAINTEXT_OVERRIDE)
+}
 
 // The Bidi_Class of a character as ICU4X's tables have it — the ones `dir=auto` reads (`unicode::first_strong_direction`),
 // so a paragraph's direction and its characters' levels come from one Unicode version.
@@ -59,6 +65,19 @@ impl BidiDataSource for Classes {
 pub(crate) fn levels(text: &str, rtl: bool) -> Vec<Level> {
     let base = if rtl { Level::rtl() } else { Level::ltr() };
     BidiInfo::new_with_data_source(&Classes, text, Some(base)).levels
+}
+// …and the runs of one level of it, as where in it each is and whether it reads right to left, in visual order.
+pub(crate) fn visual_runs(text: &str, rtl: bool) -> Vec<(std::ops::Range<usize>, bool)> {
+    let levels = levels(text, rtl);
+    let mut runs: Vec<(std::ops::Range<usize>, Level)> = Vec::new();
+    for (at, &level) in levels.iter().enumerate() {
+        match runs.last_mut().filter(|(_, last)| *last == level) {
+            Some((run, _)) => run.end = at + 1,
+            None => runs.push((at..at + 1, level)),
+        }
+    }
+    let of_runs: Vec<Level> = runs.iter().map(|&(_, level)| level).collect();
+    BidiInfo::reorder_visual(&of_runs).into_iter().map(|k| (runs[k].0.clone(), runs[k].1.is_rtl())).collect()
 }
 pub(crate) fn bidi_class(c: char) -> BidiClass {
     Classes.bidi_class(c)
@@ -102,7 +121,7 @@ pub(crate) fn runs_one_way(text: &str, rtl: bool) -> bool {
 // (`rtl_text`). `boxes` answers an inline box's `unicode-bidi` and whether its `direction` is rtl, by its
 // inline table index.
 pub(crate) fn needed(runs: &[Run], texts: &[RunText], rtl: bool, code: u8, boxes: &dyn Fn(usize) -> (u8, bool)) -> bool {
-    rtl || matches!(code, BIDI_OVERRIDE | BIDI_ISOLATE_OVERRIDE | BIDI_PLAINTEXT)
+    rtl || matches!(code, BIDI_OVERRIDE | BIDI_ISOLATE_OVERRIDE) || is_plaintext(code)
         || runs.iter().zip(texts).any(|(run, text)| match run.kind {
             RUN_TEXT => text.as_deref().is_some_and(rtl_text),
             RUN_OPEN => boxes(run.font as usize).1,
@@ -140,6 +159,8 @@ pub(crate) fn opening(code: u8, rtl: bool) -> &'static str {
         (BIDI_ISOLATE_OVERRIDE, false) => "\u{2066}\u{202D}",
         (BIDI_ISOLATE_OVERRIDE, true) => "\u{2067}\u{202E}",
         (BIDI_PLAINTEXT, _) => "\u{2068}",
+        (BIDI_PLAINTEXT_OVERRIDE, false) => "\u{2068}\u{202D}",
+        (BIDI_PLAINTEXT_OVERRIDE, true) => "\u{2068}\u{202E}",
         _ => "",
     }
 }
@@ -147,7 +168,7 @@ pub(crate) fn closing(code: u8) -> &'static str {
     match code {
         BIDI_EMBED | BIDI_OVERRIDE => "\u{202C}",
         BIDI_ISOLATE | BIDI_PLAINTEXT => "\u{2069}",
-        BIDI_ISOLATE_OVERRIDE => "\u{202C}\u{2069}",
+        BIDI_ISOLATE_OVERRIDE | BIDI_PLAINTEXT_OVERRIDE => "\u{202C}\u{2069}",
         _ => "",
     }
 }
@@ -165,11 +186,11 @@ impl Levels {
         let mut at: Vec<Vec<u32>> = vec![Vec::new(); runs.len()];
         let mut isolates: Vec<Option<u32>> = vec![None; runs.len()];
         let mut open: Vec<(u8, bool)> = Vec::new();
-        if matches!(code, BIDI_OVERRIDE | BIDI_ISOLATE_OVERRIDE) {
+        if matches!(code, BIDI_OVERRIDE | BIDI_ISOLATE_OVERRIDE | BIDI_PLAINTEXT_OVERRIDE) {
             open.push((BIDI_OVERRIDE, rtl));
             s.push_str(opening(BIDI_OVERRIDE, rtl));
         }
-        let isolating = |code: u8| matches!(code, BIDI_ISOLATE | BIDI_ISOLATE_OVERRIDE | BIDI_PLAINTEXT);
+        let isolating = |code: u8| matches!(code, BIDI_ISOLATE | BIDI_ISOLATE_OVERRIDE) || is_plaintext(code);
         let separate = |s: &mut String, open: &[(u8, bool)], sep: char| {
             for &(code, _) in open.iter().rev() {
                 s.push_str(closing(code));
@@ -229,7 +250,7 @@ impl Levels {
                 _ => {}
             }
         }
-        let base = (code != BIDI_PLAINTEXT).then(|| if rtl { Level::rtl() } else { Level::ltr() });
+        let base = (!is_plaintext(code)).then(|| if rtl { Level::rtl() } else { Level::ltr() });
         let info = BidiInfo::new_with_data_source(&Classes, &s, base);
         let paragraphs: Vec<(usize, u8)> = info.paragraphs.iter().map(|p| (p.range.start, p.level.number())).collect();
         let mut levels: Vec<u8> = info.levels.iter().map(|l| l.number()).collect();
@@ -776,6 +797,7 @@ impl RangeTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Justify;
 
     // A stretch of text at `level`, the white space either side of it at `around` (the level the stream resolved it to).
     fn text(at: f64, to: f64, level: u8, around: u8) -> Placed {
@@ -869,7 +891,7 @@ mod tests {
         let texts: Vec<RunText> = vec![Some(text.encode_utf16().collect::<Vec<u16>>().into())];
         let run = Run {
             kind: RUN_TEXT, font: 0, size: 16.0, ls: 0.0, ws: 0.0, line_height: 18.0, asc: 14.0, other_faces: None, metric: 0.0, ws_mode, tab_px: 0.0, tab_min: 0.0,
-            line_mode: 0, lands: false, plain: 0.0, isolated: false, block_level: false, central: false, marked: [false; 2],
+            line_mode: 0, lands: false, plain: 0.0, isolated: false, block_level: false, central: false, marked: [false; 2], justify: Justify::Auto,
         };
         Levels::new(&[run], &texts, rtl, code, &|_| (BIDI_NORMAL, false))
     }

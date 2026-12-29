@@ -114,6 +114,7 @@ RSpec.describe 'native layout ruby' do
     'start'                      => 'あ<ruby style="ruby-align: start">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: start">漢字<rt>かんじかんじか</rt></ruby>い',
     'center'                     => 'あ<ruby style="ruby-align: center">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: center">漢字<rt>かんじかんじか</rt></ruby>い',
     'space-between'              => 'あ<ruby style="ruby-align: space-between">漢字漢字<rt>かん</rt></ruby><ruby style="ruby-align: space-between">漢字<rt>ab</rt></ruby>い',
+    'clusters whole'             => '<ruby style="ruby-align: space-between">か&#x3099;👨‍👩‍👧漢<rt>かんじかんじかんじ</rt></ruby>い',
     'the annotation\'s own'      => 'あ<ruby>漢字漢字<rt style="ruby-align: start">かん</rt></ruby>い'
   )
 
@@ -189,6 +190,50 @@ RSpec.describe 'native layout ruby' do
     'one out of flow among those'      => '<div><ruby>漢<rtc style="ruby-merge: merge"><rt>か</rt><i style="position: absolute">x</i></rtc></ruby>い</div>',
     'a space of less than no width'    => '<div>あ<ruby style="letter-spacing: -30px">漢 <rt>か</rt></ruby>い</div>',
     'a fieldset'                       => '<fieldset style="display: ruby-base; margin: 0; padding: 0"><legend style="padding: 0">x</legend>y</fieldset>'
+  )
+
+  # (Chrome has a justified line's room in a base that is as wide as its annotation alone, Firefox in every one, half of each
+  # gap on either side of its character.)
+  justified = ->(body) { %(<div style="width: 200px; text-align-last: justify">#{body}</div>) }
+  it_lays_out(
+    'a ruby on a justified line',
+    'ideographs, an annotation each' => justified.('あ<ruby>漢<rt>か</rt>字<rt>じ</rt></ruby>い'),
+    'ideographs under one'           => justified.('あ<ruby>漢字<rt>か</rt></ruby>い'),
+    'words'                          => justified.('aa <ruby>bb cc<rt>x</rt></ruby> dd'),
+    'a longer annotation'            => justified.('あ<ruby>漢字<rt>かんじかんじ</rt></ruby>い'),
+    'alone'                          => justified.('<ruby>漢字<rt>か</rt></ruby>'),
+    'among words'                    => justified.('aa <ruby>漢<rt>か</rt></ruby> dd'),
+    'right to left'                  => %(<div dir="rtl">#{justified.('あ<ruby>漢字<rt>か</rt></ruby>い')}</div>)
+  )
+
+  # (§2: a float in a ruby is its containing block's, as in Firefox; Chrome has it in the annotation, as an inline-block is.)
+  it_lays_out(
+    'a float in a ruby',
+    'in an annotation'      => 'aa<ruby>bb<rt>x<i style="float: left; width: 10px; height: 10px"></i>y</rt></ruby>cc',
+    'to the right'          => '<div style="width: 200px">aa<ruby>bb<rt>x<i style="float: right; width: 10px; height: 10px"></i>y</rt></ruby>cc</div>',
+    'in a base'             => 'aa<ruby>b<i style="float: left; width: 10px; height: 10px"></i>b<rt>xy</rt></ruby>cc',
+    'a ::first-letter that floats' => '<style>div::first-letter { float: left; font-size: 40px }</style><div><ruby>漢字<rt>かん</rt></ruby>い</div>'
+  )
+
+  it_lays_out(
+    'a ruby on the lines of its block',
+    'a ::first-line in a larger font'       => '<style>div::first-line { font-size: 30px }</style><div>あ<ruby>漢字<rt>かん</rt></ruby>い<br>次<ruby>漢<rt>か</rt></ruby></div>',
+    'the same one after its first line'     => '<style>div::first-line { font-size: 30px }</style><div style="width: 200px"><ruby>漢字<rt>かん</rt></ruby>いうえおかきくけこ<ruby>漢字<rt>かん</rt></ruby></div>',
+    'one in another after its first line'   => '<style>div::first-line { font-size: 40px }</style><div style="line-height: 1">あ<br><ruby>い<ruby>漢<rt>か</rt></ruby><rt>x</rt></ruby>う</div>',
+    'units of one segment on several lines' => '<div style="line-height: 1; width: 50px"><ruby><rb style="font-size: 40px">漢</rb><rb>字</rb><rb>々</rb><rt>か</rt><rt>じ</rt><rt>く</rt></ruby></div>',
+    'bases over an annotation container'    => '<div style="width: 30px"><ruby><rb>漢</rb><rb>字</rb><rtc><rt>か</rt><rt>じ</rt></rtc></ruby></div>',
+    'a smaller base'                        => '<div style="line-height: 1"><ruby><rb style="font-size: 10px">漢</rb><rt>か</rt></ruby></div>',
+    'a larger one over its annotation'      => '<div style="line-height: 1; ruby-position: under"><ruby><rb style="font-size: 40px">漢</rb><rt>か</rt></ruby></div>'
+  )
+
+  # (§2.4: Firefox. Chrome has the space between two annotations a base.)
+  it_lays_out(
+    'white space in a ruby',
+    'between two annotations'       => 'a<ruby>漢字<rt>か</rt> <rt>じ</rt></ruby>b',
+    'alone in a base'               => '<rb>a</rb><rb> </rb><rb>b</rb>',
+    'a line feed with no annotation' => "<ruby style='white-space: pre'>a\nb</ruby>",
+    'a tab before one, and after'   => '<div style="white-space: pre">あ&#9;<ruby>漢<rt>かんじか</rt></ruby>&#9;い</div>',
+    'a tab the annotation goes over' => '<div style="white-space: pre; ruby-overhang: spaces">あ&#9;<ruby>漢<rt>かんじか</rt></ruby>い</div>'
   )
 
   it_lays_out(

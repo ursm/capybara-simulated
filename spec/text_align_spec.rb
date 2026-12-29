@@ -28,7 +28,7 @@ require_relative 'support/session_teardown'
 #     any word, are gaps too; a run widens by the gaps inside it. A `nowrap` run's trailing
 #     collapsible space hangs like any other; a `pre` run's trailing space is content and, as the
 #     last white space on the line, takes no share
-# Backlog (Chrome-measured, not modelled): `text-align-last`; `tab-size` (a tab advances one
+# Backlog (Chrome-measured, not modelled): `tab-size` (a tab advances one
 # average glyph, Chrome to the next tab stop); Chrome does NOT wrap between a `nowrap` / `pre`
 # run's trailing space and the next word (we do); the share Chrome gives several trailing
 # preserved spaces is non-uniform; and the static position of an out-of-flow box in an rtl block

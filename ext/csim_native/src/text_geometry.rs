@@ -8,7 +8,6 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_ROOM, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::{FxHashMap, FxHashSet};
-use style::computed_values::direction::T as Direction;
 
 pub(crate) struct TextGeometry {
     // The layout it was recorded in (`RealmArena::layout_pass`) and the walk's epoch (`Prior::walked`): another layout
@@ -645,8 +644,8 @@ fn block_blanks(arena: &RealmArena, g: &TextView, block: &crate::layout::Input, 
         return;
     }
     let Some(style) = empty[0].text.first().and_then(|&(run, at, _)| owner_at(g.mark(run)?, at)).and_then(|owner| crate::geometry::box_style(arena, owner)) else { return };
-    let rtl = style.get_inherited_box().direction == Direction::Rtl;
-    let align = crate::walk::line_align(&style);
+    let rtl = !style.writing_mode.is_bidi_ltr();
+    let align = crate::walk::line_align(&style).last;
     // (…its block's content box, but where its lines go on in another column: that is no line's width)
     let columns = pieces.windows(2).any(|p| g.rows[p[1].0][4] < g.rows[p[0].0][4]);
     let content = NodeId::from_i64(block.nid as i64)
@@ -1124,19 +1123,11 @@ impl RealmArena {
         if lo > hi || (lo == hi && a != b) {
             return None;
         }
-        let x0 = self.place_x(g, r, &reach, lo);
-        let x1 = if lo == hi { x0 } else { self.place_x(g, r, &reach, hi) };
-        // (…with the room a ruby's alignment put round it, where all of that end is in, and the caret there past it: Chrome, Firefox)
-        let [mut on_left, mut on_right] = [lo == reach.from, hi == reach.to];
-        if r[13] % 2.0 != 0.0 {
-            std::mem::swap(&mut on_left, &mut on_right);
-        }
-        let before = if on_left { r[TEXT_ROW_ROOM] } else { 0.0 };
-        let after = if on_right { r[TEXT_ROW_ROOM + 1] } else { 0.0 };
-        Some(match lo == hi {
-            false => [r[3] + x0.min(x1) - before, r[3] + x0.max(x1) + after],
-            true => [r[3] + x0 + if after != 0.0 { after } else { -before }; 2],
-        })
+        // (…past the room a justified line or a ruby's alignment put round it, at its ends and in the white space beside it: Chrome, Firefox)
+        let (start, end) = (r[1] as u32, r[2] as u32);
+        let [before, after] = if r[13] % 2.0 == 0.0 { [-r[TEXT_ROW_ROOM], r[TEXT_ROW_ROOM + 1]] } else { [r[TEXT_ROW_ROOM + 1], -r[TEXT_ROW_ROOM]] };
+        let [x0, x1] = [lo, hi].map(|at| r[3] + self.place_x(g, r, &reach, at) + if at >= end { after } else if at <= start { before } else { 0.0 });
+        Some([x0.min(x1), x0.max(x1)])
     }
 
     // The rect of what is in a range of `node`'s text of the white space alone `r`, and of the newline after it, of no width; the
@@ -2518,7 +2509,7 @@ impl RealmArena {
         let beside = atom(Some(offset as usize)).map(|c| (c, false)).or_else(|| Some((atom((offset as usize).checked_sub(1))?, true)));
         if let Some((c, past)) = beside {
             let [x, y, w, h] = *crate::geometry::client_rects(self, c)?.first()?;
-            let rtl = crate::geometry::box_style(self, node).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+            let rtl = crate::geometry::box_style(self, node).is_some_and(|s| !s.writing_mode.is_bidi_ltr());
             return Some([if past != rtl { x + w } else { x }, y, 0.0, h]);
         }
         if offset as usize >= n.children.len() {

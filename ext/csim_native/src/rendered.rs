@@ -84,7 +84,12 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 // of a closed `<details>`'s `::details-content` among them). Chrome paints none of either and measures both. Each node's
 // answer kept for as long as one pass asks.
 #[derive(Default)]
-pub(crate) struct Skipped(FxHashMap<NodeId, bool>, FxHashMap<NodeId, bool>);
+pub(crate) struct Skipped {
+    boxes: FxHashMap<NodeId, bool>,
+    contents: FxHashMap<NodeId, bool>,
+    // …and whether each box is one an ellipsis takes the place of, or in one (`elide`): empty where there is none.
+    elided: FxHashMap<NodeId, bool>,
+}
 
 impl RealmArena {
     // Whether box `id` is hidden, and all it holds, whatever its `visibility` says: by its `position-visibility`, or as a ruby
@@ -94,22 +99,42 @@ impl RealmArena {
     }
 }
 impl Skipped {
+    // An ellipsis takes the place of box `id`, and of what it holds but the boxes placed by one it is in (Chrome and Firefox).
+    pub(crate) fn elide(&mut self, id: NodeId) {
+        self.elided.insert(id, true);
+    }
+    fn is_elided(&mut self, arena: &RealmArena, id: NodeId) -> bool {
+        if self.elided.is_empty() {
+            return false;
+        }
+        if let Some(&elided) = self.elided.get(&id) {
+            return elided;
+        }
+        let placed = arena.get(id).filter(|n| crate::geometry::laid(arena, n).is_some_and(|b| b.out_of_flow != 0));
+        let around = placed.map_or_else(|| crate::geometry::flat_parent(arena, id), |n| n.containing_block);
+        let elided = around.is_some_and(|around| on_deep_stack(|| self.is_elided(arena, around)));
+        self.elided.insert(id, elided);
+        elided
+    }
     // Whether `id` — an element, a generated box, a text — is in skipped contents, or a box hidden for where its anchor is.
     pub(crate) fn node(&mut self, arena: &RealmArena, id: NodeId) -> bool {
-        if let Some(&skipped) = self.0.get(&id) {
-            return skipped;
+        self.is_hidden(arena, id) || self.is_elided(arena, id)
+    }
+    fn is_hidden(&mut self, arena: &RealmArena, id: NodeId) -> bool {
+        if let Some(&hidden) = self.boxes.get(&id) {
+            return hidden;
         }
-        let skipped = arena.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p) || on_deep_stack(|| self.node(arena, p)));
-        self.0.insert(id, skipped);
-        skipped
+        let hidden = arena.hides(id) || crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p) || on_deep_stack(|| self.is_hidden(arena, p)));
+        self.boxes.insert(id, hidden);
+        hidden
     }
     // …and whether what `el` holds of its own — its text, its runs — is: where it skips its contents, or is skipped.
     pub(crate) fn contents_of(&mut self, arena: &RealmArena, el: NodeId) -> bool {
-        if let Some(&skipped) = self.1.get(&el) {
+        if let Some(&skipped) = self.contents.get(&el) {
             return skipped;
         }
         let skipped = skips(arena, el) || self.node(arena, el);
-        self.1.insert(el, skipped);
+        self.contents.insert(el, skipped);
         skipped
     }
 }

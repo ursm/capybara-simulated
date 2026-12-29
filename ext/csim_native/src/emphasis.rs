@@ -6,14 +6,49 @@ use style::properties::ComputedValues;
 use style::values::computed::text::{TextEmphasisPosition, TextEmphasisStyle};
 use style::values::specified::text::{TextEmphasisFillMode, TextEmphasisShapeKeyword as Shape};
 
+use crate::text::EmSplit;
+
 // The marks of a text: what each is, and whether they are on the side of the line its descenders are on.
 pub(crate) struct Marks {
     pub(crate) mark: String,
     pub(crate) under: bool,
 }
 
-// The room a text of no marks needs for them (`room`).
-pub(crate) const NO_ROOM: [f64; 2] = [f64::NEG_INFINITY; 2];
+// How far over and under its baseline a text needs its line to reach for its marks (`room`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Room {
+    pub(crate) over: f64,
+    pub(crate) under: f64,
+    // …and how tall that is with the other side of its em box: marks over a block's own text take the line no further than that,
+    // whatever the font's own line has under it.
+    whole: f64,
+}
+// …of a text of none.
+pub(crate) const NO_ROOM: Room = Room { over: f64::NEG_INFINITY, under: f64::NEG_INFINITY, whole: f64::INFINITY };
+impl Room {
+    // The height and the ascent of a line of text, of those of its own and this room over and under its baseline. (Firefox has a
+    // line of 50px CJK, 58 over the baseline and 14 under it, 75 tall with marks over a block's own text, the em box and half of
+    // it, and 86 over an inline box's; Chrome 83 over either on a block's first line, and 75 on a later one. Under it, Chrome's
+    // 89, and Firefox's as tall as over it.)
+    pub(crate) fn line(self, lh: f64, asc: f64) -> [f64; 2] {
+        let desc = lh - asc;
+        let raised = asc.max(self.over.min(self.whole - desc));
+        [raised + desc.max(self.under), raised]
+    }
+    // It where the line is as tall as the marks and the font's own take: of an inline box's text, and in a text field (Chrome).
+    pub(crate) fn unbounded(self) -> Room {
+        Room { whole: f64::INFINITY, ..self }
+    }
+    // How tall the marks themselves are, over a text of `size` px and under it.
+    pub(crate) fn beside(self, size: f64) -> [f64; 2] {
+        [self.over, self.under].map(|side| if side == f64::NEG_INFINITY { 0.0 } else { size * SCALE })
+    }
+    // …this room from the middle of the text's em box, which a vertical line goes by: half the box, and the marks'.
+    pub(crate) fn central(self, size: f64) -> Room {
+        let side = |side: f64| if side == f64::NEG_INFINITY { side } else { size * (0.5 + SCALE) };
+        Room { over: side(self.over), under: side(self.under), whole: f64::INFINITY }
+    }
+}
 // A mark's size, to its text's.
 pub(crate) const SCALE: f64 = 0.5;
 
@@ -75,35 +110,33 @@ fn whole(size: f64, share: f64) -> f64 {
     (size * share - 1e-6).ceil()
 }
 
-// How far over and under its alphabetic baseline a text of style `s`, in the face `face` at `size` px, needs its line to reach
-// for its marks: `NO_ROOM` for one of none. (§3.4 leaves it to what ruby does, and that to the engine: the em box of the text and
+// How far an em box of `em` px, split as `split` has it (text.rs `EmSplit`), goes over and under the baseline, in whole px.
+fn em_sides(em: f64, split: EmSplit) -> [f64; 2] {
+    let over = whole(em, split.above);
+    [over, if split.whole { whole(em, 1.0 - split.above) } else { em - over }]
+}
+
+// The room the marks of a text of style `s` need, in the face `face` at `size` px, from its alphabetic baseline: `NO_ROOM` for
+// one of none. (§3.4 leaves it to what ruby does, and that to the engine: the em box of the text and
 // that of its marks beside it, in whole px — Chrome's; Firefox, whose marks' box is as tall as their font's line, is within two
 // px of it.)
-pub(crate) fn room(s: &ComputedValues, face: i32, size: f64) -> [f64; 2] {
+pub(crate) fn room(s: &ComputedValues, face: i32, size: f64) -> Room {
     if matches!(s.get_inherited_text().text_emphasis_style, TextEmphasisStyle::None) {
         return NO_ROOM;
     }
-    let Some((marks, (above, scale))) = Marks::of(s).zip(crate::text::em_box(face)) else { return NO_ROOM };
+    let Some((marks, (split, scale))) = Marks::of(s).zip(crate::text::em_box(face)) else { return NO_ROOM };
     let em = size * scale;
-    let over = whole(em, above);
+    let [over, under] = em_sides(em, split);
     let mark = crate::walk::js_round(em * SCALE);
-    if marks.under { [NO_ROOM[0], em - over + mark] } else { [over + mark, NO_ROOM[1]] }
+    if marks.under { Room { under: under + mark, ..NO_ROOM } } else { Room { over: over + mark, under: NO_ROOM.under, whole: over + mark + under } }
 }
 
-// …how tall the marks themselves are, over a text of `size` px and under it, where they have that `room`.
-pub(crate) fn beside(room: [f64; 2], size: f64) -> [f64; 2] {
-    std::array::from_fn(|side| if room[side] == NO_ROOM[side] { 0.0 } else { size * SCALE })
-}
-// …that `room` from the middle of the text's em box, which a vertical line goes by: half the box, and the marks'.
-pub(crate) fn central_room(room: [f64; 2], size: f64) -> [f64; 2] {
-    room.map(|side| if side == NO_ROOM[0] { side } else { size * (0.5 + SCALE) })
-}
 // …and where the baseline of the marks is, from the text's: their em box beside the text's.
 pub(crate) fn baseline(marks: &Marks, face: i32, size: f64) -> f64 {
-    let Some((above, scale)) = crate::text::em_box(face) else { return 0.0 };
+    let Some((split, scale)) = crate::text::em_box(face) else { return 0.0 };
     let em = size * scale;
-    let over = whole(em, above);
-    if marks.under { em - over + whole(em * SCALE, above) } else { -over - whole(em * SCALE, 1.0 - above) }
+    let [over, under] = em_sides(em, split);
+    if marks.under { under + whole(em * SCALE, split.above) } else { -over - whole(em * SCALE, 1.0 - split.above) }
 }
 
 // Whether a character has a mark (§3.1): not a space, a control or an unassigned one, nor punctuation — but for the signs the

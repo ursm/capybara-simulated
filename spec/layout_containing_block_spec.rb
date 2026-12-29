@@ -49,6 +49,12 @@ RSpec.describe 'containing blocks' do
     willed = page('<div style="will-change:transform;width:400px;height:200px">' \
                   '<div id="a" style="position:fixed;top:25%;width:20px;height:10px"></div></div>')
     expect(insets(willed, 'a')).to eq(['50px', '0px'])
+
+    # (…an inline box too where it is a filter, or the promise of one: Chrome and Firefox)
+    %w[filter:blur(0) will-change:filter will-change:backdrop-filter].each do |style|
+      inline = page(%(<div style="font:20px/30px Arial;margin-left:50px">HH<b style="#{style}">HH<i id="a" style="position:absolute;left:0;top:0;width:10px;height:5px"></i></b></div>))
+      expect(inline.evaluate_script("document.getElementById('a').getBoundingClientRect().x").round).to eq(79), style
+    end
   end
 
   # A sticky box's insets are the scrollport's, not its parent block's: `top: 10%` inside a 100px

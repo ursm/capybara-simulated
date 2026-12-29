@@ -24,6 +24,7 @@ use crate::casing::{Cased, Language};
 use crate::colour_glyph::{Base, Palette};
 use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
+use crate::layout::justify::{ALIGN_END, ALIGN_JUSTIFY, ALIGN_LEFT, ALIGN_MIDDLE, ALIGN_RIGHT, ALIGN_START, Justify, LineAlign};
 use crate::unicode::Strictness;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,8 +33,8 @@ use rustc_hash::FxHashMap;
 
 use style::computed_value_flags::ComputedValueFlags;
 use style::computed_values::{
-    box_sizing::T as BoxSizing, clear::T as Clear, direction::T as Direction, float::T as Float, hyphens::T as Hyphens,
-    overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign,
+    box_sizing::T as BoxSizing, clear::T as Clear, float::T as Float, hyphens::T as Hyphens,
+    overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign, text_align_last::T as TextAlignLast, text_justify::T as TextJustify,
     white_space_collapse::T as WhiteSpaceCollapse, word_break::T as WordBreak,
 };
 use style::properties::ComputedValues;
@@ -103,9 +104,15 @@ pub(crate) fn line_clamp(style: &ComputedValues) -> u32 {
 
 // Whether the lines of a block container of this style are cut at their end (CSS Overflow 4 §4.1).
 fn cuts_lines(style: &ComputedValues) -> bool {
-    !matches!(style.get_text().text_overflow.second, style::values::specified::text::TextOverflowSide::Clip)
-        && style.get_box().overflow_x != style::computed_values::overflow_x::T::Visible
-        && !style.writing_mode.is_vertical()
+    let sides = &style.get_text().text_overflow;
+    [&sides.first, &sides.second].iter().any(|side| !matches!(side, style::values::specified::text::TextOverflowSide::Clip)) && clips_lines(style)
+}
+// …which what goes past it shows past where its overflow along its lines is visible.
+pub(crate) fn clips_lines(style: &ComputedValues) -> bool {
+    use style::computed_values::overflow_x::T as Overflow;
+    let own = style.get_box();
+    let along = if style.writing_mode.is_vertical() { own.overflow_y } else { own.overflow_x };
+    along != Overflow::Visible
 }
 
 // Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
@@ -778,7 +785,7 @@ pub(crate) struct MathTable {
 // viewport from there (Chrome and Firefox alike); the root's COMPUTED `direction`, which `getComputedStyle` reports, is
 // its own either way.
 pub(crate) fn principal_rtl(arena: &RealmArena, root: NodeId) -> bool {
-    principal_style(arena, root).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl)
+    principal_style(arena, root).is_some_and(|s| !s.writing_mode.is_bidi_ltr())
 }
 // …and its writing mode (writing_modes.rs `WM_*`), the initial containing block's: the frame the root is laid out in.
 pub(crate) fn principal_wm(arena: &RealmArena, root: NodeId) -> u8 {
@@ -859,6 +866,9 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         ruby_marks: [0.0; 2],
         root_font_size: None,
         firsts: Firsts::default(),
+        hoists: None,
+        floats_of_ruby: Vec::new(),
+        hoisted: Vec::new(),
         holds_block: RefCell::new(FxHashMap::default()),
         counted_moved: None,
         quirky_lines: {
@@ -1247,6 +1257,11 @@ struct Walk<'a> {
     ruby_merged: Vec<NodeId>,
     // …and how tall the emphasis marks over and under the base or the annotation made last are.
     ruby_marks: [f64; 2],
+    // The record of the ruby's base or annotation walked next, whose lines are in its ruby's block and so are its floats; those of the
+    // last block of lines walked, and those of the ruby's unit so far.
+    hoists: Option<i32>,
+    hoisted: Vec<NodeId>,
+    floats_of_ruby: Vec<NodeId>,
     // …and the principal writing mode's style, whose flow is that block's.
     principal: Option<Arc<ComputedValues>>,
     inputs: Vec<Input>,
@@ -1323,7 +1338,7 @@ enum Kw {
     Other,
 }
 // Whether the lines of a box of writing mode `wm` and style `style` align on the central baseline (`Walk::central_baseline`).
-fn central_lines(wm: u8, style: &ComputedValues) -> bool {
+pub(crate) fn central_lines(wm: u8, style: &ComputedValues) -> bool {
     use crate::writing_modes::{WM_VERTICAL_LR, WM_VERTICAL_RL};
     use style::computed_values::text_orientation::T as TextOrientation;
     matches!(wm, WM_VERTICAL_RL | WM_VERTICAL_LR) && style.get_inherited_box().text_orientation != TextOrientation::Sideways
@@ -1467,7 +1482,7 @@ pub(crate) fn flow_sides(style: &ComputedValues) -> [Side; 4] {
         WritingMode::VerticalLr => [Side::Left, Side::Right, Side::Top, Side::Bottom],
         WritingMode::SidewaysLr => [Side::Left, Side::Right, Side::Bottom, Side::Top],
     };
-    if style.get_inherited_box().direction == Direction::Rtl { [bs, be, ie, is] } else { [bs, be, is, ie] }
+    if style.writing_mode.is_bidi_ltr() { [bs, be, is, ie] } else { [bs, be, ie, is] }
 }
 // …and a PHYSICAL side as the frame of a box of writing mode `wm` names it (writing_modes.rs: its inline axis across, its
 // block axis down) — what a side of one box is in the frame of another, whose own style reads its sides that way.
@@ -2103,7 +2118,7 @@ struct RunLines {
     wrap: u8,
     indent: Spec,
     indent_bits: u32,
-    align: u8,
+    align: LineAlign,
 }
 
 // A mixed block's content as `mixed_block` breaks it up: runs of inline content, each with the pieces of broken inline
@@ -2190,6 +2205,9 @@ struct Gather<'s> {
     // What a `::first-line` makes of the first of them, and the `::first-letter` on it.
     first: Option<FirstStyles>,
     letter: Option<Lettered>,
+    // Of a ruby's base or annotation, the floats in it, which are the block's its line is in (CSS Ruby 1 §2: "trapped by the ruby
+    // container's containing block").
+    hoisted: Option<Vec<NodeId>>,
 }
 
 // What `first_line` makes of the lines of a block.
@@ -2241,7 +2259,8 @@ enum Pending {
     // `other_faces`)
     // (…and whether an inline box around it isolates it: `Run::isolated`)
     // (…and its text on a first line, where a `::first-line` has another `text-transform`)
-    Text { font: FontInfo, text: Vec<u16>, first: Option<Vec<u16>>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
+    // (…and where a justified line has its room: `Run::justify`)
+    Text { font: FontInfo, text: Vec<u16>, first: Option<Vec<u16>>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool, justify: Justify },
     // (…and its strut on a first line a `::first-line` styles: `FontInfo::first`)
     Open { plain: f64, ws: u8, entry: usize, first: Option<[f64; 2]> },
     Close { plain: f64, ws: u8, entry: usize, lands: bool },
@@ -2372,7 +2391,7 @@ struct FontInfo {
     // whose dominant baseline is `central`, `centred`)
     central: bool,
     // How far over and under its baseline the marks beside its text need the line to reach (emphasis.rs `room`).
-    marks: [f64; 2],
+    marks: crate::emphasis::Room,
     // …and what it is on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
     first: Option<FirstFont>,
 }
@@ -2389,17 +2408,12 @@ struct FirstFont {
     content_h: f64,
     tab_px: f64,
     tab_min: f64,
-    marks: [f64; 2],
-}
-// The height and the ascent of a line of text, of those of its own and the room its marks need over and under its baseline.
-fn with_marks(lh: f64, asc: f64, [over, under]: [f64; 2]) -> [f64; 2] {
-    let raised = asc.max(over);
-    [raised + (lh - asc).max(under), raised]
+    marks: crate::emphasis::Room,
 }
 impl FirstFont {
     // …a text's figures there, raised by `shift` (`Run::on_first_line`).
     fn figures(&self, shift: f64) -> [f64; crate::layout::FIRST_FIGURES] {
-        let [lh, asc] = with_marks(self.lh, self.asc, self.marks);
+        let [lh, asc] = self.marks.line(self.lh, self.asc);
         [lh, asc + shift, f64::from(self.face), self.size, self.ls, self.ws, self.tab_px, self.tab_min, shift, f64::NAN]
     }
 }
@@ -2448,10 +2462,10 @@ impl FontInfo {
         let drop = self.content_asc - central_ascent(self.content_h);
         let first = self.first.map(|f| FirstFont {
             asc: f.asc - (f.content_asc - central_ascent(f.content_h)),
-            marks: crate::emphasis::central_room(f.marks, f.size),
+            marks: f.marks.central(f.size),
             ..f
         });
-        FontInfo { asc: self.asc - drop, central, marks: crate::emphasis::central_room(self.marks, self.size), first, ..self }
+        FontInfo { asc: self.asc - drop, central, marks: self.marks.central(self.size), first, ..self }
     }
     // How far below the baseline its line aligns its glyphs' alphabetic baseline is, which they are drawn on.
     fn alphabetic_drop(&self) -> f64 {
@@ -2498,12 +2512,27 @@ fn is_toggle(node: &crate::dom::NodeData) -> bool {
 pub(crate) fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     node.is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None
 }
-// The room a drop-down's arrow takes beside its widest option.
+// The room a drop-down's arrow takes beside its widest option, and at the end of the line of the one it shows.
 const SELECT_ARROW: f64 = 20.0;
+pub(crate) const DROP_DOWN_ARROW: f64 = 16.0;
 // …a textarea's scroll bar.
 const SCROLL_BAR: f64 = 15.0;
-// …and a number field's spinner beside its digits, where its bounds say how many (`number_columns`).
-pub(crate) const NUMBER_SPINNER: f64 = 15.0;
+// …and a number field's spinner beside its digits.
+const NUMBER_SPINNER: f64 = 15.0;
+// The room beside the line of the control `id`, of style `style`, a spinner takes: a number field's, but of `appearance:
+// textfield`, or where its `::-webkit-inner-spin-button` is of no appearance or no box, as the walk found that — what pages ask for
+// in Firefox and in Chrome to have none, most of them at once. (CSS UI and HTML say nothing of it; Chrome leaves the room of a
+// `textfield` empty, and Firefox knows no such pseudo-element.)
+pub(crate) fn spinner_room(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> f64 {
+    use style::values::computed::Appearance;
+    if !arena.get(id).is_some_and(|n| is_input(n, &["number"])) || style.get_box().clone_appearance() == Appearance::Textfield {
+        return 0.0;
+    }
+    let walked = arena.walked_lazily.borrow();
+    let spinner = walked.get(&id).and_then(|styles| styles.iter().find(|(pseudo, _)| *pseudo == style::selector_parser::PseudoElement::InnerSpinButton));
+    let hidden = spinner.is_some_and(|(_, s)| s.get_box().clone_appearance() == Appearance::None || s.get_box().clone_display().is_none());
+    if hidden { 0.0 } else { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) }
+}
 // The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
 // and the longest fraction, with the point before it — of a number JavaScript writes with a positive exponent, its
 // significant digits. None where one of the bounds is missing or its step is `any`: such a field is as wide as one without
@@ -3130,8 +3159,8 @@ impl<'a> Walk<'a> {
     // What the first line in the box `id` takes of the pseudo-elements that style one: the box's own, or those of the blocks
     // it is the first in.
     fn firsts_in(&self, id: NodeId, style: &ComputedValues) -> Firsts {
-        // (…a ruby's base the letter of the line the ruby is on: `Walk::unit`)
-        if self.ruby_inside(id, style) == Some(DisplayInside::RubyBase) {
+        // (…a ruby's bases and annotations what `Walk::ruby_box` has for them)
+        if self.ruby_inside(id, style).is_some() {
             return self.firsts.clone();
         }
         if !matches!(self.laid_display(id, style.get_box()).inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell) {
@@ -3368,7 +3397,7 @@ impl<'a> Walk<'a> {
         rec.starts_bfc = fresh.bfc;
         rec.breaks = breaks(&style) | if fresh.spans { crate::layout::columns::SPANNER } else { 0 };
         // (…the pass root's the direction it USES, the principal writing mode's: `principal_rtl`)
-        let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { style.get_inherited_box().direction == Direction::Rtl };
+        let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { !style.writing_mode.is_bidi_ltr() };
         rec.rtl = rtl as u8;
         // (…and its writing mode, and whether that makes it an orthogonal flow root, sized the other way round in its parent)
         rec.wm = self.wm(id);
@@ -3538,7 +3567,8 @@ impl<'a> Walk<'a> {
         if inline && in_flow {
             return self.mixed_block(kids, idx, style, ws_mode);
         }
-        if inline || (self.inputs[idx as usize].keeps_line != KEEPS_NO_LINE && !in_flow) {
+        // (…a ruby's base or annotation of white space alone too, which is between it and what is beside it)
+        if inline || (self.inputs[idx as usize].keeps_line != KEEPS_NO_LINE || self.hoists == Some(idx)) && !in_flow {
             return self.text_block(kids, idx, style, ws_mode);
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
@@ -3604,7 +3634,7 @@ impl<'a> Walk<'a> {
         };
         Ok(Ctx {
             columned: self.columned,
-            parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            parent_rtl: !parent_style.writing_mode.is_bidi_ltr(),
             parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
             items: parent_style.get_box().clone_display().is_item_container() || legacy_box(parent_style),
@@ -3936,7 +3966,7 @@ impl<'a> Walk<'a> {
         rec.parent = idx;
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
-        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first, letter: None };
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first, letter: None, hoisted: None };
         g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
         // (…the line after it none, but past one an inside marker is alone on, before a block of its item: CSS Pseudo-Elements 4
         // §2.2.1)
@@ -4222,12 +4252,12 @@ impl<'a> Walk<'a> {
                         self.label_size(id, label)?
                     }
                     // (…a text field its `size` in characters, a number field what its bounds take)
-                    _ if fits_field(node, &*self.style(id)?) => self.field_size(id, ty == "number")?,
+                    _ if fits_field(node, &*self.style(id)?) => self.field_size(id)?,
                     _ => {
                         let range = (ty == "number").then(|| number_columns(node)).flatten();
                         let size = node.get_attr("size").filter(|_| ty != "number").and_then(crate::validity::parse_positive);
                         let columns = range.unwrap_or(size.unwrap_or(20) as f64);
-                        let spinner = if range.is_some() { NUMBER_SPINNER * self.style(id)?.effective_zoom.value() as f64 } else { 0.0 };
+                        let spinner = if range.is_some() { self.spinner_room(id, &*self.style(id)?) } else { 0.0 };
                         let ([avg, max], line) = self.char_widths(id)?;
                         // (HTML §15.5.6, "converting a character width to pixels")
                         sized(((columns - 1.0) * avg + max).ceil() + spinner, line)
@@ -4307,13 +4337,19 @@ impl<'a> Walk<'a> {
             _ => false,
         }
     }
+    fn spinner_room(&self, id: NodeId, style: &ComputedValues) -> f64 {
+        if is_input(self.node(id), &["number"]) {
+            self.engine.and_then(|engine| engine.spinner_style(self.arena, id));
+        }
+        spinner_room(self.arena, id, style)
+    }
     // The content box of a text field sized to its content: the line it shows, its value or its placeholder (`shown_text`),
     // and as tall as its own line however small a placeholder is — one of a line of its own, `normal` whatever it asks for
     // (Chrome and Firefox). A number field's spinner is beside its value; a placeholder is over both (Chrome).
-    fn field_size(&mut self, id: NodeId, number: bool) -> Result<Intrinsic, &'static str> {
+    fn field_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
         let style = self.style(id)?;
         let font = self.control_font(id, &style, &style)?;
-        let spinner = if number { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 };
+        let spinner = self.spinner_room(id, &style);
         let sized = Intrinsic::sized;
         let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
             return Ok(sized(CARET + spinner, font.lh));
@@ -4346,7 +4382,12 @@ impl<'a> Walk<'a> {
     fn control_line(&mut self, id: NodeId, owner: &ComputedValues, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
         let font = self.control_font(id, owner, style)?.centred(central);
         let marked = font.marks != crate::emphasis::NO_ROOM && self.node(id).rendering_tag() != "textarea" && self.arena.shown_text(id).is_some_and(|(text, placeholder)| !placeholder && !text.is_empty());
-        let [lh, asc] = with_marks(font.lh, font.asc, if marked { font.marks } else { crate::emphasis::NO_ROOM });
+        let marks = match marked {
+            true if labelled_input(self.node(id)) => font.marks,
+            true => font.marks.unbounded(),
+            false => crate::emphasis::NO_ROOM,
+        };
+        let [lh, asc] = marks.line(font.lh, font.asc);
         Ok((lh, asc))
     }
     fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
@@ -4366,7 +4407,7 @@ impl<'a> Walk<'a> {
         for line in &lines {
             width = width.max(self.measure(&font, line));
         }
-        let [lh, _] = with_marks(font.lh, font.asc, font.marks);
+        let [lh, _] = font.marks.line(font.lh, font.asc);
         Ok(sized(width, lines.len() as f64 * lh))
     }
     // A date or time `<input>`'s content box: its fields (`temporal_fields::Part`), each with 1px of padding around
@@ -4379,6 +4420,7 @@ impl<'a> Walk<'a> {
         let zoom = style.effective_zoom.value() as f64;
         let node = self.node(id);
         let ty = node.input_type();
+        let [lh, _] = font.marks.line(font.lh, font.asc);
         let wide = |font: &FontInfo, text: &str| self.measure(font, &text.encode_utf16().collect::<Vec<_>>());
         let fields: f64 = self.arena.temporal_parts(id)
             .iter()
@@ -4391,7 +4433,7 @@ impl<'a> Walk<'a> {
             })
             .sum();
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
-        Ok(Intrinsic::sized(fields.ceil() + gap + button, (font.lh + 2.0 * zoom).max(button)))
+        Ok(Intrinsic::sized(fields.ceil() + gap + button, (lh + 2.0 * zoom).max(button)))
     }
     // …and a file `<input>`'s: 34 zeros wide, its line reaching as far above and below its baseline as its text and the
     // margin box of the button on it, its `::file-selector-button`, take together (Chrome).
@@ -4399,7 +4441,11 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
         let w = (34.0 * self.measure(&font, &[u16::from(b'0')])).ceil();
-        let mut sides = [font.asc, font.lh - font.asc];
+        let sides_of = |font: &FontInfo| {
+            let [lh, asc] = font.marks.line(font.lh, font.asc);
+            [asc, lh - asc]
+        };
+        let mut sides = sides_of(&font);
         if let Some(button) = self.engine.and_then(|e| e.file_button_style(self.arena, id)).filter(|b| !b.get_box().clone_display().is_none()) {
             let label = self.font_info(&button, &button)?;
             let (edges, borders, position) = (edge_lps(&button)?.0, used_borders(&button), button.get_position());
@@ -4416,9 +4462,10 @@ impl<'a> Walk<'a> {
                 style::computed_values::box_sizing::T::ContentBox => 0.0,
             };
             let asked = |size| size_lp(size).filter(|lp| !lp.has_percentage()).map(|lp| px(lp) - content);
-            let tall = asked(height).unwrap_or(label.lh).max(asked(least).unwrap_or(0.0));
+            let [over, under] = sides_of(&label);
+            let tall = asked(height).unwrap_or(over + under).max(asked(least).unwrap_or(0.0));
             // (…its label in the middle of a height of its own)
-            let above = label.asc + (tall - label.lh) / 2.0;
+            let above = over + (tall - over - under) / 2.0;
             for (k, line) in [above, tall - above].into_iter().enumerate() {
                 sides[k] = sides[k].max(line + around[k] + edges[block[k]].map_or(0.0, px));
             }
@@ -4637,7 +4684,7 @@ impl<'a> Walk<'a> {
         rec.decl_border_box = true;
         rec.starts_bfc = true;
         self.box_edges(id, &mut rec, &style, true)?;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
+        rec.rtl = (!style.writing_mode.is_bidi_ltr()) as u8;
         rec.wm = self.wm(id);
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(self.node(id), &style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
@@ -4771,8 +4818,8 @@ impl<'a> Walk<'a> {
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { cased_from, ..Source::whole(id, CONTROL_VALUE) }]);
-        let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None };
+        let run = Pending::Text { font, text, first: None, wrap: in_language(wrap_mode(owner), self.arena, id), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false, justify: text_justify(owner) };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None, letter: None, hoisted: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
@@ -4784,6 +4831,7 @@ impl<'a> Walk<'a> {
         };
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
+        let beside = if drop_down { DROP_DOWN_ARROW * f64::from(style.effective_zoom.value()) } else { self.spinner_room(id, style) };
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
@@ -4797,6 +4845,7 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
+        r.beside = beside;
         r.cuts_lines = cuts_lines(style);
         r.keeps_line = if caret_line { KEEPS_CARET_LINE } else { KEEPS_NO_LINE };
         self.commit(idx, &strut, g);
@@ -5094,7 +5143,7 @@ impl<'a> Walk<'a> {
         rec.flex_shrink = 1.0;
         [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
         rec.starts_bfc = true;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
+        rec.rtl = (!style.writing_mode.is_bidi_ltr()) as u8;
         // (…laid out in its container's frame, as an anonymous box inherits its writing mode)
         rec.wm = self.wm(container);
         rec.legacy_align = legacy_align(style);
@@ -5295,7 +5344,7 @@ impl<'a> Walk<'a> {
         const L: usize = 3;
         let (n, rows) = (grid.col_count, grid.rows.len());
         // The columns run right to left in an rtl table: its physical left rim is the LAST column.
-        let rtl = table_style.get_inherited_box().direction == Direction::Rtl;
+        let rtl = !table_style.writing_mode.is_bidi_ltr();
         // (…an anonymous table has no border of its own: its rim is its cells')
         let tb = if grid.table.is_some() { collapse_sides(table_style) } else { [0.0; 4] };
         // Each cell's own four sides, and which cell covers each slot of the grid (a span, every slot it covers).
@@ -6120,7 +6169,7 @@ impl<'a> Walk<'a> {
         let first = first_styles(firsts.line.as_ref());
         let font = self.line_font(style, style, central, first.as_ref().map(|f| &*f.root))?;
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first, letter: None, hoisted: self.hoists.take_if(|of| *of == idx).map(|_| Vec::new()) };
         g.letter = self.find_letter(firsts.letter.as_ref(), kids, ws_mode, &g)?;
         match self.holds_ruby(idx, style) {
             Some(container) => {
@@ -6129,6 +6178,8 @@ impl<'a> Walk<'a> {
             }
             None => self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?,
         }
+        let in_ruby = g.hoisted.is_some();
+        self.hoisted = g.hoisted.take().unwrap_or_default();
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
         let rec = &mut self.inputs[idx as usize];
@@ -6144,8 +6195,8 @@ impl<'a> Walk<'a> {
         // (…not an anonymous item's or cell's: the property is its container's, and not inherited)
         rec.cuts_lines = rec.nid >= 0.0 && cuts_lines(style);
         // Only white space: an empty block — unless an inline box occupies a line, where a first-line
-        // indent is taken, or the block keeps a line for nothing (`keeps_line`).
-        if rec.keeps_line == KEEPS_NO_LINE && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
+        // indent is taken, or the block keeps a line for nothing (`keeps_line`), or it is a ruby's base or annotation.
+        if rec.keeps_line == KEEPS_NO_LINE && !in_ruby && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
             rec.display = DISPLAY_BLOCK;
             return Ok(());
         }
@@ -6198,15 +6249,16 @@ impl<'a> Walk<'a> {
         let mut table = FxHashMap::default();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated } => {
+                Pending::Text { font, text, first: cased, wrap, ws, shift: [shift, moved], faces, owners, sources, isolated, justify } => {
                     // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
                     let drawn = |font: &FontInfo, shift: f64| (shift - font.alphabetic_drop(), [font.content_asc, font.content_h]);
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
-                    let [line_height, asc] = with_marks(font.lh, font.asc, if of_ruby { crate::emphasis::NO_ROOM } else { font.marks });
+                    let marks = if of_ruby { crate::emphasis::NO_ROOM } else { font.marks };
+                    let [line_height, asc] = marks.line(font.lh, font.asc);
                     if of_ruby {
-                        let tall = crate::emphasis::beside(font.marks, font.size);
+                        let tall = font.marks.beside(font.size);
                         self.ruby_marks = [self.ruby_marks[0].max(tall[0]), self.ruby_marks[1].max(tall[1])];
                     }
                     let run = Run {
@@ -6228,7 +6280,8 @@ impl<'a> Walk<'a> {
                         isolated,
                         block_level: false,
                         central: font.central,
-                        marked: crate::emphasis::beside(font.marks, font.size).map(|tall| tall > 0.0),
+                        marked: font.marks.beside(font.size).map(|tall| tall > 0.0),
+                        justify,
                     };
                     let styled = font.first_font([shift, moved]).filter(|_| first);
                     let first = (styled.is_some() || cased.is_some()).then(|| {
@@ -6385,6 +6438,7 @@ impl<'a> Walk<'a> {
                             _ => None,
                         })).unwrap_or(false)
                     };
+                    let justify = text_justify(owner);
                     let transform = owner.get_inherited_text().text_transform;
                     let language = || self.parent_of(c).map_or(Language::Other, |p| Language::of(self.arena, p));
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
@@ -6411,8 +6465,9 @@ impl<'a> Walk<'a> {
                     let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let source = Source { flags, cased_from, ..part.unwrap_or(Source::whole(c, 0)) };
-                    if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
+                    if let Some(Pending::Text { font: lf, text, first: lfirst, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated, justify: ljustify }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
+                            && *ljustify == justify
                             && *isolated == g.isolated
                             && *ls == shift
                             && *lws == ws_mode
@@ -6434,7 +6489,7 @@ impl<'a> Walk<'a> {
                         }
                     }
                     let (owners, sources) = (vec![(0, written_in)], vec![source]);
-                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
+                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), first, wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated, justify });
                 }
                 NodeKind::Element => {
                     let cs = self.style(c)?;
@@ -6451,6 +6506,10 @@ impl<'a> Walk<'a> {
                         continue;
                     }
                     if b.clone_float() != Float::None {
+                        if let Some(hoisted) = &mut g.hoisted {
+                            hoisted.push(c);
+                            continue;
+                        }
                         let rec = self.inputs.len() as i32;
                         self.inline_level_box(c, g)?;
                         g.runs.push(Pending::Float { ws: ws_mode, rec });
@@ -6685,12 +6744,12 @@ impl<'a> Walk<'a> {
         let c_wrap = wrap_mode(cs);
         // Its edges, and the same with NO basis, which an intrinsic measure reads (`edgeInsets(c, null)`).
         let edges = match &piece {
-            Some(p) if !clones(cs) => Edges::of(cs)?.slice(p.first, p.last, cs.get_inherited_box().direction == Direction::Rtl),
+            Some(p) if !clones(cs) => Edges::of(cs)?.slice(p.first, p.last, !cs.writing_mode.is_bidi_ltr()),
             _ => Edges::of(cs)?,
         };
         // (…a right-to-left box's opening edge its right one, as its lines have it: `InlineBox::oriented`)
         let (left, right) = (edges.plain_ml + edges.plain_left, edges.plain_right + edges.plain_mr);
-        let (plain_open, plain_close) = if cs.get_inherited_box().direction == Direction::Rtl { (right, left) } else { (left, right) };
+        let (plain_open, plain_close) = if cs.writing_mode.is_bidi_ltr() { (left, right) } else { (right, left) };
         let varies = |k: usize| edges.math[k].is_some();
         let close_lands = edges.right != 0.0 || edges.mr != 0.0 || edges.f_right != 0.0 || edges.f_mr != 0.0 || varies(2) || varies(3);
         let edged = edges.ml + edges.left != 0.0
@@ -6788,7 +6847,7 @@ impl<'a> Walk<'a> {
             rel_yi: rel.yi,
             rel_math,
             unicode_bidi: unicode_bidi(cs),
-            rtl: cs.get_inherited_box().direction == Direction::Rtl,
+            rtl: !cs.writing_mode.is_bidi_ltr(),
             clone: clones(cs),
         });
         Ok(self.entries.len() - 1)
@@ -6834,6 +6893,10 @@ impl<'a> Walk<'a> {
         let mut font = self.font_info(owner, block)?;
         if let Some(first) = first.filter(|first| !same_type(first, owner)) {
             font.first = Some(self.font_info(first, block)?.as_first());
+        }
+        if !std::ptr::eq(owner, block) {
+            font.marks = font.marks.unbounded();
+            font.first = font.first.map(|first| FirstFont { marks: first.marks.unbounded(), ..first });
         }
         Ok(font.centred(central))
     }
@@ -7111,7 +7174,7 @@ impl<'a> Walk<'a> {
             let ps = self.style(p)?;
             let d = self.laid_display(p, ps.get_box());
             if !self.boxless(p) && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
-                return Ok(ps.get_inherited_box().direction == Direction::Rtl);
+                return Ok(!ps.writing_mode.is_bidi_ltr());
             }
             cur = self.parent_of(p);
         }
@@ -7298,7 +7361,7 @@ pub(crate) fn fresh_record() -> Input {
         cell_rowspan: 0,
         caption_side: 0,
         rtl: 0,
-        text_align: 0,
+        text_align: LineAlign::default(),
         unicode_bidi: crate::bidi::BIDI_NORMAL,
         keeps_line: KEEPS_NO_LINE,
         marker_line: NO_MARKER,
@@ -7391,6 +7454,7 @@ pub(crate) fn fresh_record() -> Input {
         control_line_h: 0.0,
         control_line_asc: 0.0,
         text_overflows: false,
+        beside: 0.0,
         cuts_lines: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
@@ -7483,6 +7547,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         block_level: false,
         central: false,
         marked: [false; 2],
+        justify: Justify::Auto,
     }
 }
 // Two runs' fonts one run can hold.
@@ -7584,10 +7649,11 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     }
     let root = node.parent.and_then(|p| arena.get(p)).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
     let effects = style.get_effects();
-    if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty()) {
+    let b = style.get_box();
+    // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
+    if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty() || b.will_change.bits.contains(WillChangeBits::FIXPOS_CB_NON_SVG)) {
         return true;
     }
-    let b = style.get_box();
     let d = b.walk_display(node.rendering_tag());
     // (…a block-holding inline among the inline boxes they do not apply to: it is one, broken around the block)
     let transformable = !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !replaced_or_control(arena, id, node))
@@ -7612,9 +7678,7 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     if b.content_visibility != ContentVisibility::Visible {
         return true;
     }
-    // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
-    let filters = if root { WillChangeBits::empty() } else { WillChangeBits::FIXPOS_CB_NON_SVG };
-    b.will_change.bits.intersects(filters | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
+    b.will_change.bits.intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
 }
 
 // The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its
@@ -8096,17 +8160,37 @@ fn indent(style: &ComputedValues) -> Result<(Spec, u32), &'static str> {
     let ti = &style.get_inherited_text().text_indent;
     Ok((spec(&ti.length)?, (if ti.hanging { 256 } else { 0 }) | (if ti.each_line { 512 } else { 0 })))
 }
-// A block's line alignment code (`Input::text_align`): 0 left, 1 right, 2 center, 3 justify — `start` and `end` folded
-// through its direction, or, where its paragraphs find their own (`plaintext`), kept for them to: 4 start, 5 end.
-pub(crate) fn line_align(style: &ComputedValues) -> u8 {
-    let (start, end) = if plaintext(style) { (4, 5) } else if starts_at_right(style) { (1, 0) } else { (0, 1) };
-    match style.get_inherited_text().text_align {
-        TextAlign::Left | TextAlign::MozLeft => 0,
-        TextAlign::Right | TextAlign::MozRight => 1,
-        TextAlign::Center | TextAlign::MozCenter => 2,
-        TextAlign::Justify => 3,
+// A block's line alignment (`Input::text_align`), `start` and `end` folded through its direction — but where its paragraphs find
+// their own (`plaintext`), kept for them to.
+pub(crate) fn line_align(style: &ComputedValues) -> LineAlign {
+    let (start, end) = if plaintext(style) { (ALIGN_START, ALIGN_END) } else if starts_at_right(style) { (ALIGN_RIGHT, ALIGN_LEFT) } else { (ALIGN_LEFT, ALIGN_RIGHT) };
+    let text = style.get_inherited_text();
+    let all = match text.text_align {
+        TextAlign::Left | TextAlign::MozLeft => ALIGN_LEFT,
+        TextAlign::Right | TextAlign::MozRight => ALIGN_RIGHT,
+        TextAlign::Center | TextAlign::MozCenter => ALIGN_MIDDLE,
+        TextAlign::Justify => ALIGN_JUSTIFY,
         TextAlign::Start => start,
         TextAlign::End => end,
+    };
+    let last = match text.text_align_last {
+        TextAlignLast::Auto if all == ALIGN_JUSTIFY => start,
+        TextAlignLast::Auto => all,
+        TextAlignLast::Start => start,
+        TextAlignLast::End => end,
+        TextAlignLast::Left => ALIGN_LEFT,
+        TextAlignLast::Right => ALIGN_RIGHT,
+        TextAlignLast::Center => ALIGN_MIDDLE,
+        TextAlignLast::Justify => ALIGN_JUSTIFY,
+    };
+    LineAlign { all, last }
+}
+fn text_justify(style: &ComputedValues) -> Justify {
+    match style.get_inherited_text().text_justify {
+        TextJustify::Auto => Justify::Auto,
+        TextJustify::None => Justify::Never,
+        TextJustify::InterWord => Justify::Words,
+        TextJustify::InterCharacter => Justify::Characters,
     }
 }
 // HTML's LEGACY alignment of a block's block-level children (`Input::legacy_align`: 1 center, 2 right, 3 left), which a
@@ -8124,9 +8208,18 @@ fn legacy_align(style: &ComputedValues) -> u8 {
 fn plaintext(style: &ComputedValues) -> bool {
     style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
 }
-// A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's.
+// A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's — an override where
+// the characters stand upright in a vertical line, each "treated as strong LTR" (CSS Writing Modes 4 §5.1: Firefox; Chrome has
+// the letters of a right-to-left script from the bottom up).
 pub(crate) fn unicode_bidi(style: &ComputedValues) -> u8 {
     use style::computed_values::unicode_bidi::T as UnicodeBidi;
+    if style.writing_mode.is_upright() {
+        return match isolates(style) {
+            _ if plaintext(style) => crate::bidi::BIDI_PLAINTEXT_OVERRIDE,
+            true => crate::bidi::BIDI_ISOLATE_OVERRIDE,
+            false => crate::bidi::BIDI_OVERRIDE,
+        };
+    }
     match style.get_text().unicode_bidi {
         UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,
         UnicodeBidi::Embed => crate::bidi::BIDI_EMBED,

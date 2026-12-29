@@ -167,7 +167,11 @@ pub(crate) fn logical_view(device: &style::device::Device, raw: &Arc<ComputedVal
     }
     b.mutate_inherited_box().writing_mode = WritingMode::HorizontalTb;
     b.writing_mode = style::logical_geometry::WritingMode::new(b.get_inherited_box());
-    // (…its characters standing upright in its lines, as they do on the page: `Face::setting`)
-    b.writing_mode.set(style::logical_geometry::WritingMode::UPRIGHT, raw.writing_mode.is_upright());
+    // (…its characters standing upright in its lines, as they do on the page: `Face::setting`; which run from the left, whatever its
+    // `direction`)
+    if raw.writing_mode.is_upright() {
+        b.writing_mode.insert(style::logical_geometry::WritingMode::UPRIGHT);
+        b.writing_mode.remove(style::logical_geometry::WritingMode::RTL | style::logical_geometry::WritingMode::INLINE_REVERSED);
+    }
     b.build()
 }

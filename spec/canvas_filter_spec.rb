@@ -15,6 +15,9 @@ RSpec.describe 'the filter of a canvas context' do
         <svg width=0 height=0>
           <filter id=invert><feColorMatrix values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0" color-interpolation-filters=sRGB /></filter>
           <filter id=half x=0 y=0 width=.5 height=1><feFlood flood-color=blue /></filter>
+          <filter id=right x=-1 y=-1 width=3 height=3><feOffset dx=30 /></filter>
+          <filter id=near x=0 y=0 width=1 height=1><feOffset dx=30 /></filter>
+          <filter id=soft x=-1 y=-1 width=3 height=3><feGaussianBlur stdDeviation=6 color-interpolation-filters=sRGB /></filter>
         </svg>
         <div id=hidden style="display: none"></div><div id=host></div>
       HTML
@@ -107,6 +110,20 @@ RSpec.describe 'the filter of a canvas context' do
       context.font = '40px sans-serif'; context.filter = 'blur(6px)';
       context.fillText('█', -2 - context.measureText('█').width, 30)
     JS
+  end
+
+  # (…as far off it as the region of the filter reaches: here a canvas each way)
+  it 'brings the ink off the canvas onto it through a <filter>' do
+    expect(drawn("context.filter = 'url(#right)'; context.fillRect(-30, 10, 20, 20)", [15, 20], [35, 20])).to eq([red, nought])
+    expect(drawn("context.filter = 'url(#right) blur(6px)'; context.fillRect(-42, 0, 10, 40)", [0, 20])).to match([[255, 0, 0, a_value_between(60, 110)]])
+    expect(drawn("context.filter = 'url(#soft)'; context.fillRect(-12, 0, 10, 40)", [0, 20])).to match([[255, 0, 0, a_value_between(60, 110)]])
+    expect(drawn(<<~JS, [15, 20])).to eq([red])
+      context.font = '40px sans-serif'; context.filter = 'url(#right)';
+      context.fillText('█', -2 - context.measureText('█').width, 30)
+    JS
+    # (…and none from outside it, Filter Effects 1 §9.4: "a hard clip clipping rectangle on the filter primitive's input image(s)".
+    # Firefox; Chrome brings that too)
+    expect(drawn("context.filter = 'url(#near)'; context.fillRect(-30, 10, 20, 20)", [15, 20])).to eq([nought])
   end
 
   it 'takes the region of a <filter> of the whole canvas' do
