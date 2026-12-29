@@ -31,8 +31,8 @@ enum Had {
     Response(Option<Response>, f64),
 }
 
-// What a consumer takes of a preload: its response, None for a network error, and how many ms after now it is in — 0 for one
-// that is.
+// What a consumer takes of a preload: its response, None for a network error, and how many ms after now it is in, whole ones
+// (timers.rs `whole_ms_until`) — 0 for one that is.
 pub(crate) struct Taken {
     pub(crate) response: Option<Response>,
     pub(crate) wait: f64,
@@ -152,7 +152,7 @@ pub(crate) fn consume(
     };
     let clock = crate::dom::realm(scope, cid).event_loop.now();
     Ok(match had {
-        Some(Had::Response(response, due_at)) => Some(Taken { response, wait: (due_at - clock).max(0.0) }),
+        Some(Had::Response(response, due_at)) => Some(Taken { response, wait: crate::timers::whole_ms_until(clock, due_at) }),
         _ => None,
     })
 }

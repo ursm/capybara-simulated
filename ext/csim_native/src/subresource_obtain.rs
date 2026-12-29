@@ -65,8 +65,9 @@ pub(crate) struct Request {
     referrer: Option<String>,
     // (…its `integrity` metadata, as it was made: a link's)
     integrity: String,
-    // (…a preload's, its destination and its link's plan of it: `LinkPreload::id`, 0 for one of no plan)
-    preload: Option<(&'static str, u32)>,
+    // (…a preload's, its destination, its link's plan of it — `LinkPreload::id`, 0 for one of no plan — and when that was made,
+    // on the clock)
+    preload: Option<(&'static str, u32, f64)>,
     // (…a media element's or a track's, the load of its element's it is for; an image's, the number of the image coming,
     // which one or several elements wait for: image_requests.rs `Coming`; 0 for none)
     load: u32,
@@ -119,6 +120,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "fetchCssImages", fetch_css_images_op);
     register(scope, ns, "fetchTimedResources", fetch_timed_resources_op);
     register(scope, ns, "obtainResume", resume_op);
+    register(scope, ns, "preloadsIn", preloads_in_op);
 }
 
 // `host(step, …args)` on the page side: what it answers, none for null or undefined, or where it throws — Terminated
@@ -618,6 +620,25 @@ fn preload_landed(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
     }
     Ok(())
 }
+// __dom.preloadsIn() -> the calling realm's preloads whose responses came in as a script of its document waited, a synchronous
+// XMLHttpRequest's: each one's slot taken and its entry filed, ahead of its task, which has its links' events.
+fn preloads_in_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    let clock = arena.event_loop.now();
+    let landed = arena.landings.preloads_in(clock);
+    if landed.is_empty() {
+        return;
+    }
+    let Some(host) = crate::dom::call_host_step(scope, "obtainHost", &[]).and_then(|h| v8::Local::<v8::Function>::try_from(h).ok()) else { return };
+    for (slot, entries) in landed {
+        let slot = v8::Integer::new_from_unsigned(scope, slot).into();
+        let filed = entries.map_or(Ok(()), |[arrived, _]| file_described(scope, host, arrived));
+        if filed.and_then(|()| call(scope, host, H_SCRIPT_TAKE, &[slot])).is_err() {
+            return;
+        }
+    }
+}
 // …a link's event.
 fn link_event(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, ok: bool) -> Result<(), Terminated> {
     let (nid, ok) = (v8::Number::new(scope, el.to_f64()).into(), v8::Boolean::new(scope, ok).into());
@@ -1025,7 +1046,7 @@ pub(crate) fn link_obtain(
     } else if obtains & OBTAINS_PRELOAD != 0 {
         // (…a preload of no plan — its URL none the network answers — run as it is obtained, and committed)
         let destination = crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("");
-        let r = Request { preload: Some((destination, 0)), ..r };
+        let r = Request { preload: Some((destination, 0, realm(scope, cid).event_loop.now())), ..r };
         run_preload(scope, host, r)
     } else {
         match dispatch(scope, host, r)? {
@@ -1174,7 +1195,7 @@ pub(crate) fn link_preload_plan(
     if let Some(before) = arena.link_preloads.remove(&el).filter(|p| !network || p.key != key && p.ran == Ran::Not) {
         // (…another link's too left to it)
         let shared = arena.link_preloads.values().any(|p| p.id == before.id);
-        let pending = if shared { None } else { arena.preload_take_pending(&before.key, |r| r.preload.is_some_and(|(_, id)| id == before.id)) };
+        let pending = if shared { None } else { arena.preload_take_pending(&before.key, |r| r.preload.is_some_and(|(_, id, _)| id == before.id)) };
         if let Some(request) = pending.filter(|_| network && before.early) {
             run_preload(scope, host, request)?;
         }
@@ -1191,7 +1212,7 @@ pub(crate) fn link_preload_plan(
         return Ok(());
     }
     let client = arena.get(el).map(|n| n.realm);
-    let request = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: integrity.clone(), preload: Some((destination, made)), load: 0, asked: None, initiator: "link", started, leg: Cell::default() };
+    let request = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: integrity.clone(), preload: Some((destination, made, arena.event_loop.now())), load: 0, asked: None, initiator: "link", started, leg: Cell::default() };
     arena.preload_begin(key.clone(), integrity, request.clone());
     arena.link_preloads.insert(el, LinkPreload { key, request, id: made, made, ran: Ran::Not, loaded: false, early });
     Ok(())
@@ -1214,7 +1235,7 @@ pub(crate) fn link_preload_run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host:
         Ran::Landing => return Ok(None),
         Ran::Not => {}
     }
-    let pending = realm(scope, cid).preload_take_pending(&key, |r| r.preload.is_some_and(|(_, i)| i == id));
+    let pending = realm(scope, cid).preload_take_pending(&key, |r| r.preload.is_some_and(|(_, i, _)| i == id));
     let request = match pending {
         Some(r) => r,
         None => realm(scope, cid).link_preloads[&el].request.clone(),
@@ -1232,7 +1253,7 @@ pub(crate) fn link_preload_run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host:
 // its link's event as it lands (`preload_landed`).
 pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: Request) -> Result<Option<bool>, Terminated> {
     use crate::subresource_judge::{facts_of, SRC_ASSET, SRC_NETWORK, SRC_SW_SYNC, S_NO_BODY};
-    let (destination, id) = r.preload.unwrap_or(("", 0));
+    let (destination, id, began) = r.preload.unwrap_or(("", 0, realm(scope, r.cid).event_loop.now()));
     // (…one its document's CSP blocks no entry of the map's, so its consumer makes a request of its own — one a nonce lets
     // through, where the preload had none: a script of a page whose preloads its server writes no nonce on. HTML's
     // `preload` has the entry answer a network error; Chrome and Firefox both run the script, measured 2026-12-22)
@@ -1257,7 +1278,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         (ok, facts, Answered::Worker(answer), response)
     } else if matches!(destination, "style" | "script") && crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_NETWORK {
         let got;
-        (got, wait) = preload_from_network(scope, host, &r, slot, true)?;
+        (got, wait) = preload_from_network(scope, host, &r, began, slot, true)?;
         let got = got.map(|g| v8::Local::new(scope, g)).and_then(|g| v8::Local::<v8::Array>::try_from(g).ok());
         let mut at = [None; 3];
         if let Some(g) = got {
@@ -1284,7 +1305,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         (ok, facts, Answered::Network(meta.map(|m| v8::Global::new(scope, v8::Local::<v8::Value>::from(m)))), response)
     } else {
         let resp;
-        (resp, wait) = preload_from_network(scope, host, &r, slot, false)?;
+        (resp, wait) = preload_from_network(scope, host, &r, began, slot, false)?;
         let resp = resp.map(|resp| v8::Local::new(scope, resp)).and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
         let facts = facts_of(scope, resp, kind, SRC_NETWORK);
         let bytes = resp.and_then(|resp| member(scope, resp, "body_bytes"));
@@ -1313,21 +1334,20 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         return Ok(Some(ok));
     };
     preload_ran(arena, id, Ran::Landing);
-    land_apart(scope, host, r.cid, Lands::Preload { id, key, slot, ok }, Some(entries), wait);
+    land_apart(scope, host, r.cid, Lands::Preload { id, key, slot, due_at, ok }, Some(entries), wait);
     Ok(None)
 }
-// The network's answer to the preload `r`, its request made now as the host's slot `slot`, dated as it was planned — the asset
-// cache's (`asset`: `[text, facts, bytes]`), else the network's response — and how many ms after now it is in: one that is
-// taken, one still to come read where it is.
-fn preload_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, slot: u32, asset: bool) -> Result<(Option<v8::Global<v8::Value>>, f64), Terminated> {
+// The network's answer to the preload `r`, its request made now as the host's slot `slot`, dated as it was planned, at
+// `began` — the asset cache's (`asset`: `[text, facts, bytes]`), else the network's response — and how many ms after now it is
+// in, whole ones: one that is taken, one still to come read where it is.
+fn preload_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, began: f64, slot: u32, asset: bool) -> Result<(Option<v8::Global<v8::Value>>, f64), Terminated> {
     let clock = realm(scope, r.cid).event_loop.now();
-    let began = clock - (now(scope, host)? - r.started);
     let mut args = request_args(scope, r).to_vec();
     let slot = v8::Integer::new_from_unsigned(scope, slot).into();
     args.extend([v8::Boolean::new(scope, asset).into(), v8::Number::new(scope, began).into(), slot]);
     let started = call(scope, host, H_SCRIPT_START, &args)?;
     let slept = started.as_ref().map(|s| v8::Local::new(scope, s)).filter(|s| s.is_number()).map(|s| slept_ms(scope, s));
-    let wait = slept.map_or(0.0, |slept| (began + slept - clock).max(0.0));
+    let wait = slept.map_or(0.0, |slept| crate::timers::whole_ms_until(clock, began + slept));
     let answer = match slept {
         None => started,
         Some(_) if wait > 0.0 => return Ok((call(scope, host, H_SCRIPT_PEEK, &[slot])?, wait)),

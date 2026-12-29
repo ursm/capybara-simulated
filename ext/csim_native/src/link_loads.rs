@@ -313,10 +313,14 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Func
         }
         return run(scope, cid, host, id, task, steps);
     }
-    if task.blocking != 0 && !loads.owners.contains_key(&task.el) {
+    if loads.owners.contains_key(&task.el) {
+        return Ok(());
+    }
+    if task.blocking != 0 {
         steps.push(Action::EndBlock(task.el, task.blocking));
     }
-    Ok(())
+    // (…its fetch in for no one: a later load of the same URL makes its own)
+    crate::sheet_fetch::forget_flight(scope, cid, host, task.el)
 }
 fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, id: u32, task: Task, steps: &mut Vec<Action>) -> Result<(), Terminated> {
     let Task { el, blocking, step, .. } = task;

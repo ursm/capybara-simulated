@@ -241,6 +241,17 @@ pub(crate) struct TaskKeys {
     pub(crate) discarded: rustc_hash::FxHashSet<i32>,
 }
 
+// How many ms after `clock` a task that is to run no sooner than `due_at` is queued to: the least whole number — a timeout is
+// one, its fraction dropped (timers.js `toTimerDelay`) — which leaves it due no sooner for the rounding of the sum either, so
+// two waiting for one time from two are due in the order they were queued, or as it came.
+pub(crate) fn whole_ms_until(clock: f64, due_at: f64) -> f64 {
+    let mut ms = (due_at - clock).max(0.0).floor();
+    while clock + ms < due_at {
+        ms += 1.0;
+    }
+    ms
+}
+
 // A due time, ordered as the number it is — `total_cmp`, which every comparison of it goes through.
 #[derive(Clone, Copy)]
 struct Due(f64);
@@ -2001,4 +2012,27 @@ fn sw_answered(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let cid = realm_id(scope);
     let asked = dom(scope).arena.enter(cid).crossings.asked.remove(&id);
     rv.set_double(asked.map_or(0.0, |asked| asked + if spent > took { spent } else { took }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_ms_until;
+
+    #[test]
+    fn a_task_is_due_no_sooner_than_what_it_waits_for() {
+        assert_eq!(whole_ms_until(100.0, 300.0), 200.0);
+        assert_eq!(whole_ms_until(300.0, 300.0), 0.0);
+        assert_eq!(whole_ms_until(301.0, 300.0), 0.0);
+        assert_eq!(whole_ms_until(100.0, 163.7), 64.0);
+        // (…whatever the clock's fraction rounds the sum to)
+        for tenth in 0..100 {
+            let clock = f64::from(tenth) * 0.1;
+            let due_at = clock + 200.0;
+            for asked in 0..200 {
+                let now = clock + f64::from(asked);
+                let ms = whole_ms_until(now, due_at);
+                assert!(now + ms >= due_at && now + ms < due_at + 1.001 && ms.fract() == 0.0, "{now} {ms} {due_at}");
+            }
+        }
+    }
 }

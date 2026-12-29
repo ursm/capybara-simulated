@@ -24,6 +24,7 @@ use crate::resource_timing::WorkerLeg;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
 use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE};
 use crate::subresource_plan::{destination_bits, plan_in, PLAN_REQUEST};
+use crate::timers::whole_ms_until;
 
 // A sheet's owner, and its node document (its request's client's).
 #[derive(Clone, Copy)]
@@ -118,14 +119,29 @@ struct Preloaded {
     response: Option<Rc<crate::preload_map::Response>>,
     due_at: f64,
 }
-// …the host's slot of one — none of a preload's, still to land — its request — `"{plan & PLAN_REQUEST} {url}"` — and when
-// it began and its response comes in, on the clock.
+// …what of it is to land, its request — `"{plan & PLAN_REQUEST} {url}"` — and when it began and its response comes in, on the
+// clock.
 struct LinkFlight {
-    slot: Option<u32>,
+    lands: LinkLands,
     request: String,
     began: f64,
     due_at: f64,
 }
+// …the host's slot, or the response of the preload its link took, None for a network error — kept here, as the link's request
+// (`SheetRequest`) is made anew where it is disconnected or disabled before the response lands, and is handed it then.
+enum LinkLands {
+    Slot(u32),
+    Preload(Option<Rc<crate::preload_map::Response>>),
+}
+impl LinkFlight {
+    fn slot(&self) -> Option<u32> {
+        match self.lands {
+            LinkLands::Slot(slot) => Some(slot),
+            LinkLands::Preload(_) => None,
+        }
+    }
+}
+// …an `@import`'s: the host's slot, none of a preload's.
 #[derive(Clone, Copy)]
 struct ImportFlight {
     slot: Option<u32>,
@@ -174,7 +190,7 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     let arena = realm(scope, cid);
     let clock = arena.event_loop.now();
     if let Some(flight) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.flights.get(&el)).filter(|flight| flight.request == key) {
-        return Ok((flight.due_at - clock).max(0.0));
+        return Ok(whole_ms_until(clock, flight.due_at));
     }
     forget_flight(scope, cid, host, el)?;
     // (…none where its response is in at once — a scheme's (sheet_feed.rs `fetched_sheet` reads one at once), its sheet's
@@ -188,16 +204,16 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
         return Ok(processed_now(realm(scope, cid), cid, el));
     }
     let doc = crate::node_handle::node_document_of(scope, el);
-    if owner_preload(scope, cid, host, Owner { id: el, doc }, url, plan)?.is_some() {
+    if let Some(response) = owner_preload(scope, cid, host, Owner { id: el, doc }, url, plan)? {
         let arena = realm(scope, cid);
         let due_at = request_of(arena, el).preload.as_ref().map_or(clock, |(.., due_at)| *due_at);
         if due_at <= clock {
             return Ok(processed_now(arena, cid, el));
         }
         if let Some(s) = arena.realm_state_mut(cid) {
-            s.sheet_fetches.flights.insert(el, LinkFlight { slot: None, request: key, began: clock, due_at });
+            s.sheet_fetches.flights.insert(el, LinkFlight { lands: LinkLands::Preload(response), request: key, began: clock, due_at });
         }
-        return Ok(due_at - clock);
+        return Ok(whole_ms_until(clock, due_at));
     }
     if call(scope, host, H_CONTROLLER, &[])?.is_some_and(|c| v8::Local::new(scope, c).uint32_value(scope).unwrap_or(0) != 0) {
         return Ok(0.0);
@@ -206,7 +222,7 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     match begin_flight(scope, cid, host, Some(el), url, plan, None, began)? {
         Flight::Slot(slot, due) => {
             if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
-                s.sheet_fetches.flights.insert(el, LinkFlight { slot: Some(slot), request: key, began, due_at: clock + due });
+                s.sheet_fetches.flights.insert(el, LinkFlight { lands: LinkLands::Slot(slot), request: key, began, due_at: clock + due });
             }
             Ok(due)
         }
@@ -301,7 +317,7 @@ pub(crate) fn imports_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8:
     if tree.under_way.is_empty() {
         return Ok(TreeLanded::Done(!tree.failed));
     }
-    let next = (tree.due_at - arena.event_loop.now()).max(0.0);
+    let next = whole_ms_until(arena.event_loop.now(), tree.due_at);
     if let Some(s) = arena.realm_state_mut(cid) {
         s.sheet_fetches.trees.insert(el, tree);
     }
@@ -321,7 +337,7 @@ pub(crate) fn imports_forget(arena: &mut crate::dom::RealmArena, cid: i32, el: N
 pub(crate) fn imports_due(arena: &mut crate::dom::RealmArena, cid: i32, el: NodeId, made: (u32, u32)) -> f64 {
     let clock = arena.event_loop.now();
     let Some(tree) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.trees.get(&el)).filter(|t| t.made == Some(made)) else { return -1.0 };
-    (tree.due_at - clock).max(0.0)
+    whole_ms_until(clock, tree.due_at)
 }
 // Whether the `<link>` `el`'s fetch of `url` begun as it was connected, its request `plan`, is in as its load task runs —
 // not where its document's abort cancelled it, or its policy refused it, a network error: its slot taken — its response the document's asset
@@ -342,7 +358,13 @@ pub(crate) fn fetch_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::L
     if let Some(s) = arena.realm_state_mut(cid) {
         s.sheet_fetches.drop_landed(flight.due_at);
     }
-    let Some(slot) = flight.slot else { return Ok(true) };
+    let slot = match flight.lands {
+        LinkLands::Slot(slot) => slot,
+        LinkLands::Preload(response) => {
+            request_of(realm(scope, cid), el).preload = Some((flight.request, response, flight.due_at));
+            return Ok(true);
+        }
+    };
     let id = v8::Integer::new_from_unsigned(scope, slot).into();
     if let Some(answer) = call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])? {
         let answer = v8::Local::new(scope, answer);
@@ -371,7 +393,7 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     let fetches = &mut state.sheet_fetches;
     let mut owners: Vec<NodeId> = fetches.flights.keys().copied().collect();
     let flights: Vec<(NodeId, LinkFlight)> = fetches.flights.drain().collect();
-    let mut slots: Vec<u32> = flights.iter().filter_map(|(_, flight)| flight.slot).collect();
+    let mut slots: Vec<u32> = flights.iter().filter_map(|(_, flight)| flight.slot()).collect();
     // (…and the owners whose `@import` tree has a fetch under way: their load tasks' to fire `error`, rv-sh-probe
     // `q16_stop_style_import`, Firefox `stopped serr lerr`)
     owners.extend(fetches.trees.iter().filter(|(_, t)| t.under_way.iter().any(|i| i.key.as_ref().is_some_and(|k| fetches.import_flights.contains_key(k)))).map(|(&el, _)| el));
@@ -385,7 +407,7 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
         call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id])?;
     }
     // (…each one's entry a network error's: Chrome 159 and Firefox 162 — none of a preload's, which is its own link's)
-    let links = flights.into_iter().filter(|(_, flight)| flight.slot.is_some()).map(|(el, flight)| (Some(el), flight.request, flight.began));
+    let links = flights.into_iter().filter(|(_, flight)| flight.slot().is_some()).map(|(el, flight)| (Some(el), flight.request, flight.began));
     for (el, request, began) in links.chain(imports.into_iter().filter(|(_, flight)| flight.slot.is_some()).map(|(request, flight)| (None, request, flight.began))) {
         let Some((plan, url)) = request.split_once(' ') else { continue };
         crate::subresource_obtain::sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - began)?;
@@ -396,11 +418,11 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     owners.dedup();
     Ok(owners)
 }
-// …and one a later fetch of the link's superseded (its `href` changed): let go of.
-fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
+// …and one a later fetch of the link's superseded (its `href` changed), or that came in as the link had none: let go of.
+pub(crate) fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(()) };
     state.sheet_fetches.cancelled.remove(&el);
-    let Some(LinkFlight { slot: Some(id), .. }) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
+    let Some(LinkFlight { lands: LinkLands::Slot(id), .. }) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
     let id = v8::Integer::new_from_unsigned(scope, id).into();
     call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id]).map(drop)
 }
@@ -989,7 +1011,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 // (…its policy asked as its fetch begins, not again as it lands; its owner's nonce none of its own: Chrome
                 // 159 and Firefox 162)
                 import.refused |= (defer || !landing) && crate::csp::request_blocked(scope, cid, &import.url, destination_bits("style"), None);
-                let arrives = if controlled || import.refused { import.since } else { begin_import(scope, cid, host, &mut import)? };
+                let arrives = if import.refused { import.since } else { begin_import(scope, cid, host, &mut import, controlled)? };
                 tree.due_at = tree.due_at.max(arrives);
                 if defer {
                     tree.under_way.push(import);
@@ -1030,16 +1052,16 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
 // …an `@import`'s fetch begun in parallel where none of its request is under way — the host's slot, dated as the sheet
 // importing it came in — or joined: when its response comes in on the clock. One whose response is in is taken as it is
 // (its slot's answer kept for the fetches that then read it: `import_answers`), nothing left of it to wait for — and one
-// whose flight another import took asks for nothing, its answer kept for it.
-fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, import: &mut Import) -> Result<f64, Terminated> {
+// whose flight another import took asks for nothing, its answer kept for it. None is begun in a document a service worker
+// controls (`controlled`), whose answer is asked for as it is handed over (`worker_sheet`), but a preload's joined.
+fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, import: &mut Import, controlled: bool) -> Result<f64, Terminated> {
     let clock = realm(scope, cid).event_loop.now();
     if crate::fetch_rules::fetch_route(&import.url, 0, "") != crate::fetch_rules::ROUTE_NETWORK {
         return Ok(clock);
     }
     let plan = sheet_plan(scope, cid, None, import.referrer.as_deref());
     let key = format!("{} {}", plan & PLAN_REQUEST, import.url);
-    // (…the preload it took or joined, in as it lands — its load task's time a rounding short of the response's or not — its
-    // sheet's to read: `sheet_preload`)
+    // (…the preload it took or joined, in as it lands, its sheet's to read: `sheet_preload`)
     if import.key.is_some() {
         if let Some(fetches) = realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.sheet_fetches) {
             if fetches.preloaded.contains_key(&key) {
@@ -1058,6 +1080,7 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
         Some(flight) => flight,
         None => match import_preload_due(scope, cid, host, &import.url, plan, &key)? {
             Some(due_at) => ImportFlight { slot: None, began: clock, due_at },
+            None if controlled => return Ok(import.since),
             None => match begin_flight(scope, cid, host, None, &import.url, plan, import.referrer.as_deref(), import.since)? {
                 Flight::Slot(slot, due) => ImportFlight { slot: Some(slot), began: import.since, due_at: clock + due },
                 Flight::Answered(_) | Flight::None => return Ok(clock),

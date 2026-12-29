@@ -24,6 +24,7 @@ RSpec.describe 'subresources loaded beside the page' do
       type, body =
         case path
         when '/'       then ['text/html', "<!DOCTYPE html><meta charset=utf-8><script>window.log = []; const at = (what) => log.push([what, performance.now()]); addEventListener('load', () => at('page'))</script>#{markup}"]
+        when '/sw.js'  then ['text/javascript', 'oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim()); onfetch = () => {}']
         when /\.png$/  then ['image/png', png]
         when /\.svg$/  then ['image/svg+xml', sprite]
         when /\.txt$/  then ['text/plain', 'x']
@@ -34,7 +35,9 @@ RSpec.describe 'subresources loaded beside the page' do
         when /\.ttf$/  then ['font/ttf', font]
         else return [404, {'content-type' => 'text/plain', 'cache-control' => 'no-store'}, ['']]
         end
-      [200, {'content-type' => type, 'cache-control' => 'no-store'}, [body]]
+      headers = {'content-type' => type, 'cache-control' => 'no-store'}
+      headers['set-cookie'] = 'came=1' if path.end_with?('.txt')
+      [200, headers, [body]]
     }
     simulated_session(app).tap {|s| s.visit '/' }
   end
@@ -285,6 +288,14 @@ RSpec.describe 'subresources loaded beside the page' do
       expect(requests.size).to eq(1)
     end
 
+    # (…its cookies stored and its entry filed by the time the script goes on)
+    it 'has come in once a synchronous XMLHttpRequest has waited for it' do
+      s = page_with('<body>')
+      expect(s.evaluate_script("(() => { #{link.(fetched)} const x = new XMLHttpRequest(); x.open('GET', '/slow.txt', false); x.send(); return document.cookie })()")).to eq('came=1')
+      expect(entries(s, '/slow.txt')).to eq([['link', true, 200]])
+      expect(logged(s, 2)).to eq(%w[page load])
+    end
+
     # (…though its response says `no-store`)
     it 'is one request with the script the parser comes to' do
       requests = []
@@ -302,6 +313,27 @@ RSpec.describe 'subresources loaded beside the page' do
         sleep 0.5
         expect(requests.size).to eq(1), sheets
         expect(s.evaluate_script("performance.getEntriesByType('navigation')[0].loadEventStart")).to be_between(195, 390), sheets
+      end
+    end
+
+    # (…the preload's the only entry; a disabled link's `load` is Chrome's)
+    {
+      'removed at once'                => ['e.remove()', %w[page load]],
+      'removed'                        => ['setTimeout(() => e.remove(), 50)', %w[page load]],
+      'disabled'                       => ['setTimeout(() => e.disabled = true, 50)', %w[page load used]],
+      'removed and inserted again'     => ['setTimeout(() => { e.remove(); document.body.append(e) }, 50)', %w[page load used], 'rgb(1, 2, 3)'],
+      'disabled and enabled at once'   => ['setTimeout(() => { e.disabled = true; e.disabled = false }, 50)', %w[page load used], 'rgb(1, 2, 3)'],
+      'inserted again after some time' => ['e.remove(); setTimeout(() => document.body.append(e), 100)', %w[page load used], 'rgb(1, 2, 3)']
+    }.each do |what, (js, events, color)|
+      it "is the one request of a style sheet whose link is #{what} as it waits" do
+        requests = []
+        s        = page_with('<body>', requests)
+        s.execute_script "#{link.("{rel: 'preload', as: 'style', href: '/slow.css'}")} #{element.('link', "{rel: 'stylesheet', href: '/slow.css'}")} #{js}"
+        expect(logged(s, events.size, ms: 400)).to eq(events)
+        expect(requests).to eq(['/slow.css'])
+        expect(entries(s, '/slow.css')).to eq([['link', true, 200]])
+        expect(s.evaluate_script('log.at(-1)[1] - log[0][1]')).to be < 390
+        expect(s.evaluate_script('getComputedStyle(document.body).color')).to eq(color || 'rgb(0, 0, 0)')
       end
     end
 
@@ -355,6 +387,68 @@ RSpec.describe 'subresources loaded beside the page' do
       s.execute_script "#{link.(script)} #{element.('script', "{src: '/slow.js'}")} setTimeout(() => { stop(); at('stopped') }, 50)"
       expect(logged(s, 4)).to contain_exactly('page', 'stopped', 'error', 'failed').and start_with('page', 'stopped')
       expect(entries(s, '/slow.js')).to eq([['link', false, 0]])
+    end
+  end
+
+  # …in a page a service worker controls, which lets its requests through.
+  describe 'a preload in a controlled page' do
+    define_method(:controlled_page) do |requests = []|
+      page_with('<body>', requests).tap {|s|
+        s.evaluate_async_script <<~JS
+          const done = arguments[0];
+          navigator.serviceWorker.oncontrollerchange = () => done();
+          navigator.serviceWorker.register('/sw.js');
+        JS
+        requests.clear
+        s.execute_script 'log.length = 0'
+      }
+    end
+
+    it 'is waited for by an @import, whose rules apply as it comes in' do
+      ['', 'setTimeout(() => {'].each do |later|
+        requests = []
+        s        = controlled_page(requests)
+        s.execute_script <<~JS
+          #{link.("{rel: 'preload', as: 'style', href: '/slow.css'}")}
+          const color = () => at(getComputedStyle(document.body).color);
+          #{later}
+          const e = Object.assign(document.createElement('style'), {textContent: '@import "/slow.css";', onload: () => { at('used'); color() }});
+          document.head.append(e);
+          #{'}, 50);' unless later.empty?}
+          setTimeout(color, 150);
+        JS
+        expect(logged(s, 4)).to eq(['rgb(0, 0, 0)', 'load', 'used', 'rgb(1, 2, 3)'])
+        expect(requests).to eq(['/slow.css'])
+      end
+    end
+
+    # (…whenever it asks: the page's script time is none of the clock's)
+    it 'comes in ahead of its consumer, its cookies and its entry too' do
+      [0, 6.37, 20, 31.9, 77.7, 150].each do |after|
+        s = controlled_page
+        s.execute_script <<~JS
+          #{link.("{rel: 'preload', as: 'fetch', crossOrigin: '', href: '/slow.txt'}")}
+          setTimeout(() => fetch('/slow.txt').then(() => at(document.cookie + performance.getEntriesByName(new URL('/slow.txt', location).href).length)), #{after});
+        JS
+        expect(logged(s, 2)).to eq(%w[load came=11])
+      end
+    end
+  end
+
+  # (…Chrome, and HTML, which fetches as the attribute is set: Firefox has the response still)
+  it 'asks again for a style sheet that came in as its link named none' do
+    ['', link.("{rel: 'preload', as: 'style', href: '/slow.css', onload: null}")].each do |preload|
+      requests = []
+      s        = page_with('<body>', requests)
+      s.execute_script <<~JS
+        { #{preload} }
+        const sheet = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/slow.css', onload: () => at('used')});
+        document.head.append(sheet);
+        setTimeout(() => sheet.removeAttribute('href'), 50);
+        setTimeout(() => sheet.href = '/slow.css', 400);
+      JS
+      expect(logged(s, 2)).to eq(%w[page used])
+      expect(requests).to eq(%w[/slow.css /slow.css])
     end
   end
 
