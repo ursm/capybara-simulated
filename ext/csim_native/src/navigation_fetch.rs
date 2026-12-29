@@ -655,6 +655,9 @@ impl NavigationFetch {
     }
     // …made of `url` in its place (mixed_content.rs).
     pub(crate) fn upgrade(&self, url: String) {
+        if let Some(commit) = self.commit.borrow_mut().as_mut() {
+            commit.upgraded(&url);
+        }
         self.st.borrow_mut().chain.target = url;
     }
     pub(crate) fn request_method(&self) -> String {

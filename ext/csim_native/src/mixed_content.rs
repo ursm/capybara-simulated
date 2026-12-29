@@ -21,9 +21,11 @@ impl Upgrading {
         insecure(url) && !(self.loopback_stand_in && crate::url_ops::stands_for_loopback(url))
     }
     // …of a navigation of a top-level traversable to `url` by a document of the origin `source`: a form's submission's
-    // (`form`), or one to that origin (§4.1's "upgrade insecure navigations set") — a link to another stays.
+    // (`form`), or one to that origin's host and port, whatever its scheme (§4.1's "upgrade insecure navigations set") — a link
+    // to another stays.
     pub(crate) fn navigation(self, url: &str, source: Option<&str>, form: bool) -> Verdict {
-        let own = || source.is_some() && crate::referrer::http_origin(url).as_deref() == source;
+        let authority = |origin: &str| origin.split_once("://").map(|(_, authority)| authority.to_owned());
+        let own = || crate::referrer::http_origin(url).as_deref().and_then(authority).is_some_and(|to| source.and_then(authority) == Some(to));
         if self.applies(url) && (form || own()) { Verdict::Upgraded(upgraded(url)) } else { Verdict::Allowed }
     }
 }
@@ -115,8 +117,10 @@ mod tests {
 
     #[test]
     fn upgrades_a_navigation_of_the_page_by_its_origin() {
-        let upgraded = |url, form| matches!(Upgrading { loopback_stand_in: false }.navigation(url, Some("http://a.test"), form), Verdict::Upgraded(_));
-        assert!(upgraded("http://a.test/x", false));
+        let from = |source, url, form| matches!(Upgrading { loopback_stand_in: false }.navigation(url, Some(source), form), Verdict::Upgraded(_));
+        let upgraded = |url, form| from("http://a.test", url, form);
+        assert!(upgraded("http://a.test/x", false) && from("https://a.test", "http://a.test/x", false));
+        assert!(!upgraded("http://a.test:8080/x", false));
         assert!(!upgraded("http://b.test/x", false));
         assert!(upgraded("http://b.test/x", true));
         assert!(!upgraded("http://127.0.0.1/x", true));

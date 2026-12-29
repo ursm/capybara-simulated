@@ -198,6 +198,29 @@ RSpec.describe 'mixed content', :every_host_local do
       end
     end
 
+    it "navigates an https page to its own host's http URL over https" do
+      session.visit 'https://a.test/'
+      session.execute_script("location.href = 'http://a.test/x.html'")
+      expect(session).to have_current_path('https://a.test/x.html', url: true)
+    end
+
+    it 'has the entry it makes at the https URL, which a reload and a traversal ask for' do
+      session.visit 'http://a.test/'
+      session.execute_script("document.body.append(Object.assign(document.createElement('form'), {id: 'f', method: 'post', action: '/x.html'})); f.submit()")
+      expect(session).to have_current_path('https://a.test/x.html', url: true)
+      session.refresh
+      expect(session.current_url).to eq('https://a.test/x.html')
+      session.visit 'http://b.test/y.html'
+      session.go_back
+      expect(session).to have_current_path('https://a.test/x.html', url: true)
+      expect(requests.uniq).to eq(['https /x.html', 'http /y.html'])
+    end
+
+    it "gives a service worker's own answer the URL it was offered" do
+      register 'http://localhost'
+      expect(told("fetch('http://b.test/x').then((r) => say(r.url), (e) => say(e.name))", 'http://localhost')).to eq(['https://b.test/x'])
+    end
+
     it 'offers a service worker what it makes of it' do
       register 'http://localhost'
       expect(told(<<~JS, 'http://localhost')).to contain_exactly('load', 'load')
