@@ -409,14 +409,47 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     // (…each one's entry a network error's: Chrome 159 and Firefox 162 — none of a preload's, which is its own link's)
     let links = flights.into_iter().filter(|(_, flight)| flight.slot().is_some()).map(|(el, flight)| (Some(el), flight.request, flight.began));
     for (el, request, began) in links.chain(imports.into_iter().filter(|(_, flight)| flight.slot.is_some()).map(|(request, flight)| (None, request, flight.began))) {
-        let Some((plan, url)) = request.split_once(' ') else { continue };
-        crate::subresource_obtain::sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - began)?;
+        flight_cancelled(scope, cid, host, el, &request, clock - began)?;
     }
     // (…in tree order, the order their errors come in)
     let arena = realm(scope, cid);
     owners.sort_by(|&a, &b| arena.tree_order(a, b).unwrap_or(std::cmp::Ordering::Equal));
     owners.dedup();
     Ok(owners)
+}
+// The fetch of its sheet the `<link>` `el` had under way in another document than realm `cid`'s, which it was moved here out of,
+// cancelled as this document's begins — its entry there a network error's (Chrome 159, which makes a request for each, as HTML
+// does; Firefox 162 goes on with the first) — in the realms answered, whose load task of it
+// is to do nothing.
+pub(crate) fn fetches_elsewhere_cancel(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) -> Result<Vec<i32>, Terminated> {
+    let arena = realm(scope, cid);
+    let under_way = |arena: &crate::dom::RealmArena, other: i32| arena.realm_state(other).is_some_and(|s| s.sheet_fetches.flights.contains_key(&el));
+    let mut elsewhere = arena.realm_ids();
+    elsewhere.retain(|&other| other != cid && under_way(arena, other));
+    for &other in &elsewhere {
+        let arena = realm(scope, cid);
+        let clock = arena.event_loop.now();
+        let Some(flight) = arena.realm_state_mut(other).and_then(|s| s.sheet_fetches.flights.remove(&el)) else { continue };
+        let Some(id) = flight.slot() else { continue };
+        let Some(context) = crate::dom::dom(scope).realm_contexts.get(&other).cloned() else { continue };
+        let context = v8::Local::new(scope, context);
+        let scope = &mut v8::ContextScope::new(scope, context);
+        let Some(host) = crate::dom::call_host_step(scope, "obtainHost", &[]).and_then(|h| v8::Local::<v8::Function>::try_from(h).ok()) else { continue };
+        let id = v8::Integer::new_from_unsigned(scope, id).into();
+        call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id])?;
+        flight_cancelled(scope, other, host, Some(el), &flight.request, clock - flight.began)?;
+    }
+    Ok(elsewhere)
+}
+// The entry of a cancelled fetch of `request` — the `<link>` `el`'s, none an `@import`'s — `took` ms after it began.
+fn flight_cancelled(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: Option<NodeId>, request: &str, took: f64) -> Result<(), Terminated> {
+    let Some((plan, url)) = request.split_once(' ') else { return Ok(()) };
+    crate::subresource_obtain::sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), took)?;
+    // (…its next of the same URL an entry of its own: `landing_dropped`)
+    if let Some(el) = el {
+        realm(scope, cid).link_timings.remove(&el);
+    }
+    Ok(())
 }
 // …and one a later fetch of the link's superseded (its `href` changed), or that came in as the link had none: let go of.
 pub(crate) fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {

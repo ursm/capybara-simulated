@@ -187,6 +187,11 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     };
     let due = match &fetch {
         Some((url, request)) => {
+            for other in crate::sheet_fetch::fetches_elsewhere_cancel(scope, cid, el)? {
+                if let Some(loads) = loads_of(realm(scope, cid), other) {
+                    loads.owners.remove(&el);
+                }
+            }
             let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
             crate::sheet_fetch::fetch_begin(scope, cid, host, el, url, *request, scanned)?
         }

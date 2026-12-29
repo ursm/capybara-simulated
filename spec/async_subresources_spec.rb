@@ -24,6 +24,7 @@ RSpec.describe 'subresources loaded beside the page' do
       type, body =
         case path
         when '/'       then ['text/html', "<!DOCTYPE html><meta charset=utf-8><script>window.log = []; const at = (what) => log.push([what, performance.now()]); addEventListener('load', () => at('page'))</script>#{markup}"]
+        when '/frame'  then ['text/html', '<!DOCTYPE html><meta charset=utf-8><p>frame']
         when '/sw.js'  then ['text/javascript', 'oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim()); onfetch = () => {}']
         when /\.png$/  then ['image/png', png]
         when /\.svg$/  then ['image/svg+xml', sprite]
@@ -432,6 +433,40 @@ RSpec.describe 'subresources loaded beside the page' do
         JS
         expect(logged(s, 2)).to eq(%w[load came=11])
       end
+    end
+  end
+
+  # (…a request for each document, as HTML has it, and Chrome, which cancels the first: Firefox goes on with that)
+  it 'styles the frame a <link> is moved into as its style sheet loads' do
+    [0, 50].each do |after|
+      requests = []
+      s        = page_with("<body><iframe src='/frame'></iframe>", requests)
+      s.execute_script <<~JS
+        #{link.("{rel: 'stylesheet', href: '/slow.css'}")}
+        const move = () => frames[0].document.head.append(link);
+        #{after.zero? ? 'move()' : "setTimeout(move, #{after})"};
+      JS
+      expect(logged(s, 2)).to eq(%w[page load])
+      expect(requests).to eq(%w[/frame /slow.css /slow.css])
+      expect(s.evaluate_script('frames[0].getComputedStyle(frames[0].document.body).color')).to eq('rgb(1, 2, 3)')
+      expect(entries(s, '/slow.css')).to eq([['link', false, 0]])
+      expect(s.evaluate_script("frames[0].performance.getEntriesByType('resource').map((e) => e.responseStatus)")).to eq([200])
+    end
+  end
+
+  # (…by a script of the page's as by one of the frame's own; one request in both browsers but for another `href`)
+  it 'styles the frame a <link> is in whose attribute the page changes as its style sheet loads' do
+    ["link.type = 'text/css'", "link.crossOrigin = 'anonymous'", 'link.disabled = true; link.disabled = false', "link.href = '/slow.css?again'"].product([true, false]) do |change, at_once|
+      s = page_with("<body><iframe src='/frame'></iframe>")
+      s.execute_script <<~JS
+        const link = document.createElement('link');
+        Object.assign(link, {rel: 'stylesheet', href: '/slow.css', onload: () => at('load')});
+        frames[0].document.head.append(link);
+        const change = () => { #{change} };
+        #{at_once ? 'change()' : 'setTimeout(change, 50)'};
+      JS
+      expect(logged(s, 2)).to eq(%w[page load]), change
+      expect(s.evaluate_script('frames[0].getComputedStyle(frames[0].document.body).color')).to eq('rgb(1, 2, 3)'), change
     end
   end
 

@@ -123,6 +123,8 @@
 - **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
   image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
   `no-store` — two links of one URL make one too. (One a service worker answers itself still has its time pass inside the append.)
+- A `<link>` moved into a frame, or changed there by the page's script, as its style sheet loads styles the frame, and has the one
+  `load`.
 - An SVG `<use>` in an `about:srcdoc` or `about:blank` frame fetches the document it references.
 - A `<feImage>` fires no `load` or `error`, an image given to an `<audio>` is an `error`, and a style sheet whose link is removed
   as it loads has its Resource Timing entry.
