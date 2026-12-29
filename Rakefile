@@ -23,8 +23,9 @@ end
 #
 # The profile is made in LLVM's format, by a build of its own that counts what it runs: it takes the `llvm-tools` of the
 # Rust toolchain that compiles (`rustup component add llvm-tools`), or an `LLVM_PROFDATA` that reads its version. It is of
-# the Rust alone: the cc crate hands rustc's profiling flags on to a clang, whose LLVM is not rustc's — Apple's counted in a
-# layout the one runtime linked didn't share, and the URL parser's C++ crashed at its first URL.
+# the Rust alone: the cc crate hands rustc's profiling flags on to a clang, whose LLVM is not rustc's — on macOS the URL
+# parser's C++, Apple's clang's, crashed in rustc's profiling runtime at its first URL. (…by the variables cc reads of the
+# host's compiler, as the extension's Makefile sets CFLAGS and CXXFLAGS to Ruby's own.)
 namespace :optimized do
   dir       = File.expand_path('tmp/pgo')
   env_file  = "#{dir}/env"
@@ -32,7 +33,7 @@ namespace :optimized do
   profiling = ->(flag) {
     unprofiled = '-fno-profile-generate -fno-profile-use'
 
-    {'RUSTFLAGS' => flag, 'CFLAGS' => unprofiled, 'CXXFLAGS' => unprofiled}.to_h {|name, value|
+    {'RUSTFLAGS' => flag, 'HOST_CFLAGS' => unprofiled, 'HOST_CXXFLAGS' => unprofiled}.to_h {|name, value|
       [name, [ENV[name], value].compact.join(' ')]
     }
   }
