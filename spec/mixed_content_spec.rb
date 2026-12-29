@@ -13,8 +13,8 @@ RSpec.describe 'mixed content', :every_host_local do
   gif = ['47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b'].pack('H*')
 
   let(:requests) { [] }
-  let(:session) {
-    simulated_session(lambda {|env|
+  let(:app) {
+    lambda {|env|
       requests << "#{env['rack.url_scheme']} #{env['PATH_INFO']}" unless env['PATH_INFO'] == '/'
       headers = {'access-control-allow-origin' => '*', 'cache-control' => 'no-store', **policy(env['PATH_INFO'])}
       case env['PATH_INFO']
@@ -26,8 +26,9 @@ RSpec.describe 'mixed content', :every_host_local do
       when '/to.html' then [302, headers.merge('location' => 'http://a.test/x.html'), []]
       else [200, headers.merge('content-type' => 'text/html'), ['<!doctype html><meta charset=utf-8><body>x']]
       end
-    })
+    }
   }
+  let(:session) { simulated_session(app) }
 
   def policy(_path) = {}
 
@@ -149,6 +150,43 @@ RSpec.describe 'mixed content', :every_host_local do
         };
       JS
       expect(requests).to eq(['https /in.html', 'https /x.js', 'https /x'])
+    end
+
+    # …and an http page's: but what a loopback host answers, and a link to another origin's page (Chrome 159 and Firefox 162,
+    # 2026-12-29).
+    it 'asks for all of an http page over https, but of a loopback host' do
+      expect(told(<<~JS, 'http://a.test')).to contain_exactly('load', 'load', 'load', 'ok', 'ok')
+        make('script', {src: '/x.js'});
+        make('img', {src: 'http://b.test/i.gif'});
+        make('iframe', {src: '/x.html'});
+        fetch('/x').then(() => say('ok'), (e) => say(e.name));
+        fetch('http://localhost/loopback').then(() => say('ok'), (e) => say(e.name));
+      JS
+      expect(requests).to contain_exactly('https /x.js', 'https /i.gif', 'https /x.html', 'https /x', 'http /loopback')
+    end
+
+    {
+      'a link to its own origin' => ["Object.assign(document.createElement('a'), {href: '/x.html'}).click()", 'https://a.test/x.html'],
+      'its location'             => ["location.href = '/x.html'", 'https://a.test/x.html'],
+      'a link to another origin' => ["location.href = 'http://b.test/x.html'", 'http://b.test/x.html'],
+      'a form to another origin' => ["document.body.append(Object.assign(document.createElement('form'), {id: 'f', action: 'http://b.test/x.html'})); f.submit()", 'https://b.test/x.html?']
+    }.each do |what, (js, url)|
+      it "navigates an http page by #{what} to #{url}" do
+        session.visit 'http://a.test/'
+        session.execute_script(js)
+        expect(session).to have_current_path(url, url: true)
+      end
+    end
+
+    context 'at the default host, which stands for a loopback one' do
+      let(:session) { EveryHostLocal.within(nil) { simulated_session(app) } }
+
+      it 'leaves its requests as they are' do
+        expect(told("make('script', {src: '/x.js'}); make('img', {src: '/i.gif'})", 'http://www.example.com')).to eq(%w[load load])
+        expect(requests).to contain_exactly('http /x.js', 'http /i.gif')
+        session.execute_script("location.href = '/x.html'")
+        expect(session).to have_current_path('http://www.example.com/x.html', url: true)
+      end
     end
   end
 

@@ -42,7 +42,7 @@ use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RMod
 use crate::csp::RequestCheck;
 use crate::navigation_commit::{Commit, Handling, Step};
 use crate::navigation_fetch::{blob_load, hands_off, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
-use crate::mixed_content::Verdict;
+use crate::mixed_content::{Upgrading, Verdict};
 use crate::referrer::http_origin;
 use crate::navigation_timing::NavigationType;
 use crate::response_headers::ResponseFields;
@@ -875,14 +875,25 @@ impl Machine {
     }
 
     // …and what its next hop is as mixed content under the documents around it, upgraded where its container's document's policy
-    // or its initiator's says: blocked, a frame keeps the document it is at, no `load` of its container's fired, whoever navigated it and however far
+    // or its initiator's says — a top-level one's by its initiator's alone, no mixed content (`Upgrading::navigation`): blocked, a frame keeps the document it is at, no `load` of its container's fired, whoever navigated it and however far
     // redirected — a script's `location`, a link, a form — and an `<object>`'s or an `<embed>`'s is an error (Chrome 159 and
     // Firefox 162, 2026-12-29, where Fetch's network error would make an error document).
     fn mixed_content(&self) -> Verdict {
-        let Some(ancestors) = &self.ancestors else { return Verdict::Allowed };
         let initiator = self.source_policy.as_ref().and_then(|(_, list)| list.as_deref());
-        let upgrades = self.embedder.as_ref().is_some_and(|csp| csp.upgrades) || initiator.is_some_and(crate::csp::list_upgrades_insecure);
-        crate::mixed_content::judge(&self.fetch.as_ref().expect("made").target(), &self.dest, ancestors.iter().flatten().map(String::as_str), upgrades)
+        let upgrading = initiator.is_some_and(crate::csp::list_upgrades_insecure).then_some(Upgrading { loopback_stand_in: self.stand_in });
+        let upgrading = upgrading.or(self.form.as_ref().and_then(|form| form.upgrades));
+        let target = self.fetch.as_ref().expect("made").target();
+        match (&self.ancestors, upgrading) {
+            (Some(ancestors), _) => {
+                let upgrading = self.embedder.as_ref().and_then(|csp| csp.upgrades).or(upgrading);
+                crate::mixed_content::judge(&target, &self.dest, ancestors.iter().flatten().map(String::as_str), upgrading)
+            }
+            (None, Some(upgrading)) if self.kind.top_level() && !self.traverses() => {
+                let source = self.initiator.as_ref().and_then(|i| http_origin(&i.url));
+                upgrading.navigation(&target, source.as_deref(), self.form.is_some())
+            }
+            _ => Verdict::Allowed,
+        }
     }
 
     // A hop made: to the service worker that controls it where one may (`sw_fetch`, its client reserved in the registry

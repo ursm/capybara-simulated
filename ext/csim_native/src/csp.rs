@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::dom::{NodeId, RealmArena};
+use crate::mixed_content::Upgrading;
 use crate::reporting::{strip_url, Outgoing, Reporting};
 use crate::webcrypto::Hash;
 
@@ -651,6 +652,8 @@ pub(crate) struct Csp {
     checks: Checks,
     // Whether a document around its own has insecure requests upgraded, as it asked last (`upgrades_insecure_requests`).
     upgraded_above: bool,
+    // …and whether its session has the loopback stand-in then (`Upgrading`).
+    loopback_stand_in: bool,
     // Where the script that asked for the request made now was, one made on a task or a microtask after it (`asked_from`).
     asked_from: Option<Place>,
 }
@@ -747,8 +750,8 @@ impl Csp {
     }
     // …the last — none of an empty list.
     fn request_check(&mut self, origin: Option<&Origin>) -> Option<Arc<RequestCheck>> {
-        let upgrades = self.upgraded_above || upgrades_insecure(&self.policies);
-        if self.policies.is_empty() && !upgrades {
+        let upgrades = (self.upgraded_above || upgrades_insecure(&self.policies)).then_some(Upgrading { loopback_stand_in: self.loopback_stand_in });
+        if self.policies.is_empty() && upgrades.is_none() {
             return None;
         }
         if let Some(current) = self.checks.0.last().filter(|check| check.upgrades == upgrades && Arc::ptr_eq(&check.policies, &self.policies)) {
@@ -880,7 +883,7 @@ pub(crate) struct RequestCheck {
     pub(crate) number: u64,
     policies: Arc<Vec<Policy>>,
     // (…whether its document's insecure requests are upgraded: `upgrades_insecure_requests`)
-    pub(crate) upgrades: bool,
+    pub(crate) upgrades: Option<Upgrading>,
     origin: Option<Origin>,
     // (…by the URL and the destination of the request: a second one of the two, made with no such metadata, is let follow
     // the first's redirects)
@@ -957,8 +960,7 @@ fn keep_submitted(check: Arc<RequestCheck>) {
     drop(known);
     drop(gone);
 }
-// Whether `policies` have a document's insecure requests upgraded (Upgrade Insecure Requests §3.1) — those of mixed content
-// alone here (mixed_content.rs): an http page's own stay as they are.
+// Whether `policies` have a document's insecure requests upgraded (Upgrade Insecure Requests §3.1: mixed_content.rs).
 fn upgrades_insecure(policies: &[Policy]) -> bool {
     policies.iter().any(|p| p.disposition == Disposition::Enforce && p.directive("upgrade-insecure-requests").is_some())
 }
@@ -1109,12 +1111,16 @@ impl RealmArena {
     // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy, nor
     // a document around it one that upgrades them.
     pub(crate) fn csp_request_check(&mut self) -> Option<u64> {
+        self.current_request_check().map(|check| check.number)
+    }
+    fn current_request_check(&mut self) -> Option<Arc<RequestCheck>> {
         self.csp.upgraded_above = self.ancestor_realms(self.cur()).into_iter().any(|r| self.upgrades_by_itself(r));
         if self.csp.is_empty() && !self.csp.upgraded_above {
             return None;
         }
+        self.csp.loopback_stand_in = self.loopback_stand_in(self.cur());
         let origin = self.csp_self_origin();
-        self.csp.request_check(origin.as_ref()).map(|check| check.number)
+        self.csp.request_check(origin.as_ref())
     }
     // The calling realm's CSP list's self-origin: that of the URL it came with, else its document's — none for an opaque
     // one.
@@ -1506,11 +1512,10 @@ pub(crate) fn frame_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &st
 // Firefox and WPT form-action-src-blocked have it, where HTML's first hop of its fetch makes an error document)
 pub(crate) fn form_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, request: v8::Local<'_, v8::Object>) -> bool {
     let arena = crate::dom::realm(scope, cid);
-    if !arena.csp.policies.iter().any(|p| p.directive("form-action").is_some()) {
+    if !arena.csp.policies.iter().any(|p| p.directive("form-action").is_some()) && !arena.upgrades_insecure_requests(cid) {
         return false;
     }
-    let origin = arena.csp_self_origin();
-    let Some(check) = arena.csp.request_check(origin.as_ref()) else { return false };
+    let Some(check) = arena.current_request_check() else { return false };
     let blocked = check.blocks_form(&crate::form_entries::request_url(scope, request), None);
     collect_found(scope, true);
     if let Some(key) = v8::String::new(scope, "formCheck") {

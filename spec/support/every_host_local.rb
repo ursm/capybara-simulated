@@ -6,9 +6,10 @@
 # The driver reads `CSIM_LOCAL_ALL_HOSTS` when the session is made and keeps the setting it was made with, so the block
 # need hold only that. An example or a group tagged `:every_host_local` runs whole under it.
 module EveryHostLocal
-  def self.within
+  # (…`setting` nil the default, under an example that has it)
+  def self.within(setting = '1')
     prev = ENV['CSIM_LOCAL_ALL_HOSTS']
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'
+    ENV['CSIM_LOCAL_ALL_HOSTS'] = setting
     yield
   ensure
     ENV['CSIM_LOCAL_ALL_HOSTS'] = prev

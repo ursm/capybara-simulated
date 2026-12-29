@@ -138,10 +138,11 @@ pub(crate) fn potentially_trustworthy_url(url: &str) -> bool {
 }
 // The origin the driver visits at by default stands for the loopback one a user's browser would be at, the app's own server
 // on 127.0.0.1 (browser.rb `Browser.default_host`), which is potentially trustworthy where the stand-in is not. Only as a
-// context's secure or not: what its own requests and cookies are is judged by the URL it has. A session's to say, of its
+// context's secure or not, and as `upgrade-insecure-requests` has it (mixed_content.rs): what its own requests and cookies are
+// is judged by the URL it has else. A session's to say, of its
 // traversables (session_history.rs `loopback_stand_in`).
 const LOOPBACK_STAND_IN: &str = "http://www.example.com";
-fn stands_for_loopback(url: &str) -> bool {
+pub(crate) fn stands_for_loopback(url: &str) -> bool {
     ada_url::Url::parse(url, None).is_ok_and(|parsed| parsed.origin() == LOOPBACK_STAND_IN)
 }
 // HTML "secure context" (§8.1.3.5) of a window's environment, by its top-level creation URL: none of a `data:` one, one
