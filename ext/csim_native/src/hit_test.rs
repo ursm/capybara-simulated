@@ -18,6 +18,7 @@ use crate::scene_order::{back_to_front, seen_through, Plane};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
+use std::rc::Rc;
 use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
@@ -106,17 +107,92 @@ struct Chain {
     real: Key,
 }
 
-// One question about the page's painting: the boxes in tree order (`order`, each box's place, the flex and grid items
-// of a container in their order-modified order) and the chains asked so far.
+// The boxes of a layout in TREE ORDER, the flex and grid items of a container in their order-modified order, as one layout's
+// paintings share it (`TreeOrder::of`).
+#[derive(Default)]
+pub(crate) struct TreeOrder {
+    // Each box's place — the root's before every other's.
+    order: FxHashMap<NodeId, f64>,
+    preorder: Vec<NodeId>,
+    // …the index past each box's subtree in `preorder`.
+    ends: Vec<usize>,
+    // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
+    // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
+    skipped: Vec<bool>,
+}
+// The layout a kept one is of: the state of the document it was made of, and its number.
+type LayoutAt = ([u32; 3], u32);
+pub(crate) type KeptOrder = Option<(LayoutAt, Rc<TreeOrder>)>;
+impl TreeOrder {
+    // …of the document's last layout, the one made for the last painting where that was of the same: what places a box in it
+    // is the layout, and the styles a restyle marks the layout dirty for (style.rs `layout_relevant_change`) — but where
+    // anchors hide boxes as they scroll, or a view transition's phases show them.
+    fn of(arena: &RealmArena) -> Rc<TreeOrder> {
+        let at = laid_out_as(arena).filter(|_| arena.anchors.is_empty()).map(|layout| (layout, arena.layout_counts.passes));
+        let mut kept = arena.tree_order.borrow_mut();
+        if let Some((_, order)) = kept.as_ref().filter(|(of, _)| Some(of) == at.as_ref()) {
+            return order.clone();
+        }
+        // (…about as many boxes as the last had)
+        let boxes = kept.as_ref().map_or(0, |(_, last)| last.preorder.len());
+        let mut tree = TreeOrder { order: FxHashMap::with_capacity_and_hasher(boxes, Default::default()), ..TreeOrder::default() };
+        if let Some(root) = arena.layout_root {
+            tree.visit(arena, root, false);
+            tree.order.insert(root, -1.0);
+        }
+        let tree = Rc::new(tree);
+        *kept = at.map(|at| (at, tree.clone()));
+        tree
+    }
+    // Box `id`'s place in `preorder`, the root's too.
+    fn place(&self, id: NodeId) -> Option<usize> {
+        self.order.get(&id).map(|&at| at.max(0.0) as usize)
+    }
+    fn visit(&mut self, arena: &RealmArena, id: NodeId, skipped: bool) {
+        let skipped = skipped || arena.hides(id);
+        let at = self.preorder.len();
+        self.order.insert(id, at as f64);
+        self.preorder.push(id);
+        self.ends.push(at + 1);
+        self.skipped.push(skipped);
+        // (…its style read where it may say anything of them, as the walk found: `TRAIT_SKIPS`, `TRAIT_ORDERS`)
+        let plain = arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.traits & (TRAIT_SKIPS | TRAIT_ORDERS) == 0);
+        let style = if plain { None } else { box_style(arena, id) };
+        // (…a generated box skips none of its own: its text is no box)
+        let element = || arena.get(id).is_some_and(|n| n.generated_of.is_none() || n.is_element_backed());
+        let skipped = skipped || !plain && element() && crate::rendered::skips_in(arena, id, style.as_deref());
+        for c in box_children_in(arena, id, style.as_deref()) {
+            on_deep_stack(|| self.visit(arena, c, skipped));
+        }
+        self.ends[at] = self.preorder.len();
+    }
+}
+// The boxes an element's box holds, in the order they paint: its `::before`, its flat-tree children — a box-less one
+// replaced by its own — and its `::after`; a flex or grid container's in ORDER-MODIFIED document order (Flexbox §4.3,
+// Grid §9).
+fn box_children_in(arena: &RealmArena, id: NodeId, style: Option<&ComputedValues>) -> Vec<NodeId> {
+    let mut out = crate::geometry::box_children(arena, id);
+    // (…a legacy box's in that of `-webkit-box-ordinal-group`, its items' `order` — an inline-level child's its anonymous
+    // item's, the initial 1: walk.rs `legacy_box`)
+    match style.map(|s| s.get_box().clone_display().inside()) {
+        Some(DisplayInside::Flex | DisplayInside::Grid) => {
+            out.sort_by_key(|&c| box_style(arena, c).map_or(0, |s| s.get_position().order));
+        }
+        Some(DisplayInside::WebkitBox) => {
+            out.sort_by_key(|&c| box_style(arena, c).map_or(1, |s| if crate::walk::legacy_inline_child(&s) { 1 } else { s.get_box().clone__webkit_box_ordinal_group() }));
+        }
+        _ => {}
+    }
+    out
+}
+
+// One question about the page's painting: the boxes in tree order and the chains asked so far.
 pub(crate) struct Painting<'a> {
     pub(crate) arena: &'a RealmArena,
     // The realm's style engine, where it has one: what an element's animations and its `::backdrop` are asked of.
     pub(crate) engine: Option<&'a StyleEngine>,
     stacking_animated: Vec<String>,
-    order: FxHashMap<NodeId, f64>,
-    preorder: Vec<NodeId>,
-    // …the index past each box's subtree in `preorder`.
-    ends: Vec<usize>,
+    tree: Rc<TreeOrder>,
     levels: Vec<Level>,
     chains: FxHashMap<NodeId, Chain>,
     // The 3D rendering contexts asked so far, the parts of the planes in them, and the place from the back of each part: a
@@ -130,9 +206,6 @@ pub(crate) struct Painting<'a> {
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and whether a box takes no hit for how it is turned, for each way it is come to from below (`unseen`).
     unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
-    // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
-    // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
-    skipped: Vec<bool>,
 }
 
 // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
@@ -163,18 +236,20 @@ pub(crate) fn composites_as_group(arena: &RealmArena, id: NodeId, s: &ComputedVa
 }
 impl<'a> Painting<'a> {
     pub(crate) fn new(arena: &'a RealmArena, engine: Option<&'a StyleEngine>) -> Painting<'a> {
-        let mut p = Painting {
+        Painting {
             arena,
             engine,
             stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
-            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2], plane: None }], chains: FxHashMap::default(), scenes: Vec::new(), planes: FxHashMap::default(), places: Vec::new(), point: None, painted: FxHashMap::default(), unseen: RefCell::default(),
-            skipped: Vec::new()
-        };
-        if let Some(root) = arena.layout_root {
-            p.visit(root, false);
-            p.order.insert(root, -1.0);
+            tree: TreeOrder::of(arena),
+            levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2], plane: None }],
+            chains: FxHashMap::default(),
+            scenes: Vec::new(),
+            planes: FxHashMap::default(),
+            places: Vec::new(),
+            point: None,
+            painted: FxHashMap::default(),
+            unseen: RefCell::default(),
         }
-        p
     }
 
     // What the top layer element `id`'s `::backdrop` is: whether it generates a box — not `display: none` — that is
@@ -197,42 +272,6 @@ impl<'a> Painting<'a> {
     fn has_box(&self, id: NodeId) -> bool {
         self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
     }
-    fn visit(&mut self, id: NodeId, skipped: bool) {
-        let skipped = skipped || self.arena.hides(id);
-        let at = self.preorder.len();
-        self.order.insert(id, at as f64);
-        self.preorder.push(id);
-        self.ends.push(at + 1);
-        self.skipped.push(skipped);
-        // (…its style read where it may say anything of them, as the walk found: `TRAIT_SKIPS`, `TRAIT_ORDERS`)
-        let plain = self.arena.get(id).and_then(|n| laid(self.arena, n)).is_some_and(|b| b.traits & (TRAIT_SKIPS | TRAIT_ORDERS) == 0);
-        let style = if plain { None } else { box_style(self.arena, id) };
-        // (…a generated box skips none of its own: its text is no box)
-        let element = || self.arena.get(id).is_some_and(|n| n.generated_of.is_none() || n.is_element_backed());
-        let skipped = skipped || !plain && element() && crate::rendered::skips_in(self.arena, id, style.as_deref());
-        for c in self.box_children_in(id, style.as_deref()) {
-            on_deep_stack(|| self.visit(c, skipped));
-        }
-        self.ends[at] = self.preorder.len();
-    }
-    // The boxes an element's box holds, in the order they paint: its `::before`, its flat-tree children — a box-less one
-    // replaced by its own — and its `::after`; a flex or grid container's in ORDER-MODIFIED document order (Flexbox §4.3,
-    // Grid §9).
-    fn box_children_in(&self, id: NodeId, style: Option<&ComputedValues>) -> Vec<NodeId> {
-        let mut out = crate::geometry::box_children(self.arena, id);
-        // (…a legacy box's in that of `-webkit-box-ordinal-group`, its items' `order` — an inline-level child's its anonymous
-        // item's, the initial 1: walk.rs `legacy_box`)
-        match style.map(|s| s.get_box().clone_display().inside()) {
-            Some(DisplayInside::Flex | DisplayInside::Grid) => {
-                out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
-            }
-            Some(DisplayInside::WebkitBox) => {
-                out.sort_by_key(|&c| box_style(self.arena, c).map_or(1, |s| if crate::walk::legacy_inline_child(&s) { 1 } else { s.get_box().clone__webkit_box_ordinal_group() }));
-            }
-            _ => {}
-        }
-        out
-    }
 
     // The outer `<svg>` that draws `id`, a `<foreignObject>`: part of what that box owns, in its place among the shapes.
     fn foreign_svg(&self, id: NodeId) -> Option<NodeId> {
@@ -248,7 +287,7 @@ impl<'a> Painting<'a> {
         box_style(self.arena, id)
     }
     fn order_of(&self, id: NodeId) -> f64 {
-        self.order.get(&id).copied().unwrap_or(f64::NAN)
+        self.tree.order.get(&id).copied().unwrap_or(f64::NAN)
     }
     fn positioned(&self, s: &ComputedValues) -> bool {
         s.get_box().clone_position() != style::computed_values::position::T::Static
@@ -441,7 +480,7 @@ impl<'a> Painting<'a> {
     // The planes right in the plane `id`, in its painting order, and whether it holds anything to paint between them.
     fn planes_in(&self, id: NodeId) -> (Vec<([f64; 2], NodeId)>, bool) {
         let style = self.style(id);
-        let children = self.box_children_in(id, style.as_deref());
+        let children = box_children_in(self.arena, id, style.as_deref());
         let held = children.len();
         let mut inside: Vec<([f64; 2], NodeId)> = children
             .into_iter()
@@ -671,8 +710,8 @@ impl<'a> Painting<'a> {
         // (…by their places in the tree where each has one, and nothing is out of its own)
         if self.arena.top_layer.is_empty() && self.arena.column_gaps.is_empty() {
             // (…the root at 0, whatever order the painting gives it)
-            if let [Some(a), Some(b)] = [a, b].map(|id| self.order.get(&id).map(|&at| at.max(0.0) as usize)) {
-                return a < b && b < self.ends[a];
+            if let [Some(a), Some(b)] = [a, b].map(|id| self.tree.place(id)) {
+                return a < b && b < self.tree.ends[a];
             }
         }
         let mut p = render_parent(self.arena, b);
@@ -696,7 +735,7 @@ impl<'a> Painting<'a> {
 
     // The boxes `keep` takes, but one in what a box skips, in the order they are painted: the root first.
     pub(crate) fn in_paint_order(&mut self, keep: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
-        let kept: Vec<NodeId> = self.preorder.iter().zip(&self.skipped).filter(|&(&id, &skipped)| !skipped && keep(id)).map(|(&id, _)| id).collect();
+        let kept: Vec<NodeId> = self.tree.preorder.iter().zip(&self.tree.skipped).filter(|&(&id, &skipped)| !skipped && keep(id)).map(|(&id, _)| id).collect();
         let (root, rest): (Vec<_>, Vec<_>) = kept.into_iter().partition(|&id| Some(id) == self.arena.layout_root);
         let layers: Vec<Layer> = rest.iter().map(|&id| Layer::Box(id)).collect();
         root.into_iter().chain(self.sort(&layers).into_iter().map(|i| rest[i])).collect()
@@ -743,8 +782,8 @@ impl<'a> Painting<'a> {
         let shown_in_it = |k: usize| captured.iter().any(|c| c.contains(&k));
         for of in [self.body(root).or(svg_root), transition].into_iter().flatten() {
             for k in self.subtree(of).unwrap_or_default() {
-                let id = self.preorder[k];
-                if self.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
+                let id = self.tree.preorder[k];
+                if self.tree.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
                     continue;
                 }
                 let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
@@ -810,8 +849,8 @@ impl<'a> Painting<'a> {
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
-        let at = self.preorder.iter().position(|&n| n == id)?;
-        Some(at..self.ends[at])
+        let at = self.tree.place(id)?;
+        Some(at..self.tree.ends[at])
     }
     // The elements in the top layer that have a box, whose `::backdrop` is a layer of the page, bottom first.
     pub(crate) fn backdrops(&self) -> Vec<NodeId> {
@@ -858,24 +897,23 @@ impl<'a> Painting<'a> {
     // overflowing text — is not seen. True where it has no box.
     pub(crate) fn overlapped(&mut self, target: NodeId) -> bool {
         let Some([tx, ty, tw, th]) = crate::geometry::rendered_box(self.arena, target) else { return true };
-        // (…the root at 0, whatever order the painting gives it)
-        let Some(at) = self.preorder.iter().position(|&n| n == target) else { return true };
+        let Some(at) = self.tree.place(target) else { return true };
         self.seen_at(None);
         let tkey = self.key(Layer::Box(target));
-        for k in 0..self.preorder.len() {
+        for k in 0..self.tree.preorder.len() {
             // (…its own subtree — but what is in the top layer in it, rendered as the root's sibling — and the boxes whose
             // subtree it is in)
-            let inside = (at..self.ends[at]).contains(&k) && (self.arena.top_layer.is_empty() || self.is_ancestor(target, self.preorder[k]));
-            if inside || (k < at && at < self.ends[k]) {
+            let inside = (at..self.tree.ends[at]).contains(&k) && (self.arena.top_layer.is_empty() || self.is_ancestor(target, self.tree.preorder[k]));
+            if inside || (k < at && at < self.tree.ends[k]) {
                 continue;
             }
-            let id = self.preorder[k];
+            let id = self.tree.preorder[k];
             let Some([x0, y0, x1, y1]) = self.painted_rect(id) else { continue };
             if x0 >= tx + tw || x1 <= tx || y0 >= ty + th || y1 <= ty {
                 continue;
             }
             let Some(s) = self.style(id) else { continue };
-            if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible || self.transparent(id) || self.skipped[k] {
+            if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible || self.transparent(id) || self.tree.skipped[k] {
                 continue;
             }
             let key = self.key(Layer::Box(id));
@@ -1284,6 +1322,11 @@ pub(crate) fn topmost(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64
     crate::dom::realm(scope, cid).last_hit = seen.map(|seen| (seen, hit));
     hit
 }
+// The document as it was laid out last, where it is still so (walk_ops.rs `layout_state`): none before it is laid out, nor in a
+// view transition, whose phases move none of it.
+fn laid_out_as(arena: &RealmArena) -> Option<[u32; 3]> {
+    arena.laid_out_at.filter(|&at| at == crate::walk_ops::layout_state(arena) && arena.view_transition.is_none())
+}
 // What a hit test sees, and the point it is asked at: the layout of the document as it is, with the styles that show in one
 // (style.rs `layout_relevant_change`) and its top layer (dom.rs `set_state`), its scroll offsets and its animations at a time.
 #[derive(PartialEq)]
@@ -1295,9 +1338,8 @@ pub(crate) struct Seen {
     now: f64,
 }
 impl Seen {
-    // (…none before it is laid out, nor in a view transition, whose phases move none of it)
     fn of(arena: &RealmArena, now: f64, point: [f64; 2]) -> Option<Self> {
-        let layout = arena.laid_out_at.filter(|&at| at == crate::walk_ops::layout_state(arena) && arena.view_transition.is_none())?;
+        let layout = laid_out_as(arena)?;
         let scroll = arena.generations.get(crate::dom::GEN_SCROLL);
         Some(Seen { point, layout, passes: arena.layout_counts.passes, scroll, now })
     }
