@@ -15,7 +15,7 @@ use crate::sprites::Wanted;
 // after. (An SVG `<use>`'s external document is a resource of another type, kept apart: `use`.)
 pub(crate) type TimedResources = HashSet<(&'static str, String)>;
 
-// The responses still to land of what the document's `<use>`s, prefetches and media elements fetched (`Landing`), each by a number
+// The responses still to land of what the document's `<use>`s, hints and media elements fetched (`Landing`), each by a number
 // of its own until its task has run — what each document of a `<use>` came to, by its URL: whether it is one a `<use>` can
 // reference a piece of (kept, as the page fetches it once) — and the document each `<use>` waits for, whose `load` or
 // `error` it fires then; none for one that has fired, till its `href` changes.
@@ -46,6 +46,9 @@ pub(crate) enum Lands {
     Link { el: NodeId, ok: bool },
     // The entry alone of what a media element or a track fetched, which its own task takes.
     Entry(NodeId),
+    // What a `<link>` preloads: its fetch's number, its key, the host's slot its response is in, and whether it loads
+    // (subresource_obtain.rs `run_preload`).
+    Preload { id: u32, key: crate::preload_map::Key, slot: u32, ok: bool },
 }
 impl Landings {
     pub(crate) fn begin(&mut self, landing: Landing) -> u32 {

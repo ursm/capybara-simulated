@@ -37,8 +37,9 @@ pub(crate) struct SheetRequest {
     sheet_gen: u32,
     integrity: String,
     verdicts: FxHashMap<u32, u32>,
-    // (…the preload it took, by request — `"{plan & PLAN_REQUEST} {url}"` — None for a network error)
-    preload: Option<(String, Option<Rc<crate::preload_map::Response>>)>,
+    // (…the preload it took, by request — `"{plan & PLAN_REQUEST} {url}"` — None for a network error, and when it is in, on
+    // the clock)
+    preload: Option<(String, Option<Rc<crate::preload_map::Response>>, f64)>,
     // (…a controlling service worker's answers, by request)
     answers: HashMap<String, WorkerAnswer>,
     // (…a fetch through the asset cache that failed, and what it answered)
@@ -82,6 +83,10 @@ pub(crate) struct RealmSheets {
     // (Chrome 159 and Firefox 162: one request for two links importing one `no-store` sheet in flight together, its
     // failure theirs both, and a second for a link made once they had let it go — csim-bench wk65 `G9` – `G11`).
     import_answers: HashMap<String, v8::Global<v8::Value>>,
+    // …and a preload's response a sheet of the document took, by request, for the others that ask for it before it has
+    // landed, and for the imports it lands for (`take_preload`): one request (Chrome 159 and Firefox 162, 2026-12-29),
+    // where one made once it has landed asks again, a `no-store` response's (Chrome and HTML; Firefox shares it still).
+    preloaded: HashMap<String, Preloaded>,
     // …and the `@import` tree of an owner's sheet as it was last made, which its load waits for (`imports_due`).
     trees: FxHashMap<NodeId, ImportTree>,
     encodings: HashMap<String, &'static str>,
@@ -95,20 +100,35 @@ impl RealmSheets {
     // The `@import` answers no tree's import under way joined any more let go of (`import_answers`).
     fn drop_unjoined(&mut self) {
         let trees = &self.trees;
-        self.import_answers.retain(|key, _| trees.values().any(|t| t.under_way.iter().any(|i| i.key.as_deref() == Some(key.as_str()))));
+        self.import_answers.retain(|key, _| joined(trees, key));
+    }
+    // …the preloads' responses landed by `clock` that no import waits for, too.
+    fn drop_landed(&mut self, clock: f64) {
+        let trees = &self.trees;
+        self.preloaded.retain(|key, taken| taken.due_at > clock || joined(trees, key));
     }
 }
-// …the host's slot of one, its request — `"{plan & PLAN_REQUEST} {url}"` — and when it began and its response comes in,
-// on the clock.
+// …whether an import of `trees` under way joined the fetch of request `key`.
+fn joined(trees: &FxHashMap<NodeId, ImportTree>, key: &str) -> bool {
+    trees.values().any(|t| t.under_way.iter().any(|i| i.key.as_deref() == Some(key)))
+}
+// …the response, None for a network error, and when it is in, on the clock.
+#[derive(Clone)]
+struct Preloaded {
+    response: Option<Rc<crate::preload_map::Response>>,
+    due_at: f64,
+}
+// …the host's slot of one — none of a preload's, still to land — its request — `"{plan & PLAN_REQUEST} {url}"` — and when
+// it began and its response comes in, on the clock.
 struct LinkFlight {
-    slot: u32,
+    slot: Option<u32>,
     request: String,
     began: f64,
     due_at: f64,
 }
 #[derive(Clone, Copy)]
 struct ImportFlight {
-    slot: u32,
+    slot: Option<u32>,
     began: f64,
     due_at: f64,
 }
@@ -141,8 +161,8 @@ struct Import {
 // and process the linked resource" begun as the link is connected, in parallel — the host's slot (browser.rb
 // `script_fetch_start`, the asset cache's flight for its document, which its load task takes: `fetch_land`), its server's
 // sleeps counted as the request is made — one a preload scanner saw dated as its parse began (`scanned`) — and its load
-// task queued that much later (link_loads.rs). 0 for none begun: a scheme's, a preload's, a controlling worker's, one
-// the cache answers at once.
+// task queued that much later (link_loads.rs) — or its preload's response, still to land. 0 for none begun: a scheme's, a
+// preload's that is in, a controlling worker's, one the cache answers at once.
 pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, plan: u32, scanned: bool) -> Result<f64, Terminated> {
     // (…a network error at once of one its document's policy refuses: `fetch_land`)
     if sheet_refused(scope, cid, el, Some(url)) {
@@ -169,7 +189,15 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     }
     let doc = crate::node_handle::node_document_of(scope, el);
     if owner_preload(scope, cid, host, Owner { id: el, doc }, url, plan)?.is_some() {
-        return Ok(processed_now(realm(scope, cid), cid, el));
+        let arena = realm(scope, cid);
+        let due_at = request_of(arena, el).preload.as_ref().map_or(clock, |(.., due_at)| *due_at);
+        if due_at <= clock {
+            return Ok(processed_now(arena, cid, el));
+        }
+        if let Some(s) = arena.realm_state_mut(cid) {
+            s.sheet_fetches.flights.insert(el, LinkFlight { slot: None, request: key, began: clock, due_at });
+        }
+        return Ok(due_at - clock);
     }
     if call(scope, host, H_CONTROLLER, &[])?.is_some_and(|c| v8::Local::new(scope, c).uint32_value(scope).unwrap_or(0) != 0) {
         return Ok(0.0);
@@ -178,7 +206,7 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     match begin_flight(scope, cid, host, Some(el), url, plan, None, began)? {
         Flight::Slot(slot, due) => {
             if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
-                s.sheet_fetches.flights.insert(el, LinkFlight { slot, request: key, began, due_at: clock + due });
+                s.sheet_fetches.flights.insert(el, LinkFlight { slot: Some(slot), request: key, began, due_at: clock + due });
             }
             Ok(due)
         }
@@ -311,7 +339,11 @@ pub(crate) fn fetch_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::L
     let Some(flight) = arena.realm_state_mut(cid).and_then(|s| s.sheet_fetches.flights.remove(&el)) else { return Ok(true) };
     let took = arena.event_loop.now() - flight.began;
     request_of(arena, el).took = took;
-    let id = v8::Integer::new_from_unsigned(scope, flight.slot).into();
+    if let Some(s) = arena.realm_state_mut(cid) {
+        s.sheet_fetches.drop_landed(flight.due_at);
+    }
+    let Some(slot) = flight.slot else { return Ok(true) };
+    let id = v8::Integer::new_from_unsigned(scope, slot).into();
     if let Some(answer) = call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])? {
         let answer = v8::Local::new(scope, answer);
         keep_answer(scope, cid, el, url, plan, answer);
@@ -339,21 +371,22 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     let fetches = &mut state.sheet_fetches;
     let mut owners: Vec<NodeId> = fetches.flights.keys().copied().collect();
     let flights: Vec<(NodeId, LinkFlight)> = fetches.flights.drain().collect();
-    let mut slots: Vec<u32> = flights.iter().map(|(_, flight)| flight.slot).collect();
+    let mut slots: Vec<u32> = flights.iter().filter_map(|(_, flight)| flight.slot).collect();
     // (…and the owners whose `@import` tree has a fetch under way: their load tasks' to fire `error`, rv-sh-probe
     // `q16_stop_style_import`, Firefox `stopped serr lerr`)
     owners.extend(fetches.trees.iter().filter(|(_, t)| t.under_way.iter().any(|i| i.key.as_ref().is_some_and(|k| fetches.import_flights.contains_key(k)))).map(|(&el, _)| el));
     let mut imports: Vec<(String, ImportFlight)> = fetches.import_flights.drain().collect();
     imports.sort_by(|(a, x), (b, y)| x.began.total_cmp(&y.began).then_with(|| x.slot.cmp(&y.slot)).then_with(|| a.cmp(b)));
-    slots.extend(imports.iter().map(|(_, flight)| flight.slot));
+    slots.extend(imports.iter().filter_map(|(_, flight)| flight.slot));
+    fetches.preloaded.clear();
     fetches.cancelled.extend(owners.iter().copied());
     for id in slots {
         let id = v8::Integer::new_from_unsigned(scope, id).into();
         call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id])?;
     }
-    // (…each one's entry a network error's: Chrome 159 and Firefox 162)
-    let links = flights.into_iter().map(|(el, flight)| (Some(el), flight.request, flight.began));
-    for (el, request, began) in links.chain(imports.into_iter().map(|(request, flight)| (None, request, flight.began))) {
+    // (…each one's entry a network error's: Chrome 159 and Firefox 162 — none of a preload's, which is its own link's)
+    let links = flights.into_iter().filter(|(_, flight)| flight.slot.is_some()).map(|(el, flight)| (Some(el), flight.request, flight.began));
+    for (el, request, began) in links.chain(imports.into_iter().filter(|(_, flight)| flight.slot.is_some()).map(|(request, flight)| (None, request, flight.began))) {
         let Some((plan, url)) = request.split_once(' ') else { continue };
         crate::subresource_obtain::sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - began)?;
     }
@@ -367,7 +400,7 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
 fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(()) };
     state.sheet_fetches.cancelled.remove(&el);
-    let Some(LinkFlight { slot: id, .. }) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
+    let Some(LinkFlight { slot: Some(id), .. }) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
     let id = v8::Integer::new_from_unsigned(scope, id).into();
     call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id]).map(drop)
 }
@@ -642,8 +675,16 @@ fn preloaded_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
 fn sheet_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, referrer: Option<&str>) -> Result<Option<Option<Rc<crate::preload_map::Response>>>, Terminated> {
     let plan = sheet_plan(scope, cid, owner, referrer);
     let Some(owner) = owner else {
+        // (…the one its import joined, landed now: `begin_import`)
+        let key = format!("{} {url}", plan & PLAN_REQUEST);
+        if let Some(fetches) = realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.sheet_fetches) {
+            if let Some(taken) = fetches.preloaded.get(&key).cloned() {
+                fetches.drop_landed(taken.due_at);
+                return Ok(Some(taken.response));
+            }
+        }
         let Some(doc) = env.doc else { return Ok(None) };
-        return Ok(crate::preload_map::consume(scope, cid, (doc, url, "style", plan), "", host)?.map(|r| r.map(Rc::new)));
+        return Ok(take_preload(scope, cid, host, (doc, url, plan), "")?.map(|taken| taken.response));
     };
     owner_preload(scope, cid, host, owner, url, plan)
 }
@@ -651,18 +692,36 @@ fn sheet_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
 pub(crate) fn owner_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: Owner, url: &str, plan: u32) -> Result<Option<Option<Rc<crate::preload_map::Response>>>, Terminated> {
     let key = format!("{} {url}", plan & PLAN_REQUEST);
     let request = request_of(realm(scope, cid), owner.id);
-    if let Some((k, resp)) = &request.preload {
+    if let Some((k, resp, _)) = &request.preload {
         if *k == key {
             return Ok(Some(resp.clone()));
         }
     }
     let integrity = request.integrity.clone();
     let Some(doc) = owner.doc else { return Ok(None) };
-    let taken = crate::preload_map::consume(scope, cid, (doc, url, "style", plan), &integrity, host)?.map(|r| r.map(Rc::new));
-    if let Some(resp) = &taken {
-        request_of(realm(scope, cid), owner.id).preload = Some((key, resp.clone()));
+    let Some(taken) = take_preload(scope, cid, host, (doc, url, plan), &integrity)? else { return Ok(None) };
+    request_of(realm(scope, cid), owner.id).preload = Some((key, taken.response.clone(), taken.due_at));
+    Ok(Some(taken.response))
+}
+// …the preload itself, consumed for a request of `doc` — or the one another of its sheets took, still to land, for one of no
+// `integrity` metadata of its own (`RealmSheets::preloaded`).
+fn take_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, (doc, url, plan): (NodeId, &str, u32), integrity: &str) -> Result<Option<Preloaded>, Terminated> {
+    let key = format!("{} {url}", plan & PLAN_REQUEST);
+    let clock = realm(scope, cid).event_loop.now();
+    if let Some(fetches) = realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.sheet_fetches) {
+        fetches.drop_landed(clock);
+        if let Some(taken) = fetches.preloaded.get(&key).filter(|_| integrity.is_empty()) {
+            return Ok(Some(taken.clone()));
+        }
     }
-    Ok(taken)
+    let Some(taken) = crate::preload_map::consume(scope, cid, (doc, url, "style", plan), integrity, host)? else { return Ok(None) };
+    // (…its fetch, run only now, may have taken time of the clock)
+    let due_at = realm(scope, cid).event_loop.now() + taken.wait;
+    let taken = Preloaded { response: taken.response.map(Rc::new), due_at };
+    if let Some(s) = realm(scope, cid).realm_state_mut(cid).filter(|_| due_at > clock) {
+        s.sheet_fetches.preloaded.insert(key, taken.clone());
+    }
+    Ok(Some(taken))
 }
 
 // …a controlling service worker's answer — its sheet at the URL of the response it answered with, its text as it
@@ -979,16 +1038,30 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     }
     let plan = sheet_plan(scope, cid, None, import.referrer.as_deref());
     let key = format!("{} {}", plan & PLAN_REQUEST, import.url);
+    // (…the preload it took or joined, in as it lands — its load task's time a rounding short of the response's or not — its
+    // sheet's to read: `sheet_preload`)
+    if import.key.is_some() {
+        if let Some(fetches) = realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.sheet_fetches) {
+            if fetches.preloaded.contains_key(&key) {
+                fetches.import_flights.remove(&key);
+                return Ok(clock);
+            }
+        }
+    }
     let fetches = realm(scope, cid).realm_state(cid).map(|s| &s.sheet_fetches);
     if fetches.is_some_and(|f| f.import_answers.contains_key(&key)) {
         return Ok(clock);
     }
-    let flight = fetches.and_then(|f| f.import_flights.get(&key)).copied();
+    // (…none of a preload in since, its import let go of before it landed)
+    let flight = fetches.and_then(|f| f.import_flights.get(&key)).copied().filter(|flight| flight.slot.is_some() || flight.due_at > clock);
     let ImportFlight { slot: id, began, due_at } = match flight {
         Some(flight) => flight,
-        None => match begin_flight(scope, cid, host, None, &import.url, plan, import.referrer.as_deref(), import.since)? {
-            Flight::Slot(slot, due) => ImportFlight { slot, began: import.since, due_at: clock + due },
-            Flight::Answered(_) | Flight::None => return Ok(clock),
+        None => match import_preload_due(scope, cid, host, &import.url, plan, &key)? {
+            Some(due_at) => ImportFlight { slot: None, began: clock, due_at },
+            None => match begin_flight(scope, cid, host, None, &import.url, plan, import.referrer.as_deref(), import.since)? {
+                Flight::Slot(slot, due) => ImportFlight { slot: Some(slot), began: import.since, due_at: clock + due },
+                Flight::Answered(_) | Flight::None => return Ok(clock),
+            },
         },
     };
     if due_at > clock {
@@ -1001,6 +1074,11 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
         s.sheet_fetches.import_flights.remove(&key);
     }
+    // (…a preload's, kept for the sheets fetched with it: `take_preload`)
+    let Some(id) = id else {
+        import.key = Some(key);
+        return Ok(clock);
+    };
     let id = v8::Integer::new_from_unsigned(scope, id).into();
     if let Some(answer) = call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])?.filter(|a| v8::Local::new(scope, a).is_array()) {
         if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
@@ -1010,6 +1088,17 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
         import.key = Some(key);
     }
     Ok(clock)
+}
+// …when the preload of its request `key` is in, taken for it — and for the sheet it makes, `sheet_preload` — none for none.
+fn import_preload_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, key: &str) -> Result<Option<f64>, Terminated> {
+    let doc = call(scope, host, H_DOCUMENT, &[])?.and_then(|d| v8::Local::new(scope, d).integer_value(scope)).and_then(NodeId::from_i64);
+    let Some(doc) = doc else { return Ok(None) };
+    let Some(taken) = take_preload(scope, cid, host, (doc, url, plan), "")? else { return Ok(None) };
+    let due_at = taken.due_at;
+    if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
+        s.sheet_fetches.preloaded.insert(key.to_owned(), taken);
+    }
+    Ok(Some(due_at))
 }
 // …an `@import`'s entry filed (performance.js `recordResourceTiming`): one fetch to the page however many rebuilds ask,
 // as the memory cache makes it (resource_timing.rs `filed_once`) — none for a sheet no network, service worker or

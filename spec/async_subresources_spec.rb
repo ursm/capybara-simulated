@@ -4,7 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
-# What a page's elements load beside their document — a video's `poster`, the document an SVG `<use>` references, a prefetch —
+# What a page's elements load beside their document — a video's `poster`, the document an SVG `<use>` references, a prefetch, a preload —
 # lands as late as its server took, on an event loop that runs meanwhile, with its events and its Resource Timing entry
 # then: Chrome 159 and Firefox 162, 2026-12-29, where noted otherwise. The server's time is counted on the page's clock, none of
 # it the test's.
@@ -13,6 +13,7 @@ RSpec.describe 'subresources loaded beside the page' do
 
   png    = File.binread(File.join(__dir__, 'wpt/images/green-1x1.png'))
   webm   = File.binread(File.join(__dir__, 'wpt/media/2x2-green.webm'))
+  font   = File.binread(File.join(__dir__, 'wpt/fonts/CanvasTest.ttf'))
   sprite = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="x" width="30" height="20"/></svg>'
 
   define_method(:page_with) do |markup, requests = []|
@@ -28,6 +29,9 @@ RSpec.describe 'subresources loaded beside the page' do
         when /\.txt$/  then ['text/plain', 'x']
         when /\.vtt$/  then ['text/vtt', "WEBVTT\n"]
         when /\.webm$/ then ['video/webm', webm]
+        when /\.js$/   then ['text/javascript', "at('ran')"]
+        when /\.css$/  then ['text/css', 'body { color: rgb(1, 2, 3) }']
+        when /\.ttf$/  then ['font/ttf', font]
         else return [404, {'content-type' => 'text/plain', 'cache-control' => 'no-store'}, ['']]
         end
       [200, {'content-type' => type, 'cache-control' => 'no-store'}, [body]]
@@ -235,6 +239,123 @@ RSpec.describe 'subresources loaded beside the page' do
     JS
     expect(logged(s, 3, ms: 400)).to eq(%w[page stopped error])
     expect(entries(s, '/slow.vtt')).to eq([['track', false, 0]])
+  end
+
+  # HTML "consume a preloaded resource": a fetch that matches a preload still on its way takes its response as it is in
+  # (`onResponseAvailable`), asking for nothing — both browsers.
+  describe 'a preload' do
+    fetched  = "{rel: 'preload', as: 'fetch', crossOrigin: '', href: '/slow.txt'}"
+    image    = "{rel: 'preload', as: 'image', href: '/slow.png'}"
+    script   = "{rel: 'preload', as: 'script', href: '/slow.js'}"
+    element  = ->(tag, attributes) { "const e = document.createElement('#{tag}'); e.onload = () => at('used'); e.onerror = () => at('failed'); Object.assign(e, #{attributes}); document.body.append(e);" }
+    an_image = element.('img', "{src: '/slow.png'}")
+
+    it 'comes as the page goes on' do
+      s = page_with('<body>')
+      s.execute_script "#{link.(image)} at('added'); setTimeout(() => at('timer'), 100)"
+      expect(logged(s, 4)).to eq(%w[page added timer load])
+      expect(entries(s, '/slow.png')).to eq([['link', true, 200]])
+    end
+
+    {
+      'an image'           => [image, an_image],
+      'a script'           => [script, element.('script', "{src: '/slow.js'}"), %w[ran used]],
+      'a style sheet'      => ["{rel: 'preload', as: 'style', href: '/slow.css'}", element.('link', "{rel: 'stylesheet', href: '/slow.css'}")],
+      'an @import'         => ["{rel: 'preload', as: 'style', href: '/slow.css'}", element.('style', "{textContent: '@import \"/slow.css\";'}")],
+      'a fetch()'          => [fetched, "fetch('/slow.txt').then((r) => r.text()).then(() => at('used'))"],
+      'an XMLHttpRequest'  => [fetched, "const x = new XMLHttpRequest(); x.onload = () => at('used'); x.open('GET', '/slow.txt'); x.send()"],
+      'a font'             => ["{rel: 'preload', as: 'font', crossOrigin: '', href: '/slow.ttf'}", "new FontFace('f', 'url(/slow.ttf)').load().then(() => at('used'))"]
+    }.each do |what, (preload, use, used)|
+      it "is waited for by #{what} that asks for it meanwhile, one request made" do
+        requests = []
+        s = page_with('<body>', requests)
+        s.execute_script "#{link.(preload)} setTimeout(() => { #{use} }, 50); setTimeout(() => at('timer'), 150)"
+        expect(logged(s, 4)).to eq(%w[page timer load] + (used || ['used']))
+        expect(requests.size).to eq(1)
+        expect(s.evaluate_script("performance.getEntriesByType('resource').map((e) => e.initiatorType)")).to eq(['link'])
+        expect(s.evaluate_script('log.at(-1)[1] - log[0][1]')).to be < 390
+      end
+    end
+
+    it 'is waited for by a synchronous XMLHttpRequest' do
+      requests = []
+      s = page_with('<body>', requests)
+      s.execute_script "#{link.(fetched)} setTimeout(() => { const x = new XMLHttpRequest(); x.open('GET', '/slow.txt', false); x.send(); at(x.responseText) }, 50)"
+      expect(logged(s, 3)).to eq(%w[page x load])
+      expect(requests.size).to eq(1)
+    end
+
+    # (…though its response says `no-store`)
+    it 'is one request with the script the parser comes to' do
+      requests = []
+      s = page_with("<link rel=preload as=script href='/slow.js' onload='at(\"load\")'><body><script src='/slow.js'></script><script>at('after')</script>", requests)
+      expect(logged(s, 4)).to contain_exactly('ran', 'after', 'page', 'load').and start_with('ran', 'after')
+      expect(requests.size).to eq(1)
+    end
+
+    it 'is one request with every sheet that asks for it before it is in' do
+      sheet  = "<link rel=stylesheet href='/slow.css'>"
+      import = "<style>@import '/slow.css';</style>"
+      [sheet + import, import + sheet, import * 2, sheet * 2, sheet + (import * 2)].each do |sheets|
+        requests = []
+        s = page_with("<link rel=preload as=style href='/slow.css'>#{sheets}<body>", requests)
+        sleep 0.5
+        expect(requests.size).to eq(1), sheets
+        expect(s.evaluate_script("performance.getEntriesByType('navigation')[0].loadEventStart")).to be_between(195, 390), sheets
+      end
+    end
+
+    # (…a `no-store` response's; Firefox has the sheet still)
+    it 'is no response of a sheet that asks once it is in' do
+      requests = []
+      s = page_with("<link rel=preload as=style href='/now.css'><link id=sheet rel=stylesheet href='/now.css'><body>", requests)
+      s.execute_script 'sheet.replaceWith(sheet.cloneNode())'
+      sleep 0.1
+      expect(requests).to eq(%w[/now.css /now.css])
+    end
+
+    # (…each time: a load task's time may be a rounding short of its import's; the first removed ahead of its response, too)
+    it 'is no response of an @import made once it is in' do
+      style = "Object.assign(document.createElement('style'), {textContent: '@import \"/slow.css\";'})"
+      [50, 300].product([nil] * 6).each do |removed, _|
+        requests = []
+        s = page_with("<link rel=preload as=style href='/slow.css'><style id=sheet>@import '/slow.css';</style><body>", requests)
+        s.execute_script "setTimeout(() => sheet.remove(), #{removed} - performance.now()); setTimeout(() => { const e = #{style}; e.onload = () => at('again'); document.head.append(e) }, 400 - performance.now())"
+        sleep 1
+        expect(s.evaluate_script("log.some(([what]) => what === 'again')")).to be true
+        expect(requests).to eq(%w[/slow.css /slow.css])
+      end
+    end
+
+    # (…where Chrome gives the first up as its link is removed, and Firefox and HTML go on)
+    it 'goes on for its consumer, its link removed, and tells the link nothing' do
+      requests = []
+      s = page_with('<body>', requests)
+      s.execute_script "#{link.(image)} setTimeout(() => link.remove(), 50); setTimeout(() => { #{an_image} }, 80)"
+      expect(logged(s, 2)).to eq(%w[page used])
+      expect(requests.size).to eq(1)
+    end
+
+    it 'is one request of a link inserted again, or of two links' do
+      [
+        "#{link.(image)} setTimeout(() => { link.remove(); document.head.append(link) }, 50)",
+        "#{link.(image)} link.onload = null; document.head.append(Object.assign(document.createElement('link'), #{image}, {onload: () => at('load')}))"
+      ].each do |js|
+        requests = []
+        s = page_with('<body>', requests)
+        s.execute_script js
+        expect(logged(s, 2)).to eq(%w[page load])
+        expect(requests.size).to eq(1)
+      end
+    end
+
+    # (…the map keeping a network error for the next to ask: HTML's text and Firefox, where Chrome asks again)
+    it 'fails with its consumer as stop() lets go of it' do
+      s = page_with('<body>')
+      s.execute_script "#{link.(script)} #{element.('script', "{src: '/slow.js'}")} setTimeout(() => { stop(); at('stopped') }, 50)"
+      expect(logged(s, 4)).to contain_exactly('page', 'stopped', 'error', 'failed').and start_with('page', 'stopped')
+      expect(entries(s, '/slow.js')).to eq([['link', false, 0]])
+    end
   end
 
   # HTML's "process the linked resource" has a network error alone be an `error`; a script's, a style sheet's and a font's is one

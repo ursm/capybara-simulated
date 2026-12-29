@@ -120,6 +120,9 @@
   its URL, and a `<use>` fires `load` and `error`, as in Chrome.
 - **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
   response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
+  image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
+  `no-store` — two links of one URL make one too.
 - The Resource Timing entry of a video's, an audio's or a text track's file ends when its response does.
 - **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or

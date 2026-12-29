@@ -383,7 +383,7 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
 }
 // A link's load task, its fetch in: what is left of its `@import`s' servers' time, in ms — its `load` once its whole import
 // tree is in — or none, its event fired, or none to fire (a disconnected link's, a superseded preload's, a prefetch's that
-// a service worker answers, or whose server took its time: subresource_obtain.rs `link_from_network`).
+// a service worker answers, or a hint's whose server took its time: subresource_obtain.rs `link_from_network`, `run_preload`).
 fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, load: &LinkLoad, steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
     if !crate::dom::dom(scope).arena.is_connected(el) {
         return Ok(None);
@@ -392,12 +392,8 @@ fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
         return Ok(None);
     }
     let ok = load.plan.verdict != PLAN_FAIL && {
-        let ran = match load.preload_plan {
+        let got = match load.preload_plan {
             Some(_) => crate::subresource_obtain::link_preload_run(scope, cid, host, el)?,
-            None => None,
-        };
-        let got = match ran {
-            Some(ok) => Some(ok),
             None => {
                 // (…the fetch it began, a style sheet's — its URL and request as they were then — or, another's, as it is
                 // now: its URL resolved against its own document's base)

@@ -4382,10 +4382,20 @@ module Capybara
       # …and what it answers, kept by the memos it may be kept by.
       private def asset_answer(request, fetched)
         meta = Thread.current[:csim_asset_meta] = fetched[:meta]
-        body = fetched[:body]
-        body ? asset_kept(request, fetched, meta, body) : [nil, meta, nil]
+        fetched[:body] ? asset_kept(request, fetched) : [nil, meta, nil]
       end
-      private def asset_kept(request, fetched, meta, body)
+      private def asset_kept(request, fetched)
+        answer = asset_text(fetched)
+        text, meta, bytes = answer
+        @asset_memos.keep(request.document, request.memo_key, answer) if request.document && !fetched[:no_store]
+        # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
+        kept = !fetched[:no_store] && @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list])
+        hold_text(text) if kept && request.dest == 'script'
+        answer
+      end
+      # …`[its text, its facts, its bytes where they are not its text's]`.
+      private def asset_text(fetched)
+        body = fetched[:body]
         # Script / stylesheet source is TEXT, but the raw Rack / binread body
         # arrives BINARY-tagged (see `RuntimeShared.utf8_text`). (…its bytes kept beside it where the text is not them:
         # `rack_fetch_body`)
@@ -9352,6 +9362,14 @@ module Capybara
         return result unless (request = slot[:request]) && result
 
         held_text_answer(asset_answer(request, result), request.dest)
+      end
+      # …read ahead of its landing, a preload's, whose consumers wait for it to land: nothing kept or stored of it yet.
+      def script_fetch_peek(id)
+        slot = @script_fetches[id.to_i] or return nil
+        fetched = slot[:result]
+        return fetched unless slot[:request] && fetched
+
+        fetched[:body] ? asset_text(fetched) : [nil, fetched[:meta], nil]
       end
       # The answer of the parser's classic script's request from the asset cache, `[text, facts, bytes]` — its text sent by
       # its number where the session's HTTP cache keeps it (`hold_text`), which the engine takes the text it holds of

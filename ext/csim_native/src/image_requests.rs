@@ -1332,8 +1332,8 @@ fn settle_coming(scope: &mut v8::PinScope<'_, '_>, coming: u32) -> Result<(), cr
     }
     Ok(())
 }
-// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, now.
-pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool) {
+// …with an image decoded here (`decoded`: none for none), `tainted` its response's CORS-cross-origin, `due` ms from now.
+pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decoded: Option<crate::image_decode::Bitmap>, tainted: bool, due: f64) {
     if !crate::dom::dom(scope).arena.image_awaited(coming) {
         return;
     }
@@ -1341,7 +1341,7 @@ pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, coming: u32, decode
         None => Landed::Broken,
         Some(b) => Landed::Image(data_of(scope, b, tainted)),
     };
-    land_coming(scope, coming, landed, 0.0);
+    land_coming(scope, coming, landed, due);
 }
 fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tainted: bool) -> Data {
     let bitmap = if b.rgba.is_empty() {
