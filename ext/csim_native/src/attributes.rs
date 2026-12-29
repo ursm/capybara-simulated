@@ -439,7 +439,7 @@ fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, ke
         0
     };
     arena.mark_shown(1 + images);
-    arena.note_state_changed();
+    arena.note_changed();
     if !felt_by_rules_alone(key) {
         arena.note_felt();
     }
@@ -449,7 +449,7 @@ fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, ke
         }
     }
     if caller != cid {
-        realm(scope, caller).note_state_changed();
+        realm(scope, caller).note_changed();
     }
 }
 // An attribute's change as the bindings finish it (dom-nodes.js `attributeChanged`): `[steps, key, old | null, local]`.

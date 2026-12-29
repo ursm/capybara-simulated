@@ -1634,17 +1634,19 @@ fn finds(scope: &mut v8::PinScope<'_, '_>, cid: i32, found: Option<NodeId>) -> b
     st.note_observers();
     other
 }
-// Where realm `cid`'s boxes are, its document styled as it stands, by the changes that may have moved one (dom.rs `note_felt`)
-// and the scrolls: what is under a pointer that stays moves with it alone — whatever moved them, a state, an animation of what
-// a layout reads, and the `:hover` of the pointer's own coming there, one that moves the element from under it having it come and go for
-// as long as something asks for frames (Chrome 159, Firefox 162) — but not with an animation that moves no box, with
-// a write of an attribute that moves none by its rules (attributes.rs `felt_by_rules_alone`), with a rule that applies to
-// nothing, nor with a node that lays nothing out (mutation.rs `lays_out`). Any other mutation counts as having moved them, one that moved none too: Firefox 162 looks for a
-// text and an element wherever they are, Chrome 159 as its layout ran.
+// Where realm `cid`'s boxes are, its document styled as it stands, by the changes that may have moved one (dom.rs `note_felt`),
+// the changes of its rules — a `@counter-style` or a font face moves boxes with no restyle — and the scrolls: what is under a
+// pointer that stays moves with it alone — whatever moved them, a state, an animation of what a layout reads, and the `:hover`
+// of the pointer's own coming there, one that moves the element from under it having it come and go for as long as something
+// asks for frames (Chrome 159, Firefox 162) — but not with an animation that moves no box, with a write of an attribute that
+// moves none by its rules (attributes.rs `felt_by_rules_alone`), nor with a node that lays nothing out (mutation.rs
+// `lays_out`). Any other mutation counts as having moved them, one that moved none too: Firefox 162 looks for a text and an
+// element wherever they are, Chrome 159 as its layout ran.
 fn places(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<u32> {
     crate::sheet_feed::styled(scope, cid).ok()?;
     let realm = crate::dom::realm(scope, cid);
-    Some(realm.generations.get(crate::dom::GEN_SCROLL).wrapping_add(realm.felt.get()))
+    let generation = |which| realm.generations.get(which);
+    Some(realm.felt.get().wrapping_add(generation(crate::dom::GEN_CASCADE)).wrapping_add(generation(crate::dom::GEN_SCROLL)))
 }
 // Whether the pointer is in realm `realm`'s document: it came there, or that is the document its frame, which the pointer is
 // on, has shown since, parsed — both engines tell it of the pointer, where they tell a page's next one nothing before a move

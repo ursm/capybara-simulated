@@ -2636,7 +2636,13 @@ impl RealmArena {
     // unchecked, a form owner reset, a control's value reset with its type, the realm's URL, the marks a parse left for
     // the next layout pass — the settle generation moved (Capybara's settle and the memos of what is shown key on it, as
     // on the tree's) and a rendering update's observations asked for.
+    // (…of what may lay a box out anew with no restyle: a select's selectedness, which its width may go by)
     pub(crate) fn note_state_changed(&mut self) {
+        self.note_changed();
+        self.note_felt();
+    }
+    // …one that moves no box by itself: an attribute's whose rules alone may (attributes.rs `felt_by_rules_alone`).
+    pub(crate) fn note_changed(&mut self) {
         for which in [GEN_SETTLE, GEN_TREE, GEN_NODES] {
             self.generations.bump(which);
         }
@@ -2649,7 +2655,6 @@ impl RealmArena {
     pub(crate) fn note_shown_changed(&mut self, subtrees: u32) {
         self.mark_shown(subtrees);
         self.note_state_changed();
-        self.note_felt();
     }
     // …the marks alone, for a change no settle follows: what an animation's set moved — none that a pointer feels, which hears
     // of the restyle that moves a box (`note_restyled`).
@@ -2657,9 +2662,9 @@ impl RealmArena {
         self.generations.bump_by(GEN_SUBTREE_MARKS, subtrees);
         self.generations.bump(GEN_DIRTY);
     }
-    // A change that may have moved a box, which a pointer that stays is told of (pointer.rs `places`): the layout's dirty marks
-    // but those of an animation that moves none, of an attribute that its rules alone read, and of a node
-    // that lays nothing out (mutation.rs `lays_out`).
+    // A change that may have moved a box, which a pointer that stays is told of (pointer.rs `places`): any observable one, and
+    // any of the layout's dirty marks, but those of an animation that moves none, of an attribute that its rules alone read, and
+    // of a node that lays nothing out (mutation.rs `lays_out`).
     pub(crate) fn note_felt(&self) {
         self.felt.update(|n| n.wrapping_add(1));
     }
@@ -2801,6 +2806,8 @@ impl RealmArena {
         self.histories.forget(id);
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
+        // (…one of `field-sizing: content` sized by it)
+        self.note_felt();
         true
     }
 

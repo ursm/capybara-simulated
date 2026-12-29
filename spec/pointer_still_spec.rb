@@ -273,16 +273,28 @@ RSpec.describe 'a pointer that stays' do
       expect(after_frame("s.title = 'x'; s.className = 'x'; s.dataset.x = 'x'; s.ariaBusy = 'true'")).to eq(%w[under/a under/a])
     end
 
-    # (…nor one that changes no box: a colour, a comment, a rule nothing is styled by. Firefox; Chrome looks as it lays out)
+    # (…nor one that changes no box: Firefox; Chrome looks as it lays out)
     {
-      'a colour'                    => "s.style.color = 'red'",
-      'a comment put in'            => "s.append(new Comment('x'))",
-      'a rule that applies to none' => "document.head.append(Object.assign(document.createElement('style'), {textContent: '#none { width: 1px }'}))"
+      'a colour'         => "s.style.color = 'red'",
+      'a comment put in' => "s.append(new Comment('x'))"
     }.each do |what, change|
       it "stays as a script writes #{what}" do
         session.find('#a').hover
         expect(at_rest("a.animate({translate: ['0px', '200px']}, {duration: 100, fill: 'forwards'})")).to eq('under/a')
         expect(after_frame(change)).to eq(%w[under/a under/a])
+      end
+    end
+
+    # (…what moves a box with no restyle)
+    {
+      'a value that sizes its control' => ['field.value = "long".repeat(20)', '<input id=field style="field-sizing: content; width: auto; min-width: 0; font: 20px monospace; padding: 0; border: 0; vertical-align: top" value="x">'],
+      'a counter style'                => ["document.head.insertAdjacentHTML('beforeend', '<style>@counter-style far { system: cyclic; symbols: \"wwwwwwwwwwwwwwwwwwww\"; suffix: \"\" }</style>')", '<span id=field></span>']
+    }.each do |what, (change, before)|
+      it "comes to what #{what} moves there" do
+        style '#line { white-space: nowrap; width: 600px; top: 0; left: 0; height: 40px } #field::before { content: counter(n, far); font: 20px monospace } #hit { display: inline-block; width: 60px; height: 40px }'
+        session.execute_script("document.body.insertAdjacentHTML('beforeend', arguments[0])", "<div id=line>#{before}<b id=hit></b></div>")
+        session.find('#hit').hover
+        expect(after_frame(change)).to eq(%w[line/hit line/field]).or eq(%w[line/hit line])
       end
     end
 
