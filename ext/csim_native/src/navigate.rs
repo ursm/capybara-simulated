@@ -1105,6 +1105,10 @@ impl Navigation {
     fn superseded(&self) -> bool {
         self.0.borrow().superseded
     }
+    // #ongoing?: whether its navigable is on to it still, none begun since having ended it.
+    fn ongoing(&self) -> bool {
+        self.0.borrow().ongoing()
+    }
     // #resume: a parked navigation (`defer`) taken again — #next goes on with it, its wait asked anew.
     fn resume(&self) {
         self.0.borrow_mut().deferred = false;
@@ -1126,6 +1130,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("navigated", method!(Navigation::navigated, 8))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
+    class.define_method("ongoing?", method!(Navigation::ongoing, 0))?;
     class.define_method("resume", method!(Navigation::resume, 0))?;
     Ok(())
 }

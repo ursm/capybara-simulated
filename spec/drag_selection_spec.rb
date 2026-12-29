@@ -198,10 +198,11 @@ RSpec.describe 'a drag of what is selected' do
     expect(session.evaluate_script('at')).to eq([true, true, 200, 50])
     expect(html('i')).to eq('two')
     expect(session.evaluate_script('document.activeElement.id')).to eq('f')
-    session.execute_script("f.contentWindow.scrollTo(0, 0); f.contentWindow.scrollTo(0, f.contentDocument.getElementById('b').getBoundingClientRect().top - 35); f.contentWindow.getSelection().selectAllChildren(f.contentDocument.getElementById('b')); log.length = 0")
+    # (…the frame's centre over the middle of its first line, 600px wide)
+    session.execute_script("f.style.height = '30px'; f.contentWindow.scrollTo(100, 20); f.contentWindow.getSelection().selectAllChildren(f.contentDocument.getElementById('b')); log.length = 0")
     session.find('#f').drag_to(session.find('#t'))
     expect(session.evaluate_script('log')).to eq(
-      ['dragstart@"bravo" none', 'drop@t copy', 'focus@t', 'beforeinput@t insertFromDrop bravo', 'input@t insertFromDrop bravo', 'dragend@"bravo" copy']
+      ['change@t', 'dragstart@"bravo" none', 'drop@t copy', 'focus@t', 'beforeinput@t insertFromDrop bravo', 'input@t insertFromDrop bravo', 'dragend@"bravo" copy']
     )
     expect(session.find('#t').value).to eq('abbravocd')
   end

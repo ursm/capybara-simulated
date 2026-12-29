@@ -160,6 +160,7 @@ RSpec.describe 'a pointer across frames', :every_host_local do
   it 'drops in it' do
     session.execute_script(<<~JS)
       b.draggable = true;
+      b.style.left = f.style.borderWidth = 0;
       window.heard = [];
       for (const doc of [document, f.contentDocument]) {
         for (const type of ['dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
