@@ -249,9 +249,48 @@ pub(crate) fn tree(document: &str, images: &[Option<Picture>], objects: &[Option
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(document, &options).ok()?;
+    let oversized = crate::svg_layers::oversized(&tree);
+    if !oversized.is_empty() {
+        // (…one the renderer has named anew, for one box of several, any of them; and one in an image leaves none the renderer can take)
+        let less = Some(windowed(document, &oversized)).filter(|less| less != document).unwrap_or_else(|| document.replace(PATTERN, NO_PATTERN));
+        return if less == document { None } else { self::tree(&less, images, objects) };
+    }
     let regions = crate::svg_layers::inked(&tree, FUNCTION);
     if regions.is_empty() { Some(tree) } else { usvg::Tree::from_str(&cut(document, &regions), &options).ok() }
 }
+// The `document` with a tile of what is shown alone for each pattern in `windows`, and with none that has none, which then paints
+// nothing.
+fn windowed(document: &str, windows: &FxHashMap<String, Option<crate::svg_layers::Window>>) -> String {
+    let mut out = String::with_capacity(document.len());
+    let mut patterns = document.split(PATTERN);
+    out.push_str(patterns.next().unwrap_or_default());
+    for pattern in patterns {
+        let id = pattern.split('"').next().unwrap_or_default();
+        let Some(window) = windows.get(id) else {
+            let _ = write!(out, "{PATTERN}{pattern}");
+            continue;
+        };
+        let (tag, rest) = pattern.split_once('>').unwrap_or((pattern, ""));
+        let (content, rest) = rest.split_once("</pattern>").unwrap_or((rest, ""));
+        let quoted = |name: &str| tag.split_once(&format!(r#" {name}=""#)).and_then(|(_, rest)| rest.split('"').next());
+        let given = |name: &str| quoted(name).map_or_else(String::new, |v| format!(r#" {name}="{v}""#));
+        if let Some(crate::svg_layers::Window { at: [x, y], size: [w, h], corners: [across, down] }) = window {
+            let _ = write!(out, r#"{PATTERN}{id}" patternUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}"{}>"#, given("patternTransform"));
+            // (…each of the tiles in it a picture of its own, which cuts and fits what it holds as the tile does)
+            let tile = format!(r#"{}{}{}{}"#, given("width"), given("height"), given("viewBox"), given("preserveAspectRatio"));
+            for (left, top) in down.iter().flat_map(|&top| across.iter().map(move |&left| (left, top))) {
+                let _ = write!(out, r#"<svg x="{}" y="{}"{tile}>{content}</svg>"#, left - x, top - y);
+            }
+        } else {
+            let _ = write!(out, "{NO_PATTERN}{tag}>{content}");
+        }
+        let _ = write!(out, "</pattern>{rest}");
+    }
+    out
+}
+// What the start tag of a pattern starts with, before its id; and one nothing names.
+const PATTERN: &str = r#"<pattern id=""#;
+const NO_PATTERN: &str = r#"<pattern class=""#;
 // The `document` with the region of each filter function in `regions` that one: the renderer runs a filter over all of its region,
 // so one as large as what is shown for every element that has a function is what a picture would take its time for.
 fn cut(document: &str, regions: &FxHashMap<String, [f64; 4]>) -> String {
@@ -285,12 +324,14 @@ pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Option<Picture> {
 }
 
 // What a paint server or another resource is resolved in: the viewport its lengths' percentages are of; the box its
-// bounding-box units are of, where it is not the drawn path's own; the map from the user space it is of to the drawn
+// bounding-box units are of, where it is not the drawn path's own; that box all the same, and the map from its user space to the
+// picture, for a pattern whose tile may be cut to what is shown (`windowed`); the map from the user space it is of to the drawn
 // path's, where they differ; and the axes the drawn path's is shown mirrored along.
 #[derive(Clone, Copy)]
 struct Space {
     vp: [f64; 2],
     bbox: Option<[f64; 4]>,
+    tiled: Option<([f64; 4], Affine)>,
     m: Affine,
     mirrored: [bool; 2],
     form: Form,
@@ -306,7 +347,7 @@ enum Form {
 }
 impl Space {
     fn of(vp: [f64; 2]) -> Space {
-        Space { vp, bbox: None, m: IDENTITY, mirrored: [false; 2], form: Form::Own }
+        Space { vp, bbox: None, tiled: None, m: IDENTITY, mirrored: [false; 2], form: Form::Own }
     }
     fn key(&self) -> SpaceKey {
         (self.vp.map(f64::to_bits), self.bbox.map(|b| b.map(f64::to_bits)), self.m.map(f64::to_bits), self.mirrored, self.form)
@@ -584,13 +625,16 @@ impl<'a> Writer<'a> {
             }
         }
         let hints = hints(s);
-        let own = Space { mirrored: mirrored(&at.m), ..Space::of(at.vp) };
+        let svg = s.get_inherited_svg();
+        let served = [&svg.fill, &svg.stroke].iter().any(|paint| matches!(paint.kind, style::values::generics::svg::GenericSVGPaintKind::PaintServer(_)));
+        let tiled = Some(()).filter(|_| served).and_then(|()| geometry::shape_bbox(&geometry::shape(self.arena, n, Some(s), at.vp)?));
+        let own = Space { mirrored: mirrored(&at.m), tiled: tiled.map(|bbox| (bbox, at.m)), ..Space::of(at.vp) };
         let fill = self.fill(s, own);
         // (…a stroke that does not scale is one of the path as the outer `<svg>`'s content box has it, its paint that of the
         // path's own space: SVG 2 §8.12)
         let host = geometry::invert(&self.page).map(|back| geometry::then(&back, &at.m)).filter(|_| geometry::still_stroke(s));
         let host = host.and_then(|host| Some((host, geometry::invert(&host)?)));
-        let space = host.map_or(own, |(m, _)| Space { bbox: geometry::shape(self.arena, n, Some(s), at.vp).and_then(|shape| geometry::shape_bbox(&shape)), m, ..Space::of(at.vp) });
+        let space = host.map_or(own, |(m, _)| Space { bbox: tiled, m, ..Space::of(at.vp) });
         let (paint, line) = self.stroke(s, space, dash_unit);
         let Some((host, back)) = host.filter(|_| paint != NO_STROKE) else {
             let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}{markers}/>"#);
@@ -885,30 +929,44 @@ impl<'a> Writer<'a> {
         let tag = &*arena.get(id)?.local_name;
         let units = if tag == "pattern" { "patternUnits" } else { "gradientUnits" };
         let boxed = attr(units) != Some("userSpaceOnUse");
-        let Space { vp, bbox, m, mirrored: shown, .. } = space;
-        let bbox = bbox.filter(|b| boxed && b[2] > b[0] && b[3] > b[1]);
-        self.resource(id, Space { bbox, ..space }, |w, name| {
-            let s = geometry::style(arena, id);
-            let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
-            let lengths = Lengths::new(arena, s.as_deref());
-            let length = |name: &str, basis: f64, or: f64| attr(name).and_then(|v| lengths.px(v, basis)).unwrap_or(or * basis);
-            // (…the transform of the first of them that has one, its attribute's or a rule's)
+        let Space { vp, bbox, tiled, m, mirrored: shown, .. } = space;
+        let tiles = tag == "pattern";
+        let content_boxed = tiles && attr("patternContentUnits") == Some("objectBoundingBox") && attr("viewBox").is_none();
+        let s = geometry::style(arena, id);
+        let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
+        let lengths = Lengths::new(arena, s.as_deref());
+        let length = |name: &str, basis: f64, or: f64| attr(name).and_then(|v| lengths.px(v, basis)).unwrap_or(or * basis);
+        // (…the transform of the first of them that has one, its attribute's or a rule's)
+        let declared = || {
             let declared = chain.iter().find_map(|&(server, n)| {
                 let s = geometry::style(arena, server).filter(|s| crate::geometry::has_transform(s.get_box()))?;
                 Some(geometry::declared_transform(arena, server, n, &s, vp))
             });
-            let declared = declared.unwrap_or(IDENTITY);
+            declared.unwrap_or(IDENTITY)
+        };
+        // (…of a tile that may be too large for an image alone, by a margin: the renderer's own box is a little other than this one, and
+        // a definition is written for each)
+        let large = |[x0, y0, x1, y1]: [f64; 4], shown: &Affine| {
+            let m = geometry::then(shown, &declared());
+            let [w, h] = if boxed { [x1 - x0, y1 - y0] } else { [1.0; 2] };
+            let area = length("width", fx, 0.0) * w * length("height", fy, 0.0) * h * m[0].hypot(m[1]) * m[2].hypot(m[3]);
+            area > crate::image_decode::MAX_AREA as f64 / 16.0
+        };
+        let bbox = bbox.or_else(|| tiled.filter(|(bbox, shown)| tiles && (boxed || content_boxed) && large(*bbox, shown)).map(|(bbox, _)| bbox));
+        let bbox = bbox.filter(|b| (boxed || content_boxed) && b[2] > b[0] && b[3] > b[1]);
+        self.resource(id, Space { bbox, ..space }, |w, name| {
+            let declared = declared();
             let to_box = bbox.map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
             let of_box = if boxed && bbox.is_none() { "objectBoundingBox" } else { "userSpaceOnUse" };
-            if tag == "pattern" {
+            if tiles {
                 let own = geometry::then(&m, &declared);
                 let [x, y, width, height] = [length("x", fx, 0.0), length("y", fy, 0.0), length("width", fx, 0.0), length("height", fy, 0.0)];
-                let ([x, y], [width, height]) = (geometry::apply(&to_box, x, y), [width * to_box[0], height * to_box[3]]);
+                let ([x, y], [width, height]) = if boxed { (geometry::apply(&to_box, x, y), [width * to_box[0], height * to_box[3]]) } else { ([x, y], [width, height]) };
                 if !(width > 0.0 && height > 0.0) {
                     return None;
                 }
                 let mut fit = String::new();
-                for name in ["viewBox", "preserveAspectRatio", "patternContentUnits"] {
+                for name in ["viewBox", "preserveAspectRatio", "patternContentUnits"].into_iter().take(if bbox.is_some() { 2 } else { 3 }) {
                     if let Some(v) = attr(name) {
                         let _ = write!(fit, r#" {name}="{}""#, escaped(v));
                     }
@@ -921,14 +979,15 @@ impl<'a> Writer<'a> {
                 // (…a tile shown mirrored drawn mirrored, for the renderer to place its pixels and not to resample them, which
                 // blurs its edges: of the user space's units alone, those of a box or a `viewBox` not turning with it)
                 let turned = mirrored(&own);
-                let flip = [0, 1].map(|k| of_box == "userSpaceOnUse" && fit.is_empty() && shown[k] != turned[k]);
+                let flip = [0, 1].map(|k| of_box == "userSpaceOnUse" && fit.is_empty() && !content_boxed && shown[k] != turned[k]);
                 let sign = flip.map(|flip| if flip { -1.0 } else { 1.0 });
                 let (x, y) = (if flip[0] { -x - width } else { x }, if flip[1] { -y - height } else { y });
                 let own = transform("patternTransform", &geometry::then(&own, &[sign[0], 0.0, 0.0, sign[1], 0.0, 0.0]));
-                // (…its content of the tile's own corner)
+                // (…its content of the tile's own corner, in units of the box where it is of that)
                 let mirror = [sign[0], 0.0, 0.0, sign[1], if flip[0] { width } else { 0.0 }, if flip[1] { height } else { 0.0 }];
-                let _ = write!(w.out, r#"<pattern id="{name}" patternUnits="{of_box}" x="{x}" y="{y}" width="{width}" height="{height}"{own}{fit}>"#);
-                geometry::expand(content, || w.group(&mirror, "", |w| w.children(Some(cn), At { m: w.page, vp, reach: MOST_REACH })));
+                let _ = write!(w.out, r#"{PATTERN}{name}" patternUnits="{of_box}" x="{x}" y="{y}" width="{width}" height="{height}"{own}{fit}>"#);
+                let content_m = if content_boxed && bbox.is_some() { geometry::then(&mirror, &[to_box[0], 0.0, 0.0, to_box[3], 0.0, 0.0]) } else { mirror };
+                geometry::expand(content, || w.group(&content_m, "", |w| w.children(Some(cn), At { m: w.page, vp, reach: MOST_REACH })));
                 w.out.push_str("</pattern>");
                 return Some(());
             }

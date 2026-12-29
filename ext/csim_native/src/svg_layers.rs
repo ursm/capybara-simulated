@@ -6,6 +6,7 @@
 use resvg::usvg::{
     self,
     filter::{CompositeOperator, Input, Kind},
+    tiny_skia_path::Transform,
 };
 use rustc_hash::FxHashMap;
 
@@ -59,9 +60,7 @@ pub(crate) fn inked(tree: &usvg::Tree, prefix: &str) -> FxHashMap<String, [f64; 
             let Some(back) = Some(filter).filter(|filter| named(filter)).and_then(|_| group.abs_transform().invert()) else { return };
             // (…a tenth of it more, as it goes on by default, and the pixels a resource is drawn smaller by or rounded to)
             let [dx, dy] = [0, 1].map(|k| (ink[k + 2] - ink[k]) / 10.0 + 2.0);
-            let m = [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty].map(f64::from);
-            let [x, y, w, h] = crate::paint::transformed_bounds(&m, [ink[0] - dx, ink[1] - dy, ink[2] - ink[0] + 2.0 * dx, ink[3] - ink[1] + 2.0 * dy]);
-            let r = [x, y, x + w, y + h];
+            let r = mapped(back, [ink[0] - dx, ink[1] - dy, ink[2] + dx, ink[3] + dy]);
             painted.entry(filter.id().to_owned()).and_modify(|all| *all = union(*all, r)).or_insert(r);
         });
     };
@@ -81,6 +80,104 @@ pub(crate) fn inked(tree: &usvg::Tree, prefix: &str) -> FxHashMap<String, [f64; 
         regions.insert(filter.id().to_owned(), [left, top, right - left, bottom - top]);
     }
     regions
+}
+
+// The patterns of `tree` whose tile has more pixels than any image may, as one is drawn — the renderer draws all of it, whatever is
+// shown of it — each with a tile of what is shown alone: None where that has as many.
+pub(crate) fn oversized(tree: &usvg::Tree) -> FxHashMap<String, Option<Window>> {
+    let mut over = FxHashMap::default();
+    if !tree.patterns().is_empty() {
+        let (w, h) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+        // (…as far past the picture as a filter may bring what is there in from)
+        tiles(tree.root(), Transform::identity(), [-MOST_PAST, -MOST_PAST, w + MOST_PAST, h + MOST_PAST], &mut over);
+    }
+    over.into_iter().map(|(id, tile)| (id, tile.window())).collect()
+}
+// A tile that stands in for a larger one: its corner and its size, and the corners of those of the larger that reach into it.
+pub(crate) struct Window {
+    pub(crate) at: [f64; 2],
+    pub(crate) size: [f64; 2],
+    pub(crate) corners: [Vec<f64>; 2],
+}
+// A pattern's tile, `[left, top, right, bottom]` in its own units, the largest scale it is drawn at, and what is shown of all it fills.
+struct Tile {
+    own: Rect,
+    scale: [f32; 2],
+    shown: Option<Rect>,
+}
+impl Tile {
+    fn window(self) -> Option<Window> {
+        // (…drawn all the same where none of it is shown)
+        let shown = self.shown.unwrap_or([self.own[0], self.own[1], self.own[0], self.own[1]]);
+        let along = |k: usize| {
+            let (corner, whole, scale) = (self.own[k], self.own[k + 2] - self.own[k], f64::from(self.scale[k]));
+            // (…in whole pixels, with two past it, for what is smoothed at its edge)
+            let (from, to) = ((shown[k] * scale).floor() / scale - 2.0 / scale, (shown[k + 2] * scale).ceil() / scale + 2.0 / scale);
+            if to - from >= whole {
+                return (corner, whole, vec![corner]);
+            }
+            let first = ((from - corner) / whole).floor();
+            (from, to - from, [first, first + 1.0].map(|n| corner + n * whole).into_iter().filter(|&corner| corner < to).collect())
+        };
+        let ((x, w, across), (y, h, down)) = (along(0), along(1));
+        drawable([w as f32, h as f32], self.scale).then_some(Window { at: [x, y], size: [w, h], corners: [across, down] })
+    }
+}
+fn drawable(size: [f32; 2], scale: [f32; 2]) -> bool {
+    let [w, h] = [0, 1].map(|k| (size[k] * scale[k]).round() as u32);
+    crate::image_decode::fits(w, h)
+}
+// …of those `group` and what it is masked and filtered with are painted with, under `m`, on a `canvas`.
+fn tiles(group: &usvg::Group, m: Transform, canvas: Rect, over: &mut FxHashMap<String, Tile>) {
+    let m = m.pre_concat(group.transform());
+    for mask in std::iter::successors(group.mask(), |mask| mask.mask()) {
+        on_deep_stack(|| tiles(mask.root(), m, canvas, over));
+    }
+    for primitive in group.filters().iter().flat_map(|filter| filter.primitives()) {
+        if let Kind::Image(image) = primitive.kind() {
+            on_deep_stack(|| tiles(image.root(), m, canvas, over));
+        }
+    }
+    for child in group.children() {
+        match child {
+            usvg::Node::Group(group) => on_deep_stack(|| tiles(group, m, canvas, over)),
+            usvg::Node::Path(path) => {
+                let fill = path.fill().map(|fill| (fill.paint(), path.bounding_box()));
+                let stroke = path.stroke().map(|stroke| (stroke.paint(), path.stroke_bounding_box()));
+                for (paint, bounds) in fill.into_iter().chain(stroke) {
+                    let usvg::Paint::Pattern(pattern) = paint else { continue };
+                    let on = m.pre_concat(pattern.transform());
+                    let (scale, rect) = (<[f32; 2]>::from(on.get_scale()), pattern.rect());
+                    if drawable([rect.width(), rect.height()], scale) {
+                        let tile = [f64::from(rect.width() * scale[0]), f64::from(rect.height() * scale[1])];
+                        on_deep_stack(|| tiles(pattern.root(), Transform::from_scale(scale[0], scale[1]), [0.0, 0.0, tile[0], tile[1]], over));
+                        continue;
+                    }
+                    let own = [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f64::from);
+                    let filled = mapped(m, [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f64::from));
+                    let shown = overlap(filled, canvas).and_then(|shown| Some(mapped(on.invert()?, shown)));
+                    let tile = over.entry(pattern.id().to_owned()).or_insert(Tile { own, scale, shown });
+                    tile.scale = [0, 1].map(|k| tile.scale[k].max(scale[k]));
+                    tile.shown = match (tile.shown, shown) {
+                        (Some(a), Some(b)) => Some(union(a, b)),
+                        (a, b) => a.or(b),
+                    };
+                }
+            }
+            usvg::Node::Image(image) => {
+                if let usvg::ImageKind::SVG(tree) = image.kind() {
+                    on_deep_stack(|| tiles(tree.root(), m, canvas, over));
+                }
+            }
+            usvg::Node::Text(_) => {}
+        }
+    }
+}
+// The bounds of `r` under `m`.
+fn mapped(m: Transform, r: Rect) -> Rect {
+    let m = [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty].map(f64::from);
+    let [x, y, w, h] = crate::paint::transformed_bounds(&m, [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+    [x, y, x + w, y + h]
 }
 
 struct Layers {

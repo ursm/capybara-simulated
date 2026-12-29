@@ -266,6 +266,37 @@ RSpec.describe 'the effects of an SVG element' do
     expect(requests).to contain_exactly('/', '/a.ttf', '/b.ttf')
   end
 
+  # (…Chrome and Firefox draw one of 12000px square as any, wherever it starts; the larger ones with fewer pixels, so that what is
+  # small in them is a blur or nothing: not followed)
+  it 'fills with what is shown of a tile too large to draw' do
+    tile = ->(id, attributes, side = 40) { %(<pattern id="#{id}" #{attributes}><rect width="#{side}" height="#{side}" fill="blue"/></pattern><rect width="20" height="40" fill="lime"/><rect x="20" width="20" height="40" fill="url(##{id})"/>) }
+    user = ->(id, attributes, side = 40) { tile.(id, %(patternUnits="userSpaceOnUse" #{attributes}), side) }
+    draws(
+      user.('p1', 'width="40" height="40"')                                                         => 'GB',
+      user.('p2', 'width="12000" height="12000"')                                                   => 'GB',
+      user.('p3', 'width="40" height="4e6"')                                                        => 'GB',
+      user.('p4', 'width="1e6" height="1e6"')                                                       => 'GB',
+      user.('p5', 'width="4000" height="400" patternTransform="scale(100)"')                        => 'GB',
+      tile.('p6', 'width="1e5" height="1e5"')                                                       => 'GB',
+      tile.('pb', 'width="600" height="600" patternContentUnits="objectBoundingBox"')               => 'GB',
+      user.('p7', 'x="-5e5" y="-5e5" width="1e6" height="1e6"', '1e6')                              => 'GB',
+      user.('p8', 'viewBox="0 0 40 40" width="1e6" height="1e6"')                                   => 'GB',
+      # (…where one tile ends and the next begins)
+      user.('p9', 'x="-19975" width="20000" height="20000"')                                        => 'GB',
+      %(<image width="40" height="40" href="data:image/svg+xml,#{ERB::Util.url_encode(%(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">#{user.('pa', 'width="1e6" height="1e6"')}</svg>))}"/>) => 'GB'
+    )
+  end
+
+  # (…its box one that a move which draws nothing is no part of, and a flat one none: Chrome and Firefox)
+  it 'takes the units of a pattern of the box that is drawn' do
+    pattern = ->(id, attributes, width) { %(<pattern id="#{id}" #{attributes}><rect width="#{width}" height="40" fill="blue"/></pattern>) }
+    boxed   = 'patternUnits="userSpaceOnUse" width="20" height="20" patternContentUnits="objectBoundingBox"'
+    draws(
+      %(#{pattern.('b1', 'width=".5" height="1"', 5)}<path d="M0 0M20 0H40V40H20Z" fill="url(#b1)"/>) => '-B',
+      %(#{pattern.('b2', boxed, 20)}<path d="M0 20H40" stroke="url(#b2)" stroke-width="40"/>)         => '--'
+    )
+  end
+
   it 'clips a document of its own to its size, whatever its overflow' do
     svg     = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" overflow="visible"><rect x="50" y="50" width="90" height="72" fill="lime"/></svg>'
     session = simulated_session(->(_env) { [200, {'content-type' => 'image/svg+xml'}, [svg]] })
