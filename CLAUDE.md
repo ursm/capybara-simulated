@@ -453,6 +453,10 @@ Firefox 162, but for those that give a date:
   goes on in it; Backspace over the space hidden at a line's end takes the last character
   shown; a line feed beside an edit becomes a space; and images side by side are one word
   to Control and an arrow.
+- Dragged text is deleted where it was before it is inserted where it goes, both ahead of `dragend`, where HTML deletes it after that;
+  the `dragend` goes to the editing host the text left; a drag's `dropEffect` over a target is `move` by default, whatever is dragged;
+  and a drag that holds `text/html` alone is inserted in an editing host, where HTML asks for `text/plain`
+  (`drag_selection_spec.rb`, `drag_and_drop_spec.rb`; 2026-12-29).
 - `getSelection()` shows a script a range in a shadow tree, and a deletion of nothing
   has the caret as its target range.
 - A `javascript:` URL's navigation ends no other, where HTML's ends the one under
@@ -713,6 +717,9 @@ Firefox 162, but for those that give a date:
   `:focus` matches nothing in it (`document_focus_state_spec.rb`; 2026-12-28).
 - An element taken out from under the pointer leaves no `out` for its parent to hear, and the mouse events that were due at it go to
   what is there now (`pointer_still_spec.rb`; 2026-12-28).
+- What an http page of a loopback host asks for is no mixed content, where Mixed Content §4.3 has any potentially trustworthy
+  document prohibit it; and a frame whose navigation is blocked as mixed content keeps its document and fires no `load`, where the
+  network error makes one of its own (`mixed_content_spec.rb`; 2026-12-29).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
