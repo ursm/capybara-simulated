@@ -723,6 +723,9 @@ Firefox 162, but for those that give a date:
   (`mixed_content_spec.rb`, `sw_client_navigate_mixed_content_spec.rb`; 2026-12-29).
 - `upgrade-insecure-requests` leaves the URLs of loopback hosts as they are, where Upgrade Insecure Requests §4.1 exempts no host
   (`mixed_content_spec.rb`; 2026-12-29).
+- A document at an `https:` URL navigated to that URL spelled `http:`, which `upgrade-insecure-requests` upgrades, has its entry
+  replaced, though `navigation` is told of a `push`, where HTML compares the URL as written, and pushes (`mixed_content_spec.rb`;
+  2026-12-29).
 - A link the user declines to leave the page for lets the link or `location` navigation it took the place of go on, where HTML's
   navigate has ended that one before it asks (`beforeunload_timing_spec.rb`; 2026-12-29).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
