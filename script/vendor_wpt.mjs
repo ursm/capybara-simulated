@@ -290,6 +290,8 @@ const TREES = [
                                        // Backdrop Root, what they contain — reftests of the painter, mostly.
   'css/compositing',                   // `mix-blend-mode` / `background-blend-mode` / `isolation`.
   'css/css-masking',                   // `clip-path` and `mask`: painted, computed, hit-tested, interpolated.
+  'css/css-shapes',                    // `shape-outside`, `shape-margin` and `shape-image-threshold`: the lines beside a float
+                                       // of a shape, a box's or an image's, and the basic shapes' parsing and interpolation.
   'css/motion',                        // Motion Path 1: `offset-*` computed and interpolated, and the transform they make.
   'css/css-transforms',                // `transform` / `transform-origin` / `transform-box` /
                                        // `perspective` / `rotate` / `scale` / `translate`. The driver
