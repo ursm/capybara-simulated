@@ -18,7 +18,7 @@ RSpec.describe 'UA-fired events' do
           <iframe id=f srcdoc="<p>x"></iframe><img id=i src="/missing.png">
           <input id=t><input id=r required><div id=p popover></div>
           <form id=fm><input id=u name=u><select id=s name=s><option>a<option>b</select></form>
-          <div id=h>h</div><div id=ce contenteditable>c</div>
+          <div id=h>h</div><div id=ce contenteditable>c</div><div id=plain>p</div>
           <form id=fs><button>go</button></form><form id=fv><input required><button>check</button></form>
           <script>
             window.__trust = {};
@@ -74,6 +74,7 @@ RSpec.describe 'UA-fired events' do
     session.click_button 'check'
     session.find('#h').drop('text/plain' => 'd')
     session.find('#ce').drop('text/plain' => 'd')
+    session.find('#plain').drop('text/plain' => 'd')
     session.execute_script(<<~JS)
       new FormData(document.getElementById('fm'));
       document.getElementById('ce').focus();
@@ -83,7 +84,7 @@ RSpec.describe 'UA-fired events' do
       'keydown' => true, 'keypress' => true, 'beforeinput' => true, 'input' => true, 'keyup' => true, 'change' => true,
       'pointerover' => true, 'mouseover' => true, 'mousemove' => true, 'formdata' => true, 'submit' => true,
       'invalid' => true, 'dragenter' => true, 'dragover' => true, 'drop' => true, 'dragleave' => true,
-      'dropped' => ['h drop', 'ce dragleave']
+      'dropped' => ['h drop', 'ce drop', 'plain dragleave']
     )
   end
 end

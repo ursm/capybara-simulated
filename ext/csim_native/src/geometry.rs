@@ -2656,10 +2656,10 @@ fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     answer_into(scope, &args, rv, frame_viewport);
 }
 // __dom.pointInFrame(nid, x, y) -> `[x, y]`, the viewport point in the document the frame element shows (`point_in_frame`),
-// undefined for none — nor for a pointer that is making a drag, which is over the element (Chrome 159 and Firefox 162, their
-// WebDriver's drag), or is captured (pointer.rs `crosses`).
+// undefined for none — nor for a pointer that is captured (pointer.rs `goes_into_frames`). (…one making a drag is in that
+// document too: Chrome 159 and Firefox 162, real input, 2026-12-29; their WebDriver's drag is over the element.)
 fn point_in_frame_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    if !crate::pointer::crosses(&crate::dom::dom(scope).mouse) {
+    if !crate::pointer::goes_into_frames(&crate::dom::dom(scope).mouse) {
         return;
     }
     let cid = crate::dom::realm_id(scope);

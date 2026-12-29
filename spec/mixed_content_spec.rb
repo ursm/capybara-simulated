@@ -1,0 +1,163 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/every_host_local'
+
+# What an https page asks of an http host (Mixed Content §4): an image, an audio or a video over https in its place, and
+# nothing else at all — an image a `srcset` or a `<picture>` selects among that — as Chrome 159 and Firefox 162 have it
+# (2026-12-29). A top-level navigation is none, nor a loopback host's resource, nor what an http loopback page asks for,
+# where the text has that page's context prohibit it as an https one's does. (…the two part on how a WebSocket fails: an
+# `error`, the text's and Firefox's, where Chrome throws.)
+RSpec.describe 'mixed content', :every_host_local do
+  gif = ['47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b'].pack('H*')
+
+  let(:requests) { [] }
+  let(:session) {
+    simulated_session(lambda {|env|
+      requests << "#{env['rack.url_scheme']} #{env['PATH_INFO']}" unless env['PATH_INFO'] == '/'
+      headers = {'access-control-allow-origin' => '*', 'cache-control' => 'no-store', **policy(env['PATH_INFO'])}
+      case env['PATH_INFO']
+      when '/i.gif'   then [200, headers.merge('content-type' => 'image/gif'), [gif]]
+      when '/x.js'    then [200, headers.merge('content-type' => 'text/javascript'), ['']]
+      when '/x.css'   then [200, headers.merge('content-type' => 'text/css'), ['']]
+      when '/sw.js'   then [200, headers.merge('content-type' => 'text/javascript'), ['onfetch = (e) => { if (e.request.url.endsWith("/x")) e.respondWith(new Response("worker")); }']]
+      when '/to.gif'  then [302, headers.merge('location' => 'http://a.test/i.gif'), []]
+      when '/to.html' then [302, headers.merge('location' => 'http://a.test/x.html'), []]
+      else [200, headers.merge('content-type' => 'text/html'), ['<!doctype html><meta charset=utf-8><body>x']]
+      end
+    })
+  }
+
+  def policy(_path) = {}
+
+  # What `js` tells (`say`) in 300ms of a page at `origin`.
+  def told(js, origin = 'https://a.test')
+    session.visit "#{origin}/"
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0], log = [], say = (what) => log.push(what);
+      const heard = (el) => { el.onload = el.onloadedmetadata = () => say('load'); el.onerror = () => say('error'); return el; };
+      const make = (name, members) => document.body.appendChild(heard(Object.assign(document.createElement(name), members)));
+      #{js};
+      setTimeout(() => done(log), 300);
+    JS
+  end
+
+  {
+    'an image'                 => "make('img', {src: 'http://a.test/i.gif'})",
+    'a CORS image'             => "make('img', {crossOrigin: '', src: 'http://a.test/i.gif'})",
+    'an image button'          => "make('input', {type: 'image', src: 'http://a.test/i.gif'})",
+    'a preloaded image'        => "make('link', {rel: 'preload', as: 'image', href: 'http://a.test/i.gif'})",
+    'an image redirected to'   => "make('img', {src: 'https://a.test/to.gif'})"
+  }.each do |what, js|
+    it "asks for #{what} over https" do
+      expect(told(js)).to eq(%w[load])
+      expect(requests - ['https /to.gif']).to eq(['https /i.gif'])
+    end
+  end
+
+  it "asks for a background's image and a video over https" do
+    told("document.body.style.background = 'url(http://a.test/i.gif)'; make('video', {src: 'http://a.test/v.mp4'})")
+    expect(requests).to contain_exactly('https /i.gif', 'https /v.mp4')
+  end
+
+  {
+    'a srcset image'         => ["make('img', {srcset: 'http://a.test/i.gif'})", %w[error]],
+    "a picture's image"      => ["const p = document.createElement('picture'); p.append(heard(Object.assign(new Image(), {src: 'http://a.test/i.gif'}))); document.body.append(p)", %w[error]],
+    'a script'               => ["make('script', {src: 'http://a.test/x.js'})", %w[error]],
+    'a style sheet'          => ["make('link', {rel: 'stylesheet', href: 'http://a.test/x.css'})", %w[error]],
+    'an imported sheet'      => ["make('style', {textContent: '@import \"http://a.test/x.css\";'})", %w[error]],
+    'an object'              => ["make('object', {data: 'http://a.test/x.html'})", %w[error]],
+    'a fetch'                => ["fetch('http://a.test/x').then(() => say('ok'), (e) => say(e.name))", %w[TypeError]],
+    'a no-cors fetch'        => ["fetch('http://a.test/x', {mode: 'no-cors'}).then(() => say('ok'), (e) => say(e.name))", %w[TypeError]],
+    'an XMLHttpRequest'      => ["const x = heard(new XMLHttpRequest()); x.open('GET', 'http://a.test/x'); x.send()", %w[error]],
+    'an EventSource'         => ["const e = new EventSource('http://a.test/x'); e.onerror = () => say('error' + e.readyState)", %w[error2]],
+    'a beacon'               => ["say(navigator.sendBeacon('http://a.test/x', 'b'))", [false]],
+    'a frame'                => ["say(make('iframe', {src: 'http://a.test/x.html'}).contentDocument.URL)", %w[about:blank]]
+  }.each do |what, (js, log)|
+    it "refuses #{what}" do
+      expect(told(js)).to eq(log)
+      expect(requests).to eq([])
+    end
+  end
+
+  it "fetches nothing a redirect leads to, nor in a frame of the page's" do
+    expect(told("fetch('/to.html').then(() => say('ok'), (e) => say(e.name))")).to eq(%w[TypeError])
+    expect(told("const f = make('iframe', {srcdoc: '<p>x</p>'}); f.onload = () => f.contentWindow.fetch('http://a.test/x').then(() => say('ok'), (e) => say(e.name))")).to eq(%w[TypeError])
+    expect(requests).to eq(['https /to.html'])
+  end
+
+  # (…whoever navigates it, the frame stays at the document it is at)
+  {
+    'its container, as it is redirected' => ["make('iframe', {src: '/to.html'})", ['https /to.html'], []],
+    "the page's script"                  => ["f.onload = () => { say('load'); f.onload = () => say('again'); f.contentWindow.location = 'http://a.test/x.html'; }", ['https /in.html'], %w[load]],
+    'a link in it'                       => ["f.onload = () => { say('load'); f.onload = () => say('again'); const a = f.contentDocument.createElement('a'); a.href = 'http://a.test/x.html'; f.contentDocument.body.append(a); a.click(); }", ['https /in.html'], %w[load]],
+    "the page's form"                    => ["f.onload = () => { say('load'); f.onload = () => say('again'); document.body.insertAdjacentHTML('beforeend', '<form target=f action=\"http://a.test/x.html\"></form>'); document.forms[0].submit(); }", ['https /in.html'], %w[load]]
+  }.each do |by, (js, asked, log)|
+    it "refuses a frame navigated by #{by}" do
+      js = "const f = make('iframe', {name: 'f', src: '/in.html'}); #{js}" if js.start_with?('f.')
+      expect(told(js)).to eq(log)
+      expect(requests).to eq(asked)
+    end
+  end
+
+  # (…and shows an image of an IP address, which §4.1 has none upgraded of: Firefox over https, Chrome as it is)
+  it "refuses what a data: worker fetches, and shows an IP address's image" do
+    expect(told(<<~JS)).to contain_exactly('TypeError', 'load')
+      const w = new Worker("data:text/javascript,fetch('http://a.test/x').then(() => postMessage('ok'), (e) => postMessage(e.name))");
+      w.onmessage = (e) => say(e.data);
+      make('img', {src: 'http://192.168.7.7/i.gif'});
+    JS
+    expect(requests).to eq(['https /i.gif'])
+  end
+
+  it 'asks no service worker for it' do
+    session.visit 'https://a.test/'
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      navigator.serviceWorker.register('/sw.js');
+      navigator.serviceWorker.ready.then(() => done(1));
+    JS
+    expect(told("for (const url of ['/x', 'http://a.test/x']) fetch(url).then((r) => r.text()).then(say, (e) => say(e.name))")).to contain_exactly('worker', 'TypeError')
+  end
+
+  # Upgrade Insecure Requests, of an https page's: everything it asks for, its frames' documents too.
+  describe 'under upgrade-insecure-requests' do
+    let(:upgrading) { %w[/] }
+
+    def policy(path) = upgrading.include?(path) ? {'content-security-policy' => 'upgrade-insecure-requests'} : {}
+
+    it 'asks for all of it over https' do
+      expect(told(<<~JS)).to contain_exactly('load', 'load', 'ok')
+        make('script', {src: 'http://a.test/x.js'});
+        make('iframe', {src: 'http://a.test/x.html'});
+        fetch('http://a.test/x').then(() => say('ok'), (e) => say(e.name));
+      JS
+      expect(requests).to contain_exactly('https /x.js', 'https /x.html', 'https /x')
+    end
+
+    # (…whose own document came without the policy)
+    it "asks for a frame's over https too" do
+      expect(told(<<~JS)).to eq(%w[load load ok])
+        const f = make('iframe', {src: '/in.html'});
+        f.onload = () => {
+          say('load');
+          const s = heard(f.contentDocument.createElement('script'));
+          s.addEventListener('load', () => f.contentWindow.fetch('http://a.test/x').then(() => say('ok'), (e) => say(e.name)));
+          s.src = 'http://a.test/x.js';
+          f.contentDocument.body.append(s);
+        };
+      JS
+      expect(requests).to eq(['https /in.html', 'https /x.js', 'https /x'])
+    end
+  end
+
+  it 'navigates the page, asks a loopback host, and asks as an http page does' do
+    expect(told("fetch('http://localhost/x').then(() => say('ok'), (e) => say(e.name))")).to eq(%w[ok])
+    expect(told("make('script', {src: 'http://a.test/x.js'})", 'http://127.0.0.1')).to eq(%w[load])
+    expect(told("make('iframe', {src: 'http://a.test/x.html'})", 'http://127.0.0.1')).to eq(%w[load])
+    session.visit 'https://a.test/'
+    session.execute_script("location.href = 'http://a.test/x.html'")
+    expect(session).to have_current_path('http://a.test/x.html', url: true)
+  end
+end

@@ -308,8 +308,8 @@ RSpec.describe 'User action events', engine_global: true do
     expect(session.evaluate_script('__seen')).to eq([])
   end
 
-  # An in-page drag's dropEffect per event: "none" at dragstart, "copy" over the target, and at dragend the operation
-  # the drop left — its own dropEffect where it was canceled.
+  # An in-page drag's dropEffect per event: "none" at dragstart, "move" over the target (Chrome 159, Firefox 162), and at
+  # dragend the operation the drop left — its own dropEffect where it was canceled.
   it "reports an in-page drag's dropEffect, the drop's at dragend" do
     session.visit '/'
     session.execute_script(<<~JS)
@@ -324,10 +324,10 @@ RSpec.describe 'User action events', engine_global: true do
       src.addEventListener('dragstart', log);
       src.addEventListener('dragend', log);
       z.addEventListener('dragover', (e) => { log(e); e.preventDefault(); });
-      z.addEventListener('drop', (e) => { log(e); e.dataTransfer.dropEffect = 'move'; e.preventDefault(); });
+      z.addEventListener('drop', (e) => { log(e); e.dataTransfer.dropEffect = 'copy'; e.preventDefault(); });
     JS
     session.find('#src').drag_to(session.find('#z'), html5: true)
-    expect(session.evaluate_script('__fx')).to eq(['dragstart none', 'dragover copy', 'dragover copy', 'drop copy', 'dragend move'])
+    expect(session.evaluate_script('__fx')).to eq(['dragstart none', 'dragover move', 'dragover move', 'drop move', 'dragend copy'])
   end
 
   # HTML "clean up after running script" after each callback, inside DOM "inner invoke" — before the current event is

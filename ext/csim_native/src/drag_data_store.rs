@@ -60,6 +60,7 @@ const EFFECTS_ALLOWED: [&str; 9] = ["none", "copy", "copyLink", "copyMove", "lin
 const NONE: u8 = 0; // not IDL
 const COPY: u8 = 1;
 const LINK: u8 = 2;
+const MOVE: u8 = 3;
 
 struct Store {
     mode: Mode,
@@ -178,9 +179,11 @@ impl Store {
         types
     }
     // "Fire a DND event" of `kind`, before it: the store's mode for it, and its dropEffect — "none" for dragstart, drag
-    // and dragleave; for dragenter and dragover the effectAllowed's own (its first choice, "copy" where it allows any,
-    // "link" for a link's drag of none in particular); for drop and dragend the current drag operation.
-    fn begin(&mut self, kind: &str, link: bool) {
+    // and dragleave; for dragenter and dragover the effectAllowed's own (its first choice, "copy" where it allows any, and
+    // "move" where the page left it "uninitialized", whatever is dragged: Chrome 159 and Firefox 162, real input, 2026-12-29,
+    // where HTML has "copy", or "link" for a link's — but of a drag from outside the page, `from_outside`, HTML's); for drop
+    // and dragend the current drag operation.
+    fn begin(&mut self, kind: &str, from_outside: bool) {
         self.mode = match kind {
             "dragstart" => Mode::ReadWrite,
             "drop" => Mode::ReadOnly,
@@ -191,27 +194,29 @@ impl Store {
                 "none" => NONE,
                 "copy" | "copyLink" | "copyMove" | "all" => COPY,
                 "link" | "linkMove" => LINK,
-                "move" => 3,
-                _ if link => LINK,
-                _ => COPY,
+                "uninitialized" if from_outside => COPY,
+                _ => MOVE,
             },
             "drop" | "dragend" => self.operation,
             _ => NONE,
         };
     }
     // …and after it: a dragover canceled makes the current drag operation its dropEffect where its effectAllowed allows
-    // that ("none" otherwise), one not canceled — or a dragleave — makes it "none": the operation a drop happens on; a
-    // drop canceled makes it the drop's dropEffect as it stood after, one not canceled "none" (no editable target takes
-    // a default drop here) — what dragend reports: HTML's "Otherwise, the event is not canceled; … reset the current
-    // drag operation to "none"". Chrome reports the operation of the last `dragover` there ("copy"), Firefox "move"
-    // (real input, 2026-12-09; whatwg/html#8188), which html/editing/dnd/drop/030.html holds. (A dragenter's
-    // cancellation picks the target, no operation.)
-    fn end(&mut self, kind: &str, canceled: bool) {
+    // that ("none" otherwise), one not canceled — or a dragleave — makes it "none", but over what the user edits (`default`),
+    // where the drop inserts what is dragged: "move" of what was selected there (`default` true), else "copy", of the two what
+    // its effectAllowed allows. A drop's leaves it the dropEffect it stood at — what dragend reports — or, neither canceled nor
+    // one that inserts, "none": HTML's "Otherwise, the event is not canceled; … reset the current drag operation to "none"".
+    // Chrome reports the operation of the last `dragover` there, Firefox "move" (real input, 2026-12-09; whatwg/html#8188),
+    // which html/editing/dnd/drop/030.html holds. (A dragenter's cancellation picks the target, no operation.)
+    fn end(&mut self, kind: &str, canceled: bool, default: Option<bool>) {
         self.operation = match kind {
             "dragleave" => NONE,
             "dragover" if canceled && self.allows(self.drop_effect) => self.drop_effect,
-            "dragover" => NONE,
-            "drop" if canceled => self.drop_effect,
+            "dragover" => match default.filter(|_| !canceled) {
+                Some(moves) => [if moves { MOVE } else { COPY }, COPY, MOVE].into_iter().find(|&op| self.allows(op)).unwrap_or(NONE),
+                None => NONE,
+            },
+            "drop" if canceled || default.is_some() => self.drop_effect,
             "drop" => NONE,
             _ => self.operation,
         };
@@ -304,6 +309,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "dragStoreGetData", get_data);
     crate::dom::register(scope, ns, "dragStoreTypes", types);
     crate::dom::register(scope, ns, "dragStoreFiles", files);
+    crate::dom::register(scope, ns, "dragStoreCopyStrings", copy_strings);
     crate::dom::register(scope, ns, "dragStoreEffect", effect);
     crate::dom::register(scope, ns, "dragStoreSetEffect", set_effect);
 }
@@ -475,6 +481,14 @@ fn effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     };
     rv.set(string(scope, value));
 }
+// __dom.dragStoreCopyStrings(to, from): `to`'s strings those `from` holds too, whatever its mode.
+fn copy_strings(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Some(to), Some(from)) = (handle(scope, args.get(0)), handle(scope, args.get(1))) else { return };
+    let strings: Vec<_> = from.store.borrow().items.iter().filter(|i| !i.file).map(|i| (i.kind_type.clone(), i.data.clone())).collect();
+    for (format, data) in strings {
+        to.store.borrow_mut().set_data(&format, data);
+    }
+}
 // __dom.dragStoreSetEffect(store, which, value, force): dropEffect set to one of its values, effectAllowed to one of its
 // own in read/write mode (or `force`: a drag's own starts "uninitialized"); anything else ignored.
 fn set_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -498,28 +512,37 @@ fn set_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 // The drag-and-drop processing model's own use of a drag's store (drag_and_drop.rs), `store` the DataTransfer's: the drag
-// begun — its allowed effects "uninitialized", as HTML starts any drag's; the URL of a link or an image dragged, as the
-// user agent seeds it (`text/uri-list`, and its text); "fire a DND event" before its event and after it (`Store::begin`,
+// begun — its allowed effects "uninitialized", as HTML starts any drag's; what the user agent seeds it with of a selection, a
+// link or an image dragged; "fire a DND event" before its event and after it (`Store::begin`,
 // `Store::end`); the current drag operation none (a canceled `drag`), and whether there is one; the drag over, the store
 // no longer the DataTransfer's.
 pub(crate) fn begin_drag(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) {
     let Some(h) = handle(scope, store) else { return };
     h.store.borrow_mut().effect_allowed = EFFECTS_ALLOWED.len() as u8 - 1;
 }
-pub(crate) fn seed_url(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, url: &str) {
+pub(crate) fn seed(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, strings: Vec<(&str, Vec<u16>)>) {
     let Some(h) = handle(scope, store) else { return };
     let mut store = h.store.borrow_mut();
-    for format in ["text/uri-list", "text/plain"] {
-        store.set_data(&format.encode_utf16().collect::<Vec<u16>>(), url.encode_utf16().collect());
+    for (format, data) in strings.into_iter().filter(|(_, data)| !data.is_empty()) {
+        store.set_data(&format.encode_utf16().collect::<Vec<u16>>(), data);
     }
 }
-pub(crate) fn event_firing(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, link: bool) {
+pub(crate) fn event_firing(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, from_outside: bool) {
     let Some(h) = handle(scope, store) else { return };
-    h.store.borrow_mut().begin(kind, link);
+    h.store.borrow_mut().begin(kind, from_outside);
 }
-pub(crate) fn event_fired(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, canceled: bool) {
-    let Some(h) = handle(scope, store) else { return };
-    h.store.borrow_mut().end(kind, canceled);
+// …whether what is dragged is moved, not copied.
+pub(crate) fn event_fired(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, canceled: bool, default: Option<bool>) -> bool {
+    let Some(h) = handle(scope, store) else { return false };
+    let mut store = h.store.borrow_mut();
+    store.end(kind, canceled, default);
+    store.operation == MOVE
+}
+// …and the string of `format` it holds, whatever its mode: what a drop inserts.
+pub(crate) fn held_text(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, format: &str) -> Vec<u16> {
+    let Some(h) = handle(scope, store) else { return Vec::new() };
+    let store = h.store.borrow();
+    store.items.iter().find(|i| !i.file && is(&i.kind_type, format)).map_or_else(Vec::new, |i| i.data.clone())
 }
 pub(crate) fn no_operation(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) {
     let Some(h) = handle(scope, store) else { return };
@@ -589,19 +612,33 @@ mod tests {
     fn a_drag_operation_follows_its_events() {
         let mut s = store();
         s.effect_allowed = 8;   // uninitialized
-        s.begin("dragover", true);
-        assert_eq!(s.drop_effect, LINK);
+        s.begin("dragover", false);
+        assert_eq!(s.drop_effect, MOVE);
         s.drop_effect = COPY;
-        s.end("dragover", true);
+        s.end("dragover", true, None);
         assert_eq!(s.operation, COPY);
         s.effect_allowed = 6;   // move
-        s.end("dragover", true);
+        s.end("dragover", true, None);
         assert_eq!(s.operation, NONE);
         s.effect_allowed = 7;   // all
-        s.end("dragover", true);
+        s.end("dragover", true, None);
         s.begin("drop", false);
         assert!(s.mode == Mode::ReadOnly && s.drop_effect == COPY);
-        s.end("drop", false);
+        s.end("drop", false, None);
         assert_eq!(s.operation, NONE);
+    }
+
+    #[test]
+    fn a_drop_in_what_the_user_edits_moves_or_copies() {
+        let mut s = store();
+        // (…uninitialized, copy, move, link)
+        for (allowed, moves, op) in [(8, true, MOVE), (8, false, COPY), (1, true, COPY), (6, false, MOVE), (4, true, NONE)] {
+            s.effect_allowed = allowed;
+            s.end("dragover", false, Some(moves));
+            assert_eq!(s.operation, op);
+            s.begin("drop", false);
+            s.end("drop", false, Some(moves));
+            assert_eq!(s.operation, op);
+        }
     }
 }

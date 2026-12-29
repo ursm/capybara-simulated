@@ -649,6 +649,8 @@ pub(crate) struct Csp {
     // What its requests the host makes are checked by (`RequestCheck`), the list's as it is now last: none before a request
     // asks for it.
     checks: Checks,
+    // Whether a document around its own has insecure requests upgraded, as it asked last (`upgrades_insecure_requests`).
+    upgraded_above: bool,
     // Where the script that asked for the request made now was, one made on a task or a microtask after it (`asked_from`).
     asked_from: Option<Place>,
 }
@@ -745,10 +747,11 @@ impl Csp {
     }
     // …the last — none of an empty list.
     fn request_check(&mut self, origin: Option<&Origin>) -> Option<Arc<RequestCheck>> {
-        if self.policies.is_empty() {
+        let upgrades = self.upgraded_above || upgrades_insecure(&self.policies);
+        if self.policies.is_empty() && !upgrades {
             return None;
         }
-        if let Some(current) = self.checks.0.last().filter(|check| Arc::ptr_eq(&check.policies, &self.policies)) {
+        if let Some(current) = self.checks.0.last().filter(|check| check.upgrades == upgrades && Arc::ptr_eq(&check.policies, &self.policies)) {
             return Some(current.clone());
         }
         let mut known = lock(&REQUEST_CHECKS);
@@ -757,6 +760,7 @@ impl Csp {
         let check = Arc::new(RequestCheck {
             number: known.last,
             policies: self.policies.clone(),
+            upgrades,
             origin: origin.cloned(),
             settled: Mutex::default(),
             found: Mutex::new(Some(Vec::new())),
@@ -875,6 +879,8 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
 pub(crate) struct RequestCheck {
     pub(crate) number: u64,
     policies: Arc<Vec<Policy>>,
+    // (…whether its document's insecure requests are upgraded: `upgrades_insecure_requests`)
+    pub(crate) upgrades: bool,
     origin: Option<Origin>,
     // (…by the URL and the destination of the request: a second one of the two, made with no such metadata, is let follow
     // the first's redirects)
@@ -950,6 +956,15 @@ fn keep_submitted(check: Arc<RequestCheck>) {
     let gone = if known.submitted.len() > SUBMITTED { known.submitted.pop_front() } else { None };
     drop(known);
     drop(gone);
+}
+// Whether `policies` have a document's insecure requests upgraded (Upgrade Insecure Requests §3.1) — those of mixed content
+// alone here (mixed_content.rs): an http page's own stay as they are.
+fn upgrades_insecure(policies: &[Policy]) -> bool {
+    policies.iter().any(|p| p.disposition == Disposition::Enforce && p.directive("upgrade-insecure-requests").is_some())
+}
+// …those of the policy container a list serialized is of, a navigation's initiator's.
+pub(crate) fn list_upgrades_insecure(list: &str) -> bool {
+    list.contains("upgrade-insecure-requests") && upgrades_insecure(&parse_list(list))
 }
 impl RequestCheck {
     // Whether the request for `url`, of `destination`, is blocked.
@@ -1083,9 +1098,19 @@ impl RealmArena {
     pub(crate) fn csp_hash_check(&mut self) -> Option<u64> {
         if reports_hash(self, "script") { self.csp_request_check() } else { None }
     }
-    // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy.
+    // Whether the insecure requests of realm `realm`'s document are upgraded, by its own policy or that of a document around it,
+    // which a document of its own origin and URL has too (Upgrade Insecure Requests §3.3; Chrome 159, Firefox 162, 2026-12-29).
+    pub(crate) fn upgrades_insecure_requests(&self, realm: i32) -> bool {
+        std::iter::once(realm).chain(self.ancestor_realms(realm)).any(|r| self.upgrades_by_itself(r))
+    }
+    fn upgrades_by_itself(&self, realm: i32) -> bool {
+        self.realm_state(realm).is_some_and(|s| upgrades_insecure(&s.csp.policies))
+    }
+    // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy, nor
+    // a document around it one that upgrades them.
     pub(crate) fn csp_request_check(&mut self) -> Option<u64> {
-        if self.csp.is_empty() {
+        self.csp.upgraded_above = self.ancestor_realms(self.cur()).into_iter().any(|r| self.upgrades_by_itself(r));
+        if self.csp.is_empty() && !self.csp.upgraded_above {
             return None;
         }
         let origin = self.csp_self_origin();
@@ -1428,15 +1453,21 @@ pub(crate) fn image_shared(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str
     if arena.csp.is_empty() {
         return true;
     }
-    let origin = arena.csp_self_origin();
-    let request = Request { url, destination: "image", ..Request::default() };
-    let policies = &arena.csp.policies;
-    if violated(policies, &request, origin.as_ref(), 0).iter().any(|&(i, _)| policies[i].disposition == Disposition::Enforce) {
+    if image_refused(arena, url) {
         return false;
     }
-    arena.csp.request_blocked(&request, origin.as_ref());
+    let origin = arena.csp_self_origin();
+    arena.csp.request_blocked(&image_request(url), origin.as_ref());
     flush(scope, cid);
     true
+}
+// …whether an enforced policy of the realm entered refuses it, nothing reported.
+pub(crate) fn image_refused(arena: &crate::dom::RealmArena, url: &str) -> bool {
+    let policies = &arena.csp.policies;
+    violated(policies, &image_request(url), arena.csp_self_origin().as_ref(), 0).iter().any(|&(i, _)| policies[i].disposition == Disposition::Enforce)
+}
+fn image_request(url: &str) -> Request<'_> {
+    Request { url, destination: "image", ..Request::default() }
 }
 
 // …a plugin's of no URL, an `<object>`'s or an `<embed>`'s chosen by its `type` alone: "it MUST be blocked if object-src's

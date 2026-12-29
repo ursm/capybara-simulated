@@ -33,11 +33,19 @@ pub(crate) struct Navigation {
     asked: bool,
     // (…and the order it was planned in: `plannedNext`)
     planned: u64,
+    // …and the one under way as it was planned, which goes on where the user declines it (`declined`).
+    before: Option<u64>,
 }
 
 // (…its request the bindings' record of it — action, method, enctype, target, rel, encoding and entries — held as made)
-// (…and the order it was planned in: `plannedNext`)
-pub(crate) struct Submission(v8::Global<v8::Value>, u64);
+pub(crate) struct Submission {
+    request: v8::Global<v8::Value>,
+    // (…as a hyperlink's navigation: `Navigation`)
+    ongoing: u64,
+    asked: bool,
+    planned: u64,
+    before: Option<u64>,
+}
 
 // A navigation of the top-level document its `location` began: its URL; whether it replaces the current entry (a
 // `location.replace`); the realm whose script began it — none for the document's own declarative refresh, whose Referer is
@@ -223,6 +231,9 @@ pub(crate) struct NavigationPlan {
     // Whether the traversal planned ends a navigation of the document that it was not asked of yet — a hyperlink's, a refresh's —
     // and is to be before the traversal asks it in its turn (`traversalEnds`). (…a form's is `submission` still)
     unasked: bool,
+    // …and a window's form's submission it ends, whose `navigation` is told of it, and its document asked of it, ahead of the
+    // traversal (Chrome 159 and Firefox 162: `navigate` twice, `push` and then `traverse`, whichever was begun first).
+    ended: Option<FrameSubmission>,
     // The hyperlink's navigation the host took and is to ask the document of, once what is due before it ran — its number and the
     // order it was planned in (`asks_now`): what one of those tasks begins, or ends, finds it as if planned still.
     taken: Option<(u64, u64)>,
@@ -384,7 +395,11 @@ impl NavigationPlan {
     }
     // (…its document asked whether it may be unloaded for that one all the same, as HTML "navigate" has each navigation ask: Chrome
     // 159 and Firefox 162)
-    pub(crate) fn plan_traversal(&mut self, traversal: Traversal) {
+    // (…a window's form's told and asked of as the host takes the traversal: `end_submission`)
+    pub(crate) fn plan_traversal(&mut self, traversal: Traversal, page: bool) {
+        if !page {
+            self.end_submission();
+        }
         let unasked = self.unasked
             || self.taken.take().is_some()
             || self.navigation.as_ref().is_some_and(|n| !n.asked)
@@ -395,6 +410,9 @@ impl NavigationPlan {
         self.own.traversal = Some(traversal);
         self.own.planned = next_planned();
     }
+    fn end_submission(&mut self) {
+        self.ended = self.own.submission.take().or(self.ended.take());
+    }
     // (…`by_host` one the host applied, which it takes at once: due already)
     pub(crate) fn plan_frame_traversal(&mut self, traversal: FrameTraversal, by_host: bool) {
         let planned = if by_host { 0 } else { next_planned() };
@@ -404,9 +422,19 @@ impl NavigationPlan {
     pub(crate) fn asked(&mut self) {
         self.taken = None;
     }
-    // The order the hyperlink's navigation planned, or taken by the host, that the document is yet to be asked of was planned in, none for none.
-    pub(crate) fn unasked_hyperlink(&self) -> Option<u64> {
-        self.navigation.as_ref().filter(|n| !n.asked).map(|n| n.planned).or(self.taken.map(|(_, planned)| planned))
+    // The order the hyperlink's navigation or the form's submission planned, or the navigation taken by the host, that the
+    // document is yet to be asked of was planned in, none for none.
+    pub(crate) fn unasked_plan(&self) -> Option<u64> {
+        let navigation = self.navigation.as_ref().filter(|n| !n.asked).map(|n| n.planned);
+        let submission = self.submission.as_ref().filter(|s| !s.asked).map(|s| s.planned);
+        navigation.or(submission).or(self.taken.map(|(_, planned)| planned))
+    }
+    // …the submission's, from now on asked of. (…by the host alone: another navigation begun after it ends it unasked,
+    // `asks_now` — Chrome 159 for a `location` and a link, Firefox 162 for a `location`)
+    pub(crate) fn asks_submission_now(&mut self) -> Option<u64> {
+        let submission = self.submission.as_mut().filter(|s| !s.asked)?;
+        submission.asked = true;
+        Some(submission.planned)
     }
     // …and whether a traversal of either kind waits for the host to apply it: those queued after it wait for it, their
     // steps judged from the one it goes to (session_history.rs `applyTraversal`).
@@ -453,9 +481,16 @@ pub(crate) fn declined(arena: &mut crate::dom::RealmArena, cid: i32, planned: u6
         }
         return;
     }
-    plan.navigation.take_if(|n| n.planned == planned);
     if plan.own.planned == planned {
         plan.own.location = None;
+    }
+    let navigation = plan.navigation.take_if(|n| n.planned == planned).map(|n| (n.ongoing, n.before));
+    let submission = plan.submission.take_if(|s| s.planned == planned).map(|s| (s.ongoing, s.before));
+    // (…the navigation whose response is awaited under way again)
+    if let Some((ongoing, Some(before))) = navigation.or(submission) {
+        if crate::session_history::ongoing_navigation_of(arena, cid) == Some(ongoing) {
+            crate::session_history::resume_navigation_of(arena, cid, before);
+        }
     }
 }
 
@@ -465,6 +500,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeNavigation", take_navigation);
     register(scope, ns, "takenAsked", taken_asked);
     register(scope, ns, "takeSubmission", take_submission);
+    register(scope, ns, "declineSubmission", decline_submission);
     register(scope, ns, "plannedSubmission", planned_submission);
     register(scope, ns, "takeDownload", take_download);
     register(scope, ns, "clickPlanned", click_planned);
@@ -504,8 +540,9 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>) -> &'a mut NavigationPlan {
 // hyperlink") is its own or its tree's top, superseding what the page planned before where that is the page's own. None
 // for any other the bindings route before they plan (navigables.rs `linkRoute`): a frame's, which they navigate where
 // they reach it (dom-nodes.js `anchorActivateNavigate`), another top-level traversable's, a new one — made as the link is
-// followed — or one its sandbox keeps it from navigating.
-fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// followed — or one its sandbox keeps it from navigating. -> whether it is planned with another under way, which the host
+// asks of it at the navigation turn as that one's response is awaited (browser.rb `take_frame_navigations_due`).
+fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::navigables::Choice;
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
     let (url, referrer_policy) = (text(scope, 0), text(scope, 2));
@@ -548,13 +585,19 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         arena.navigation_plan.unasked = true;
         return;
     }
-    let ongoing = if page {
-        arena.navigation_plan.supersede();
-        begin_navigation_of(arena, cid, None)
-    } else {
-        0
-    };
-    arena.navigation_plan.navigation = Some(Navigation { url, referrer, container, blob, activated, ongoing, replace, asked: false, planned: next_planned() });
+    let (before, ongoing) = if page { begin_in_plan(arena, cid) } else { (None, 0) };
+    arena.navigation_plan.navigation = Some(Navigation { url, referrer, container, blob, activated, ongoing, replace, asked: false, planned: next_planned(), before });
+    rv.set_bool(before.is_some());
+}
+
+// …begun, what the page of realm `cid` planned before it superseded: the navigation under way until then, and its number.
+fn begin_in_plan(arena: &mut crate::dom::RealmArena, cid: i32) -> (Option<u64>, u64) {
+    // (…that one's own where the one it stands in for was never asked of)
+    let plan = &mut arena.navigation_plan;
+    let stood_for = plan.navigation.as_ref().map(|n| n.before).or(plan.submission.as_ref().map(|s| s.before));
+    plan.supersede();
+    let before = stood_for.unwrap_or_else(|| crate::session_history::ongoing_navigation_of(arena, cid));
+    (before, begin_navigation_of(arena, cid, None))
 }
 
 // …a form's request told whether its realm's window had transient activation as it was submitted.
@@ -619,18 +662,31 @@ fn taken_asked(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
     rv.set_bool(plan(scope).taken.is_none());
 }
 
-// __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.
+// __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null: `prompted` where the
+// document was asked of it already (`ask_of_page_plan`).
 fn take_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(Submission(request, _)) = plan(scope).submission.take() else { return };
-    rv.set(v8::Local::new(scope, request));
+    let Some(Submission { request, asked, .. }) = plan(scope).submission.take() else { return };
+    let request = v8::Local::new(scope, request);
+    if let (true, Ok(object), Some(key)) = (asked, v8::Local::<v8::Object>::try_from(request), v8::String::new(scope, "prompted")) {
+        let value = v8::Boolean::new(scope, true);
+        object.set(scope, key.into(), value.into());
+    }
+    rv.set(request);
 }
 
+// __dom.declineSubmission(): that submission let go, its `navigate` event canceled: the navigation under way before it goes on.
+fn decline_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    if let Some(planned) = arena.navigation_plan.submission.as_ref().map(|s| s.planned) {
+        declined(arena, cid, planned);
+    }
+}
 // __dom.plannedSubmission() -> …that request, planned still.
 fn planned_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(Submission(request, _)) = plan(scope).submission.as_ref() else { return };
-    let request = request.clone();
+    let Some(request) = plan(scope).submission.as_ref().map(|s| s.request.clone()) else { return };
     rv.set(v8::Local::new(scope, request));
 }
 
@@ -874,7 +930,9 @@ fn take_window_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         let arena = &crate::dom::dom(scope).arena;
         let javascript_document = own.location.as_ref().is_some_and(|l| l.document.is_some());
         if own.traversal.is_none() && !javascript_document && arena.window_history(w).is_some_and(|(h, _)| h.queued_replacing()) {
-            realm(scope, w).navigation_plan.unasked |= own.asks();
+            let plan = &mut realm(scope, w).navigation_plan;
+            plan.ended = own.submission.take().or(plan.ended.take());
+            plan.unasked |= own.asks();
             own = Own::default();
         }
         // (…a reload's left planned while a task queued on the window's event loop before it is still to run — which the
@@ -908,12 +966,14 @@ fn take_window_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         if own.traversal.is_some() && crate::location_navigation::ask_of_planned(scope, w).is_none() {
             return;
         }
+        // (…and, of a form's submission it ends, `[window, "ended", formRealm, request, …route_items]`: told, then asked)
+        if let Some(s) = realm(scope, w).navigation_plan.ended.take().filter(|_| own.traversal.is_some()) {
+            let item = window_submission_items(scope, w, "ended", s);
+            items.push(v8::Array::new_with_elements(scope, &item).into());
+        }
         let realm = v8::Integer::new(scope, w).into();
-        if let Some(FrameSubmission { realm: source, request, referrer }) = own.submission.filter(|_| own.location.is_none() && own.reload.is_none()) {
-            // (…a form's: `[window, "submit", formRealm, request, …route_items]`, its own document's or another's)
-            let route = if source == w { Route::SelfTarget } else { Route::Window(w) };
-            let referrer = referrer.taken(&mut crate::dom::dom(scope).arena, source);
-            let item = [[realm, v8::String::new(scope, "submit").unwrap().into()].as_slice(), &routed_items(scope, source, &request, route, &referrer, false)].concat();
+        if let Some(s) = own.submission.filter(|_| own.location.is_none() && own.reload.is_none()) {
+            let item = window_submission_items(scope, w, "submit", s);
             items.push(v8::Array::new_with_elements(scope, &item).into());
             continue;
         }
@@ -946,6 +1006,13 @@ fn take_window_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         items.push(v8::Array::new_with_elements(scope, &item).into());
     }
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// …a form's: `[window, kind, formRealm, request, …route_items]`, its own document's or another's.
+fn window_submission_items<'s>(scope: &mut v8::PinScope<'s, '_>, window: i32, kind: &str, s: FrameSubmission) -> Vec<v8::Local<'s, v8::Value>> {
+    let route = if s.realm == window { Route::SelfTarget } else { Route::Window(window) };
+    let referrer = s.referrer.taken(&mut crate::dom::dom(scope).arena, s.realm);
+    let head = [v8::Integer::new(scope, window).into(), v8::String::new(scope, kind).unwrap().into()];
+    [head.as_slice(), &routed_items(scope, s.realm, &s.request, route, &referrer, false)].concat()
 }
 // …a traversal moving a frame: `["traverse_navigables", by user, step, navigable, entry, same document, …]`
 // (`FrameTraversal`).
@@ -1178,11 +1245,12 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     if arena.is_page(cid) {
         let top = realm(scope, cid);
         // (…to be told and asked of alone while a traversal of it is planned: `plan_traversal`)
-        if !top.navigation_plan.traversal_planned() {
-            top.navigation_plan.supersede();
-            begin_navigation_of(top, cid, None);
+        let (before, ongoing) = if top.navigation_plan.traversal_planned() { (None, 0) } else { begin_in_plan(top, cid) };
+        top.navigation_plan.submission = Some(Submission { request, ongoing, asked: false, planned: next_planned(), before });
+        // (…asked of at the navigation turn, as the response of the navigation under way is awaited: `plan_navigation`)
+        if before.is_some() {
+            rv.set_uint32(FORM_PLANNED_TURN);
         }
-        top.navigation_plan.submission = Some(Submission(request, next_planned()));
         return;
     }
     match route {
@@ -1200,7 +1268,11 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 fn plan_top_level_submission(scope: &mut v8::PinScope<'_, '_>, top: i32, source: i32, request: v8::Global<v8::Value>, referrer: FormReferrer) {
     let arena = realm(scope, top);
     if arena.navigation_plan.traversal_planned() {
-        arena.navigation_plan.unasked = true;
+        if arena.is_page(top) {
+            arena.navigation_plan.unasked = true;
+        } else {
+            arena.navigation_plan.ended = Some(FrameSubmission { realm: source, request, referrer });
+        }
         return;
     }
     arena.navigation_plan.supersede();
@@ -1504,7 +1576,7 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     consider(K::Location, own.location.as_ref().map(|_| own.planned));
     consider(K::Reload, own.reload.as_ref().map(|_| own.planned));
     consider(K::FrameToPage, own.submission.as_ref().map(|_| own.planned));
-    consider(K::Submission, plan.submission.as_ref().filter(|_| !plan.traversal_planned()).map(|s| s.1));
+    consider(K::Submission, plan.submission.as_ref().filter(|_| !plan.traversal_planned()).map(|s| s.planned));
     consider(K::Navigation, plan.navigation.as_ref().map(|n| n.planned));
     rv.set_int32(best.map_or(-1, |b| i32::from(b.1 as u8)));
 }

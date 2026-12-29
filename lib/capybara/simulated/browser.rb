@@ -507,6 +507,8 @@ module Capybara
         # engine's navigation where it stands, with what its host steps read (`run_navigation`).
         @sw_deferred_navigations = []
         @sw_navigations_due      = []
+        # …and those of frames whose response is yet to come in (`AwaitedNavigation`).
+        @awaited_navigations     = []
         # (The service-worker clients — every frame/window and worker client, what a service
         # worker's Clients and an opaque child's inherited controller read — are the engine's
         # registry's, partition `@sw_partition`: sw_note_client. Forgotten when the last worker exits.)
@@ -3719,9 +3721,8 @@ module Capybara
       end
       # …of a request made between two steps of a tick — a frame's navigation a timer of the page's planned, taken as its turn
       # comes (`take_frame_navigations_due`) — the event loops run on within that tick.
-      # (…the other frames' navigations due by then taken meanwhile, whose servers answer as this one is waited for, but none as
-      # one of those waits in turn: a page that navigates a frame again and again would have each nest in the last. That makes a
-      # third frame's wait for the second's, and the first's too where the second's takes longer.)
+      # (…the frames' navigations due by then taken meanwhile, but none as one of those waits in turn — a traversal's, any other
+      # awaiting its response with nothing nested in it: `await_response`)
       private def step_within_tick(ms)
         taking, @taking_frame_navigations = @taking_frame_navigations, @taking_meanwhile
         meanwhile, @taking_meanwhile      = @taking_meanwhile, taking
@@ -3762,12 +3763,13 @@ module Capybara
         result, slept = server_timed_sleeps { yield }
         result.is_a?(Hash) && slept.positive? ? result.merge('slept' => slept) : result
       end
-      # …the block's answer, and what its server's sleeps came to.
-      def server_timed_sleeps
+      # …the block's answer, and what its server's sleeps came to — counted on from `from`, what an earlier hop's of the
+      # same navigation had.
+      def server_timed_sleeps(from = 0.0)
         outer = Thread.current.thread_variable_get(:csim_server_slept)
-        slept = {slept: 0.0}
+        slept = {slept: from}
         Thread.current.thread_variable_set(:csim_server_slept, slept)
-        [yield, slept[:slept]]
+        [yield, slept[:slept] - from]
       ensure
         Thread.current.thread_variable_set(:csim_server_slept, outer)
       end
@@ -3976,6 +3978,7 @@ module Capybara
         (@sw_deferred_navigations + @sw_navigations_due).each {|navigation, _| navigation.close }
         @sw_deferred_navigations.clear
         @sw_navigations_due.clear
+        let_go_of_awaited_navigations
         Native.blob_registry_clear(@blob_window)
         # (…and not the HTTP cache, which a browser's reset keeps: Driver#http_cache)
         # (…the next test's window a new browsing context's, of a group of its own: no origin's agent cluster keyed by a
@@ -4137,7 +4140,8 @@ module Capybara
       # (…an element's of the document of realm `realm`, its request the engine's `plan` of it — subresource_plan.rs — its
       # mode as it says, no-cors too, and its destination — referred by `referrer` where it names one of its own: a CSS
       # image's, its sheet's location)
-      def resource_timing_fetch(url, realm, plan, referrer = nil)
+      # (…`counted` one landing as long after its fetch began as its server took: a track's, a CSS image's)
+      def resource_timing_fetch(url, realm, plan, referrer = nil, counted: false)
         key = resolve_against_current(url.to_s)
         return nil unless key.is_a?(String)
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
@@ -4156,8 +4160,7 @@ module Capybara
           end
           meta
         }
-        # (…a track's landing as long after its fetch began as its server took)
-        dest.to_s == 'track' ? counted_fetch(&fetch) : fetch.call
+        counted ? counted_fetch(&fetch) : fetch.call
       end
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the
@@ -7326,18 +7329,101 @@ module Capybara
       # `host` what its steps read of the navigable it navigates (`NavigationHost`). What its commit returns: a window's
       # next realm, a container's response.
       # A navigation parked on a service worker still activating (`defer`) is kept as it is, to go on once the worker
-      # activates or dies (`consume_sw_deferred_navigations`).
-      private def run_navigation(navigation, host)
-        hop    = host.hop = NavigationHop.new
-        answer = nil
+      # activates or dies (`consume_sw_deferred_navigations`) — and a frame's whose server takes its time, to go on with the
+      # step's `answer` as the event loop comes to its response (`await_response`).
+      private def run_navigation(navigation, host, answer = nil)
+        awaited = false
+        hop     = host.hop ||= NavigationHop.new
         host.times ||= NavigationTimes.new
         while (command = navigation.next(answer, cookie_now))
-          answer = run_navigation_step(navigation, host, hop, *command)
+          answer, slept = navigation_step_timed(navigation, host, hop, *command)
+          next unless slept.positive? && !host.superseded
+
+          await_response navigation, host, answer, slept
+          awaited = true
+          return
         end
         host.result
       ensure
-        close_rack_body(hop.rack_body) if hop&.rack_body
-        navigation.close unless navigation.deferred?
+        unless awaited
+          close_rack_body(hop.rack_body) if hop&.rack_body
+          navigation.close unless navigation.deferred?
+        end
+      end
+      # …a step of it, and how long the server it asked slept — counted, for a navigation its response is awaited of
+      # (`NavigationHost#slept`), the rest's having run on the event loop.
+      private def navigation_step_timed(navigation, host, hop, command, *args)
+        return [run_navigation_step(navigation, host, hop, command, *args), 0.0] unless host.slept && %w[network read_body].include?(command)
+
+        answer, slept = server_timed_sleeps(host.slept) { run_navigation_step(navigation, host, hop, command, *args) }
+        host.slept   += slept
+        [answer, slept]
+      end
+      # A frame's navigation whose response, `answer`, is in at `due` on the window's clock, its server having slept until
+      # then: the event loop runs on meanwhile with nothing nested in it, so that any number of frames' servers answer side by
+      # side, each navigation landing in its own time, and a page or a frame navigated on is so at once (Chrome 159 and Firefox
+      # 162, 2026-12-29). `container` its frame's, by its parent's realm and its handle there, `source` the realm of the
+      # document that made it (`from_document`).
+      AwaitedNavigation = Struct.new(:navigation, :host, :answer, :due, :container, :source)
+      private def await_response(navigation, host, answer, slept)
+        parent    = @runtime.frame_realm_parent(host.realm)
+        container = [parent, frame_container_handle(host.realm, parent)]
+        # (…the real time it took none of a script's)
+        @runtime.call 'agentExcuse', slept
+        @awaited_navigations << AwaitedNavigation.new(navigation, host, answer, @runtime.clock + slept, container, @source_realm)
+        @runtime.call 'responseAwaited', slept
+        nil
+      end
+      # …those whose response is in by now gone on with, in the order they came: none of a frame gone since, and one that a
+      # navigation begun since ended making nothing (navigate.rs `superseded`).
+      private def take_awaited_navigations
+        while (awaited = @awaited_navigations.select {|a| a.due <= @runtime.clock }.min_by(&:due))
+          @awaited_navigations.delete awaited
+          host = awaited.host
+          next let_go_of_awaited_navigation(awaited) unless @runtime.frame_realm_alive?(host.realm)
+
+          begin
+            invalidate_find_cache
+            from_document(awaited.source) { run_navigation(awaited.navigation, host, awaited.answer) }
+          rescue StandardError => e
+            log_console('warn', "frame navigation failed: #{e.message}")
+          ensure
+            frame_navigation_finalized(*awaited.container)
+          end
+        end
+      end
+      # …and those there are waited for as the driver's command that planned them ends, or a poll that ran a task which did: as a
+      # driver of a browser waits for the frames it navigated — a frame of the event loop's at a time, what its tasks plan taken
+      # as they do. (…none that will make nothing, its frame gone or navigated on, and none begun since: a frame that reloads
+      # itself is never done)
+      private def wait_for_awaited_navigations
+        return if @awaited_navigations.empty? || @waiting_for_responses || @ticking || @event_loop_running || !@runtime.at_top_level?
+
+        waited_for = @awaited_navigations.dup
+        begin
+          # (…what the loop's tasks plan taken with it set, waiting in turn for nothing)
+          @waiting_for_responses = true
+          while (due = waited_for.select {|a| @awaited_navigations.include?(a) && awaited_navigation_ongoing?(a) }.map(&:due).min)
+            now = @runtime.clock
+            tick_real_time(step_ms: (due - now).clamp(1, FRAME_STEP_MS).ceil, drain: false)
+            drain_pending_navigation
+            break if @runtime.clock == now
+          end
+        ensure
+          @waiting_for_responses = false
+        end
+      end
+      private def awaited_navigation_ongoing?(awaited) = awaited.navigation.ongoing? && @runtime.frame_realm_alive?(awaited.host.realm)
+      # …all of them let go, their documents gone.
+      private def let_go_of_awaited_navigations
+        @awaited_navigations.each {|awaited| let_go_of_awaited_navigation(awaited) }.clear
+      end
+      private def let_go_of_awaited_navigation(awaited)
+        close_rack_body(awaited.host.hop.rack_body)
+      rescue StandardError => e
+        log_console('warn', "frame navigation failed: #{e.message}")
+      ensure
+        awaited.navigation.close
       end
       # What a navigation's hops hold of the last one's response: its status, headers and body — a Rack one unread
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
@@ -7428,7 +7514,8 @@ module Capybara
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
       # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and
-      # what its commit makes of it — a window's plan, a traversal's form state, a container's sandbox.
+      # what its commit makes of it — a window's plan, a traversal's form state, a container's sandbox — and of one whose
+      # response is awaited (`await_response`) how long its servers have slept, `superseded` one that is to make nothing of it.
       NavigationHost = Struct.new(
         :kind,
         :realm,
@@ -7444,6 +7531,8 @@ module Capybara
         :hop,
         :times,
         :result,
+        :slept,
+        :superseded,
         keyword_init: true
       )
       # One step of it (navigate.rs `Navigation#next`), run: its answer.
@@ -7461,7 +7550,7 @@ module Capybara
           host.started = true
           navigation_prompt(host, *args)
         when 'wait_sw'
-          hop_offered host.times
+          hop_offered host
           sw_activation_awaited(*args)
         when 'defer'
           Native.sw_defer_navigation(@sw_partition)
@@ -7480,7 +7569,7 @@ module Capybara
         when 'awaited' then @runtime.realm_call(host.realm, 'navigationAwaited') == true
         when 'sw_fetch'
           target, request = args
-          sw_host.sw_soft_updating(target, request[:site]) { navigation_worker_hop(hop, host.times, target, request) }
+          sw_host.sw_soft_updating(target, request[:site]) { navigation_worker_hop(hop, host, target, request) }
         when 'network' then navigation_network_hop(hop, host.times, *args)
         when 'kept'
           # (…the response its session history entry kept of a POST: http_cache.rs `Posted`)
@@ -7515,7 +7604,7 @@ module Capybara
           nil
         when 'deferred'
           Native.sw_defer_navigation(@sw_partition)
-          hop_offered host.times
+          hop_offered host
           host.result = {'deferred' => true, 'offered' => host.times.offered_at}
           nil
         when 'commit'
@@ -7530,7 +7619,8 @@ module Capybara
       # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers, URL]`, its body
       # the document's — nil where it falls through to the network, false a network error (`Native.sw_navigation_answer`).
       # Its Rack body before it let go.
-      private def navigation_worker_hop(hop, times, target, request)
+      private def navigation_worker_hop(hop, host, target, request)
+        times = host.times
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = hop.presented = nil
         hop.cached = false
@@ -7538,7 +7628,7 @@ module Capybara
         handle, scope = sw_host.sw_navigation_match(target, request[:site])
         return unless handle
 
-        hop_offered times
+        hop_offered host
         # (…how long it waited since, the worker's window's clock another's than this one's where that is another window)
         waited = navigation_clock - times.offered_at
         asked  = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
@@ -7553,8 +7643,8 @@ module Capybara
         answer && [hop.status, hop.headers, url]
       end
       # …offered to one now, or as its wait for one still activating began.
-      private def hop_offered(times)
-        times.offered navigation_clock, server_slept, Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || 0.0 unless times.waiting?
+      private def hop_offered(host)
+        host.times.offered navigation_clock, host.slept || server_slept, Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || 0.0 unless host.times.waiting?
       end
       # This window's clock, on the scale its agent's messages carry their times on (agent_clock.rs `navigationClock`).
       def navigation_clock = @runtime.call('navigationClock').to_f
@@ -7666,7 +7756,8 @@ module Capybara
         @recent_urls&.clear
         @recent_urls_last_push_at = nil
         @action_url_baseline = nil
-        @navigating = true unless navigation.replay?
+        @navigating       = true unless navigation.replay?
+        @response_awaited = true
         note_url_changes
       end
       # …the opener policy a document of a local scheme it makes inherits (coop.rs `inherited`): of the document that made
@@ -7682,6 +7773,7 @@ module Capybara
       # hop's response, where it made one (`blob` a local scheme's `[type, bytes]` where it is a blob's; `made` what a
       # top-level one's document is made of besides its response, `Step::made`).
       private def navigation_committed(navigation, host, step, blob, made)
+        @response_awaited = false if host.kind == :page
         name, = step
         hop = host.hop if host.hop&.status
         if hop&.rack_body && !%w[document download].include?(name)
@@ -7691,7 +7783,7 @@ module Capybara
         # (…a document's body read as its response was: `read_body`)
         document = hop.document if hop && name == 'document'
         blob &&= {type: blob[0], bytes: blob[1]}
-        navigated = document_navigated(navigation, step, hop, host.times, document, blob)
+        navigated = document_navigated(navigation, step, hop, host, document, blob)
         made[:navigated] = navigated if made
         case host.kind
         when :page
@@ -7704,11 +7796,11 @@ module Capybara
       # …how it came to that document, as the document's timing has it (navigation_timing.rs): its response's body sizes, as
       # it came and as it is read — a local scheme's the one, a worker's too — and its servers' time; none for one no
       # response made.
-      private def document_navigated(navigation, (name, _, payload), hop, times, document, blob)
+      private def document_navigated(navigation, (name, _, payload), hop, host, document, blob)
         body    = document || payload || blob&.fetch(:bytes)
         decoded = body.is_a?(String) ? body.bytesize : 0
-        times   = NavigationTimes.new unless hop
-        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(server_slept), !!hop&.cached, times.worker, times.answer, times.began)
+        times   = hop ? host.times : NavigationTimes.new
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(host.slept || server_slept), !!hop&.cached, times.worker, times.answer, times.began)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -8629,6 +8721,9 @@ module Capybara
         planned = @session_history.take_planned or return false
         url     = planned[:url]
         made    = {initiator: planned[:initiator], user_activated: planned[:activated]}
+        # (…a form's Referer its document's as its task runs, past the one that submitted it: `open_form_window`)
+        referrer, @submission_referrer = @submission_referrer&.call, nil
+        made[:initiator] = made[:initiator].merge(referrer: referrer) if referrer
         if (blob = planned[:blob])
           fail_blob_document(url) unless @driver.respond_to?(:load_blob_document) && @driver.load_blob_document(self, url, *blob)
         elsif url.match?(/\Ablob:/i)
@@ -11243,8 +11338,11 @@ module Capybara
       end
       # A frame navigation taken and finalized — its document made, or none (a 204, a download, a failure): the engine's
       # one transition for it (frame-nav.js `frameNavigationFinalized`), by the container's handle in its parent's document,
-      # taken before the navigation ran (its realm may be another's after).
+      # taken before the navigation ran (its realm may be another's after). (…none of a container a navigation of which still
+      # awaits its response: `take_awaited_navigations`)
       private def frame_navigation_finalized(parent, container)
+        return if @awaited_navigations.any? {|a| a.container == [parent, container] && a.navigation.ongoing? }
+
         frame_realm_host_call(parent, 'frameNavigationFinalizedAt', container) unless parent.nil? || container.to_i.zero?
       rescue StandardError
         nil
@@ -11279,6 +11377,8 @@ module Capybara
             source, spec, *route = plan
             next from_document(source) { submit_routed_form(source, spec, submission_route(*route)) }
           end
+          # (…one a traversal of the window ends, told and asked of all the same: navigation_plan.rs `NavigationPlan::ended`)
+          next ask_of_ended_submission(realm_id, *plan) if kind == 'ended'
 
           # (…a traversal that makes its document again, applied as the page's are)
           next traverse_window(realm_id, *plan) if kind == 'traverse'
@@ -11287,6 +11387,12 @@ module Capybara
         rescue StandardError => e
           log_console('warn', "window realm self-navigation failed: #{e.message}")
         end
+      end
+      private def ask_of_ended_submission(window, source, spec, *route)
+        method, url = form_request(spec, spec['action'].to_s)
+        return unless method && submission_navigates?(source, spec, submission_route(*route), url, method != 'GET')
+
+        @runtime.realm_call window, 'askToUnload', window
       end
       # …one of them — or the driver's own, the user's (`by_user`: Capybara's `visit` / `refresh` in the window, which no
       # document initiates — its request's `Sec-Fetch-Site: none`, an about:blank one's origin a new opaque one, its
@@ -11516,12 +11622,14 @@ module Capybara
         # of the form's own document is at: a frame's form into its sibling goes on as its `location` is set after it)
         @taking_frame_navigations = true
         begin
+          take_awaited_navigations
           # (…a traversal queued with them applied first, the one queue's: what a form after it navigates pushes from its step;
           # what the documents they made planned meanwhile, due already — the settle's step ran its turn — another turn's:
           # the driver waits for it, as it does for any task — in the order they were planned: `take_planned`)
           apply_planned_traversals_before_navigations(at_turn: true)
           take_planned(TURN_PLANS)
-          tell_planned_submission
+          # (…and the page asked of the link or the form that navigates it on as the response of its navigation is awaited)
+          @response_awaited ? ask_of_page_plan : tell_planned_submission
         ensure
           @taking_frame_navigations = false
         end
@@ -11926,7 +12034,7 @@ module Capybara
 
           navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
         when :page
-          submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check)
+          submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check, prompted: spec['prompted'] == true)
         end
       end
       # …whether it goes on, the document told — of a replaced entry only where the form's own isn't completely loaded: a GET's to
@@ -11970,8 +12078,8 @@ module Capybara
       end
       # …into the page: the page's own form navigating it in place, or a frame's (`replace`: `submit_routed_form`). Referred as its route says (`referrer`: the form document's, under its policy or
       # `rel=noreferrer`'s).
-      private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:)
-        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check) }
+      private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:, prompted:)
+        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check, prompted: prompted) }
       end
       # …a `javascript:` action's script run in realm `target`'s document, navigated by realm `realm_id`'s.
       # (…none of a frame realm disposed since it was routed: `realm_call` would run it in the page)
@@ -12020,9 +12128,18 @@ module Capybara
         end
 
         method, url, body, content_type = request
-        @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
+        return unless url
+
+        handle = @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET'))
+        # (…its Referer its document's policy's as its navigation's task runs, which one that submitted it may set after: the
+        # text and Firefox 162, where Chrome 159 has the policy it was submitted under, 2026-12-29)
+        unless route[:referrer][1] == 'no-referrer'
+          document = @worker_host.client_id(realm_id)
+          @driver.window_browser(handle)&.submission_referrer = -> { navigation_source(realm_id)&.fetch(:referrer) if @worker_host.client_id(realm_id) == document }
+        end
         nil
       end
+      attr_writer :submission_referrer
       # A step of the host's that a page's script called for (a host function's), whose failure is no exception of the
       # script's — a browser's script never sees its user agent fail — but the driver command's whose task ran it: kept,
       # the first of them, and raised as that command takes what its task planned (`take_planned`), where the same step
@@ -12110,7 +12227,7 @@ module Capybara
           superseded:   superseded,
           prompted:     prompted
         }) { [sw_may_control_frame_navigation?(realm_id), blob_partition_site(realm_id), sw_replaced_document(realm_id)] }
-        navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, restored: restored))
+        navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, restored: restored, slept: (0.0 unless handling == 'traverse'), superseded: superseded))
       end
       # The frame realm `realm_id`'s navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its entry done with as
       # that says): the document it makes committed — an error document, a viewer's for inline content (a PDF's:
@@ -12271,7 +12388,9 @@ module Capybara
         consume_planned_traversal
         consume_pending_sw_client_nav
         consume_sw_deferred_navigations
+        take_awaited_navigations unless @awaited_navigations.empty?
         take_planned
+        wait_for_awaited_navigations
       end
       # What the documents of this isolate planned taken as the one queue it is, plan by plan in the order it was planned
       # (navigation_plan.rs `plannedNext`): the plan made first taken, the queue asked again — what that one's document
@@ -12307,10 +12426,13 @@ module Capybara
         @runtime.call('navigationsTaken')
         @plans_left = !(kind.negative? ? @runtime.call('plannedNext', ALL_PLANS, 0) : kind).negative?
       end
-      # The page asked whether it may be unloaded for the link it follows, before another navigable whose navigation was planned
-      # first makes its document: the link's is under way by the time that one's response is in (Chrome 159 and Firefox 162,
-      # 2026-12-28).
-      private def ask_of_page_plan = @runtime.call('askOfPagePlan')
+      # The page asked whether it may be unloaded for the link it follows or the form it submits — that one told to its
+      # `navigation` first — before another navigable whose navigation was planned first makes its document: the page's is under
+      # way by the time that one's response is in (Chrome 159 and Firefox 162, 2026-12-28).
+      private def ask_of_page_plan
+        tell_planned_submission
+        @runtime.call 'askOfPagePlan'
+      end
       PLAN_TAKES_MAX = 32
       # …each kind's take of one plan, by the engine's kinds (navigation_plan.rs `TakeKind`, `Native.plan_take_kinds`).
       PLAN_TAKE_STEPS = {
@@ -12535,11 +12657,11 @@ module Capybara
       private def navigate_with(navigation, host)
         return run_navigation(navigation, host) unless host.kind == :page
 
-        prior = @navigating
+        prior, awaited = @navigating, @response_awaited
         begin
           run_navigation(navigation, host)
         ensure
-          @navigating = prior
+          @navigating, @response_awaited = prior, awaited
           if host.started
             note_url_changes
             # No document committed (a download, a raise mid-fetch) → the page that flushed is still live and still means
@@ -12763,8 +12885,9 @@ module Capybara
           },
           # The outgoing page's raced fetches die with its VM (fetch ids are per-VM) — a leg delivering after this point
           # would resolve the NEW page's same-numbered fetch with the old page's response — and its workers, its service
-          # worker clients and its sockets with it.
+          # worker clients and its sockets with it — and the navigations of its frames whose responses were awaited.
           discard:          lambda {
+            let_go_of_awaited_navigations
             @worker_host.races_clear
             terminate_document_workers
             sw_unload_document_clients

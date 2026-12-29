@@ -36,6 +36,17 @@ RSpec.describe 'the time a Referer is taken' do
     end
   end
 
+  # …and a form's into a window of its own, with an opener or without: Chrome sends the policy of its submission to one
+  # without, where Firefox and the text have its task's (2026-12-29).
+  %w[noopener opener].each do |rel|
+    it "sends none for a form into a _blank #{rel} window, the policy set after it" do
+      session.visit '/page'
+      session.execute_script("const f = document.forms[0]; f.target = '_blank'; f.rel = '#{rel}'; setTimeout(() => { #{form}; #{policy} }, 0)")
+      session.evaluate_async_script('setTimeout(arguments[0], 200)')
+      expect(referers.fetch('/x')).to be_nil
+    end
+  end
+
   # …and a frame's as its navigation begins, an XMLHttpRequest's as it is sent: a policy the same task sets after is none of
   # theirs (both, 2026-12-28).
   {

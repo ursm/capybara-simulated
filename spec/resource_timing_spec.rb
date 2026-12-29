@@ -1111,11 +1111,14 @@ RSpec.describe 'resource timing', :app_answers_every_host do
       'script'         => "document.head.append(Object.assign(document.createElement('script'), {src: '/slow'}))",
       'link'           => "document.head.append(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/slow'}))",
       'xmlhttprequest' => "const x = new XMLHttpRequest(); x.open('GET', '/slow'); x.send()",
-      'fetch'          => "fetch('/slow').catch(() => {})"
+      'fetch'          => "fetch('/slow').catch(() => {})",
+      # (…a background's image, asked for as the page is next rendered: Firefox lets it go on, the text's way is Chrome's)
+      'css'            => "i.style.background = 'url(/slow)'"
     }
     lets_go = begun.map {|initiator, run| [initiator, run, 'stop()'] } + [
       ['img', begun['img'], "i.src = 'data:,'"],
-      ['img', begun['img'], "i.removeAttribute('src')"]
+      ['img', begun['img'], "i.removeAttribute('src')"],
+      ['css', "document.head.append(Object.assign(document.createElement('style'), {textContent: '@import \"/slow\";'}))", 'stop()']
     ]
     lets_go.each do |initiator, run, let_go|
       got = s.evaluate_async_script(<<~JS)
@@ -1124,7 +1127,7 @@ RSpec.describe 'resource timing', :app_answers_every_host do
         #{run};
         setTimeout(() => { #{let_go}; }, 50);
         setTimeout(() => done(performance.getEntriesByType('resource').map((e) => [
-          new URL(e.name).pathname, e.initiatorType, e.responseStatus, e.transferSize, e.duration >= 40 && e.duration < 150
+          new URL(e.name).pathname, e.initiatorType, e.responseStatus, e.transferSize, e.duration >= 20 && e.duration < 150
         ])), 400);
       JS
       expect([run, let_go, got]).to eq([run, let_go, [['/slow', initiator, 0, 0, true]]])

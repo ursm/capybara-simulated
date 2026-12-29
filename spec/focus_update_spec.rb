@@ -156,6 +156,25 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script('[document.hasFocus(), log.join()]')).to eq([true, 'win:blur,win:focus'])
   end
 
+  # …and one closing takes none back by a `focus()` in its own `blur` (Chrome 159 and Firefox 162, 2026-12-29).
+  it 'blurs a pop-up that closes, whatever its blur handlers focus' do
+    session.execute_script(<<~JS)
+      const o = document.createElement('button'); o.id = 'o'; o.textContent = 'open';
+      o.onclick = () => { window.w = window.open('/popup', 'pop'); };
+      document.body.append(o);
+    JS
+    session.click_button('open')
+    session.execute_script(<<~JS)
+      const input = w.document.body.appendChild(w.document.createElement('input'));
+      input.focus();
+      for (const [name, target] of [['input', input], ['window', w]]) {
+        for (const type of ['focus', 'blur']) target.addEventListener(type, (e) => { if (e.target === target) { L(name + ':' + type); w.focus(); } });
+      }
+      w.close();
+    JS
+    expect(session.evaluate_async_script('setTimeout(() => arguments[0]([document.hasFocus(), log.join()]), 100)')).to eq([true, 'win:blur,input:blur,window:blur'])
+  end
+
   # "Flush autofocus candidates": "If doc's script-blocking style sheet set is not empty, then return" — the candidate
   # waits for the style sheet and takes the focus at the first rendering update after it.
   it 'holds an autofocus candidate while a style sheet blocks scripts' do

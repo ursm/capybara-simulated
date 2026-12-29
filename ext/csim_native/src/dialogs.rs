@@ -110,6 +110,13 @@ impl RealmArena {
             self.dialog_cleanup_steps(dialog);
         }
         let hovered = self.hover;
+        // (…a focused text control's, `<select>`'s or editing host's asks for a look at what is under a pointer that stays, wherever it was:
+        // Chrome 159 — not for a button's or a checkbox's — and Firefox 162, 2026-12-29)
+        let edited = |&id: &NodeId| self.focus == Some(id) && (crate::pointer::is_text_control(self, id) || self.get(id).is_some_and(|n| n.is_html_named("select")) || self.editing_host(id) == Some(id));
+        if self.pointed.is_some() && leave.iter().any(edited) {
+            self.look_asked = true;
+            self.note_observers();
+        }
         for id in leave {
             self.change_baselines.remove(&id);
             if let Some(bits) = self.get(id).map(|n| n.state & !LEAVING) {

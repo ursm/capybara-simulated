@@ -214,6 +214,13 @@ RSpec.describe 'a pointer that stays' do
       'a dialog shown modally'           => ["document.body.insertAdjacentHTML('beforeend', '<dialog id=d style=\"width: 400px; height: 400px; margin: 0\"></dialog>')", 'd.showModal()', 'd'],
       'a dialog shown'                   => ["document.body.insertAdjacentHTML('beforeend', '<dialog id=d style=\"width: 400px; height: 400px; margin: 0\"></dialog>')", 'd.show()', 'd'],
       'a popover shown and focused in'   => ["s.popover = 'manual'; s.innerHTML = '<input autofocus>'", 's.showPopover()', 's'],
+      # (…a text control, a drop-down or an editing host taken out while it has the focus: Chrome's, which looks for no other
+      # element taken out elsewhere, where Firefox looks for any)
+      'a focused control taken out'      => ["c.innerHTML = '<input>'; c.firstChild.focus()", "a.style.display = 'none'; c.firstChild.remove()", 'under/s'],
+      'a focused drop-down taken out'    => ["c.innerHTML = '<p><select><option>1</select></p>'; c.querySelector('select').focus()", "a.style.display = 'none'; c.firstChild.remove()", 'under/s'],
+      'a focused editing host taken out' => ["c.innerHTML = '<p contenteditable>1</p>'; c.firstChild.focus()", "a.style.display = 'none'; c.firstChild.remove()", 'under/s'],
+      'a focused button taken out'       => ["c.innerHTML = '<button>1</button>'; c.firstChild.focus()", "a.style.display = 'none'; c.firstChild.remove()", 'under/a'],
+      'a control taken out'              => ["c.innerHTML = '<input>'", "a.style.display = 'none'; c.firstChild.remove()", 'under/a'],
       'a fragment targeted'              => ['', "location.hash = 's'", 'under/s'],
       'a popover shown with no focus'    => ["s.popover = 'manual'", 's.showPopover()', 'under/a']
     }.each do |how, (setup, change, there)|
@@ -257,6 +264,13 @@ RSpec.describe 'a pointer that stays' do
         expect(at_rest(change)).to eq('under/a')
         expect(session.evaluate_async_script('frame().then(() => arguments[0](hovered()))')).to eq('under/a')
       end
+    end
+
+    # (…a write that lays nothing out no more than the frame it is in: a tooltip, a class or a state no rule reads)
+    it 'stays as an attribute nothing reads is written' do
+      session.find('#a').hover
+      expect(at_rest("a.animate({translate: ['0px', '200px']}, {duration: 100, fill: 'forwards'})")).to eq('under/a')
+      expect(after_frame("s.title = 'x'; s.className = 'x'; s.dataset.x = 'x'; s.ariaBusy = 'true'")).to eq(%w[under/a under/a])
     end
 
     # (…though a pointer that moves finds what it brings there)

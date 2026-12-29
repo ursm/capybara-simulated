@@ -48,16 +48,16 @@ RSpec.describe 'drag and drop' do
   let(:begun) do
     [
       'pointerdown@src', 'mousedown@src', 'pointermove@src', 'mousemove@src', 'dragstart@src none', 'pointercancel@src',
-      'pointerout@src', 'pointerleave@src', 'pointerleave@body', 'pointerleave@html', 'drag@src none', 'dragenter@src copy',
-      'dragover@src copy'
+      'pointerout@src', 'pointerleave@src', 'pointerleave@body', 'pointerleave@html', 'drag@src none', 'dragenter@src move',
+      'dragover@src move'
     ]
   end
-  let(:over) { ['drag@src none', 'dragenter@dst copy rel=src', 'dragleave@src none rel=dst', 'dragover@dst copy', 'drag@src none', 'dragover@dst copy'] }
+  let(:over) { ['drag@src none', 'dragenter@dst move rel=src', 'dragleave@src none rel=dst', 'dragover@dst move', 'drag@src none', 'dragover@dst move'] }
   let(:back) { ['pointerover@dst', 'mouseout@src', 'mouseover@dst', 'pointermove@dst', 'mousemove@dst'] }
 
   it 'drops where the last dragover was canceled, whatever dragenter was' do
     expect(drag('hooks.dragover = (e) => e.preventDefault()')).to eq(
-      begun + over + ['drop@dst copy', 'dragend@src none'] + back
+      begun + over + ['drop@dst move', 'dragend@src none'] + back
     )
   end
 
@@ -73,7 +73,7 @@ RSpec.describe 'drag and drop' do
   it 'ends the drag with no operation where a drag event is canceled' do
     script = 'hooks.dragover = (e) => e.preventDefault(); hooks.drag = (e) => { if (window.over) e.preventDefault(); }; hooks.dragenter = (e) => { window.over = e.target.id === "dst"; }'
     expect(drag(script)).to eq(
-      begun + ['drag@src none', 'dragenter@dst copy rel=src', 'dragleave@src none rel=dst', 'dragover@dst copy', 'drag@src none', 'dragleave@dst none', 'dragend@src none'] + back
+      begun + ['drag@src none', 'dragenter@dst move rel=src', 'dragleave@src none rel=dst', 'dragover@dst move', 'drag@src none', 'dragleave@dst none', 'dragend@src none'] + back
     )
   end
 
@@ -93,9 +93,9 @@ RSpec.describe 'drag and drop' do
   it 'keeps an element the current target whether or not its dragenter was canceled' do
     expect(drag('hooks.dragover = (e) => { if (e.target.id === "dst") e.preventDefault(); }').grep(/^drag|^drop/)).to eq(
       [
-        'dragstart@src none', 'drag@src none', 'dragenter@src copy', 'dragover@src copy', 'drag@src none',
-        'dragenter@dst copy rel=src', 'dragleave@src none rel=dst', 'dragover@dst copy', 'drag@src none', 'dragover@dst copy',
-        'drop@dst copy', 'dragend@src none'
+        'dragstart@src none', 'drag@src none', 'dragenter@src move', 'dragover@src move', 'drag@src none',
+        'dragenter@dst move rel=src', 'dragleave@src none rel=dst', 'dragover@dst move', 'drag@src none', 'dragover@dst move',
+        'drop@dst move', 'dragend@src none'
       ]
     )
   end
@@ -105,7 +105,7 @@ RSpec.describe 'drag and drop' do
     session.execute_script('hooks.dragover = (e) => e.preventDefault()')
     session.find('#src').drag_to(session.find('#in'))
     log = session.evaluate_script('log').grep(/dragenter|dragleave|drop/)
-    expect(log).to eq(['dragenter@src copy', 'dragenter@in copy rel=src', 'dragleave@src none rel=in', 'drop@in copy'])
+    expect(log).to eq(['dragenter@src move', 'dragenter@in move rel=src', 'dragleave@src none rel=in', 'drop@in move'])
   end
 
   # SortableJS makes its item draggable as it is pressed: what the press drags is asked at the move that begins the drag.
@@ -221,12 +221,12 @@ RSpec.describe 'drag and drop' do
 
   it 'goes on with a drag whose source a listener took out of the document' do
     script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => setTimeout(() => { src.outerHTML = '<div id=placeholder></div>'; })"
-    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
+    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst move', 'dragover@dst move', 'dragover@dst move', 'drop@dst move'])
     script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => { src.outerHTML = '<div id=placeholder></div>'; }"
-    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
+    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst move', 'dragover@dst move', 'dragover@dst move', 'drop@dst move'])
     # (…the current target element before, gone, is the related target all the same: HTML names it, connected or not)
     script = "hooks.dragover = (e) => { e.preventDefault(); if (e.target.id === 'src') src.remove(); }"
-    expect(drag(script).grep(/^dragenter@dst/)).to eq(['dragenter@dst copy rel=src'])
+    expect(drag(script).grep(/^dragenter@dst/)).to eq(['dragenter@dst move rel=src'])
   end
 
   it 'ends a drag its command abandoned — its frame removed under it — and holds no button after' do
@@ -371,17 +371,21 @@ RSpec.describe 'drag and drop' do
     expect(session.evaluate_script('[dt.types.length, dt.getData("text/plain"), dt.items.length]')).to eq([0, '', 0])
   end
 
-  it "seeds a link's drag with its URL, a link's dropEffect its default" do
+  # (…a drag's default dropEffect "move" whatever is dragged, where HTML has "copy", and "link" for a link: Chrome 159, Firefox
+  # 162, real input, 2026-12-29)
+  it "seeds a link's drag with its URL and its markup" do
     session.visit('/')
     session.execute_script(<<~JS)
       src.outerHTML = '<a id="src" href="/there?a=1" style="position:absolute;left:20px;top:50px;width:100px;height:100px">l</a>';
-      hooks.dragstart = (e) => { window.seeded = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text'), [...e.dataTransfer.types]]; };
+      hooks.dragstart = (e) => { window.seeded = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text'), [...e.dataTransfer.types], e.dataTransfer.getData('text/html')]; };
       hooks.dragover = (e) => { window.effect = e.dataTransfer.dropEffect; };
     JS
     session.find('#src').drag_to(session.find('#dst'))
-    url = "http://www.example.com/there?a=1"
-    expect(session.evaluate_script('seeded')).to eq([url, url, ['text/uri-list', 'text/plain']])
-    expect(session.evaluate_script('effect')).to eq('link')
+    url = 'http://www.example.com/there?a=1'
+    *seeded, markup = session.evaluate_script('seeded')
+    expect(seeded).to eq([url, url, %w[text/uri-list text/plain text/html]])
+    expect(markup).to match(/\A<a [^>]*>l<\/a>\z/)
+    expect(session.evaluate_script('effect')).to eq('move')
   end
 
   it "plays the pointer's moves alone where the press was prevented or nothing is draggable" do
@@ -402,8 +406,8 @@ RSpec.describe 'drag and drop' do
     log = drag(script).grep(/timer|dragenter|drop|dragend|^drag@/)
     expect(log).to eq(
       [
-        'timer:dragstart', 'drag@src none', 'dragenter@src copy', 'drag@src none', 'dragenter@dst copy rel=src', 'drag@src none',
-        'timer:dragenter', 'timer:dragenter', 'drop@dst copy', 'dragend@src none', 'timer:drop'
+        'timer:dragstart', 'drag@src none', 'dragenter@src move', 'drag@src none', 'dragenter@dst move rel=src', 'drag@src none',
+        'timer:dragenter', 'timer:dragenter', 'drop@dst move', 'dragend@src none', 'timer:drop'
       ]
     )
   end

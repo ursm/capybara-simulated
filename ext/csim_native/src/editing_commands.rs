@@ -41,6 +41,9 @@ enum Action {
     Cut,
     Copy,
     Paste,
+    // (…a user's drag of a selection: `DRAG_COMMANDS`)
+    DragOut,
+    Drop,
     Html,
     SelectAll,
     // (…a step of the history undone; done again)
@@ -118,13 +121,19 @@ const COMMANDS: [(&str, bool, &str, Action); 40] = [
     ("usecss", false, "", Action::Setting(Setting::UseCss)),
     ("defaultparagraphseparator", false, "", Action::Setting(Setting::Separator)),
 ];
+// …and the two a user's drag of a selection asks, which no script can: what was dragged deleted from where it was, and what the
+// drag holds inserted where it is dropped (drag_and_drop.rs `drop_place`).
+const DRAG_COMMANDS: [(&str, bool, &str, Action); 2] = [("deletebydrag", true, "deleteByDrag", Action::DragOut), ("insertfromdrop", true, "insertFromDrop", Action::Drop)];
 fn command(name: &str) -> Option<&'static (&'static str, bool, &'static str, Action)> {
-    COMMANDS.iter().find(|(c, _, _, _)| c.eq_ignore_ascii_case(name))
+    COMMANDS.iter().chain(&DRAG_COMMANDS).find(|(c, _, _, _)| c.eq_ignore_ascii_case(name))
+}
+fn scripted(name: &str) -> bool {
+    !DRAG_COMMANDS.iter().any(|(c, _, _, _)| c.eq_ignore_ascii_case(name))
 }
 // What `queryCommandSupported` / `queryCommandEnabled` answer of `command`: None for one not carried out — 1 where a
 // text control's selection takes it as well as an editing host's, 0 where only an editing host's.
 pub(crate) fn command_support(name: &str) -> Option<u32> {
-    command(name).map(|&(_, text, _, _)| u32::from(text))
+    command(name).filter(|_| scripted(name)).map(|&(_, text, _, _)| u32::from(text))
 }
 // __dom.commandSupport(command) -> `command_support`, -1 for none.
 fn command_support_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -149,12 +158,13 @@ const TARGET_NONE: u32 = 0;
 const TARGET_CONTROL: u32 = 1;
 const TARGET_HOST: u32 = 2;
 fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active: Option<NodeId>, selection: v8::Local<'_, v8::Value>) -> (u32, Option<NodeId>) {
-    let Some(support) = command_support(name) else { return (TARGET_NONE, None) };
+    let Some(&(_, text, _, action)) = command(name) else { return (TARGET_NONE, None) };
+    let support = u32::from(text);
     let select_all = name.eq_ignore_ascii_case("selectall");
-    let cut = name.eq_ignore_ascii_case("cut");
+    let cut = matches!(action, Action::Cut | Action::DragOut);
     let history = ["undo", "redo"].iter().position(|c| name.eq_ignore_ascii_case(c)).map(|k| k == 1);
     let arena = realm(scope, cid);
-    if command(name).is_some_and(|(_, _, _, action)| matches!(action, Action::Setting(_))) {
+    if matches!(action, Action::Setting(_)) {
         return (TARGET_HOST, None);
     }
     if let Some(control) = typed_control(arena, active) {
@@ -212,7 +222,7 @@ fn command_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let active = crate::dom::nid_arg(scope, &args, 1);
     let cid = crate::dom::realm_id(scope);
     let partition = args.get(3).integer_value(scope).unwrap_or(0) as u64;
-    let allowed = command(&name).is_some_and(|&(_, _, _, action)| clipboard_allowed(scope, cid, action, partition));
+    let allowed = scripted(&name) && command(&name).is_some_and(|&(_, _, _, action)| clipboard_allowed(scope, cid, action, partition));
     let (kind, node) = if allowed { command_target(scope, cid, &name, active, args.get(2)) } else { (TARGET_NONE, None) };
     let items = [v8::Integer::new_from_unsigned(scope, kind).into(), crate::dom::node_value(scope, node)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -257,15 +267,15 @@ const PLAN_PASTED_FRAGMENT: u32 = 32;
 const PLAN_TARGET_RANGES: u32 = 64;
 fn plan_flags(step: u32, action: Action, asked: u32, plaintext: bool, pasted_markup: bool) -> u32 {
     // (…a user's: a clipboard action's edit, or a formatting command a key asks — Control + B — keys.rs `Command`)
-    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::Edit(_) | Action::History { .. });
+    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::DragOut | Action::Drop | Action::Edit(_) | Action::History { .. });
     let html = action == Action::Html;
     (if action == Action::Cut && asked != GESTURE_EDIT { PLAN_WRITE_SELECTION } else { 0 })
         | (if user_edit && step == STEP_HOST && !matches!(action, Action::History { .. }) { PLAN_TARGET_RANGES } else { 0 })
         | (if user_edit { PLAN_BEFORE_INPUT } else { 0 })
-        | (if step == STEP_HOST && action == Action::Paste { PLAN_PASTE_TRANSFER } else { 0 })
+        | (if step == STEP_HOST && matches!(action, Action::Paste | Action::Drop) { PLAN_PASTE_TRANSFER } else { 0 })
         | (if html && (step == STEP_CONTROL || (step == STEP_HOST && plaintext)) { PLAN_MARKUP_TEXT } else { 0 })
         | (if html && step == STEP_HOST && !plaintext { PLAN_MARKUP_FRAGMENT } else { 0 })
-        | (if pasted_markup && step == STEP_HOST && action == Action::Paste && !plaintext { PLAN_PASTED_FRAGMENT } else { 0 })
+        | (if pasted_markup && step == STEP_HOST && matches!(action, Action::Paste | Action::Drop) && !plaintext { PLAN_PASTED_FRAGMENT } else { 0 })
 }
 #[allow(clippy::too_many_arguments)]
 fn command_plan(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, action: Action, active: Option<NodeId>, selection: v8::Local<'_, v8::Value>, has_view: bool, asked: u32, partition: u64) -> (u32, Option<NodeId>) {
@@ -289,7 +299,7 @@ fn command_plan(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, action: 
             let n = arena.get(control).expect("a target is a node");
             let takes = match action {
                 Action::Text | Action::Delete | Action::ForwardDelete | Action::LineBreak | Action::Paragraph => true,
-                Action::Cut | Action::History { .. } => true,
+                Action::Cut | Action::DragOut | Action::Drop | Action::History { .. } => true,
                 Action::Paste => asked >= GESTURE_AFTER_EVENT || arena.selection_applies(n, false),
                 Action::Html => n.is_html_named("textarea") || (n.is_html_named("input") && n.input_has(crate::input_types::FREE_TEXT)),
                 _ => false,
@@ -332,6 +342,8 @@ pub(crate) struct Command {
     value: Vec<u16>,
     asked: u32,
     partition: u64,
+    // Of a drag's command: the editor it is for, and what the drag holds, its markup and its text.
+    drag: Option<(NodeId, [Vec<u16>; 2])>,
     steps: std::collections::VecDeque<CommandStep>,
     last: Option<Asks>,
     // What the command answers once its steps are taken: none while a step's answer decides it.
@@ -391,6 +403,8 @@ impl<'a> Now<'a> {
 fn carry_out(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &Now<'_>) {
     let (step, node) = command_plan(scope, cmd.cid, cmd.name, cmd.action, now.active, now.selection, now.has_view, cmd.asked, cmd.partition);
     let (asked, action) = (cmd.asked, cmd.action);
+    // (…a listener having moved the focus or the selection out of the editor of a drag's command, nothing is left it to do there)
+    let step = if cmd.drag.as_ref().is_some_and(|&(editor, _)| node != Some(editor)) { STEP_NONE } else { step };
     match (step, node) {
         (STEP_CLIPBOARD_EVENT, _) => clipboard_event(scope, cmd, now),
         (STEP_COPY, control) => {
@@ -405,19 +419,23 @@ fn carry_out(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &Now<'_>)
             let arena = realm(scope, cmd.cid);
             let plaintext = step == STEP_HOST && arena.get(node).is_some_and(plaintext_only);
             // What a paste goes on to insert, that the session's clipboard holds: its markup in an editing host that
-            // takes it (an image's, `pasted_image`, where it holds that alone), else its text.
-            let pasting = action == Action::Paste && asked != ASKED_BY_SCRIPT;
-            let markup = if pasting && step == STEP_HOST && !plaintext {
-                let html = crate::system_clipboard::text_of(cmd.partition, "text/html");
-                if html.is_empty() { crate::system_clipboard::pasted_image(cmd.partition).map_or_else(Vec::new, |m| m.encode_utf16().collect()) } else { html }
-            } else {
-                Vec::new()
+            // takes it (an image's, `pasted_image`, where it holds that alone), else its text — and a drop, that the drag does.
+            let pasting = (action == Action::Paste && asked != ASKED_BY_SCRIPT) || action == Action::Drop;
+            let [mut markup, text] = match &cmd.drag {
+                Some((_, held)) => held.clone(),
+                None if pasting => ["text/html", "text/plain"].map(|ty| crate::system_clipboard::text_of(cmd.partition, ty)),
+                None => Default::default(),
             };
+            if step != STEP_HOST || plaintext {
+                markup.clear();
+            } else if markup.is_empty() && action == Action::Paste && pasting {
+                markup = crate::system_clipboard::pasted_image(cmd.partition).map_or_else(Vec::new, |m| m.encode_utf16().collect());
+            }
             let flags = plan_flags(step, action, asked, plaintext, !markup.is_empty());
             let pasted = if !markup.is_empty() {
                 Some(markup)
             } else {
-                Some(crate::system_clipboard::text_of(cmd.partition, "text/plain")).filter(|t| pasting && !t.is_empty())
+                Some(text).filter(|t| pasting && !t.is_empty())
             };
             let transfer = if flags & PLAN_PASTE_TRANSFER != 0 { TRANSFER } else { 0 };
             if flags & PLAN_WRITE_SELECTION != 0 {
@@ -643,9 +661,10 @@ fn set(settings: &mut crate::editing_terms::Settings, setting: Setting, value: &
     }
     true
 }
-// __dom.commandGesture(docNid, command, value, who, partition, activeNid | -1, selection | null, hasView) -> the first
+// __dom.commandGesture(docNid, command, value, who, partition, activeNid | -1, selection | null, hasView, editor, store) -> the first
 // step of `command` carried out in the document — by a script (`BY_SCRIPT`) or by the user's keys — its focused
-// element, its selection's state and whether it has a browsing context given; or what it answers: false for no such
+// element, its selection's state and whether it has a browsing context given — a drag's command with `editor`, the one it is
+// for, and `store`, the drag's data (`DRAG_COMMANDS`); or what it answers: false for no such
 // command, for one with nothing to act on, and for a script's — or a formatting key's — while one of the document's is
 // running (Chrome and Firefox answer false to an `execCommand` a running one's event listeners ask).
 fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -653,17 +672,26 @@ fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let name = args.get(1).to_rust_string_lossy(scope);
     let Some(&(canonical, _, input_type, action)) = command(&name) else { return };
     let by_script = args.get(3).uint32_value(scope) == Some(BY_SCRIPT);
+    if by_script && !scripted(canonical) {
+        return;
+    }
     let clipboard = matches!(action, Action::Cut | Action::Copy | Action::Paste);
+    let dragged = !scripted(canonical);
+    if action != Action::Drop {
+        crate::dom::dom(scope).arena.histories.end_drag();
+    }
     if let Action::Setting(setting) = action {
         let value = args.get(2).to_rust_string_lossy(scope);
         let doc = crate::dom::nid_arg(scope, &args, 0);
         return rv.set_bool(doc.is_some_and(|doc| set(crate::dom::dom(scope).arena.document_states.editing_entry(doc), setting, &value)));
     }
-    let guarded = crate::dom::nid_arg(scope, &args, 0).filter(|_| by_script || !clipboard);
+    let guarded = crate::dom::nid_arg(scope, &args, 0).filter(|_| by_script || !(clipboard || dragged));
     if guarded.is_some_and(|doc| !crate::dom::dom(scope).arena.document_states.command_begin(doc)) {
         return;
     }
     let value = args.get(2);
+    let held = |scope: &mut v8::PinScope<'_, '_>, format: &str| crate::drag_data_store::held_text(scope, args.get(9), format);
+    let drag = crate::dom::nid_arg(scope, &args, 8).filter(|_| dragged).map(|editor| (editor, [held(scope, "text/html"), held(scope, "text/plain")]));
     let mut cmd = Command {
         cid: crate::dom::realm_id(scope),
         guarded,
@@ -673,6 +701,7 @@ fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         value: if value.is_null_or_undefined() { Vec::new() } else { crate::dom::utf16_arg(scope, value) },
         asked: if by_script { ASKED_BY_SCRIPT } else { GESTURE_AFTER_EVENT },
         partition: args.get(4).integer_value(scope).unwrap_or(0) as u64,
+        drag,
         steps: std::collections::VecDeque::new(),
         last: None,
         answer: None,
@@ -889,8 +918,8 @@ fn control_command(arena: &mut RealmArena, id: NodeId, action: Action, input_typ
             edited.changed = changed;
             edited.fire = !typed.is_empty();
         }
-        Action::Cut => {
-            edited.changed = arena.type_text(id, &[], at, Part::Command).0;
+        Action::Cut | Action::DragOut => {
+            edited.changed = arena.type_text(id, &[], at, if action == Action::Cut { Part::Command } else { Part::DragOut }).0;
             arena.mark_change(id, true);
             edited.fire = true;
         }
@@ -904,11 +933,11 @@ fn control_command(arena: &mut RealmArena, id: NodeId, action: Action, input_typ
         _ => {
             // (…a line break a single-line control takes a space, a user's paste's as a script's: Chrome, Firefox)
             let lines = if textarea { std::borrow::Cow::Borrowed(value) } else { crate::text_selection::single_line_text(value) };
-            let (changed, typed) = arena.type_text(id, &lines, at, Part::Command);
+            let (changed, typed) = arena.type_text(id, &lines, at, if action == Action::Drop { Part::Drop } else { Part::Command });
             arena.mark_change(id, true);
             edited.changed = changed;
             match action {
-                Action::Paste => edited.fire = true,
+                Action::Paste | Action::Drop => edited.fire = true,
                 Action::Html if textarea => edited.fire = true,
                 Action::Html => edited.input_type = "insertText",
                 _ => {}
@@ -1008,7 +1037,12 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let (Some(host), Some(selected)) = (crate::dom::nid_arg(scope, &args, 0), selection_arg(scope, &args)) else { return };
     let Some(&(_, _, _, action)) = command(&args.get(5).to_rust_string_lossy(scope)) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(6));
-    let part = if action == Action::Html && value.is_empty() { Part::MarkupDeletion } else { Part::Command };
+    let part = match action {
+        Action::Html if value.is_empty() => Part::MarkupDeletion,
+        Action::DragOut => Part::DragOut,
+        Action::Drop => Part::Drop,
+        _ => Part::Command,
+    };
     crate::edit_history::recorded(scope, selected, part, |scope| edit_of_command(scope, &args, &mut rv, host, selected, action, value));
 }
 // …the selection it is over, its anchor first.
@@ -1026,11 +1060,11 @@ fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
     let (mut fire, mut data, mut caret) = (false, None, Caret::Keep);
     let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     match action {
-        Action::Text | Action::Html | Action::Paste | Action::LineBreak | Action::Paragraph if !(matches!(action, Action::Text | Action::Html) && value.is_empty()) => {
+        Action::Text | Action::Html | Action::Paste | Action::Drop | Action::LineBreak | Action::Paragraph if !(matches!(action, Action::Text | Action::Html) && value.is_empty()) => {
             let kind = match action {
                 Action::LineBreak => crate::editing_insert::LINE_BREAK,
                 Action::Paragraph => crate::editing_insert::PARAGRAPH,
-                Action::Paste | Action::Html => crate::editing_insert::PASTED_TEXT,
+                Action::Paste | Action::Drop | Action::Html => crate::editing_insert::PASTED_TEXT,
                 _ => crate::editing_insert::TEXT,
             };
             if let Some(made) = crate::editing_insert::insertion(scope, caller, steps, a, f, kind, &value) {
@@ -1042,9 +1076,9 @@ fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
                 data = Some(value);
             }
         }
-        Action::Delete | Action::ForwardDelete | Action::Text | Action::Html | Action::Cut => {
+        Action::Delete | Action::ForwardDelete | Action::Text | Action::Html | Action::Cut | Action::DragOut => {
             // (…of a selection, where these ask one: `execCommand('insertText', false, '')` at a caret, none)
-            let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut);
+            let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut | Action::DragOut);
             if !(selection_only && a == f) {
                 if let Some(made) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
                     fire = true;

@@ -15,9 +15,12 @@ RSpec.describe 'the time of beforeunload' do
       requests << env['PATH_INFO']
       body = case env['PATH_INFO']
              when '/start' then "#{logger('bu')}<a id=a href=/x>a</a><form id=f action=/x></form><iframe name=fr src=/f></iframe>"
-             when '/f'     then logger('fbu')
+             when '/f'     then "#{logger('fbu')}f"
              when '/p'     then logger('pbu')
              when '/n'     then "#{logger('nbu')}<script>L('new')</script>"
+             when '/slow'
+               sleep 0.3
+               '/slow'
              when '/ref'   then "<p id=ref>#{env['HTTP_REFERER']}</p>"
              else env['PATH_INFO']
              end
@@ -94,6 +97,37 @@ RSpec.describe 'the time of beforeunload' do
     session.dismiss_confirm { session.execute_script("location.href = '/x'; location.href = '/y'") }
     expect(session).to have_current_path('/x')
     expect(requests).to include('/x')
+    expect(requests).not_to include('/y')
+  end
+
+  # …and so where a navigate listener cancels the later, one whose server takes its time on its way (both, 2026-12-29).
+  {
+    "location.href = '/y'"            => 'location',
+    'a.click()'                       => 'a link',
+    'f.submit()'                      => 'a form',
+    "navigation.navigate('/y')"       => 'navigation.navigate()'
+  }.each do |js, name|
+    it "goes on with a slow navigation where #{name} after it is declined or canceled" do
+      session.find('body').click
+      session.execute_script('let asked = 0; handler = (e) => { if (asked++) e.preventDefault(); }')
+      session.dismiss_confirm { session.execute_script("location.href = '/slow'; setTimeout(() => { #{js} }, 100)") }
+      expect(session).to have_current_path('/slow')
+
+      session.visit('/start')
+      session.execute_script("location.href = '/slow'; setTimeout(() => { navigation.onnavigate = (e) => e.preventDefault(); #{js} }, 100)")
+      expect(session).to have_current_path('/slow')
+      expect(requests & %w[/x /y]).to eq([])
+    end
+  end
+
+  it "goes on with a frame's slow navigation where the user declines another" do
+    session.within_frame('fr') { session.find('body').click }
+    session.execute_script('let asked = 0; frames[0].handler = (e) => { if (asked++) e.preventDefault(); }')
+    session.dismiss_confirm do
+      session.execute_script("frames[0].location = '/slow'; setTimeout(() => { frames[0].location = '/y' }, 100)")
+      session.evaluate_async_script('setTimeout(arguments[0], 200)')
+    end
+    session.within_frame('fr') { expect(session).to have_text('/slow') }
     expect(requests).not_to include('/y')
   end
 
@@ -254,6 +288,8 @@ RSpec.describe 'the time of beforeunload' do
   {
     "open('/n'); a.click()"                                                           => %w[bu fbu new],
     "open('/n', '_blank', 'noopener'); a.click()"                                     => %w[bu fbu new],
+    "const l = a.cloneNode(); Object.assign(l, {href: '/n', target: '_blank', rel: 'opener'}); l.click(); f.submit()" => %w[bu fbu new],
+    "const l = a.cloneNode(); l.href = '/n'; l.target = 'fr'; l.click(); f.submit()"  => %w[fbu bu fbu],
     "const l = a.cloneNode(); l.href = '/n'; l.target = 'fr'; l.click(); a.click()"   => %w[fbu bu fbu]
   }.each do |js, order|
     it "asks before the document of #{js[0, 40]}… is made" do

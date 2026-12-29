@@ -653,6 +653,10 @@ impl NavigationFetch {
     pub(crate) fn target(&self) -> String {
         self.st.borrow().chain.target.clone()
     }
+    // …made of `url` in its place (mixed_content.rs).
+    pub(crate) fn upgrade(&self, url: String) {
+        self.st.borrow_mut().chain.target = url;
+    }
     pub(crate) fn request_method(&self) -> String {
         self.st.borrow().chain.method.clone()
     }
