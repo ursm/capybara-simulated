@@ -32,6 +32,7 @@ RSpec.describe 'subresources loaded beside the page' do
         when /\.vtt$/  then ['text/vtt', "WEBVTT\n"]
         when /\.webm$/ then ['video/webm', webm]
         when /\.js$/   then ['text/javascript', "at('ran')"]
+        when '/slow-import.css' then ['text/css', "@import '/slow.css';"]
         when /\.css$/  then ['text/css', 'body { color: rgb(1, 2, 3) }']
         when /\.ttf$/  then ['font/ttf', font]
         else return [404, {'content-type' => 'text/plain', 'cache-control' => 'no-store'}, ['']]
@@ -467,6 +468,21 @@ RSpec.describe 'subresources loaded beside the page' do
       JS
       expect(logged(s, 2)).to eq(%w[page load]), change
       expect(s.evaluate_script('frames[0].getComputedStyle(frames[0].document.body).color')).to eq('rgb(1, 2, 3)'), change
+    end
+  end
+
+  it 'styles the document a <link> has come to from another, by what its style sheet imports too' do
+    page, frame = 'document', 'frames[0].document'
+    [[frame, page], [page, frame], [page, frame, page], [frame, page, frame]].each do |stays|
+      s = page_with("<body><iframe src='/frame'></iframe>")
+      s.execute_script <<~JS
+        const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/slow-import.css'});
+        #{stays.first}.head.append(link);
+        #{stays.size == 3 ? "setTimeout(() => #{stays[1]}.head.append(link), 50)" : ''};
+        setTimeout(() => { link.onload = () => at('load'); #{stays.last}.head.append(link) }, 600);
+      JS
+      expect(logged(s, 2)).to eq(%w[page load])
+      expect(s.evaluate_script("[document, frames[0].document].map((d) => d.defaultView.getComputedStyle(d.body).color === 'rgb(1, 2, 3)')")).to eq([page, frame].map {|where| where == stays.last }), stays.inspect
     end
   end
 

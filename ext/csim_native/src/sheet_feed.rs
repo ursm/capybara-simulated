@@ -275,10 +275,11 @@ fn fetched_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
     }
     Ok(Some((id, rev)))
 }
-// …`make`'s, and whether it made the sheet anew (its `@import`s, none of a sheet kept, asked for again).
+// …`make`'s, and whether it made the sheet anew (its `@import`s, none of a sheet kept, asked for again) — as it did where the
+// owner's was another realm's, whatever its id, which is of that realm's store.
 type Made = Option<(u32, u32, Vec<(String, Option<String>)>)>;
 fn made_anew(scope: &mut v8::PinScope<'_, '_>, cid: i32, owner: NodeId, make: impl FnOnce(&mut v8::PinScope<'_, '_>) -> Made) -> (Made, bool) {
-    let had = realm(scope, cid).made_sheets.get(&owner).map(|m| (m.id, m.rev));
+    let had = realm(scope, cid).made_sheets.get(&owner).filter(|m| m.realm == cid).map(|m| (m.id, m.rev));
     let made = make(scope);
     let anew = made.as_ref().is_some_and(|(id, rev, _)| had != Some((*id, *rev)));
     (made, anew)
