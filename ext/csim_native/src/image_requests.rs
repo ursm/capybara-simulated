@@ -47,6 +47,8 @@ struct Request {
     // Whether it has come to no image with nothing fetched — a policy blocks it, its scheme is none that fetches, its `blob:`
     // URL is gone: `complete` as it is made, ahead of its `error`'s task (Chrome 159 and Firefox 162, 2026-12-28).
     refused: bool,
+    // Whether it is of a source a change of the environment selected (`react`), which fires no `error`.
+    reacting: bool,
     // The load gate its response's task is (its realm, its number), which an abort of it lets go of (`drop_gates`).
     gate: Option<(i32, u32)>,
 }
@@ -65,7 +67,7 @@ enum Entry {
 
 impl Request {
     fn new(id: u32, url: String, density: f64) -> Request {
-        Request { id, url, asked: (0, NO_CORS), density, state: State::Unavailable, data: None, key: None, landed: None, lazy: false, refused: false, gate: None }
+        Request { id, url, asked: (0, NO_CORS), density, state: State::Unavailable, data: None, key: None, landed: None, lazy: false, refused: false, reacting: false, gate: None }
     }
 }
 
@@ -539,6 +541,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "imagesAwaitStable", await_stable);
     crate::dom::register(scope, ns, "imageFetchLand", fetch_land);
     crate::dom::register(scope, ns, "imageLazyResume", lazy_resume);
+    crate::dom::register(scope, ns, "imagesReact", react_op);
     crate::dom::register(scope, ns, "takePictureImages", take_picture_images);
 }
 
@@ -637,10 +640,9 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
 }
 // …and "selecting an image source" at the stable state: an `<img>`'s picture's selected `<source>`'s candidates, or its
 // own `srcset`'s, over its `src` (image_source.rs `select`, a `media` and a `sizes` judged on its realm's viewport) — with
-// the pixel density of the one chosen — the others' own.
+// the pixel density of the one chosen — an image's preload's `<link>`'s `imagesrcset`'s — the others' own.
 pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<(String, f64)> {
-    let kind = crate::dom::realm(scope, cid).get(id).and_then(kind_of)?;
-    if kind != Kind::Img {
+    if let Some(kind) = crate::dom::realm(scope, cid).get(id).and_then(kind_of).filter(|kind| *kind != Kind::Img) {
         return own_source(crate::dom::realm(scope, cid), id, kind).map(|s| (s, 1.0));
     }
     // (…again once a face its `sizes` was measured without, an `lh`'s, is told)
@@ -814,6 +816,15 @@ fn obtained(scope: &mut v8::PinScope<'_, '_>, realm: i32, mode: Mode, url: Strin
         crate::dom::dom(scope).arena.share_image(realm, mode, url.clone(), shared);
     }
     crate::dom::dom(scope).arena.available_images.add(realm, mode, url, data);
+}
+// The image at `url`, whose bytes are `bytes`, which realm `cid`'s document is of (media_document.rs) in that list, for the
+// `<img>` it is shown in: its natural size, none where they are no image.
+pub(crate) fn image_of_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, bytes: &[u8]) -> Option<[u32; 2]> {
+    let bitmap = crate::subresource_obtain::decode_image(bytes)?;
+    let data = data_of(scope, bitmap, false);
+    let size = data.size;
+    obtained(scope, cid, NO_CORS, url.to_owned(), data);
+    Some(size)
 }
 // The CORS mode of the request of an image CSS names (subresource_plan.rs), as an image element's `crossorigin` has it.
 pub(crate) fn css_mode(kind: u32) -> Mode {
@@ -1039,6 +1050,11 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     let r = arena.image_mut(id);
     r.stable = update;
     let again = std::mem::take(&mut r.again);
+    take_source(scope, cid, id, host, (again, false));
+}
+// …the source the element selects taken — `again` where what is coming of it is outdated, `reacting` where it is a change of
+// the environment that has it selected (`react`).
+fn take_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Local<'_, v8::Function>, (again, reacting): (bool, bool)) {
     let Some(doc) = crate::dom::node_document(scope, id) else { return };
     if !crate::dom::realm(scope, cid).document_fully_active(doc) {
         // (…what its document was fetching for it dropped, where it was adopted with an update awaited; one with none goes on
@@ -1052,7 +1068,7 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     let arena = crate::dom::realm(scope, cid);
     let Some((source, density)) = selected.filter(|(s, _)| !s.is_empty()) else {
         let img = arena.get(id).and_then(kind_of) == Some(Kind::Img);
-        let fires = img && arena.get(id).is_some_and(|n| n.plain_attr("src").is_some());
+        let fires = img && !reacting && arena.get(id).is_some_and(|n| n.plain_attr("src").is_some());
         abort_all(scope, cid, id, if img { State::Broken } else { State::Unavailable });
         if fires {
             let load = crate::dom::realm(scope, cid).image_mut(id).current.id;
@@ -1061,6 +1077,9 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
         return;
     };
     let Some(url) = arena.parse_document_url(doc, &source).map(|u| u.href().to_owned()) else {
+        if reacting {
+            return;
+        }
         abort_all(scope, cid, id, State::Broken);
         let r = crate::dom::realm(scope, cid).image_mut(id);
         r.current.url = source;
@@ -1068,6 +1087,9 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
         queue_task(scope, id, load, Task::Error, 0.0);
         return;
     };
+    if reacting && arena.image(id).is_some_and(|r| r.current.url == url && r.current.state != State::Unavailable) {
+        return keep_shown(scope, cid, id, density);
+    }
     let key = list_key(arena, id, &url);
     let available = key.and_then(|mode| Some((mode, available(scope, cid, mode, &url, host)?)));
     let arena = crate::dom::realm(scope, cid);
@@ -1093,6 +1115,7 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     let mut request = r.make(url.clone(), density);
     request.key = key;
     request.asked = asked;
+    request.reacting = reacting;
     let load = request.id;
     if r.current.state == State::Complete {
         let old = r.pending.replace(request);
@@ -1120,6 +1143,69 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     }
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
+// HTML "react to environment changes": the source each `<img>` of the calling realm's document that uses `srcset` or
+// `<picture>` selects now taken, in the synchronous section's place at the rendering update's media queries (its `media` and
+// its `sizes` ask what they do: `GEN_MEDIA`) — or, `sized`, of those whose `sizes` is `auto`, once laid out, their widths
+// having changed. One whose update awaits its stable state, or whose load is put off, selects then.
+// (…as Chrome 159 and Firefox 162 do, measured 2026-12-30: one with a request pending selects all the same, where HTML
+// returns; one that selects no source any more has no image, where HTML keeps the old; one of the same image under another
+// density fires no `load`; and an image that can't be had takes the place of the old one — with no `error`, as in HTML and
+// Chrome. The old one is shown until the new one is in, as in HTML and Firefox)
+// __dom.imagesReact(sized, host)
+fn react_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let sized = args.get(0).is_true();
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
+    let cid = crate::dom::realm_id(scope);
+    let arena = crate::dom::realm(scope, cid);
+    let mut images: Vec<NodeId> = if sized {
+        let mut auto = std::mem::take(&mut arena.auto_sized_images);
+        auto.retain(|&(el, _)| arena.get(el).is_some() && crate::image_source::allows_auto_sizes(arena, el));
+        let width = |el| crate::geometry::rendered_box(arena, el).map_or(0.0, |b| b[2]);
+        let moved = auto.iter_mut().filter(|(el, _)| arena.get(*el).is_some_and(|n| n.realm == cid));
+        let moved = moved.filter_map(|(el, was)| (std::mem::replace(was, width(*el)) != width(*el)).then_some(*el)).collect();
+        arena.auto_sized_images = auto;
+        moved
+    } else {
+        let media = arena.generations.get(crate::dom::GEN_MEDIA);
+        arena.images_media = media;
+        arena.responsive_images(cid).collect()
+    };
+    // (…in the order they were made in, one in no tree among them)
+    images.sort_unstable_by_key(|id| (id.idx, id.generation));
+    for id in images {
+        react(scope, cid, id, host);
+    }
+}
+fn react(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Local<'_, v8::Function>) {
+    let arena = crate::dom::realm(scope, cid);
+    let selects_later = arena.image(id).is_none_or(|r| r.stable != r.update) || arena.lazy_images.iter().any(|&(el, _)| el == id);
+    if !selects_later {
+        take_source(scope, cid, id, host, (false, true));
+    }
+}
+// …the image shown kept, its source's density `density` now: what was pending for another source aborted.
+fn keep_shown(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, density: f64) {
+    let arena = crate::dom::realm(scope, cid);
+    let r = arena.image_mut(id);
+    let pending = r.pending.take();
+    if std::mem::replace(&mut r.current.density, density) != density {
+        let data = r.current.data.clone();
+        arena.show(id, data.as_ref());
+    }
+    abort(scope, cid, id, pending);
+}
+impl RealmArena {
+    // The images of realm `cid`'s document that use `srcset` or `<picture>`.
+    fn responsive_images(&self, cid: i32) -> impl Iterator<Item = NodeId> + '_ {
+        let here = move |id: &NodeId| self.get(*id).is_some_and(|n| n.realm == cid && n.is_html_named("img"));
+        self.images.keys().copied().filter(here).filter(|&id| uses_srcset_or_picture(self, id))
+    }
+    // Whether one of them has the environment it selected its source by changed since (`react_op`).
+    pub(crate) fn images_react_due(&self, cid: i32) -> bool {
+        let moved = self.realm_state(cid).is_some_and(|s| s.images_media != s.generations.get(crate::dom::GEN_MEDIA));
+        moved && self.responsive_images(cid).next().is_some()
+    }
+}
 // HTML's "will lazy load element steps" of an `<img>` in document `doc`: its `loading` in the Lazy state, but where that
 // document's scripts don't run — and where one put off has been resumed (`ImageRequest::resumed`).
 fn lazy(arena: &RealmArena, id: NodeId, doc: NodeId) -> bool {
@@ -1140,6 +1226,11 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
     let Some(at) = arena.lazy_images.iter().position(|&(el, _)| el == id) else { return };
     let (_, load) = arena.lazy_images.remove(at);
     arena.image_mut(id).resumed = true;
+    if crate::image_source::allows_auto_sizes(arena, id) {
+        let width = crate::geometry::rendered_box(arena, id).map_or(0.0, |b| b[2]);
+        arena.auto_sized_images.retain(|&(el, _)| el != id);
+        arena.auto_sized_images.push((id, width));
+    }
     let reselected = if uses_srcset_or_picture(arena, id) { select_source(scope, cid, id) } else { None };
     if let (Some((source, density)), Some(doc)) = (reselected, crate::dom::node_document(scope, id)) {
         let arena = crate::dom::realm(scope, cid);
@@ -1168,6 +1259,10 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
 const LAZY_SCROLL_MARGIN: f64 = 1250.0;
 
 impl RealmArena {
+    // Whether an image of realm `cid`'s document had its source selected by its laid-out width.
+    fn auto_sized(&self, cid: i32) -> bool {
+        self.auto_sized_images.iter().any(|&(el, _)| self.get(el).is_some_and(|n| n.realm == cid))
+    }
     // Whether an image or a frame of realm `of`'s document — or, None, of any document's, a frame's among them — has a load
     // its lazy loading put off.
     pub(crate) fn lazy_pending(&self, of: Option<i32>) -> bool {
@@ -1188,11 +1283,13 @@ pub(crate) fn lazy_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, loads: Vec<No
     due.retain(|&el| crate::intersection::observe_in_top_viewport(scope, el, &NO_MARGIN, &margin, &[0.0], &kept).is_some_and(|(seen, _)| seen.intersection.is_some()));
     due
 }
-// __dom.lazyLoadsPending() -> whether one of the calling realm's document has (`lazy_pending`): what the rendering update
-// asks before it lays out to resume one (dom-nodes.js `resumeLazyLoads`).
+// __dom.lazyLoadsPending() -> whether one of the calling realm's document has (`lazy_pending`), or an image of it whose
+// `sizes` is `auto` may have another width: what the rendering update asks before it lays out to resume one (dom-nodes.js
+// `resumeLazyLoads`).
 fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
-    rv.set_bool(crate::dom::realm(scope, cid).lazy_pending(Some(cid)));
+    let arena = crate::dom::realm(scope, cid);
+    rv.set_bool(arena.lazy_pending(Some(cid)) || arena.auto_sized(cid));
 }
 // __dom.imageLazyResume(host) — at the rendering update, its layout current: the lazy load intersection observer's steps
 // for the calling realm's lazy images — each due now (`lazy_due`) its fetch made (`resume`); one gone, or whose request a
@@ -1428,6 +1525,7 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let Some(task) = [Task::Landed, Task::Available, Task::Error, Task::Cancelled].into_iter().find(|&k| k as u32 == t) else { return };
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(r) = arena.images.get_mut(&id).filter(|r| r.live(load)) else { return };
+    let quiet = r.request(load).is_some_and(|r| r.reacting);
     let loaded = match task {
         Task::Available => true,
         Task::Error => false,
@@ -1486,6 +1584,9 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         return;
     }
     settle_decodes(scope, el, loaded, "");
+    if quiet && !loaded {
+        return;
+    }
     let ty = v8::String::new(scope, if loaded { "load" } else { "error" }).map_or_else(|| v8::undefined(scope).into(), Into::into);
     let no = v8::Boolean::new(scope, false).into();
     crate::dom::call_host_step(scope, "fireSimpleEvent", &[el, ty, no]);

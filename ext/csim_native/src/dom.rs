@@ -398,9 +398,9 @@ pub(crate) const STATE_UPGRADED: u32 = 1 << 18;
 pub(crate) const STATE_XML_DOCUMENT: u32 = 1 << 19;
 // …and that its design mode is enabled (HTML §6.8.2 `designMode`): its document element an editing host.
 pub(crate) const STATE_DESIGN_MODE: u32 = 1 << 20;
-// …and, on a `<link>`, that it is a preload it obtained nothing of because its `media` did not match, which a change of
-// that obtains (link_resource.rs `link_plan`) — the engine's alone: no binding reads it (`linkMediaSkipped` answers it).
-pub(crate) const STATE_LINK_MEDIA_SKIPPED: u32 = 1 << 21;
+// …and, on a `<link>`, that it is a preload it obtained nothing of because its `media` or its `type` did not match, which a
+// change of that obtains (link_resource.rs `link_plan`) — the engine's alone: no binding reads it (`linkSkipped` answers it).
+pub(crate) const STATE_LINK_SKIPPED: u32 = 1 << 21;
 // …and, on an `<object>`, that it shows its fallback content as its processing last ended (HTML's object processing
 // model: "fallback"): its resource failed to load, or it has none to process (plugins.rs `shows`).
 pub(crate) const STATE_OBJECT_FALLBACK: u32 = 1 << 22;
@@ -661,6 +661,11 @@ impl NodeData {
                 }
             }
         }
+    }
+
+    // …of an element the engine makes: an attribute in no namespace, none of whose write's steps run.
+    pub(crate) fn set_attribute(&mut self, name: &str, value: &str) {
+        self.set_attr_full(name, value.to_owned(), None);
     }
 
     // An element's namespace, exactly (the empty one for none).
@@ -1145,6 +1150,8 @@ pub(crate) struct RealmArena {
     pub(crate) available_images: crate::image_requests::AvailableImages,
     pub(crate) coming_images: crate::image_requests::ComingImages,
     pub(crate) lazy_images: Vec<(NodeId, u32)>,
+    // …and the images whose `sizes` is `auto`, resumed, each with the width it had as its source was last selected.
+    pub(crate) auto_sized_images: Vec<(NodeId, f64)>,
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
     pub(crate) video_frames: rustc_hash::FxHashMap<NodeId, crate::image_requests::Pixels>,
@@ -1413,6 +1420,8 @@ pub(crate) struct RealmState {
     pub(crate) window_indices: crate::window_indices::WindowIndices,
     // Its window viewport and its resize steps' (viewport.rs).
     pub(crate) window_viewport: crate::viewport::Viewport,
+    // The media generation (`GEN_MEDIA`) its images selected their sources by (image_requests.rs `react_op`).
+    pub(crate) images_media: u32,
     // What its navigator says of the user agent (navigator.rs).
     pub(crate) navigator: crate::navigator::Navigator,
     // Its Geolocation's watch ids and cached position (geolocation.rs).
@@ -1537,6 +1546,10 @@ pub(crate) struct RealmState {
     pub(crate) location: crate::realm_location::RealmLocation,
     // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
     pub(crate) csp: crate::csp::Csp,
+    // …the list set aside while a media document's elements are made (media_document.rs).
+    pub(crate) media_document_csp: Option<crate::csp::Csp>,
+    // …and its response's URL and body, for the element it is shown in to take.
+    pub(crate) media_document_body: Option<(String, Vec<u8>)>,
     // The endpoints its response named for its reports (reporting.rs).
     pub(crate) reporting: crate::reporting::Reporting,
     // …and that response's status, a document's.
@@ -2437,6 +2450,7 @@ impl RealmArena {
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)
         self.navigation_plan = Default::default();
         self.laid_out_at = None;
+        self.images_media = self.generations.get(GEN_MEDIA);
         self.layout_counts = Default::default();
         self.generations.set(GEN_CONTAINERS, 0);
         self.form_facts.get_mut().clear();
@@ -4303,6 +4317,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::autofocus::install(scope, ns);
     crate::sheet_owners::install(scope, ns);
     crate::link_resource::install(scope, ns);
+    crate::link_header::install(scope, ns);
     crate::link_loads::install(scope, ns);
     crate::css_attributes::install(scope, ns);
     crate::blob_urls::install(scope, ns);
@@ -4347,6 +4362,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::typed_om::install(scope, ns);
     crate::registered_properties::install(scope, ns);
     crate::mime::install(scope, ns);
+    crate::media_document::install(scope, ns);
     crate::font_faces::install(scope, ns);
     crate::canvas::install(scope, ns);
     crate::canvas_state::install(scope, ns);

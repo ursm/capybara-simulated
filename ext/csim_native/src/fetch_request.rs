@@ -134,12 +134,11 @@ pub(crate) fn header_record<'s>(scope: &mut v8::PinScope<'s, '_>, headers: &[(Ve
         headers.iter().filter_map(|(name, value)| Some((latin1(scope, name)?, latin1(scope, value)?))).collect();
     null_proto_record(scope, &fields)
 }
-// …or each a text the host sends as its UTF-8 bytes (an EventSource's `Last-Event-ID`: HTML "the last event ID string,
-// encoded as UTF-8").
+// …or each a text, sent as its UTF-8 bytes (an EventSource's `Last-Event-ID`: HTML "the last event ID string, encoded as
+// UTF-8").
 fn text_header_record<'s>(scope: &mut v8::PinScope<'s, '_>, headers: &[(&str, &str)]) -> v8::Local<'s, v8::Value> {
-    let fields: Vec<(v8::Local<v8::String>, v8::Local<v8::String>)> =
-        headers.iter().filter_map(|(name, value)| Some((v8::String::new(scope, name)?, v8::String::new(scope, value)?))).collect();
-    null_proto_record(scope, &fields)
+    let headers: Vec<(Vec<u8>, Vec<u8>)> = headers.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect();
+    header_record(scope, &headers)
 }
 fn null_proto_record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(v8::Local<'s, v8::String>, v8::Local<'s, v8::String>)]) -> v8::Local<'s, v8::Value> {
     let null = v8::null(scope).into();
@@ -189,11 +188,11 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Valu
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.fetchRequest(source, headers, challenge, controller, host) -> [route, request, worker, preloaded, wait]: the request of
+// __dom.fetchRequest(source, headers, challenge, controller, host, streamed) -> [route, request, worker, preloaded, wait]: the request of
 // `source` — a Request's state (`RequestStateBase`) or an XHR's (`XhrBase`) — its author's `headers` (a header list),
 // `challenge` the credentials an XHR's open() brought (null none), `controller` the handle of the service worker
 // controlling the calling realm (0 none), `host` the steps of the engine's own fetches (a preload's fetch runs through
-// them): the leg that answers it (`ROUTE_*`); the host's description of it (browser.rb `rack_fetch_request`: its referrer
+// them), `streamed` whether its body is a stream's: the leg that answers it (`ROUTE_*`); the host's description of it (browser.rb `rack_fetch_request`: its referrer
 // the source, undefined for its client's); the number of its chain of hops through the controlling service worker, which
 // the calling realm keeps (sw_request.rs `SwChain`: each hop's fetch event's request, its referrer the one its policy
 // sends; undefined but for a request a service worker answers);
@@ -215,6 +214,7 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let headers = wire_headers(&list.borrow(), &request.destination, challenge.as_deref());
     let controlled = args.get(3).int32_value(scope).unwrap_or(0) != 0;
     let host = v8::Local::<v8::Function>::try_from(args.get(4)).ok();
+    let body_streamed = args.get(5).is_true();
 
     let client = Client::of(&mut dom(scope).arena, cid);
     let policy = if request.referrer_policy.is_empty() { client.policy } else { &request.referrer_policy };
@@ -231,7 +231,7 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         crate::fetch_rules::request_route(&request.url, &request.mode, &client.origin, controlled && !mixed, request.keepalive)
     };
 
-    let fields = vec![
+    let mut fields = vec![
         ("method", text(scope, &request.method)),
         ("url", text(scope, &request.url)),
         ("headers", header_record(scope, &headers)),
@@ -249,6 +249,10 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         ("corsPreflight", flag(scope, request.use_cors_preflight)),
         ("navDest", optional(scope, Some(request.destination.as_str()).filter(|d| !d.is_empty()))),
     ];
+    // (…told of a stream's alone: each member more is a string and a value more for the host to read of every request)
+    if body_streamed {
+        fields.push(("bodyStreamed", flag(scope, true)));
+    }
     let described = host_record(scope, fields, &client);
     // (…the chain of hops through the worker where one answers it: sw_request.rs `SwChain`)
     let worker = (route == ROUTE_SERVICE_WORKER).then(|| {
@@ -257,7 +261,7 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         request.method.clone_into(&mut w.method);
         (w.mode, w.credentials, w.redirect, w.cache, w.integrity) =
             (request.mode.clone(), request.credentials.clone(), request.redirect.clone(), request.cache.clone(), request.integrity.clone());
-        (w.keepalive, w.head_first) = (request.keepalive, head_first);
+        (w.keepalive, w.head_first, w.body_streamed) = (request.keepalive, head_first, body_streamed);
         chain(scope, cid, w, &client)
     });
     let (preloaded, wait) = preloaded.unwrap_or_else(|| (v8::undefined(scope).into(), 0.0));

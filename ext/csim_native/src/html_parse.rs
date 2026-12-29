@@ -51,6 +51,7 @@ pub(crate) const OP_PI: i32 = 22; // handle, target, data
 pub(crate) const OP_SCRIPT_END: i32 = 23; // script: its end tag, which a parse that runs scripts stops at
 pub(crate) const OP_MALFORMED: i32 = 24; // (none): what the parse made so far out of the document (`Pause::Malformed`)
 pub(crate) const OP_HANDLER_LINE: i32 = 25; // element, the line its event handler content attribute begins on, name
+pub(crate) const OP_DUPLICATE_ATTRIBUTES: i32 = 26; // script: one whose tag has an attribute twice
 
 // A namespace by number: the ones the parser ever gives an element or an attribute.
 fn ns_code(ns: &Namespace) -> i32 {
@@ -285,6 +286,9 @@ impl TreeSink for Sink {
         // (…a script's the line of its document its text begins on, which its errors are counted from: its start tag's
         // last)
         let script = &*name.local == "script" && (name.ns == html5ever::ns!(html) || name.ns == html5ever::ns!(svg));
+        if script && flags.had_duplicate_attributes {
+            self.push([Operand::Int(OP_DUPLICATE_ATTRIBUTES), Operand::Int(handle as i32)]);
+        }
         let handler = |a: &Attribute| a.name.ns == html5ever::ns!() && a.name.local.starts_with("on");
         if let Some(lines) = self.lines.as_ref().filter(|l| (script || attrs.iter().any(handler)) && !l.in_written.get()) {
             let line = |before: u64| Operand::Int(i32::try_from(lines.at.get().saturating_sub(lines.written.get() + before)).unwrap_or(i32::MAX));
@@ -938,7 +942,7 @@ pub(crate) fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
         OP_ADD_ATTRS => i + 3 + 4 * count(i + 2)?,
         OP_SHADOW_ROOT => i + 5,
         OP_DOCTYPE | OP_PI | OP_APPEND_BASED | OP_APPEND_BASED_TEXT | OP_HANDLER_LINE => i + 4,
-        OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED | OP_SCRIPT_END => i + 2,
+        OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED | OP_SCRIPT_END | OP_DUPLICATE_ATTRIBUTES => i + 2,
         _ => i + 3,
     })
 }
@@ -1951,7 +1955,7 @@ impl<'s> Build<'s> {
                 // observer's record of each in the token's order, as DOM "append an attribute" queues them — Chrome)
                 OP_ADD_ATTRS => {
                     let id = self.node(int(ops.next())?)?;
-                    let list = attrs(self, &mut ops)?;
+                    let mut list = attrs(self, &mut ops)?;
                     let existing = crate::dom::realm(scope, self.cid).get(id).map_or_else(Vec::new, |n| n.attributes.clone());
                     let observed = self.live.as_ref().is_some_and(|l| l.observed) && !self.in_template_contents(scope, id);
                     let mut added: Vec<String> = Vec::new();
@@ -1962,7 +1966,12 @@ impl<'s> Build<'s> {
                             }
                         }
                     }
+                    // (…a nonce hidden as it is added to an element in a document: nonce.rs)
+                    let nonce = crate::dom::realm(scope, self.cid).hidden_nonce(id, &mut list, &existing);
                     self.attributes(scope, id, list, existing);
+                    if let Some(nonce) = nonce {
+                        crate::dom::realm(scope, self.cid).set_nonce(id, nonce);
+                    }
                     for name in added {
                         let target = crate::dom::node_value(scope, Some(id));
                         let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
@@ -2025,10 +2034,14 @@ impl<'s> Build<'s> {
                     }
                 }
                 OP_MALFORMED => self.paused = Some(Pause::Malformed),
-                OP_SCRIPT_STARTED => {
+                OP_SCRIPT_STARTED | OP_DUPLICATE_ATTRIBUTES => {
                     let id = self.node(int(ops.next())?)?;
+                    let flags = match op {
+                        OP_SCRIPT_STARTED => crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC,
+                        _ => crate::script::SCRIPT_DUPLICATE_ATTRIBUTES,
+                    };
                     if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
-                        n.script_flags = n.script_flags | crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC;
+                        n.script_flags |= flags;
                     }
                 }
                 // (…a document's doctype and mode — none in a fragment parse — and no declarative shadow root)

@@ -291,7 +291,7 @@ impl ServiceWorkerUpdate {
         progress.imports.push((url.clone(), response));
         Ok(())
     }
-    // #outcome -> what the job does with it (`job_fetched`): `{'error' => class}` — 'network', 'redirect' (TypeErrors), 'mime',
+    // #outcome -> what the job does with it (`job_fetched`): `{'error' => class}` — 'network' (a TypeError), 'redirect', 'mime',
     // 'scope' (SecurityErrors), which update() rejects with — or `{'changed' => false}`, or `{'changed' => true, 'body' => the
     // main script's bytes, 'imports' => the new version's script resource map, 'referrer_policy' => the one its response's
     // `Referrer-Policy` sets the worker's policy container to ('' none: "Run Service Worker", a policy container made of

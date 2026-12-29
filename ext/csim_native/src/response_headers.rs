@@ -26,6 +26,8 @@ pub(crate) struct ResponseFields {
     pub(crate) content_type: Option<String>,
     // The Refresh header's fields joined by ", ", as Fetch's "get a header" combines them — each as it came.
     pub(crate) refresh: Option<String>,
+    // The Link header's fields, combined (link_header.rs).
+    pub(crate) link: Option<String>,
     // The first Set-Cookie header's set-cookie-strings as they came: Rack 3's Array of them, Rack 2's one String of them
     // joined by newlines — none for an empty one.
     pub(crate) set_cookie: Vec<Vec<u8>>,
@@ -272,6 +274,8 @@ impl ResponseFields {
                     // (…as the app gave it, a UTF-8 one's text: a URL in it is parsed as the document's)
                     out.refresh = Some(String::from_utf8(bytes).unwrap_or_else(|e| isomorphic_decode(e.as_bytes())));
                 }
+            } else if is("link") && out.link.is_none() {
+                out.link = text(v)?;
             } else if is("origin-agent-cluster") && !origin_agent_cluster {
                 origin_agent_cluster = true;
                 out.origin_agent_cluster = text(v)?.is_some_and(|value| crate::structured_field::is_true(&value));
@@ -307,7 +311,7 @@ impl ResponseFields {
         Ok(out)
     }
 
-    // …the fields a document is made of — its type, its policy container's CSP list and referrer policy, its Refresh,
+    // …the fields a document is made of — its type, its policy container's CSP list and referrer policy, its Refresh, its Link,
     // whether it asks for an origin-keyed agent cluster, its last modified time, its language — of a response whose headers `header` reads by name, each its
     // combined value: the one parse of them `read` makes too, for a frame's build that holds its response as a script
     // value (frame_response.rs) rather than the host's map.
@@ -316,6 +320,7 @@ impl ResponseFields {
             csp: crate::csp::header_list(&Vec::from_iter(header("content-security-policy")), &Vec::from_iter(header("content-security-policy-report-only"))),
             referrer_policy: header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header),
             refresh: header("refresh"),
+            link: header("link"),
             origin_agent_cluster: header("origin-agent-cluster").is_some_and(|v| crate::structured_field::is_true(&v)),
             content_type: header("content-type").filter(|s| !s.is_empty()),
             last_modified: header("last-modified").as_deref().and_then(last_modified),
@@ -395,16 +400,16 @@ impl ResponseFields {
 }
 
 // Native.document_response(status, headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
-// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language, Reporting-Endpoints, status]: the
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language, Reporting-Endpoints, status, Link]: the
 // fields of a response of status `status` and header map `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document
 // object": its MIME type and charset, its policy container's CSP list and referrer policy, its declarative refresh,
 // whether it asks for an origin-keyed agent cluster, its last modified time; "obtain an opener policy"; "the language of
-// a node": its language from the higher-level protocol; its reporting endpoints) — nil each it has none of — as the
+// a node": its language from the higher-level protocol; its reporting endpoints; "process link headers") — nil each it has none of — as the
 // engine's decision of that reads them, in the isolate
 // (document_init.rs `documentInit`'s `response`).
 pub(crate) fn document_response(ruby: &Ruby, status: Option<u32>, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
-    let out = ruby.ary_new_capa(11);
+    let out = ruby.ary_new_capa(12);
     out.push(fields.content_type.filter(|t| !t.is_empty()))?;
     out.push(fields.csp)?;
     out.push(fields.referrer_policy)?;
@@ -416,6 +421,7 @@ pub(crate) fn document_response(ruby: &Ruby, status: Option<u32>, headers: Optio
     out.push(fields.language)?;
     out.push(fields.reporting_endpoints)?;
     out.push(status)?;
+    out.push(fields.link)?;
     Ok(out)
 }
 

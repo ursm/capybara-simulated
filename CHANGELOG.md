@@ -120,6 +120,33 @@
   its URL, and a `<use>` fires `load` and `error`, as in Chrome.
 - **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
   response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- **The `Link` headers of a page's response are followed**: what one names with `rel=preload` — Rails sends one for each
+  `stylesheet_link_tag` and `javascript_include_tag` — `prefetch` or `modulepreload` is requested once, whether the page
+  names it or not, and used by what asks for it.
+- **`fetch()` sends what a browser does**: a non-ASCII header value as its bytes, `Sec-Fetch-*` in a CORS preflight, a request again
+  that a server answered with 421, and not one whose body is a stream when a redirect or a 401 would need it a second time.
+- A response cut short of its `Content-Length` gives its body's first part and then fails, a header with a NUL in it is a network error
+  in `no-cors` mode too, and a page that defines `Object.prototype.then` reads bodies as any other.
+- `fetch` is a member of `WorkerGlobalScope.prototype` in a worker, where a script that wraps it looks for it.
+- A response of any status is cached for as long as its `Cache-Control` or `Expires` says, and what a `POST` redirects to is requested
+  again however fresh the cache's copy is. `Pragma: no-cache` beside an `immutable` is ignored.
+- A `<link rel=preload>` with a `type` its `as` does not have is not fetched, one with an `imagesrcset` fetches the source that
+  selects, with no `href` too, and a change of its `type` does not fetch it again.
+- **An image, an audio or a video opened as a page, or in a frame, is shown in one**, where its bytes were shown as text.
+- **A page the server gave an `ETag` or a `Last-Modified` is asked for again with it**, and a `304` shows the stored page.
+- A `javascript:` URL that navigates another frame runs only if that frame's `Content-Security-Policy` allows it too, a form that
+  posts to another frame takes its own page's policy there, and a `blob:` page gone back to has the policy it was made with still.
+- A `<script>` with two attributes of one name has no nonce, and the `nonce` attribute emptied as an element is inserted is told to
+  a `MutationObserver` and to `attributeChangedCallback`.
+- **`fetch()` answers as the response's head comes, and its body is read part by part** as an app that sleeps between them sends
+  it, by the page's clock: a reply streamed as it is written shows as it does in a browser. The page waited for the last of it.
+- A loop of `await`ed `setTimeout(…, 0)`s waits 4 ms between runs past the fifth, as a chain of them does: a page that polled so
+  for something that never came ran out of memory with its clock all but still.
+- **A service worker reads the `blob:` URLs its page makes**: fetching one it was sent was a network error.
+- A navigation preload that is a redirect is followed when the service worker answers with it, by the `Referrer-Policy` it came
+  with; registering a script behind a redirect is a `SecurityError`; and `waitUntil()` called once its event is over throws.
+- A navigation sends `Upgrade-Insecure-Requests: 1`, and an `integrity` whose digest is not base64 checks nothing.
+- Setting the `src` of a frame of another origin to its own URL with a fragment keeps its document, and the `<iframe>` hears `load`.
 - **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
   image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
   `no-store` — two links of one URL make one too. (One a service worker answers itself still has its time pass inside the append.)
@@ -140,6 +167,8 @@
 
 ### Images
 
+- **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
+  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.

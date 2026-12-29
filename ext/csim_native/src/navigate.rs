@@ -1105,9 +1105,9 @@ impl Navigation {
     }
     // #navigated(fetched, encoded, decoded, took, cached, worker, answer, began): how the navigation came to the document it makes, as the
     // document's timing reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its
-    // body's sizes on the wire and decoded, `took` how long its servers did, `cached` whether it came of a cache, and
+    // body's sizes on the wire and decoded, `took` how long its servers did, `cached` whether it came of a cache ("cache") or was revalidated there ("validated"), and
     // its service worker's part of it (`Fetched`: Browser's `NavigationTimes`).
-    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], cached: bool, worker: Option<(Option<f64>, f64)>, answer: Option<String>, began: Option<f64>) -> RArray {
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], cached: Option<String>, worker: Option<(Option<f64>, f64)>, answer: Option<String>, began: Option<f64>) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {
             Some(Handling::Reload) => NavigationType::Reload,

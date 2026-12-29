@@ -52,10 +52,12 @@ pub(crate) fn policy_container(url: &str, history: Option<&PolicyContainer>, ini
     response.unwrap_or_default()
 }
 
-// HTML: "A URL requires storing the policy container in history" — a local one but a `blob:` URL's, whose document a
-// traversal makes again of its blob, not of its initiator: the entry keeps its document's policy container.
+// HTML: "A URL requires storing the policy container in history" — a local one, whose entry keeps its document's policy
+// container for a traversal or a reload to make the document with again. (…a `blob:` URL's too, where HTML goes by the
+// policies of the document that made the blob: Chrome 159 and Firefox 162 make its document with its initiator's in the
+// first place, 2026-12-30)
 pub(crate) fn stores_policy_container(url: &str) -> bool {
-    is_local(url) && !url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:"))
+    is_local(url)
 }
 
 // The origin of `url` serialized — a `blob:` URL's its inner URL's — None where it is opaque.
@@ -129,7 +131,7 @@ pub(crate) fn keeps_window(initial: bool, own: &str, domain_set: bool, origin: O
 // What the document a navigation commits is made of (HTML "create and initialize a Document object"), keyed as the
 // bindings read it (bridge.entry.js `initializeDocument`), each only where it has a value: its URL, its type, its policy
 // container's CSP list and referrer policy (and the one its session history entry keeps, where its URL needs that),
-// its referrer, its Refresh, whether it asks for an origin-keyed agent cluster, its origin where its URL does not say
+// its referrer, its Refresh, its Link, whether it asks for an origin-keyed agent cluster, its origin where its URL does not say
 // it ('null' a new opaque one), its location's, its about base URL, its controller (the handle of the worker that
 // controls it), its Last-Modified time, its Content-Language, its Reporting-Endpoints, its response's status — and, for the
 // host's commit of its opener policy (session_history.rs `opener_policy_verdict`), its opener policy and the origin that
@@ -143,6 +145,7 @@ pub(crate) struct Init {
     pub(crate) referrer_policy: Option<String>,
     pub(crate) referrer: Option<String>,
     pub(crate) refresh: Option<String>,
+    pub(crate) link: Option<String>,
     pub(crate) origin_agent_cluster: bool,
     pub(crate) last_modified: Option<f64>,
     pub(crate) language: Option<String>,
@@ -239,6 +242,7 @@ pub(crate) fn initialize(made: Made) -> Init {
         referrer_policy: Some(policies.referrer_policy).filter(|p| !p.is_empty()),
         referrer: made.referrer.filter(|r| !r.is_empty() && !inline),
         refresh: if inline { None } else { fields.refresh },
+        link: if inline { None } else { fields.link },
         origin_agent_cluster: !inline && fields.origin_agent_cluster,
         // (…its last modified time its response's — an inline content document's none of it: HTML "create a document for
         // inline content that doesn't have a DOM" makes it of no response)
@@ -292,7 +296,7 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 // document it replaces is unloaded (browser.rb `document_init`). `params` (`Made`'s, by name):
 // - `url`, `response` its response's fields (`[Content-Type, Content-Security-Policy, Referrer-Policy, Refresh,
 //   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language,
-//   Reporting-Endpoints, status]`, response_headers.rs `document_response`, frame_response.rs),
+//   Reporting-Endpoints, status, Link]`, response_headers.rs `document_response`, frame_response.rs),
 //   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `navigated` how its navigation came to it
 //   (navigation_timing.rs `navigated_of`); `origin`, `location_origin`, `about_base`; the
 //   policy containers `[referrer policy, csp]` `container`, `initiator`;
@@ -352,6 +356,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             language: field(scope, 8),
             reporting_endpoints: field(scope, 9),
             status: a.get_index(scope, 10).filter(|v| v.is_number()).and_then(|v| v.uint32_value(scope)),
+            link: field(scope, 11),
             ..ResponseFields::default()
         }
     });
@@ -481,6 +486,7 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
         ("referrerPolicy", init.referrer_policy),
         ("referrer", init.referrer),
         ("refresh", init.refresh),
+        ("link", init.link),
         ("language", init.language),
         ("reportingEndpoints", init.reporting_endpoints),
         ("origin", init.origin),
@@ -610,7 +616,7 @@ mod tests {
         let kept = pc("unsafe-url");
         assert_eq!(policy_container("about:blank", Some(&kept), Some(&initiator), None, None), kept);
         assert!(stores_policy_container("about:blank") && stores_policy_container("data:text/html,x"));
-        assert!(!stores_policy_container("blob:https://a.test/x") && !stores_policy_container("https://a.test/"));
+        assert!(stores_policy_container("blob:https://a.test/x") && !stores_policy_container("https://a.test/"));
         // (…a local URL no document initiated: its response's, else a new one)
         assert_eq!(policy_container("about:blank", None, None, None, None), PolicyContainer::default());
     }

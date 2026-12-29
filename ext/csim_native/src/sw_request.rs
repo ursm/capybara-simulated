@@ -30,6 +30,8 @@ pub(crate) struct SwRequest {
     pub(crate) cache: String,
     pub(crate) integrity: String,
     pub(crate) keepalive: bool,
+    // (…whether its body is a stream's)
+    pub(crate) body_streamed: bool,
     // (…a fetch()'s, whose promise an opaque response's head settles)
     pub(crate) head_first: bool,
     // (…the determined referrer: '' no referrer; none where the request keeps its client's, `about:client`)
@@ -594,7 +596,7 @@ impl WorkerAnswer {
 // for none the worker's response has) — its header list
 // where the wire carries one (a redirect's, whose Location fields the combined headers would make one: response-wire.js
 // `header_list`), its status 200 where it gives none. An opaque redirect's is its real redirect, which its filtered
-// surface hides, carried on the private wire fields (response_wire.rs `opaque_redirect_wire`): its status and Location,
+// surface hides, carried on the private wire fields (response_wire.rs `opaque_redirect_wire`): its status, Location and policy,
 // which the navigation follows as any redirect, through interception again; or, a redirect status with no Location, its
 // body, which commits as the document at the request's URL (Chrome's: navigation-redirect "No location redirect").
 pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RString>, from_network: bool) -> Result<Value, Error> {
@@ -608,7 +610,7 @@ pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RStr
     let (status, headers, body) = if reply.response_type() == "opaqueredirect" {
         let status = reply.number("redirect_status").unwrap_or(0);
         match Some(reply.text("redirect_loc")).filter(|l| !l.is_empty()) {
-            Some(location) => (status, serde_json::json!({"location": location}), None),
+            Some(location) => (status, serde_json::json!({"location": location, "referrer-policy": reply.text("redirect_policy")}), None),
             None => (status, serde_json::json!({"content-type": reply.text("redirect_ct")}), reply.bytes("render_b64")),
         }
     } else {
@@ -845,6 +847,7 @@ impl SwChain {
             crossed: self.crossed,
             taint: self.taint,
             hops: self.hops,
+            body_streamed: r.body_streamed,
         };
         let from = if response.url.is_empty() { hidden } else { response.url };
         match intercepted_hop(&hop, response) {
@@ -873,6 +876,7 @@ impl SwChain {
                 if next.to_get {
                     "GET".clone_into(&mut r.method);
                     r.body_b64.clear();
+                    r.body_streamed = false;
                 }
                 r.url = next.url;
                 // (…its referrer policy the redirect's where it names one — HTTP-redirect fetch "set request's referrer

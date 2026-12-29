@@ -1450,7 +1450,7 @@ fn take_routed_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
             if !held && !arena.navigables.fully_active(source) {
                 continue;
             }
-            crate::frame_navigation::FrameNavigations::begin_submission(arena, container);
+            crate::frame_navigation::FrameNavigations::begin_submission(arena, container, source);
             let referrer = referrer.taken(arena, source);
             return rv.set(routed_item(scope, source, &request, Route::Frame(container), referrer, true));
         }

@@ -577,8 +577,8 @@ RSpec.describe 'a frame navigation as tasks' do
   end
 
   # Each navigation's wait its own: what ran before it was queued, and a navigation gone with its realm, count for nothing.
-  # Chrome `set old:bu old:ph … Z0 …`, Firefox `set old:bu Z0 … Z4 old:ph …`: no task of the page's is overtaken here for
-  # having been preceded by others.
+  # (Chrome 159 and Firefox 162 both, 2026-12-30: the timers set in a task that is no timer's, as those of one nested so deep
+  # would come 4 ms later, after the navigation)
   it "counts a navigation's wait from when it is queued, past one gone with its realm" do
     log = log_of(<<~JS, pages: {'/outer' => '<iframe id="g" src="/child?g"></iframe>'})
       const o = document.createElement('iframe');
@@ -589,6 +589,7 @@ RSpec.describe 'a frame navigation as tasks' do
         g.src = '/child?g2';
         o.remove();
         for (let i = 0; i < 60; i++) await P(1);
+        await new Promise((r) => { const {port1, port2} = new MessageChannel(); port1.onmessage = r; port2.postMessage(0); });
         L.length = 0;
         L.push('set');
         f.src = '/child?new';

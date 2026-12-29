@@ -66,4 +66,45 @@ RSpec.describe 'Element nonce' do
       })()
     JS
   end
+
+  # "Insert an element" hides a nonce by "set an attribute value", which a mutation observer and a custom element hear of:
+  # Chrome 159 and Firefox 162 both.
+  it 'empties the attribute as any change of one' do
+    expect(session.evaluate_async_script(<<~JS)).to eq([['p', nil], 'connected p', ['', 'p'], 'record p'])
+      const log = [];
+      customElements.define('x-n', class extends HTMLElement {
+        static observedAttributes = ['nonce'];
+        attributeChangedCallback(name, before, now) { log.push([now, before]); }
+        connectedCallback() { log.push('connected ' + this.nonce); }
+      });
+      const el = document.createElement('x-n');
+      el.setAttribute('nonce', 'p');
+      new MutationObserver((records) => {
+        log.push('record ' + records[0].oldValue);
+        arguments[0](log);
+      }).observe(el, {attributes: true, attributeOldValue: true});
+      document.body.append(el);
+    JS
+  end
+
+  # CSP §6.7.3.1 "Is element nonceable?": what an attribute that swallowed the tag after it leaves. A `<style>`'s nonce
+  # counts all the same, over that text, which asks of any element: Chrome 159 and Firefox 162 both. And the nonce of a second
+  # `<body>` tag merged into the first is no selector's to read: Chrome's attribute is empty, Firefox has none, where HTML
+  # leaves it to be read.
+  it 'gives a script of duplicate attributes no nonce' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset=utf-8>
+      <body><script nonce=n>window.ran = ['one']</script><script nonce=n a=1 a=2>ran.push('two')</script>
+      <script src=/script.js nonce=n a=1 a=2></script><script src=/script.js nonce=n></script>
+      <style nonce=n a=1 a=2>body { width: 123px }</style>
+      <body nonce=secret>
+    HTML
+    s = simulated_session(->(env) {
+      next [200, {'content-type' => 'text/javascript'}, ["ran.push('external')"]] if env['PATH_INFO'] == '/script.js'
+
+      [200, headers.merge('content-security-policy' => "script-src 'nonce-n'; style-src 'nonce-n'"), [page]]
+    })
+    s.visit '/'
+    expect(s.evaluate_script("[ran, getComputedStyle(document.body).width, document.querySelector('[nonce=secret]')]")).to eq([%w[one external], '123px', nil])
+  end
 end

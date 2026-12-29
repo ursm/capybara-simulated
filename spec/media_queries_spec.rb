@@ -46,11 +46,10 @@ RSpec.describe 'media queries' do
     s = session
     expect(answers(s)).to eq('css' => [true, false, true, 'rgb(0, 0, 0)'], 'query' => [true, false, true, false],
                              'any' => [true, true], 'img' => 'big.png')
-    # (…a narrow window is still a desktop's: Chrome with a mouse at 280px wide hovers, and its pointer is fine. The image
-    # keeps the source it was loaded from: re-selecting one on a viewport change is not modelled.)
+    # (…a narrow window is still a desktop's: Chrome with a mouse at 280px wide hovers, and its pointer is fine.)
     s.current_window.resize_to(280, 600)
     expect(answers(s)).to eq('css' => [true, false, false, 'rgb(1, 2, 3)'], 'query' => [true, false, false, true],
-                             'any' => [true, true], 'img' => 'big.png')
+                             'any' => [true, true], 'img' => 'small.png')
   end
 
   it 'answers a touch session (`touch: true`, Playwright\'s hasTouch) as a touchscreen' do

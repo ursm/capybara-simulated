@@ -433,6 +433,7 @@ impl NavigationFetch {
                     target: url,
                     headers: Vec::new(),
                     body_empty,
+                    body_streamed: false,
                     effective_origin: if opaque { Some("null".to_owned()) } else { origin },
                     taint: RedirectTaint::default(),
                     ref_policy: Some(referrer_policy),
@@ -499,7 +500,8 @@ impl NavigationFetch {
     // The headers a hop's network request carries of the navigation (its Rack env keys): its Fetch metadata (Fetch
     // "append the Fetch metadata headers for a request": Sec-Fetch-Site the initiator's relation to the hop widened across
     // the chain (`Nav::site_from`) — `none` a user's, an opaque initiator's cross-site — Sec-Fetch-Mode `navigate`, its destination, and
-    // Sec-Fetch-User where its source snapshot had transient activation); its Referer (the chain's: its policy over the
+    // Sec-Fetch-User where its source snapshot had transient activation); its `Upgrade-Insecure-Requests` (Upgrade Insecure
+    // Requests §3.2.1, which any navigation's has in Chrome 159 and Firefox 162); its Referer (the chain's: its policy over the
     // source the previous hop left, as a URL is sent: referrer.rs `referrer_url`); its Origin, an unsafe method's alone
     // (Fetch "append a request `Origin` header": `null` once a redirect tainted it or its initiator is opaque, and where
     // its referrer policy withholds it); and its cookies, the jar's for its URL in the hop's context — none where a service
@@ -512,6 +514,7 @@ impl NavigationFetch {
             ("HTTP_SEC_FETCH_SITE", site.as_bytes().to_vec()),
             ("HTTP_SEC_FETCH_MODE", b"navigate".to_vec()),
             ("HTTP_SEC_FETCH_DEST", self.dest.as_bytes().to_vec()),
+            ("HTTP_UPGRADE_INSECURE_REQUESTS", b"1".to_vec()),
         ];
         if self.user_activated {
             out.push(("HTTP_SEC_FETCH_USER", b"?1".to_vec()));
@@ -672,7 +675,7 @@ impl NavigationFetch {
     // How the document its last response makes came, its body of `encoded` bytes on the wire and `decoded` undone — a local
     // scheme's of no response of the network's, its status 200 — its servers having taken `took` over it
     // (navigation_timing.rs), its service worker's part of it the host's to add (navigate.rs `navigated`).
-    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> crate::navigation_timing::Fetched {
+    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: Option<String>) -> crate::navigation_timing::Fetched {
         let st = self.st.borrow();
         let hidden = st.chain.ref_policy.as_deref() == Some("no-referrer");
         let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.allow, hidden);
@@ -886,6 +889,7 @@ mod tests {
                 target: url.to_owned(),
                 headers: Vec::new(),
                 body_empty: false,
+                body_streamed: false,
                 effective_origin: http_origin(initiator),
                 taint: RedirectTaint::default(),
                 ref_policy: None,

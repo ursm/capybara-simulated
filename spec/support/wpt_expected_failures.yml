@@ -99,13 +99,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 content-security-policy/font-src/font-stylesheet-font-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 - "[harness] TIMEOUT"
-content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-star-allow.html:
-- A 'frame-ancestors' CSP directive with a value '*' should render in nested frames.
-content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
-- A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
-  in nested frames as appropriate.
-content-security-policy/frame-src/frame-src-cross-origin-same-document-navigation.window.js:
-- frame-src-cross-origin-same-document-navigation
 content-security-policy/frame-src/frame-src-redirect.html:
 - Redirected iframe src should evaluate both enforced and report-only policies on
   both original request and when following redirect
@@ -1150,82 +1143,18 @@ content-security-policy/gen/top.meta/worker-src-wildcard/worklet-paint.https.htm
   and no-redirect redirection from https context.'
 - 'Content Security Policy: Expects allowed for worklet-paint to same-https origin
   and swap-origin redirection from https context.'
-content-security-policy/generic/304-response-should-update-csp.sub.html:
-- Test that the second frame does not use nonce abc
-- Test that the second frame uses nonce def
 content-security-policy/generic/filesystem-urls-do-not-match-self.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem"]'
 - "[harness] TIMEOUT"
 - filesystem-urls-do-not-match-self
 content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 - 'Expecting logs: ["PASS (1/1)"]'
-content-security-policy/generic/image-document-applies-csp.html:
-- Image document correctly applies CSP to other subresources.
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/history.sub.html:
-- 'History navigation: blob URL document is navigated back from history (without bfcache
-  on Firefox) cross-origin.'
-- 'History navigation: blob URL document is navigated back from history (without bfcache
-  on Firefox) same-origin.'
-- 'History navigation: blob URL document is navigated back from history cross-origin.'
-- 'History navigation: blob URL document is navigated back from history same-origin.'
-content-security-policy/inheritance/inheritance-from-initiator.sub.html:
-- 'blob: Changing contentWindow.location inherits from who changed it (apart from
-  javascript:, which keeps target policies, and blob:, which always inherits from
-  creator).'
-- 'blob: Click on anchor inherits from owner of the anchor (apart from javascript:,
-  which keeps target policies, and blob:, which always inherits from creator).'
-- 'blob: window.open() inherits from caller (apart from javascript:, which keeps target
-  policies, and blob:, which always inherits from creator).'
-- 'data: Form submission through button click inherits from owner of form (apart from
-  javascript:, which keeps target policies).'
-- 'data: Form submission through submit() inherits  from owner of form (apart from
-  javascript:, which keeps target policies).'
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
 - "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-7_1.html:
-- In-policy async video source element
-- In-policy async video src
-- Should not fire policy violation events
-- "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-7_3.sub.html:
-- In-policy track element
-- Should not fire policy violation events
-- "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-redir-bug.sub.html:
-- In-policy async video source element
-- In-policy async video source element w/redir
-- In-policy async video src
-- Should not fire policy violation events
-- "[harness] TIMEOUT"
-- in-policy async video src w/redir
-content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html:
-- |-
-  Should not have executed the javascript URL for
-          a[target=iframeWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          area[target=iframeWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          area[target=otherTabWithScriptSrcNone].href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          iframe.contentWindow.location.href with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          iframe.src with child's CSP "script-src 'none'"
-- |-
-  Should not have executed the javascript URL for
-          otherTabWithScriptSrcNone.location.href with child's CSP "script-src 'none'"
-- "[harness] TIMEOUT"
-content-security-policy/nonce-hiding/dangling-html-or-body.html:
-- Nonces don't leak via CSS side-channels when a dangling html is injected.
-content-security-policy/nonce-hiding/script-nonces-hidden.html:
-- Custom elements expose the correct events.
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
 - Report is observable to ReportingObserver
 content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
@@ -1253,8 +1182,6 @@ content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
-content-security-policy/script-src/nonce-enforce-blocked.html:
-- Unnonced scripts generate reports.
 content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html:
 - "[harness] TIMEOUT"
 - "[harness] no subtests"
@@ -1269,16 +1196,6 @@ content-security-policy/script-src/scriptnonce-basic-blocked.sub.html:
   "violated-directive=script-src-elem", "violated-directive=script-src-elem"]'
 content-security-policy/securitypolicyviolation/blockeduri-inline.html:
 - Inline violations have a blockedURI of 'inline'
-content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
-- redirect
-content-security-policy/securitypolicyviolation/inside-dedicated-worker.html:
-- SecurityPolicyViolation event fired on global with the correct blockedURI.
-- SecurityPolicyViolation event fired on global.
-- "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/inside-shared-worker.html:
-- SecurityPolicyViolation event fired on global with the correct blockedURI.
-- SecurityPolicyViolation event fired on global.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image.sub.html:
@@ -1313,9 +1230,6 @@ content-security-policy/webrtc/webrtc-blocked-explicit.html:
 - webrtc blocked with an explicit webrtc blocked policy
 content-security-policy/webrtc/webrtc-blocked-unknown.html:
 - webrtc blocked with an unrecognized explicit webrtc policy
-content-security-policy/worker-src/service-worker-static-import-blocked.https.sub.html:
-- Cross-origin service worker static import blocked by worker-src 'self' triggers
-  CSP violation.
 content-security-policy/xslt/document-function-blocked.html:
 - XSL document() function is blocked by CSP
 - "[harness] TIMEOUT"
@@ -7185,58 +7099,8 @@ fetch/api/abort/general.any.js:
   - no-cors"
 fetch/api/abort/keepalive.html:
 - aborting a keepalive fetch should work
-fetch/api/basic/error-after-response.any.js:
-- Response reader closed promise should reject after a network error happening after
-  resolving fetch promise
-- Response reader read() promise should reject after a network error happening after
-  resolving fetch promise
-- "[dedicatedworker] Response reader closed promise should reject after a network
-  error happening after resolving fetch promise"
-- "[dedicatedworker] Response reader read() promise should reject after a network
-  error happening after resolving fetch promise"
-- "[serviceworker] Response reader closed promise should reject after a network error
-  happening after resolving fetch promise"
-- "[serviceworker] Response reader read() promise should reject after a network error
-  happening after resolving fetch promise"
-fetch/api/basic/http-response-code.any.js:
-- Fetch on 425 response should not be retried for non TLS early data.
-- "[dedicatedworker] Fetch on 425 response should not be retried for non TLS early
-  data."
-- "[serviceworker] Fetch on 425 response should not be retried for non TLS early data."
 fetch/api/basic/mediasource.window.js:
 - 'Cannot fetch blob: URL from a MediaSource'
-fetch/api/basic/request-headers-nonascii.any.js:
-- Non-ascii bytes in request headers
-- "[dedicatedworker] Non-ascii bytes in request headers"
-- "[serviceworker] Non-ascii bytes in request headers"
-fetch/api/basic/request-upload.any.js:
-- Fetch with POST with text body on 421 response should be retried once on new connection.
-- "[dedicatedworker] Fetch with POST with text body on 421 response should be retried
-  once on new connection."
-- "[serviceworker] Fetch with POST with text body on 421 response should be retried
-  once on new connection."
-fetch/api/basic/request-upload.h2.any.js:
-- Fetch with POST with ReadableStream on 421 response should return the response and
-  not retry.
-- Streaming upload should fail on a 401 response
-- "[dedicatedworker] Fetch with POST with ReadableStream on 421 response should return
-  the response and not retry."
-- "[dedicatedworker] Streaming upload should fail on a 401 response"
-- "[serviceworker] Fetch with POST with ReadableStream on 421 response should return
-  the response and not retry."
-- "[serviceworker] Streaming upload should fail on a 401 response"
-fetch/api/basic/stream-response.any.js:
-- Stream response's body when content-type is not present
-- Stream response's body when content-type is present
-- "[dedicatedworker] Stream response's body when content-type is not present"
-- "[dedicatedworker] Stream response's body when content-type is present"
-- "[serviceworker] Stream response's body when content-type is not present"
-- "[serviceworker] Stream response's body when content-type is present"
-fetch/api/headers/header-values.any.js:
-- XMLHttpRequest with all valid values
-- "[dedicatedworker] fetch() with all valid values"
-- "[serviceworker] fetch() with all valid values"
-- fetch() with all valid values
 fetch/api/idlharness.https.any.js:
 - FetchLaterResult interface object length
 - FetchLaterResult interface object name
@@ -7252,168 +7116,24 @@ fetch/api/idlharness.https.any.js:
 - 'Window interface: operation fetchLater(RequestInfo, optional DeferredRequestInit)'
 - 'Window interface: window must inherit property "fetchLater(RequestInfo, optional
   DeferredRequestInit)" with the proper type'
-- "[dedicatedworker] WorkerGlobalScope interface: calling fetch(RequestInfo, optional
-  RequestInit) on self with too few arguments must throw TypeError"
-- "[dedicatedworker] WorkerGlobalScope interface: operation fetch(RequestInfo, optional
-  RequestInit)"
-- '[dedicatedworker] WorkerGlobalScope interface: self must inherit property "fetch(RequestInfo,
-  optional RequestInit)" with the proper type'
-- "[serviceworker] WorkerGlobalScope interface: calling fetch(RequestInfo, optional
-  RequestInit) on self with too few arguments must throw TypeError"
-- "[serviceworker] WorkerGlobalScope interface: operation fetch(RequestInfo, optional
-  RequestInit)"
-- '[serviceworker] WorkerGlobalScope interface: self must inherit property "fetch(RequestInfo,
-  optional RequestInit)" with the proper type'
 fetch/api/redirect/redirect-origin.any.js:
 - "[POST] Redirect 307 Same origin to same origin"
 - "[POST] Redirect 308 Same origin to same origin"
-- "[dedicatedworker] [POST] Redirect 307 Same origin to same origin"
-- "[dedicatedworker] [POST] Redirect 308 Same origin to same origin"
-fetch/api/redirect/redirect-upload.h2.any.js:
-- Fetch upload streaming should fail on 301
-- Fetch upload streaming should fail on 302
-- Fetch upload streaming should fail on 307
-- Fetch upload streaming should fail on 308
-- "[dedicatedworker] Fetch upload streaming should fail on 301"
-- "[dedicatedworker] Fetch upload streaming should fail on 302"
-- "[dedicatedworker] Fetch upload streaming should fail on 307"
-- "[dedicatedworker] Fetch upload streaming should fail on 308"
-- "[serviceworker] Fetch upload streaming should fail on 301"
-- "[serviceworker] Fetch upload streaming should fail on 302"
-- "[serviceworker] Fetch upload streaming should fail on 307"
-- "[serviceworker] Fetch upload streaming should fail on 308"
 fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
-fetch/api/request/request-consume-empty.any.js:
-- Consume empty FormData request body as text
-- "[dedicatedworker] Consume empty FormData request body as text"
-- "[serviceworker] Consume empty FormData request body as text"
 fetch/api/request/request-keepalive-quota.html:
 - A Keep-Alive fetch() should return only its allocated Quota upon promise resolution.
-fetch/api/response/response-consume-empty.any.js:
-- Consume empty FormData response body as text
-- "[dedicatedworker] Consume empty FormData response body as text"
-- "[serviceworker] Consume empty FormData response body as text"
-fetch/api/response/response-stream-with-broken-then.any.js:
-- Attempt to inject 8.2 via Object.prototype.then.
-- Attempt to inject undefined via Object.prototype.then.
-- 'Attempt to inject value: undefined via Object.prototype.then.'
-- 'Attempt to inject {done: false, value: bye} via Object.prototype.then.'
-- "[dedicatedworker] Attempt to inject 8.2 via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject undefined via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject value: undefined via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject {done: false, value: bye} via Object.prototype.then."
-- "[serviceworker] Attempt to inject 8.2 via Object.prototype.then."
-- "[serviceworker] Attempt to inject undefined via Object.prototype.then."
-- "[serviceworker] Attempt to inject value: undefined via Object.prototype.then."
-- "[serviceworker] Attempt to inject {done: false, value: bye} via Object.prototype.then."
-fetch/h1-parsing/lone-cr.window.js:
-- "Parsing response with a lone CR before message-body (HTTP/1.1\r200 OK\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200\rOK\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\n\rHeader:
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader\r:
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:\r
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\n\r)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\n\rBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\r\n\nBody)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\r\r\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\rHeader2:
-  Value2\n\nBODY)"
-fetch/h1-parsing/resources-with-0x00-in-header.window.js:
-- Expect network error for fetch with 0x00 in a header
-fetch/h1-parsing/status-code.window.js:
-- HTTP/1.1  (network error)
-- HTTP/1.1 -200 TEST (network error)
-- 'HTTP/1.1 0 OK '
-- HTTP/1.1 0200 BOO (network error)
-- HTTP/1.1 0xA (network error)
-- 'HTTP/1.1 1 OK '
-- HTTP/1.1 1000 BOO (network error)
-- HTTP/1.1 131072 HI (network error)
-- HTTP/1.1 65736 NOT 200 OR SOME SUCH (network error)
-- 'HTTP/1.1 99 NOT OK '
-- HTTP/1.1 BLAH (network error)
-- HTTP/1.1 C8 (network error)
 fetch/http-cache/basic-auth-cache-test.html:
 - "== fetch/http-cache/basic-auth-cache-test-ref.html (never ready to capture)"
-fetch/http-cache/heuristic.any.js:
-- 'HTTP cache reuses an unknown response with Last-Modified based upon heuristic freshness
-  when Cache-Control: public is present'
-- "[dedicatedworker] HTTP cache reuses an unknown response with Last-Modified based
-  upon heuristic freshness when Cache-Control: public is present"
-- "[serviceworker] HTTP cache reuses an unknown response with Last-Modified based
-  upon heuristic freshness when Cache-Control: public is present"
-fetch/http-cache/invalidate.any.js:
-- HTTP cache invalidates Content-Location URL after a successful response from a DELETE
-- HTTP cache invalidates Content-Location URL after a successful response from a POST
-- HTTP cache invalidates Content-Location URL after a successful response from a PUT
-- HTTP cache invalidates Content-Location URL after a successful response from an
-  unknown method
-- HTTP cache invalidates Location URL after a successful response from a DELETE
-- HTTP cache invalidates Location URL after a successful response from a POST
-- HTTP cache invalidates Location URL after a successful response from a PUT
-- HTTP cache invalidates Location URL after a successful response from an unknown
-  method
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a DELETE"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a POST"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a PUT"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from an unknown method"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a DELETE"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a POST"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a PUT"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from an unknown method"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a DELETE"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a POST"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a PUT"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from an unknown method"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a DELETE"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a POST"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a PUT"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from an unknown method"
 fetch/http-cache/partial.any.js:
 - HTTP cache stores complete response and serves smaller ranges from it (absent last-byte-pos)
 - HTTP cache stores complete response and serves smaller ranges from it (byte-range-spec)
 - HTTP cache stores complete response and serves smaller ranges from it (suffix-byte-range-spec)
-- HTTP cache stores complete response and serves smaller ranges from it with only-if-cached
-- HTTP cache stores partial content and completes it
-- HTTP cache stores partial content and reuses it
-- HTTP cache stores partial response and serves smaller ranges from it (absent last-byte-pos)
-- HTTP cache stores partial response and serves smaller ranges from it (byte-range-spec)
-- HTTP cache stores partial response and serves smaller ranges from it (suffix-byte-range-spec)
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
   from it (absent last-byte-pos)"
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
   from it (byte-range-spec)"
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it (suffix-byte-range-spec)"
-- "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it with only-if-cached"
-- "[dedicatedworker] HTTP cache stores partial content and completes it"
-- "[dedicatedworker] HTTP cache stores partial content and reuses it"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
-  from it (absent last-byte-pos)"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
-  from it (byte-range-spec)"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
   from it (suffix-byte-range-spec)"
 - "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
   it (absent last-byte-pos)"
@@ -7421,81 +7141,10 @@ fetch/http-cache/partial.any.js:
   it (byte-range-spec)"
 - "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
   it (suffix-byte-range-spec)"
-- "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
-  it with only-if-cached"
-- "[serviceworker] HTTP cache stores partial content and completes it"
-- "[serviceworker] HTTP cache stores partial content and reuses it"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (absent last-byte-pos)"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (byte-range-spec)"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (suffix-byte-range-spec)"
-fetch/http-cache/post-patch.any.js:
-- HTTP cache uses content after PATCH request with response containing Content-Location
-  and cache-allowing header
-- HTTP cache uses content after POST request with response containing Content-Location
-  and cache-allowing header
-- "[dedicatedworker] HTTP cache uses content after PATCH request with response containing
-  Content-Location and cache-allowing header"
-- "[dedicatedworker] HTTP cache uses content after POST request with response containing
-  Content-Location and cache-allowing header"
-- "[serviceworker] HTTP cache uses content after PATCH request with response containing
-  Content-Location and cache-allowing header"
-- "[serviceworker] HTTP cache uses content after POST request with response containing
-  Content-Location and cache-allowing header"
-fetch/http-cache/pragma-no-cache-with-cache-control.html:
-- 'Response with Cache-Control: max-age=2592000, immutable and Pragma: no-cache should
-  be cached'
 fetch/http-cache/split-cache.html:
 - HTTP cache is not shared between same-site frames with cross-site top-level frames
-- "[harness] TIMEOUT"
-fetch/http-cache/status.any.js:
-- HTTP cache avoids going to the network if it has a fresh 299 response
-- HTTP cache avoids going to the network if it has a fresh 400 response
-- HTTP cache avoids going to the network if it has a fresh 499 response
-- HTTP cache avoids going to the network if it has a fresh 500 response
-- HTTP cache avoids going to the network if it has a fresh 502 response
-- HTTP cache avoids going to the network if it has a fresh 503 response
-- HTTP cache avoids going to the network if it has a fresh 504 response
-- HTTP cache avoids going to the network if it has a fresh 599 response
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 299
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 400
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 499
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 500
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 502
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 503
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 504
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 599
-  response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 299 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 400 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 499 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 500 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 502 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 503 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 504 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 599 response"
-fetch/http-cache/vary.any.js:
-- HTTP cache doesn't invalidate existing Vary response
-- "[dedicatedworker] HTTP cache doesn't invalidate existing Vary response"
-- "[serviceworker] HTTP cache doesn't invalidate existing Vary response"
 fetch/metadata/audio-worklet.https.html:
 - The fetch metadata for audio worklet
-fetch/metadata/fetch-preflight.https.sub.any.js:
-- Cross-site fetch with preflight
-- Same-site fetch with preflight
-- "[dedicatedworker] Cross-site fetch with preflight"
-- "[dedicatedworker] Same-site fetch with preflight"
-- "[serviceworker] Cross-site fetch with preflight"
-- "[serviceworker] Same-site fetch with preflight"
 fetch/metadata/generated/audioworklet.https.sub.html:
 - sec-fetch-dest
 - sec-fetch-mode
@@ -7523,59 +7172,13 @@ fetch/metadata/generated/element-area.https.sub.html:
 fetch/metadata/generated/element-audio.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/element-embed.https.sub.html:
-- sec-fetch-mode
 - sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-frame.https.sub.html:
 - sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-iframe.https.sub.html:
 - sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-img-environment-change.https.sub.html:
-- "[harness] TIMEOUT"
-- sec-fetch-dest - no attributes
-- 'sec-fetch-mode - attributes: crossorigin'
-- 'sec-fetch-mode - attributes: crossorigin=anonymous'
-- 'sec-fetch-mode - attributes: crossorigin=use-credentials'
-- sec-fetch-mode - no attributes
-- sec-fetch-site - Cross-Site -> Cross-Site, no attributes
-- sec-fetch-site - Cross-Site -> Same Origin, no attributes
-- sec-fetch-site - Cross-Site -> Same-Site, no attributes
-- sec-fetch-site - Cross-site, no attributes
-- sec-fetch-site - Same origin, no attributes
-- sec-fetch-site - Same site, no attributes
-- sec-fetch-site - Same-Origin -> Cross-Site -> Same-Origin redirect, no attributes
-- sec-fetch-site - Same-Origin -> Cross-Site, no attributes
-- sec-fetch-site - Same-Origin -> Same Origin, no attributes
-- sec-fetch-site - Same-Origin -> Same-Site -> Same-Origin redirect, no attributes
-- sec-fetch-site - Same-Origin -> Same-Site, no attributes
-- sec-fetch-site - Same-Site -> Cross-Site, no attributes
-- sec-fetch-site - Same-Site -> Same Origin, no attributes
-- sec-fetch-site - Same-Site -> Same-Site, no attributes
 - sec-fetch-storage-access - Cross-site, no attributes
-- sec-fetch-storage-access - Same site, no attributes
-- sec-fetch-user - no attributes
-fetch/metadata/generated/element-img-environment-change.sub.html:
-- "[harness] TIMEOUT"
-- sec-fetch-dest - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-dest - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-dest - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-site - HTTPS downgrade (header not sent), no attributes
-- sec-fetch-site - HTTPS downgrade-upgrade, no attributes
-- sec-fetch-site - HTTPS upgrade, no attributes
-- sec-fetch-site - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-site - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-site - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy cross-site destination, no
-  attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy same-origin destination,
-  no attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy same-site destination, no
-  attributes
-- sec-fetch-user - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-user - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-user - Not sent to non-trustworthy same-site destination, no attributes
 fetch/metadata/generated/element-img.https.sub.html:
 - sec-fetch-storage-access - src - Cross-site, no attributes
 - sec-fetch-storage-access - srcset - Cross-site, no attributes
@@ -7629,18 +7232,6 @@ fetch/metadata/generated/element-link-icon.sub.html:
 - sec-fetch-user - Not sent to non-trustworthy same-origin destination no attributes
 - sec-fetch-user - Not sent to non-trustworthy same-site destination no attributes
 fetch/metadata/generated/element-link-prefetch.https.optional.sub.html:
-- 'sec-fetch-dest attributes: as=audio'
-- 'sec-fetch-dest attributes: as=document'
-- 'sec-fetch-dest attributes: as=embed'
-- 'sec-fetch-dest attributes: as=fetch'
-- 'sec-fetch-dest attributes: as=font'
-- 'sec-fetch-dest attributes: as=image'
-- 'sec-fetch-dest attributes: as=object'
-- 'sec-fetch-dest attributes: as=script'
-- 'sec-fetch-dest attributes: as=style'
-- 'sec-fetch-dest attributes: as=track'
-- 'sec-fetch-dest attributes: as=video'
-- 'sec-fetch-dest attributes: as=worker'
 - sec-fetch-storage-access - Cross-site no attributes
 fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - img[src] - Cross-site, no attributes
@@ -7648,9 +7239,6 @@ fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - source[srcset] - Cross-site, no attributes
 fetch/metadata/generated/element-script.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
-fetch/metadata/generated/element-video-poster.https.sub.html:
-- sec-fetch-site - HTTPS downgrade-upgrade
-- sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-video.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
@@ -7661,23 +7249,7 @@ fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
 fetch/metadata/generated/fetch.https.sub.html:
 - 'sec-fetch-storage-access - Cross-site, init: mode=no-cors, credentials=include'
 fetch/metadata/generated/header-link.https.sub.html:
-- sec-fetch-dest rel=icon
-- sec-fetch-mode rel=icon
 - sec-fetch-mode rel=stylesheet
-- sec-fetch-site rel=icon - Cross-Site -> Cross-Site
-- sec-fetch-site rel=icon - Cross-Site -> Same Origin
-- sec-fetch-site rel=icon - Cross-Site -> Same-Site
-- sec-fetch-site rel=icon - Cross-site
-- sec-fetch-site rel=icon - Same origin
-- sec-fetch-site rel=icon - Same site
-- sec-fetch-site rel=icon - Same-Origin -> Cross-Site
-- sec-fetch-site rel=icon - Same-Origin -> Cross-Site -> Same-Origin redirect
-- sec-fetch-site rel=icon - Same-Origin -> Same Origin
-- sec-fetch-site rel=icon - Same-Origin -> Same-Site
-- sec-fetch-site rel=icon - Same-Origin -> Same-Site -> Same-Origin redirect
-- sec-fetch-site rel=icon - Same-Site -> Cross-Site
-- sec-fetch-site rel=icon - Same-Site -> Same Origin
-- sec-fetch-site rel=icon - Same-Site -> Same-Site
 - sec-fetch-site rel=stylesheet - Cross-Site -> Cross-Site
 - sec-fetch-site rel=stylesheet - Cross-Site -> Same Origin
 - sec-fetch-site rel=stylesheet - Cross-Site -> Same-Site
@@ -7692,54 +7264,32 @@ fetch/metadata/generated/header-link.https.sub.html:
 - sec-fetch-site rel=stylesheet - Same-Site -> Cross-Site
 - sec-fetch-site rel=stylesheet - Same-Site -> Same Origin
 - sec-fetch-site rel=stylesheet - Same-Site -> Same-Site
-- sec-fetch-storage-access rel=icon - Cross-site
-- sec-fetch-storage-access rel=icon - Same site
 - sec-fetch-storage-access rel=stylesheet - Cross-site
 - sec-fetch-storage-access rel=stylesheet - Same site
-- sec-fetch-user rel=icon
 - sec-fetch-user rel=stylesheet
 fetch/metadata/generated/header-link.sub.html:
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-site rel=icon - HTTPS downgrade (header not sent)
-- sec-fetch-site rel=icon - HTTPS downgrade-upgrade
-- sec-fetch-site rel=icon - HTTPS upgrade
-- sec-fetch-site rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-site rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-site rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-site rel=stylesheet - HTTPS downgrade (header not sent)
 - sec-fetch-site rel=stylesheet - HTTPS downgrade-upgrade
 - sec-fetch-site rel=stylesheet - HTTPS upgrade
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy cross-site
   destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-origin
   destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-site
   destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-site destination
 fetch/metadata/generated/svg-image.https.sub.html:
-- sec-fetch-dest no attributes
 - sec-fetch-storage-access - Cross-site no attributes
 fetch/metadata/generated/worker-dedicated-importscripts.https.sub.html:
 - sec-fetch-storage-access - Cross-site
@@ -8971,14 +8521,17 @@ intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
 - document.scrollingElement.scrollTop = document.documentElement.clientHeight + 300
-# IN SCOPE, against the test: it holds a target in a cross-origin frame to the scroll margin of the scrollers up to
-# the first cross-origin boundary (an implementation note of w3c/IntersectionObserver#431). Current Intersection
-# Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a same-origin-domain target" —
-# none for a cross-origin-domain one, as Chrome 159 and the driver have it; Firefox 162 does as the test asserts
-# (measured 2026-12-22). Re-check when the test or the text changes.
+# IN SCOPE, against the test: it holds the scroll margin to the scrollers up to the first cross-origin boundary (an
+# implementation note of w3c/IntersectionObserver#431), of a target in a frame of the page's own origin inside one of
+# another. Current Intersection Observer §2.2 applies it "When calculating a scrollport intersection rectangle for a
+# same-origin-domain target" — which that target is, of the top-level origin — with no word of the frames between, as the
+# driver has it; Firefox 162 does as the test asserts, and Chrome 159 fails all three (measured 2026-12-30). Re-check when
+# the test or the text changes.
 intersection-observer/scroll-margin-propagation.html:
-- Scroll margin is applied to iframe 2, because it's same-origin-domain with iframe
-  3
+- Scroll margin is not applied to iframe 1, because it's cross-origin-domain with
+  iframe 3
+- Scroll margin is not applied to top page, because scroll margin doesn't propagate
+  past cross-origin-domain iframe 1
 # IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection
 # Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the
 # previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured
@@ -9042,292 +8595,22 @@ navigation-timing/prefetch-transfer-size-iframe.html:
 navigation-timing/response-start-after-coop-bcg-switch.https.html:
 - Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
   context group switch
-preload/dynamic-adding-preload-imagesrcset.html:
-- Makes sure that a dynamically added preload with imagesrcset works
-preload/link-header-modulepreload.html:
-- "[harness] TIMEOUT"
-- test that a header-preloaded module is loaded and consumed
-preload/link-header-on-subresource.html:
-- Makes sure that Link headers on subresources preload resources
-preload/link-header-preload-delay-onload.html:
-- Makes sure that Link headers preload resources and block window.onload after resource
-  discovery
-preload/link-header-preload-imagesrcset.html:
-- Makes sure that Link headers preload images with imagesrcset/imagesizes attributes.
-preload/link-header-preload-non-html.html:
-- XHTML documents should respect preload Link headers
-- image documents should respect preload Link headers
-- invalid image documents should respect preload Link headers
-- media documents should respect preload Link headers
-- plain text documents should respect preload Link headers
-preload/link-header-preload-nonce.html:
-- with nonce
-preload/link-header-preload.html:
-- Makes sure that Link headers preload resources
 preload/modulepreload-sri-importmap.html:
 - Script should not be loaded if modulepreload's integrity is invalid
 preload/modulepreload-sri.html:
 - Script should not be loaded if modulepreload's integrity is invalid
-preload/modulepreload.html:
-- link rel=modulepreload with invalid integrity
 preload/onerror-event.html:
 - Makes sure that preloaded resources trigger the onerror event
 preload/onload-event.html:
 - Makes sure that preloaded resources trigger the onload event
 preload/preload-error.sub.html:
-- '404 (script): preload events'
-- '404 (style): preload events'
 - 'MIME-blocked (script): preload events'
-preload/preload-imagesrcset-no-href.html:
-- Dynamically added preload with imagesrcset (w descriptors) and no href
-- Dynamically added preload with imagesrcset (x descriptors) and no href
-- Inline preload link with imagesrcset and no href fires load event
-- "[harness] TIMEOUT"
-preload/preload-referrer-policy.html:
-- "[harness] TIMEOUT"
-- referrer policy ( -> , header, cross-origin)
-- referrer policy ( -> , header, same-origin)
-- referrer policy ( -> no-referrer, element, cross-origin)
-- referrer policy ( -> no-referrer, element, same-origin)
-- referrer policy ( -> no-referrer, header, cross-origin)
-- referrer policy ( -> no-referrer, header, same-origin)
-- referrer policy ( -> origin, element, cross-origin)
-- referrer policy ( -> origin, element, same-origin)
-- referrer policy ( -> origin, header, cross-origin)
-- referrer policy ( -> origin, header, same-origin)
-- referrer policy ( -> origin-when-cross-origin, element, cross-origin)
-- referrer policy ( -> origin-when-cross-origin, element, same-origin)
-- referrer policy ( -> origin-when-cross-origin, header, cross-origin)
-- referrer policy ( -> origin-when-cross-origin, header, same-origin)
-- referrer policy ( -> same-origin, element, cross-origin)
-- referrer policy ( -> same-origin, element, same-origin)
-- referrer policy ( -> same-origin, header, cross-origin)
-- referrer policy ( -> same-origin, header, same-origin)
-- referrer policy ( -> strict-origin-when-cross-origin, element, cross-origin)
-- referrer policy ( -> strict-origin-when-cross-origin, element, same-origin)
-- referrer policy ( -> strict-origin-when-cross-origin, header, cross-origin)
-- referrer policy ( -> strict-origin-when-cross-origin, header, same-origin)
-- referrer policy ( -> unsafe-url, element, cross-origin)
-- referrer policy ( -> unsafe-url, element, same-origin)
-- referrer policy ( -> unsafe-url, header, cross-origin)
-- referrer policy ( -> unsafe-url, header, same-origin)
-- referrer policy (no-referrer -> , element, cross-origin)
-- referrer policy (no-referrer -> , element, same-origin)
-- referrer policy (no-referrer -> , header, cross-origin)
-- referrer policy (no-referrer -> , header, same-origin)
-- referrer policy (no-referrer -> no-referrer, element, cross-origin)
-- referrer policy (no-referrer -> no-referrer, element, same-origin)
-- referrer policy (no-referrer -> no-referrer, header, cross-origin)
-- referrer policy (no-referrer -> no-referrer, header, same-origin)
-- referrer policy (no-referrer -> origin, element, cross-origin)
-- referrer policy (no-referrer -> origin, element, same-origin)
-- referrer policy (no-referrer -> origin, header, cross-origin)
-- referrer policy (no-referrer -> origin, header, same-origin)
-- referrer policy (no-referrer -> origin-when-cross-origin, element, cross-origin)
-- referrer policy (no-referrer -> origin-when-cross-origin, element, same-origin)
-- referrer policy (no-referrer -> origin-when-cross-origin, header, cross-origin)
-- referrer policy (no-referrer -> origin-when-cross-origin, header, same-origin)
-- referrer policy (no-referrer -> same-origin, element, cross-origin)
-- referrer policy (no-referrer -> same-origin, element, same-origin)
-- referrer policy (no-referrer -> same-origin, header, cross-origin)
-- referrer policy (no-referrer -> same-origin, header, same-origin)
-- referrer policy (no-referrer -> strict-origin-when-cross-origin, element, cross-origin)
-- referrer policy (no-referrer -> strict-origin-when-cross-origin, element, same-origin)
-- referrer policy (no-referrer -> strict-origin-when-cross-origin, header, cross-origin)
-- referrer policy (no-referrer -> strict-origin-when-cross-origin, header, same-origin)
-- referrer policy (no-referrer -> unsafe-url, element, cross-origin)
-- referrer policy (no-referrer -> unsafe-url, element, same-origin)
-- referrer policy (no-referrer -> unsafe-url, header, cross-origin)
-- referrer policy (no-referrer -> unsafe-url, header, same-origin)
-- referrer policy (origin -> , element, cross-origin)
-- referrer policy (origin -> , element, same-origin)
-- referrer policy (origin -> , header, cross-origin)
-- referrer policy (origin -> , header, same-origin)
-- referrer policy (origin -> no-referrer, element, cross-origin)
-- referrer policy (origin -> no-referrer, element, same-origin)
-- referrer policy (origin -> no-referrer, header, cross-origin)
-- referrer policy (origin -> no-referrer, header, same-origin)
-- referrer policy (origin -> origin, element, cross-origin)
-- referrer policy (origin -> origin, element, same-origin)
-- referrer policy (origin -> origin, header, cross-origin)
-- referrer policy (origin -> origin, header, same-origin)
-- referrer policy (origin -> origin-when-cross-origin, element, cross-origin)
-- referrer policy (origin -> origin-when-cross-origin, element, same-origin)
-- referrer policy (origin -> origin-when-cross-origin, header, cross-origin)
-- referrer policy (origin -> origin-when-cross-origin, header, same-origin)
-- referrer policy (origin -> same-origin, element, cross-origin)
-- referrer policy (origin -> same-origin, element, same-origin)
-- referrer policy (origin -> same-origin, header, cross-origin)
-- referrer policy (origin -> same-origin, header, same-origin)
-- referrer policy (origin -> strict-origin-when-cross-origin, element, cross-origin)
-- referrer policy (origin -> strict-origin-when-cross-origin, element, same-origin)
-- referrer policy (origin -> strict-origin-when-cross-origin, header, cross-origin)
-- referrer policy (origin -> strict-origin-when-cross-origin, header, same-origin)
-- referrer policy (origin -> unsafe-url, element, cross-origin)
-- referrer policy (origin -> unsafe-url, element, same-origin)
-- referrer policy (origin -> unsafe-url, header, cross-origin)
-- referrer policy (origin -> unsafe-url, header, same-origin)
-- referrer policy (origin-when-cross-origin -> , element, cross-origin)
-- referrer policy (origin-when-cross-origin -> , element, same-origin)
-- referrer policy (origin-when-cross-origin -> , header, cross-origin)
-- referrer policy (origin-when-cross-origin -> , header, same-origin)
-- referrer policy (origin-when-cross-origin -> no-referrer, element, cross-origin)
-- referrer policy (origin-when-cross-origin -> no-referrer, element, same-origin)
-- referrer policy (origin-when-cross-origin -> no-referrer, header, cross-origin)
-- referrer policy (origin-when-cross-origin -> no-referrer, header, same-origin)
-- referrer policy (origin-when-cross-origin -> origin, element, cross-origin)
-- referrer policy (origin-when-cross-origin -> origin, element, same-origin)
-- referrer policy (origin-when-cross-origin -> origin, header, cross-origin)
-- referrer policy (origin-when-cross-origin -> origin, header, same-origin)
-- referrer policy (origin-when-cross-origin -> origin-when-cross-origin, element,
-  cross-origin)
-- referrer policy (origin-when-cross-origin -> origin-when-cross-origin, element,
-  same-origin)
-- referrer policy (origin-when-cross-origin -> origin-when-cross-origin, header, cross-origin)
-- referrer policy (origin-when-cross-origin -> origin-when-cross-origin, header, same-origin)
-- referrer policy (origin-when-cross-origin -> same-origin, element, cross-origin)
-- referrer policy (origin-when-cross-origin -> same-origin, element, same-origin)
-- referrer policy (origin-when-cross-origin -> same-origin, header, cross-origin)
-- referrer policy (origin-when-cross-origin -> same-origin, header, same-origin)
-- referrer policy (origin-when-cross-origin -> strict-origin-when-cross-origin, element,
-  cross-origin)
-- referrer policy (origin-when-cross-origin -> strict-origin-when-cross-origin, element,
-  same-origin)
-- referrer policy (origin-when-cross-origin -> strict-origin-when-cross-origin, header,
-  cross-origin)
-- referrer policy (origin-when-cross-origin -> strict-origin-when-cross-origin, header,
-  same-origin)
-- referrer policy (origin-when-cross-origin -> unsafe-url, element, cross-origin)
-- referrer policy (origin-when-cross-origin -> unsafe-url, element, same-origin)
-- referrer policy (origin-when-cross-origin -> unsafe-url, header, cross-origin)
-- referrer policy (origin-when-cross-origin -> unsafe-url, header, same-origin)
-- referrer policy (same-origin -> , element, cross-origin)
-- referrer policy (same-origin -> , element, same-origin)
-- referrer policy (same-origin -> , header, cross-origin)
-- referrer policy (same-origin -> , header, same-origin)
-- referrer policy (same-origin -> no-referrer, element, cross-origin)
-- referrer policy (same-origin -> no-referrer, element, same-origin)
-- referrer policy (same-origin -> no-referrer, header, cross-origin)
-- referrer policy (same-origin -> no-referrer, header, same-origin)
-- referrer policy (same-origin -> origin, element, cross-origin)
-- referrer policy (same-origin -> origin, element, same-origin)
-- referrer policy (same-origin -> origin, header, cross-origin)
-- referrer policy (same-origin -> origin, header, same-origin)
-- referrer policy (same-origin -> origin-when-cross-origin, element, cross-origin)
-- referrer policy (same-origin -> origin-when-cross-origin, element, same-origin)
-- referrer policy (same-origin -> origin-when-cross-origin, header, cross-origin)
-- referrer policy (same-origin -> origin-when-cross-origin, header, same-origin)
-- referrer policy (same-origin -> same-origin, element, cross-origin)
-- referrer policy (same-origin -> same-origin, element, same-origin)
-- referrer policy (same-origin -> same-origin, header, cross-origin)
-- referrer policy (same-origin -> same-origin, header, same-origin)
-- referrer policy (same-origin -> strict-origin-when-cross-origin, element, cross-origin)
-- referrer policy (same-origin -> strict-origin-when-cross-origin, element, same-origin)
-- referrer policy (same-origin -> strict-origin-when-cross-origin, header, cross-origin)
-- referrer policy (same-origin -> strict-origin-when-cross-origin, header, same-origin)
-- referrer policy (same-origin -> unsafe-url, element, cross-origin)
-- referrer policy (same-origin -> unsafe-url, element, same-origin)
-- referrer policy (same-origin -> unsafe-url, header, cross-origin)
-- referrer policy (same-origin -> unsafe-url, header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> , element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> , element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> , header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> , header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> no-referrer, element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> no-referrer, element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> no-referrer, header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> no-referrer, header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin, element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin, element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin, header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin, header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin-when-cross-origin, element,
-  cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin-when-cross-origin, element,
-  same-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin-when-cross-origin, header,
-  cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> origin-when-cross-origin, header,
-  same-origin)
-- referrer policy (strict-origin-when-cross-origin -> same-origin, element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> same-origin, element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> same-origin, header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> same-origin, header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> strict-origin-when-cross-origin,
-  element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> strict-origin-when-cross-origin,
-  element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> strict-origin-when-cross-origin,
-  header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> strict-origin-when-cross-origin,
-  header, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> unsafe-url, element, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> unsafe-url, element, same-origin)
-- referrer policy (strict-origin-when-cross-origin -> unsafe-url, header, cross-origin)
-- referrer policy (strict-origin-when-cross-origin -> unsafe-url, header, same-origin)
-- referrer policy (unsafe-url -> , element, cross-origin)
-- referrer policy (unsafe-url -> , element, same-origin)
-- referrer policy (unsafe-url -> , header, cross-origin)
-- referrer policy (unsafe-url -> , header, same-origin)
-- referrer policy (unsafe-url -> no-referrer, element, cross-origin)
-- referrer policy (unsafe-url -> no-referrer, element, same-origin)
-- referrer policy (unsafe-url -> no-referrer, header, cross-origin)
-- referrer policy (unsafe-url -> no-referrer, header, same-origin)
-- referrer policy (unsafe-url -> origin, element, cross-origin)
-- referrer policy (unsafe-url -> origin, element, same-origin)
-- referrer policy (unsafe-url -> origin, header, cross-origin)
-- referrer policy (unsafe-url -> origin, header, same-origin)
-- referrer policy (unsafe-url -> origin-when-cross-origin, element, cross-origin)
-- referrer policy (unsafe-url -> origin-when-cross-origin, element, same-origin)
-- referrer policy (unsafe-url -> origin-when-cross-origin, header, cross-origin)
-- referrer policy (unsafe-url -> origin-when-cross-origin, header, same-origin)
-- referrer policy (unsafe-url -> same-origin, element, cross-origin)
-- referrer policy (unsafe-url -> same-origin, element, same-origin)
-- referrer policy (unsafe-url -> same-origin, header, cross-origin)
-- referrer policy (unsafe-url -> same-origin, header, same-origin)
-- referrer policy (unsafe-url -> strict-origin-when-cross-origin, element, cross-origin)
-- referrer policy (unsafe-url -> strict-origin-when-cross-origin, element, same-origin)
-- referrer policy (unsafe-url -> strict-origin-when-cross-origin, header, cross-origin)
-- referrer policy (unsafe-url -> strict-origin-when-cross-origin, header, same-origin)
-- referrer policy (unsafe-url -> unsafe-url, element, cross-origin)
-- referrer policy (unsafe-url -> unsafe-url, element, same-origin)
-- referrer policy (unsafe-url -> unsafe-url, header, cross-origin)
-- referrer policy (unsafe-url -> unsafe-url, header, same-origin)
 preload/preload-resource-match.https.html:
 - Loading font (anonymous) with link (no-cors) should discard the preloaded response
 - Loading font (anonymous) with link (use-credentials) should discard the preloaded
   response
 preload/preload-strict-dynamic.sub.html:
 - static-no-nonce
-preload/preload-time-to-fetch.https.html:
-- Changing a preload "type" (non-matching->matching) should trigger a fetch
-- Removing a preload matching "type" should not trigger a fetch
-- Removing a preload non-matching "type" should trigger a fetch
-preload/preload-type-match.html:
-- Preload with {as=font; type=font/not-a-font} should timeout when retrieved resource
-  is a ttf
-- Preload with {as=font; type=not-a-mime} should timeout when retrieved resource is
-  a ttf
-- Preload with {as=image; type=image/unknown} should timeout when retrieved resource
-  is a png
-- Preload with {as=image; type=not-a-mime-type} should timeout when retrieved resource
-  is a png
-- Preload with {as=script; type=not-a-mime} should timeout when retrieved resource
-  is a script
-- Preload with {as=script; type=text/not-javascript} should timeout when retrieved
-  resource is a script
-- Preload with {as=style; type=application/css} should timeout when retrieved resource
-  is a css
-- Preload with {as=style; type=text/plain} should timeout when retrieved resource
-  is a css
-- Preload with {as=track; type=not-a-mime} should timeout when retrieved resource
-  is a track
-- Preload with {as=track; type=text/plain} should timeout when retrieved resource
-  is a track
-preload/preload-with-type.html:
-- Makes sure that preloaded resources with a type attribute trigger the onload event
-preload/preload-with-unsupported-type.html:
-- Makes sure the resources with an unsupported type attribute should not be loaded
 preload/reflected-as-value.html:
 - Link preload "as" value for "audio" should be "audio".
 - Link preload "as" value for "video" should be "video".
@@ -9343,11 +8626,9 @@ preload/subresource-integrity-font.html:
 - <crossorigin="anonymous"> Same-origin with sha256 mismatch, sha512 match.
 - <crossorigin="use-credentials"> Cross-origin with correct sha256 hash, CORS-eligible.
 - Same-origin, not CORS request, with correct sha256 hash.
-preload/subresource-integrity-partial-image.html:
-- "<link rel='image'> with progressive image shouldn't crash"
 preload/subresource-integrity.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Cross-origin script, not CORS request, with correct hash
+- Cross-origin style, not CORS request, with correct hash
 requestidlecallback/callback-timeout-when-busy.html:
 - requestIdleCallback not scheduled when event loop is busy.
 - requestIdleCallback scheduled with timeout when event loop is busy.
@@ -9547,8 +8828,6 @@ service-workers/cache-storage/credentials.https.html:
 - Cache API matching includes credentials
 service-workers/service-worker/ServiceWorkerGlobalScope/error-message-event.https.html:
 - Verify error event is received
-service-workers/service-worker/ServiceWorkerGlobalScope/fetch-on-the-right-interface.https.any.js:
-- Fetch method on the right interface
 service-workers/service-worker/about-blank-replacement.https.html:
 - Initial about:blank is controlled, exposed to clients.matchAll(), and matches final
   Client.
@@ -9570,13 +8849,6 @@ service-workers/service-worker/clients-matchall-order.https.html:
 - Clients.matchAll() returns non-focused uncontrolled windows in creation order.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 1.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
-service-workers/service-worker/detached-context.https.html:
-- accessing a ServiceWorker object from a removed iframe
-service-workers/service-worker/extendable-event-async-waituntil.https.html:
-- Test calling waitUntil asynchronously inside microtask of respondWith promise (event
-  is not being dispatched).
-- Test calling waitUntil in a microtask at the end of an existing extension promise
-  handler throws (event is not being dispatched)
 service-workers/service-worker/fetch-audio-tainting.https.html:
 - Verify CORS XHR of fetch() in a Service Worker
 service-workers/service-worker/fetch-canvas-tainting-video-with-range-request.https.html:
@@ -9589,8 +8861,6 @@ service-workers/service-worker/fetch-event-throws-after-respond-with.https.html:
 - Fetch event handler throws after a successful respondWith()
 service-workers/service-worker/fetch-event.https.h2.html:
 - When the streaming request body is used, network fallback fails.
-service-workers/service-worker/fetch-mixed-content-to-outscope.https.html:
-- Verify Mixed content of fetch() in a Service Worker
 service-workers/service-worker/fetch-request-css-images.https.html:
 - Verify FetchEvent for css image (shapeOutside).
 - Verify FetchEvent for css image-set (backgroundImage).
@@ -9608,18 +8878,8 @@ service-workers/service-worker/multipart-image.https.html:
 - same-origin multipart image via SW should be readable
 service-workers/service-worker/navigate-window.https.html:
 - Clients.matchAll() should not show an old window after it navigates.
-service-workers/service-worker/navigation-preload/redirect.https.html:
-- Navigation Preload no-location redirect response with body.
-- Navigation Preload no-location redirect response.
-- Navigation Preload redirect response.
-- Navigation Preload redirect to the same scope.
-service-workers/service-worker/navigation-preload/request-headers.https.html:
-- Navigation Preload request headers.
 service-workers/service-worker/next-hop-protocol.https.html:
 - nextHopProtocol reports H2 correctly when routed via a service worker.
-service-workers/service-worker/postmessage-blob-url.https.html:
-- "[harness] TIMEOUT"
-- postMessage Blob URL to a ServiceWorker
 service-workers/service-worker/postmessage-to-client-message-queue.https.html:
 - Messages from ServiceWorker to Client only received after DOMContentLoaded event.
 - Messages from ServiceWorker to Client only received after calling startMessages().
@@ -9627,17 +8887,6 @@ service-workers/service-worker/postmessage-to-client-message-queue.https.html:
 - Microtasks run before dispatching messages after calling startMessages().
 - Microtasks run before dispatching messages after setting onmessage.
 - "[harness] TIMEOUT"
-service-workers/service-worker/referrer-policy-header.https.html:
-- Referrer for a main resource redirected with a module script with referrer-policy
-  (origin) should only have origin.
-- Referrer for a main resource redirected with referrer-policy (origin) should only
-  have origin.
-service-workers/service-worker/registration-script-module.https.html:
-- Registering invalid chunked encoding script with flush
-service-workers/service-worker/registration-script.https.html:
-- Registering invalid chunked encoding script with flush
-service-workers/service-worker/registration-security-error.https.html:
-- Registering redirected script
 service-workers/service-worker/skip-waiting-installed.https.html:
 - Test skipWaiting when a installed worker is waiting
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
@@ -9660,8 +8909,6 @@ service-workers/service-worker/update-after-oneday.https.html:
 - Update should be triggered after a functional event when last update time is over
   24 hours
 - "[harness] TIMEOUT"
-service-workers/service-worker/update-recovery.https.html:
-- Recover from a bad service worker by updating after a failed navigation.
 service-workers/service-worker/windowclient-ancestorOrigins.sub.https.html:
 - iframe referrerpolicy="", origin A
 - iframe referrerpolicy="no-referrer", origin A
@@ -10336,15 +9583,9 @@ websockets/unload-a-document/002.html:
 - 'WebSockets: navigating top-level browsing context with closed websocket'
 websockets/unload-a-document/004.html:
 - 'WebSockets: navigating nested browsing context with closed websocket'
-webstorage/localstorage-share-data-unrelated-origins.html:
-- Ensure two about:srcdoc origins cannot share localstorage
-- "[harness] TIMEOUT"
 xhr/access-control-basic-allow-preflight-cache-timeout.any.js:
 - Preflight cache should be invalidated on timeout
 - "[dedicatedworker] Preflight cache should be invalidated on timeout"
-xhr/event-error.sub.any.js:
-- "[dedicatedworker] error while reading body should report zeros for loaded and total"
-- error while reading body should report zeros for loaded and total
 xhr/event-readystatechange-loaded.any.js:
 - "[dedicatedworker] [harness] TIMEOUT"
 - "[dedicatedworker] event-readystatechange-loaded"
@@ -10368,11 +9609,6 @@ xhr/overridemimetype-blob.html:
 - Loading data…
 xhr/progress-events-response-data-gzip.htm:
 - 'XMLHttpRequest: progress events and GZIP encoding'
-xhr/response-body-errors.any.js:
-- Asynchronous XMLHttpRequest should clear response on bad chunk
-- Synchronous XMLHttpRequest should throw on bad chunk
-- "[dedicatedworker] Asynchronous XMLHttpRequest should clear response on bad chunk"
-- "[dedicatedworker] Synchronous XMLHttpRequest should throw on bad chunk"
 xhr/response-data-progress.htm:
 - 'XMLHttpRequest: progress events grow response body size, known content-length'
 - 'XMLHttpRequest: progress events grow response body size, unknown content-length'

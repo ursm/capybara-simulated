@@ -24,6 +24,8 @@ pub(crate) const SCRIPT_FROM_EXTERNAL_FILE: u8 = 1 << 3;
 // …and whether a parser prepared it: its parser metadata, which the scripts it imports are fetched with (module_map.rs
 // `Options`).
 pub(crate) const SCRIPT_PARSER_INSERTED: u8 = 1 << 4;
+// …and that its tag had an attribute twice (HTML §13.2.2 "duplicate-attribute"), which takes the say of its nonce (csp.rs `csp_nonce`).
+pub(crate) const SCRIPT_DUPLICATE_ATTRIBUTES: u8 = 1 << 5;
 
 // The JavaScript MIME type essences (MIME Sniffing §4.6), each matched ASCII case-insensitively.
 const JAVASCRIPT_MIME_TYPES: [&str; 16] = [

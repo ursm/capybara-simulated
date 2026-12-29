@@ -1557,8 +1557,9 @@ module Capybara
       private def load_document(realm, body, init)
         V8Runtime.engine_call(realm, 'initializeDocument', init)
         yield if block_given?
-        # (…its response's `Refresh` header its declarative refresh: HTML "create and initialize a Document object")
-        walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, init['contentType'].to_s, init['refresh']) }
+        # (…its response's `Refresh` header its declarative refresh, its `Link` header what it preloads: HTML "create and
+        # initialize a Document object")
+        walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, init['contentType'].to_s, init['refresh'], init['link']) }
       end
 
       # Navigate window realm `id` from its initial about:blank to a document of that one's origin: loaded into the same

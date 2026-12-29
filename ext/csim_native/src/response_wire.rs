@@ -282,8 +282,21 @@ fn header_named(headers: RHash, wanted: &[u8]) -> Result<String, Error> {
 // one hides (a style sheet's, a classic script's), and the URL its redirects led to, which a service worker's client's
 // Content Security Policy checks (csp.rs `blocks_response`) — and, for a host-side consumer of the bytes (`host_reads`: a
 // download's, which saves them), its headers.
-pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<RHash, Error> {
+pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<Option<RHash>, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
+    let mut network_error = false;
+    let shown = ruby.hash_new();
+    headers.foreach(|name: Value, value: Value| {
+        let text = header_text(value)?;
+        network_error |= text.contains('\0');
+        if host_reads {
+            shown.aset(name.funcall::<_, _, RString>("to_s", ())?, text)?;
+        }
+        Ok(ForEach::Continue)
+    })?;
+    if network_error {
+        return Ok(None);
+    }
     let out = hidden(ruby, "opaque", ruby.str_new("").as_value(), Some(encoded), Some(headers.as_value()))?;
     if body.len() > 0 {
         // SAFETY: copied at once, before anything could run Ruby code.
@@ -294,14 +307,9 @@ pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, bod
     out.aset("render_nosniff", header_named(headers, b"x-content-type-options")?)?;
     out.aset("render_url", url)?;
     if host_reads {
-        let shown = ruby.hash_new();
-        headers.foreach(|name: Value, value: Value| {
-            shown.aset(name.funcall::<_, _, RString>("to_s", ())?, header_text(value)?)?;
-            Ok(ForEach::Continue)
-        })?;
         out.aset("render_headers", shown)?;
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 // Capybara::Simulated::Native.opaque_redirect_wire(status, headers, body, url) -> an opaque-redirect filtered response's
@@ -310,7 +318,7 @@ pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, bod
 // `respondWith(fetch(new Request(url, {redirect: 'manual'})))` and the navigation follows the Location — or, a redirect
 // status with NO Location, commits the body as the document, as Chrome does). The unfiltered values ride private fields
 // no public accessor reads, so they survive the worker's respondWith wire and a Cache put/match round-trip: the status,
-// the Location fields as they came (which a worker's script fetch judges as Fetch does), and the target a navigation
+// the `Referrer-Policy` the next hop is under, the Location fields as they came (which a worker's script fetch judges as Fetch does), and the target a navigation
 // follows by the rule its own redirects are followed by (response_headers.rs `redirect_locations`) — its one Location
 // resolved against the response's URL, its bytes percent-encoded as the URL parser does; its several as script reads
 // them (a network error as they are followed) — or, none to follow, its Content-Type and its own body to commit.
@@ -318,14 +326,15 @@ pub(crate) fn opaque_redirect_wire(ruby: &Ruby, status: u32, headers: Value, bod
     let out = hidden(ruby, "opaqueredirect", ruby.str_new(&url).as_value(), None, None)?;
     let fields = crate::response_headers::ResponseFields::read(Some(headers))?;
     out.aset("redirect_status", status)?;
+    out.aset("redirect_policy", fields.referrer_policy)?;
     let as_came = ruby.ary_new();
     for field in &fields.locations {
         as_came.push(crate::response_headers::field_text(ruby, field))?;
     }
     out.aset("redirect_locations", as_came)?;
-    match fields.redirect_locations(status) {
-        Some([one]) => out.aset("redirect_loc", resolved(one, &url))?,
-        Some(several) => out.aset("redirect_loc", several.iter().map(|field| isomorphic_decode(field)).collect::<Vec<_>>())?,
+    match redirect_target(&fields, status, &url) {
+        Some(RedirectTarget::One(target)) => out.aset("redirect_loc", target)?,
+        Some(RedirectTarget::Several(fields)) => out.aset("redirect_loc", fields)?,
         None => {
             out.aset("redirect_ct", fields.content_type.clone().unwrap_or_default())?;
             if body.len() > 0 {
@@ -335,6 +344,18 @@ pub(crate) fn opaque_redirect_wire(ruby: &Ruby, status: u32, headers: Value, bod
         }
     }
     Ok(out)
+}
+// What a redirect of status `status` that came from `url` leads a navigation to, which its opaque-redirect filtered response
+// hides: its one Location resolved, or its several as script reads them; none for one with none.
+enum RedirectTarget {
+    One(String),
+    Several(Vec<String>),
+}
+fn redirect_target(fields: &crate::response_headers::ResponseFields, status: u32, url: &str) -> Option<RedirectTarget> {
+    Some(match fields.redirect_locations(status)? {
+        [one] => RedirectTarget::One(resolved(one, url)),
+        several => RedirectTarget::Several(several.iter().map(|field| isomorphic_decode(field)).collect()),
+    })
 }
 // A Location field resolved against the URL of the response it came in: its text — its UTF-8, else each byte past ASCII
 // percent-encoded as itself, what Chrome makes of a Location that is no UTF-8 (`\xFF` → `%FF`) — parsed against it, and
@@ -392,7 +413,9 @@ pub(crate) fn resource_timing_meta(ruby: &Ruby, wire: RHash) -> Result<RHash, Er
 // the network's response's status, its status message and its headers as script reads them — less the forbidden
 // response-header names no script sees (Set-Cookie, which Rack 2 joins with a newline) — its URL, type `basic`, its
 // bytes (already decoded of their content codings, `encoded` before that), and a body the wire cut short marked so (what came, then a network
-// error as the worker reads it); nil for a network error: a NUL in a header's value or in its reason phrase.
+// error as the worker reads it) — or, a redirect, which a navigation's request (redirect mode `manual`) follows none of,
+// its opaque-redirect filtered response, as `opaque_redirect_wire` has one; nil for a network error: a NUL in a header's
+// value or in its reason phrase.
 pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, url: String, status_text: Option<RString>, cut_short: bool, encoded: u64) -> Result<Option<String>, Error> {
     let ruby = Ruby::get().expect("called from Ruby");
     let reason = status_text.map(ruby_bytes);
@@ -413,8 +436,33 @@ pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, 
     if network_error {
         return Ok(None);
     }
+    let redirect = u32::try_from(status).ok().filter(|&s| crate::fetch_rules::redirect_status(s));
+    let fields = redirect.map(|_| crate::response_headers::ResponseFields::read(Some(headers))).transpose()?;
     // SAFETY: the bytes are read here, no Ruby code running meanwhile to move or free them.
     let bytes = unsafe { body.as_slice() };
+    if let Some((status, fields)) = redirect.zip(fields) {
+        let mut out = serde_json::json!({
+            "status": 0,
+            "statusText": "",
+            "headers": {},
+            "url": url,
+            "type": "opaqueredirect",
+            "body_null": true,
+            "bytes": bytes.len(),
+            "encoded": encoded,
+            "redirect_status": status,
+            "redirect_policy": fields.referrer_policy
+        });
+        match redirect_target(&fields, status, &url) {
+            Some(RedirectTarget::One(target)) => out["redirect_loc"] = target.into(),
+            Some(RedirectTarget::Several(fields)) => out["redirect_loc"] = fields.into(),
+            None => {
+                out["redirect_ct"] = fields.content_type.clone().unwrap_or_default().into();
+                out["render_b64"] = crate::data_url::base64_encode(bytes).into();
+            }
+        }
+        return Ok(Some(out.to_string()));
+    }
     let mut out = serde_json::json!({
         "status": status,
         "statusText": status_message(status, reason.map(|r| isomorphic_decode(&r))),

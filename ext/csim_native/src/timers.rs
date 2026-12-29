@@ -629,7 +629,6 @@ impl RealmArena {
     // Realm `cid`'s timer task over: a repeating one queued again (`Timers::end_task`).
     fn end_timer_task(&mut self, cid: i32) {
         self.event_loop.changed();
-        self.event_loop.task_nesting = None;
         let rearms = self.timers_of(cid).is_some_and(|t| t.repeating.is_some());
         let seq = if rearms { self.event_loop.next_seq() } else { 0 };
         if let Some(timers) = self.timers_of(cid) {
@@ -1228,11 +1227,18 @@ fn timer_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_bool(cleared);
 }
 
-// __dom.timerTaskEnd() — the task the calling realm's last `timerNext` took has run: what runs next — its microtasks,
-// each the running task of its own — is no timer task until another is taken.
-fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.timerTaskEnd(checkpointed) — the task the calling realm's last `timerNext` took has run, and then, `checkpointed`,
+// the microtasks it left, whose timers nest in it (Chrome 159's and Firefox 162's: a loop of `await`ed `setTimeout(…, 0)`s is
+// clamped as a chain of them is; HTML's microtask is the running task of its own, of no nesting level): what runs next is no
+// timer task until another is taken.
+fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    dom(scope).arena.end_timer_task(cid);
+    let arena = &mut dom(scope).arena;
+    if args.get(0).is_true() {
+        arena.event_loop.task_nesting = None;
+    } else {
+        arena.end_timer_task(cid);
+    }
 }
 
 // __dom.timerNext(limit) -> `[handler, args, page]`: the calling realm's next timer, where it falls due by `limit` — taken
@@ -1248,6 +1254,7 @@ fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let arena = &mut d.arena;
     let now = arena.event_loop.clock;
     arena.end_timer_task(cid);
+    arena.event_loop.task_nesting = None;
     let timers = &mut arena.enter(cid).timers;
     let Some(&(Due(due), turn, seq, key)) = timers.order.first().filter(|&&(Due(due), ..)| due <= limit) else { return };
     timers.order.remove(&(Due(due), turn, seq, key));
@@ -1735,10 +1742,11 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
         RENDER_POINTER => crate::pointer::under_pointer(arena, realm) && pointer_look_due(scope, realm),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
-        // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
+        // (…none where the realm has no `matchMedia` list, nor an image that selects among sources, or the screen they ask
+        // of has not moved since their last)
         RENDER_MEDIA => {
             let d = dom(scope);
-            d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
+            d.arena.images_react_due(realm) || d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
         }
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
         // pending until a frame starts them — animations.rs `commit_pending`)

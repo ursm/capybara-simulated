@@ -156,7 +156,7 @@ impl Options {
     }
 }
 fn nonce_of_element(arena: &crate::dom::RealmArena, el: crate::dom::NodeId) -> Rc<str> {
-    String::from_utf16_lossy(&arena.nonce(el)).into()
+    arena.csp_nonce(el).unwrap_or_default().into()
 }
 // The referring script a script was compiled with: the number its record carries (`referring_number`) and, beside it, its
 // nonce — which the number, part of what V8 keys the code it caches by, names none of: a page's nonce is another each time

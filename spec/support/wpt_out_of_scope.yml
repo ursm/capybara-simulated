@@ -29796,6 +29796,29 @@ content-security-policy/img-src/css-filter-blocked.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+content-security-policy/inheritance/inheritance-from-initiator.sub.html:
+- name: 'blob: Changing contentWindow.location inherits from who changed it (apart
+    from javascript:, which keeps target policies, and blob:, which always inherits
+    from creator).'
+  reason: 'HTML''s "determining navigation params policy container" gives a document
+    of a local URL, a blob: one too, a clone of its navigation''s initiator''s. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: the
+    policies are those of the one that navigates, where the test has those of the
+    document that made the URL. CLAUDE.md rule 1, case 4.'
+- name: 'blob: window.open() inherits from caller (apart from javascript:, which keeps
+    target policies, and blob:, which always inherits from creator).'
+  reason: 'HTML''s "determining navigation params policy container" gives a document
+    of a local URL, a blob: one too, a clone of its navigation''s initiator''s. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: the
+    policies are those of the one that navigates, where the test has those of the
+    document that made the URL. CLAUDE.md rule 1, case 4.'
+- name: 'blob: Click on anchor inherits from owner of the anchor (apart from javascript:,
+    which keeps target policies, and blob:, which always inherits from creator).'
+  reason: 'HTML''s "determining navigation params policy container" gives a document
+    of a local URL, a blob: one too, a clone of its navigation''s initiator''s. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: the
+    policies are those of the one that navigates, where the test has those of the
+    document that made the URL. CLAUDE.md rule 1, case 4.'
 content-security-policy/script-src/tentative/script-url-allowed-by-hash.https.html:
 - name: A parseable url-hash should ignore hostname allowlists - header
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -29940,6 +29963,13 @@ content-security-policy/script-src/tentative/url-hash-in-header-and-meta.https.h
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
+- name: redirect
+  reason: 'The WebSockets Standard has the opening handshake''s request made with
+    redirect mode "error", so nothing it would be redirected to is checked. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    violation is reported, where the test waits for one of the redirect''s target.
+    CLAUDE.md rule 1, case 4.'
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
 - name: inline-style-allowed-while-cloning-objects 19
   reason: 'The test contradicts itself: subtest 13 wants `ops.style.background` empty,
@@ -72873,6 +72903,17 @@ fetch/api/policies/referrer-origin-when-cross-origin-service-worker.https.html:
     (Mixed Content §4.4). In Chrome 159 and Firefox 162 the fetch() of an https
     service worker for an http URL rejects with a TypeError (2026-12-29), and no
     request is made whose referrer the test could read.'
+fetch/api/redirect/redirect-origin.any.js:
+- name: "[dedicatedworker] [POST] Redirect 307 Same origin to same origin"
+  reason: 'Fetch''s "append a request `Origin` header" gives any request whose method
+    is "neither `GET` nor `HEAD`" one, which a 307 or a 308 leaves a POST. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: `Origin`
+    is the worker''s, where the test has none. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] [POST] Redirect 308 Same origin to same origin"
+  reason: 'Fetch''s "append a request `Origin` header" gives any request whose method
+    is "neither `GET` nor `HEAD`" one, which a 307 or a 308 leaves a POST. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: `Origin`
+    is the worker''s, where the test has none. CLAUDE.md rule 1, case 4.'
 fetch/api/request/destination/fetch-destination.https.html:
 - name: HTMLLinkElement with rel=preload and as=audio fetches with a "audio" Request.destination
   reason: 'Its preload subtests take every `as` that reflects to be fetched — `as=json`
@@ -73020,6 +73061,38 @@ fetch/api/request/destination/fetch-destination.https.html:
     and Firefox make no request for them either; Chrome passes only by reflecting
     them as ""). The test predates the preload/module-preload split. CLAUDE.md rule
     1, case 3.'
+fetch/api/request/request-consume-empty.any.js:
+- name: Consume empty FormData request body as text
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] Consume empty FormData request body as text"
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] Consume empty FormData request body as text"
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
+fetch/api/response/response-consume-empty.any.js:
+- name: Consume empty FormData response body as text
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] Consume empty FormData response body as text"
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] Consume empty FormData response body as text"
+  reason: 'The "multipart/form-data encoding algorithm" of an empty entry list still
+    ends in RFC 2046 §5.1.1''s close-delimiter, `--boundary--`. Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: the body is that line,
+    where the test has it empty. CLAUDE.md rule 1, case 4.'
 fetch/api/response/response-consume.html:
 - name: 'Consume response''s body: from FormData to blob'
   reason: 'Asserts the blob''s type is the raw Content-Type lowercased (`multipart/form-data;
@@ -73383,6 +73456,63 @@ fetch/h1-parsing/h1-parsing.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/h1-parsing/lone-cr.window.js:
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\n\rHeader:
+    Value\n\nBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader\r:
+    Value\n\nBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:\r
+    Value\n\nBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:
+    Value\r\n\nBody)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:
+    Value\r\r\nBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:
+    Value\rHeader2: Value2\n\nBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:
+    Value\n\rBODY)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
+- name: "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:
+    Value\n\r)"
+  reason: 'RFC 9112 §2.2: "A recipient of such a bare CR MUST consider that element
+    to be invalid or replace each bare CR with SP before processing the element or
+    forwarding the message". Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: the response is read, where the test has it a network
+    error. CLAUDE.md rule 1, case 4.'
 fetch/http-cache/credentials.tentative.any.js:
 - name: 'same-origin: 2xAnonymous, 2xCredentialled, 1xAnonymous'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -73392,6 +73522,28 @@ fetch/http-cache/credentials.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/http-cache/heuristic.any.js:
+- name: 'HTTP cache reuses an unknown response with Last-Modified based upon heuristic
+    freshness when Cache-Control: public is present'
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.2.2: "a cache
+    MAY assign a heuristic expiration time when an explicit time is not specified".
+    Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with them:
+    a response of the unknown status 299 with a `Last-Modified` alone is asked for
+    again, where the test has it reused. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache reuses an unknown response with Last-Modified
+    based upon heuristic freshness when Cache-Control: public is present"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.2.2: "a cache
+    MAY assign a heuristic expiration time when an explicit time is not specified".
+    Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with them:
+    a response of the unknown status 299 with a `Last-Modified` alone is asked for
+    again, where the test has it reused. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache reuses an unknown response with Last-Modified
+    based upon heuristic freshness when Cache-Control: public is present"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.2.2: "a cache
+    MAY assign a heuristic expiration time when an explicit time is not specified".
+    Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with them:
+    a response of the unknown status 299 with a `Last-Modified` alone is asked for
+    again, where the test has it reused. CLAUDE.md rule 1, case 4.'
 fetch/http-cache/no-vary-search.tentative.any.js:
 - name: 'When key-order is set , URLs should be compared in an order-insensitive way.
     Matched cases:'
@@ -73424,6 +73576,205 @@ fetch/http-cache/no-vary-search.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/http-cache/partial.any.js:
+- name: HTTP cache stores partial content and reuses it
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache stores complete response and serves smaller ranges from it with
+    only-if-cached
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache stores partial response and serves smaller ranges from it (byte-range-spec)
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache stores partial response and serves smaller ranges from it (absent
+    last-byte-pos)
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache stores partial response and serves smaller ranges from it (suffix-byte-range-spec)
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache stores partial content and completes it
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores partial content and reuses it"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores complete response and serves smaller
+    ranges from it with only-if-cached"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
+    from it (byte-range-spec)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
+    from it (absent last-byte-pos)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
+    from it (suffix-byte-range-spec)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache stores partial content and completes it"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores partial content and reuses it"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores complete response and serves smaller ranges
+    from it with only-if-cached"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores partial response and serves smaller ranges
+    from it (byte-range-spec)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores partial response and serves smaller ranges
+    from it (absent last-byte-pos)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores partial response and serves smaller ranges
+    from it (suffix-byte-range-spec)"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache stores partial content and completes it"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §3.3: "A cache that
+    does not support the Range and Content-Range header fields MUST NOT store incomplete
+    or partial responses", and one that does "MAY" complete or combine them. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: a 206
+    is not reused, nor completed, nor a range of a whole response given to an `only-if-cached`
+    request, where the test has each. CLAUDE.md rule 1, case 4.'
+fetch/http-cache/post-patch.any.js:
+- name: HTTP cache uses content after PATCH request with response containing Content-Location
+    and cache-allowing header
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+- name: HTTP cache uses content after POST request with response containing Content-Location
+    and cache-allowing header
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache uses content after PATCH request with response
+    containing Content-Location and cache-allowing header"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache uses content after POST request with response
+    containing Content-Location and cache-allowing header"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache uses content after PATCH request with response
+    containing Content-Location and cache-allowing header"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache uses content after POST request with response
+    containing Content-Location and cache-allowing header"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9110 §9.3.3 and RFC 5789
+    §2 let the response to a POST or a PATCH with a `Content-Location` of its own
+    URL be cached. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: the next GET goes to the server, where the test has it answered
+    from the cache. CLAUDE.md rule 1, case 4.'
+fetch/http-cache/vary.any.js:
+- name: HTTP cache doesn't invalidate existing Vary response
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.1 has a cache
+    with several stored responses of one URL choose by their `Vary`, and lets it
+    keep a single one. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: a response of another `Vary` selection takes the stored one''s
+    place, where the test has both kept. CLAUDE.md rule 1, case 4.'
+- name: "[dedicatedworker] HTTP cache doesn't invalidate existing Vary response"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.1 has a cache
+    with several stored responses of one URL choose by their `Vary`, and lets it
+    keep a single one. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: a response of another `Vary` selection takes the stored one''s
+    place, where the test has both kept. CLAUDE.md rule 1, case 4.'
+- name: "[serviceworker] HTTP cache doesn't invalidate existing Vary response"
+  reason: 'A cache''s freedom that neither engine takes: RFC 9111 §4.1 has a cache
+    with several stored responses of one URL choose by their `Vary`, and lets it
+    keep a single one. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: a response of another `Vary` selection takes the stored one''s
+    place, where the test has both kept. CLAUDE.md rule 1, case 4.'
 fetch/metadata/generated/css-images.https.sub.tentative.html:
 - name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -73564,49 +73915,422 @@ fetch/metadata/generated/element-area.https.sub.html:
     "navigate" for a link to the page''s own origin (measured 2026-12-24).'
 fetch/metadata/generated/element-audio.https.sub.html:
 - name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
-  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
-    then https again, which Mixed Content §4.1 has made of https at the second hop
-    ("upgrade request to an a priori authenticated URL"): an https request to the
-    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
-    both do so (2026-12-29: no request on the plain port), so the last hop, whose
-    header the test reads, is never made.'
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http, then
+    https again, which Mixed Content §4.1 has made of https at the second hop ("upgrade
+    request to an a priori authenticated URL"): an https request to the http server''s
+    own port, which cannot answer it. Chrome 159 and Firefox 162 both do so (2026-12-29:
+    no request on the plain port), so the last hop, whose header the test reads, is
+    never made.'
+fetch/metadata/generated/element-embed.https.sub.html:
+- name: sec-fetch-mode
+  reason: 'HTML''s `embed` element setup steps have a request whose "destination is
+    "embed", credentials mode is "include", mode is "navigate"". Chrome 159 and Firefox
+    162 alike (measured 2026-12-30), and the driver with them: `Sec-Fetch-Mode: navigate`,
+    where the test has `no-cors`. CLAUDE.md rule 1, case 4.'
 fetch/metadata/generated/element-img.https.sub.html:
 - name: sec-fetch-site - src - HTTPS downgrade-upgrade, no attributes
-  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
-    then https again, which Mixed Content §4.1 has made of https at the second hop
-    ("upgrade request to an a priori authenticated URL"): an https request to the
-    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
-    both do so (2026-12-29: no request on the plain port), so the last hop, whose
-    header the test reads, is never made.'
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http, then
+    https again, which Mixed Content §4.1 has made of https at the second hop ("upgrade
+    request to an a priori authenticated URL"): an https request to the http server''s
+    own port, which cannot answer it. Chrome 159 and Firefox 162 both do so (2026-12-29:
+    no request on the plain port), so the last hop, whose header the test reads, is
+    never made.'
 fetch/metadata/generated/element-input-image.https.sub.html:
 - name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
-  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
-    then https again, which Mixed Content §4.1 has made of https at the second hop
-    ("upgrade request to an a priori authenticated URL"): an https request to the
-    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
-    both do so (2026-12-29: no request on the plain port), so the last hop, whose
-    header the test reads, is never made.'
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http, then
+    https again, which Mixed Content §4.1 has made of https at the second hop ("upgrade
+    request to an a priori authenticated URL"): an https request to the http server''s
+    own port, which cannot answer it. Chrome 159 and Firefox 162 both do so (2026-12-29:
+    no request on the plain port), so the last hop, whose header the test reads, is
+    never made.'
+fetch/metadata/generated/element-link-prefetch.https.optional.sub.html:
+- name: 'sec-fetch-dest attributes: as=audio'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=document'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=embed'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=fetch'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=font'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=image'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=object'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=script'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=style'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=track'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=video'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+- name: 'sec-fetch-dest attributes: as=worker'
+  reason: 'HTML sets no destination for a prefetch whose `as` is given ("fetch and
+    process the linked resource" of `prefetch` creates its request of the link''s
+    options as they are, which only `preload` translates `as` into), so it is the
+    empty string. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the
+    driver with them: `Sec-Fetch-Dest: empty`, where the test has that of `as`. CLAUDE.md
+    rule 1, case 4.'
+fetch/metadata/generated/element-video-poster.https.sub.html:
+- name: "[harness] TIMEOUT"
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-dest
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-mode
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-site - HTTPS downgrade-upgrade
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-storage-access - Cross-site
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-storage-access - Same site
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
+- name: sec-fetch-user
+  reason: 'The test polls until the video has its poster''s size, one of them asked
+    for by way of an http: URL, which Mixed Content §4.1 ("upgrade a mixed content
+    request to a potentially trustworthy URL, if appropriate") sets to https: and
+    so asks a TLS request of an HTTP port. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: that poster never loads, and the file times
+    out with the subtests after it not run. CLAUDE.md rule 1, case 4.'
 fetch/metadata/generated/element-video.https.sub.html:
 - name: sec-fetch-site - HTTPS downgrade-upgrade, no attributes
-  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
-    then https again, which Mixed Content §4.1 has made of https at the second hop
-    ("upgrade request to an a priori authenticated URL"): an https request to the
-    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
-    both do so (2026-12-29: no request on the plain port), so the last hop, whose
-    header the test reads, is never made.'
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http, then
+    https again, which Mixed Content §4.1 has made of https at the second hop ("upgrade
+    request to an a priori authenticated URL"): an https request to the http server''s
+    own port, which cannot answer it. Chrome 159 and Firefox 162 both do so (2026-12-29:
+    no request on the plain port), so the last hop, whose header the test reads, is
+    never made.'
+fetch/metadata/generated/header-link.https.sub.html:
+- name: sec-fetch-site rel=icon - Same origin
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Cross-site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Origin -> Cross-Site -> Same-Origin redirect
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Origin -> Same-Site -> Same-Origin redirect
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Cross-Site -> Same Origin
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Cross-Site -> Same-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Cross-Site -> Cross-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Origin -> Same Origin
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Origin -> Same-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Origin -> Cross-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Site -> Same Origin
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Site -> Same-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Same-Site -> Cross-Site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-mode rel=icon
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-dest rel=icon
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-user rel=icon
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-storage-access rel=icon - Cross-site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-storage-access rel=icon - Same site
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
 fetch/metadata/generated/header-link.https.sub.tentative.html:
 - name: sec-fetch-dest rel=stylesheet
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/metadata/generated/header-link.sub.html:
+- name: sec-fetch-site rel=icon - Not sent to non-trustworthy same-origin destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Not sent to non-trustworthy same-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - Not sent to non-trustworthy cross-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-mode rel=icon - Not sent to non-trustworthy same-origin destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-mode rel=icon - Not sent to non-trustworthy same-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-mode rel=icon - Not sent to non-trustworthy cross-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-dest rel=icon - Not sent to non-trustworthy same-origin destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-dest rel=icon - Not sent to non-trustworthy same-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-dest rel=icon - Not sent to non-trustworthy cross-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-user rel=icon - Not sent to non-trustworthy same-origin destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-user rel=icon - Not sent to non-trustworthy same-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-user rel=icon - Not sent to non-trustworthy cross-site destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-origin
+    destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-site
+    destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-storage-access rel=icon - Not sent to non-trustworthy cross-site
+    destination
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - HTTPS downgrade (header not sent)
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - HTTPS upgrade
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
+- name: sec-fetch-site rel=icon - HTTPS downgrade-upgrade
+  reason: 'HTML has a `Link` header of `rel=icon` do nothing: "For most link types,
+    this algorithm does nothing", "icon" having no process a link header steps. Chrome
+    159 and Firefox 162 alike (measured 2026-12-30), and the driver with them: no
+    request is made, where the test waits for one''s headers. CLAUDE.md rule 1, case
+    4.'
 fetch/metadata/generated/svg-image.https.sub.html:
+- name: sec-fetch-dest no attributes
+  reason: 'Fetch has the destination of an image''s request be "image", an SVG `<image>`''s
+    too. Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with
+    them: `Sec-Fetch-Dest: image`, where the test has `empty`. CLAUDE.md rule 1, case
+    4.'
 - name: sec-fetch-site - HTTPS downgrade-upgrade no attributes
-  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http,
-    then https again, which Mixed Content §4.1 has made of https at the second hop
-    ("upgrade request to an a priori authenticated URL"): an https request to the
-    http server''s own port, which cannot answer it. Chrome 159 and Firefox 162
-    both do so (2026-12-29: no request on the plain port), so the last hop, whose
-    header the test reads, is never made.'
+  reason: 'CLAUDE.md rule 1, out of scope 4. The chain goes https, then http, then
+    https again, which Mixed Content §4.1 has made of https at the second hop ("upgrade
+    request to an a priori authenticated URL"): an https request to the http server''s
+    own port, which cannot answer it. Chrome 159 and Firefox 162 both do so (2026-12-29:
+    no request on the plain port), so the last hop, whose header the test reads, is
+    never made.'
 html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore-iframe.html:
 - name: pagereveal event in iframe fires and in correct order on restoration from
     BFCache
@@ -84864,6 +85588,15 @@ html/webappapis/scripting/events/event-handler-onmove-02.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html:
+- name: Test that a timer scheduled during a microtask checkpoint does not inherit
+    the timer nesting level of the task that just ran.
+  reason: 'HTML has a microtask be the running task of its own ("Set the event loop''s
+    currently running task to oldestMicrotask"), of no timer nesting level, so a timer
+    it sets is not clamped. Chrome 159 and Firefox 162 alike (measured 2026-12-30:
+    4.1 and 4 ms in this test, about 100 runs of `await new Promise(r => setTimeout(r,
+    0))` in 400 ms), and the driver with them (spec/timer_nesting_spec.rb): it nests
+    in the timer task the microtask is of. CLAUDE.md rule 1, case 4.'
 input-events/input-events-get-target-ranges-backspace.tentative.html:
 - name: Alt + Backspace at "<p>   abc[] def</p>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -87774,6 +88507,27 @@ navigation-api/per-entry-events/dispose-after-bfcache.html:
     one for a precondition (rc-helper.js "Could have been BFCached but actually wasn't").
     Every document a navigation leaves is destroyed here, its realm its successor's
     (CLAUDE.md, one document per realm), so a traversal makes it again.
+preload/link-header-on-subresource.html:
+- name: Makes sure that Link headers on subresources preload resources
+  reason: 'HTML processes the `Link` headers of a document''s response alone ("process
+    link headers given a Document"). Chrome 159 and Firefox 162 alike (measured 2026-12-30),
+    and the driver with them: a style sheet''s preloads nothing, where the test has
+    it. CLAUDE.md rule 1, case 4.'
+preload/preload-error.sub.html:
+- name: '404 (style): preload events'
+  reason: 'HTML''s preload: "If response is a network error, fire an event named error
+    at element. Otherwise, fire an event named load at element", with the note that
+    "the actual browsers'' behavior is different from the spec here" (whatwg/html#1142).
+    Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with them:
+    a 404 of a script or a style sheet fires `error`, where the test has `load` (CLAUDE.md''s
+    list of departures). CLAUDE.md rule 1, case 4.'
+- name: '404 (script): preload events'
+  reason: 'HTML''s preload: "If response is a network error, fire an event named error
+    at element. Otherwise, fire an event named load at element", with the note that
+    "the actual browsers'' behavior is different from the spec here" (whatwg/html#1142).
+    Chrome 159 and Firefox 162 alike (measured 2026-12-30), and the driver with them:
+    a 404 of a script or a style sheet fires `error`, where the test has `load` (CLAUDE.md''s
+    list of departures). CLAUDE.md rule 1, case 4.'
 preload/preload-referrer-policy-subresource-header.tentative.html:
 - name: referrer policy ( -> , cross-origin, cross-origin)
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -88603,6 +89357,12 @@ preload/preload-referrer-policy-subresource-header.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+preload/subresource-integrity.html:
+- name: Cross-origin image, not CORS request, with correct hash
+  reason: 'An `<img>` has no integrity metadata, and the opaque response it takes
+    of the preload is one it would load. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: the image loads, where the test has it
+    refused. CLAUDE.md rule 1, case 4.'
 reporting/crashReport-test.html:
 - name: Calling crashReport.initialize() a second time throws InvalidStateError
   reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
@@ -90375,6 +91135,12 @@ service-workers/service-worker/tentative/static-router/static-router-resource-ti
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+service-workers/service-worker/update-recovery.https.html:
+- name: Recover from a bad service worker by updating after a failed navigation.
+  reason: 'HTML makes a document of its own for a navigation that ends in a network
+    error, whose container then hears `load`. Chrome 159 and Firefox 162 alike (measured
+    2026-12-30), and the driver with them: the iframe whose worker answers with an
+    error fires `load`, where the test has none. CLAUDE.md rule 1, case 4.'
 shadow-dom/accesskey.tentative.html:
 - name: button element with accesskey in the shadow tree of closed mode
   reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);

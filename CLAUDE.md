@@ -358,7 +358,7 @@ Firefox 162, but for those that give a date:
   the focus leaves for somewhere else in the page (`frame_focus_spec.rb`; 2026-12-28).
 - A frame of another origin focuses what is in it (`focus()`, a dialog, a popover) with no user
   activation, where HTML's "focus-without-user-activation" "has a default allowlist of 'self'"; but it
-  never autofocuses, whatever its `allow` says (`frame_focus_spec.rb`; 2026-12-28).
+  never autofocuses, whatever its `allow` says, nor does a frame of the page's own origin in it (`frame_focus_spec.rb`; 2026-12-28).
 - A frame no user has activated can't navigate a parent or top of another
   origin, but to a page of that one's own site; and no document, activated or
   not, a frame beside it that is of another origin and in no document of its
@@ -734,6 +734,24 @@ Firefox 162, but for those that give a date:
   2026-12-29).
 - A link the user declines to leave the page for lets the link or `location` navigation it took the place of go on, where HTML's
   navigate has ended that one before it asks (`beforeunload_timing_spec.rb`; 2026-12-29).
+- Of `Link` headers (`link_header_spec.rb`; 2026-12-30): a preload with an invalid `as` does not stop the later ones, where HTML's
+  "process link headers" returns; `prefetch` and `modulepreload` are obtained, where the text does nothing; and one with an `anchor`
+  is left alone, which the text does not ask about.
+- As its environment changes, an image selects again though a request of it is pending, fires no `load` for the URL it shows at
+  another density, and is dropped where no source is left, where HTML returns, fires, and returns (`image_environment_spec.rb`;
+  2026-12-30).
+- A `<style>` with a duplicate attribute keeps its nonce, which CSP's "Is element nonceable?" takes from any element
+  (`nonce_spec.rb`; 2026-12-30).
+- A `javascript:` URL is checked against the policy of the document it runs in too, not its source's alone (whatwg/html#4651;
+  `policy_container_navigation_spec.rb`; 2026-12-30).
+- Of service workers (`sw_page_exchange_spec.rb`; 2026-12-30): `ServiceWorker.postMessage()` from a document that is not fully active
+  throws an InvalidStateError, which its steps don't; registering a script behind a redirect is a SecurityError, where the network
+  error is a TypeError; and `waitUntil()` holds the event no microtask longer than the promise it is given, itself and no new one, which
+  Web IDL makes.
+- An `integrity` entry with an empty digest, or a character that is not base64's, is ignored, where SRI's "parse metadata" keeps it to
+  match nothing (`fetch_integrity_spec.rb`; 2026-12-30).
+- A timer set in a microtask of a timer's task has that task's nesting level, where HTML asks the running task, then the microtask
+  (`timer_nesting_spec.rb`; 2026-12-30).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

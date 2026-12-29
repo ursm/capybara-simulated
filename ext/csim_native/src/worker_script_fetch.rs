@@ -89,6 +89,7 @@ impl WorkerScriptFetch {
                     target: url,
                     headers: Vec::new(),
                     body_empty: true,
+                    body_streamed: false,
                     effective_origin: None,
                     taint: RedirectTaint::default(),
                     ref_policy: None,

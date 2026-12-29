@@ -1421,7 +1421,7 @@ impl RealmArena {
     // Whether realms `a`'s and `b`'s documents are of one origin — by their keys, as far as they are known
     // (`RealmLocation::known_origin_key`, none made: a realm that shares an opaque origin was given its key as it did, so
     // an opaque one with none is no other's).
-    fn same_origin(&self, a: i32, b: i32) -> bool {
+    pub(crate) fn same_origin(&self, a: i32, b: i32) -> bool {
         let key = |r: i32| self.realm_state(r).and_then(|s| s.location.known_origin_key());
         a == b || key(a).is_some_and(|k| key(b) == Some(k))
     }

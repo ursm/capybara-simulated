@@ -9,7 +9,7 @@
 
 use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CLEAN_VALUE, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
 use crate::namespaces::{valid_attribute_local_name, validate_and_extract};
-use crate::token_list::{link_types, LINK_MODULEPRELOAD, LINK_PRELOAD, LINK_STYLESHEET};
+use crate::token_list::{link_types, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "attrKey", attr_key);
@@ -718,9 +718,14 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
             _ => false,
         };
     steps |= flag(link_sheet || (owner && tag == "style" && matches!(local, "media" | "title" | "type")), STEP_SHEET);
-    let asks_again = |local: &str| match local {
-        "crossorigin" => link_types(n.plain_attr("rel").unwrap_or("")) & (LINK_STYLESHEET | LINK_PRELOAD | LINK_MODULEPRELOAD) != 0,
-        _ => matches!(local, "rel" | "href" | "type"),
+    // (…nor a preload's `type`, unless it obtained nothing for it: link_resource.rs `link_plan`)
+    let asks_again = |local: &str| {
+        let types = link_types(n.plain_attr("rel").unwrap_or(""));
+        match local {
+            "crossorigin" => types & (LINK_STYLESHEET | LINK_PRELOAD | LINK_MODULEPRELOAD) != 0,
+            "type" => types & LINK_PRELOAD == 0 || types & (LINK_STYLESHEET | LINK_MODULEPRELOAD | LINK_PREFETCH) != 0,
+            _ => matches!(local, "rel" | "href"),
+        }
     };
     steps |= flag(link_sheet && (asks_again(local) || (local == "disabled" && !set)), STEP_LINK_RESOURCE);
     steps |= flag(matches!(local, "id" | "name") && value.is_some_and(|v| !v.is_empty()), STEP_NAMED);
