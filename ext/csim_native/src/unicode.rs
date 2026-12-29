@@ -270,6 +270,13 @@ impl Strictness {
     }
 }
 
+// Whether `cp` is a Han character or a kana with no more to it — nothing that joins what is before it (UAX #29), and of the classes
+// `Ideographic` and `ConditionalJapaneseStarter` alone (UAX #14), which nothing glues to the other but where `Strict` has the
+// second for a nonstarter: what nearly all of a Japanese or a Chinese text is, told by its code point with no table read.
+pub(crate) fn is_plain_cjk(cp: u32) -> bool {
+    matches!(cp, 0x3041..=0x3096 | 0x30A1..=0x30FA | 0x4E00..=0x9FFF)
+}
+
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
 // its rules, as it does beside an ideograph anywhere): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/`
@@ -282,6 +289,9 @@ impl Strictness {
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
 pub(crate) fn line_break_glues(prev: u32, next: u32, strictness: Strictness) -> bool {
     use icu_properties::props::LineBreak as Lb;
+    if strictness != Strictness::Strict && is_plain_cjk(prev) && is_plain_cjk(next) {
+        return false;
+    }
     let classes = icu_properties::CodePointMapData::<Lb>::new();
     // (…a mark of a script a dictionary breaks one as any other: LB1)
     let class = |cp: u32| match classes.get32(cp) {
@@ -411,4 +421,34 @@ pub(crate) fn class_ranges(ruby: &magnus::Ruby, klass: String) -> Result<Vec<(u3
         }
     };
     Ok(table.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{GraphemeClusterBreak, LineBreak};
+
+    // …and what `is_plain_cjk` says of its characters, by the tables it stands for.
+    #[test]
+    fn a_plain_cjk_character_joins_and_glues_to_no_other() {
+        let mut classes = Vec::new();
+        for cp in (0..=0x10FFFF).filter(|&cp| is_plain_cjk(cp)) {
+            assert!(!is_combining_mark(cp), "{cp:X}");
+            assert_eq!(CodePointMapData::<GraphemeClusterBreak>::new().get32(cp), GraphemeClusterBreak::Other, "{cp:X}");
+            let class = CodePointMapData::<LineBreak>::new().get32(cp);
+            assert!(matches!(class, LineBreak::Ideographic | LineBreak::ConditionalJapaneseStarter), "{cp:X}");
+            if !classes.contains(&class) {
+                classes.push(class);
+            }
+        }
+        assert_eq!(classes.len(), 2);
+        // (…the ones a table is read for, of the same classes)
+        for (prev, next) in [(0x3400, 0x3400), (0x30FC, 0x3400), (0x3400, 0x30FC), (0x30FC, 0x30FC)] {
+            for strictness in Strictness::ALL.into_iter().filter(|&strictness| strictness != Strictness::Strict) {
+                assert!(!line_break_glues(prev, next, strictness), "{prev:X} {next:X} {strictness:?}");
+            }
+        }
+        assert!(line_break_glues(0x3042, 0x3041, Strictness::Strict));
+    }
 }

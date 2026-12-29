@@ -6249,8 +6249,8 @@ pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -
     let len = |cp: u32| if cp > 0xFFFF { 2 } else { 1 };
     let first = code_point(text, at, end);
     let mut p = at + len(first);
-    // (…nothing below the combining marks goes with what is before it, and most of a text is that)
-    if text[p.min(end)..end].first().is_none_or(|&u| u < 0x300) {
+    // (…nothing below the combining marks goes with what is before it, nor a Han character or a kana, and most of a text is those)
+    if text[p.min(end)..end].first().is_none_or(|&u| u < 0x300 || crate::unicode::is_plain_cjk(u.into())) {
         return p;
     }
     let mut joined = first;
@@ -6309,7 +6309,7 @@ fn attaches(cp: u32) -> bool {
         && match cp {
             0xFE00..=0xFE0F | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F | 0xE0100..=0xE01EF => true,
             // (…the kana, the ideographs, the Hangul syllables, their punctuation and forms, the emoji and the pictographs, which
-            // most of what is asked past the letters are: none a mark)
+            // most of what is asked past the letters are: none a mark, as none of `unicode::is_plain_cjk`'s is)
             0x3000..=0x3029 | 0x3041..=0x3096 | 0x30A0..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7A3 | 0xFF00..=0xFFEF | 0x1F000..=0x1FBFF => false,
             _ => crate::unicode::is_combining_mark(cp),
         }
