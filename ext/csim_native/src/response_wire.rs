@@ -282,8 +282,21 @@ fn header_named(headers: RHash, wanted: &[u8]) -> Result<String, Error> {
 // one hides (a style sheet's, a classic script's), and the URL its redirects led to, which a service worker's client's
 // Content Security Policy checks (csp.rs `blocks_response`) — and, for a host-side consumer of the bytes (`host_reads`: a
 // download's, which saves them), its headers.
-pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<RHash, Error> {
+pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<Option<RHash>, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
+    let mut network_error = false;
+    let shown = ruby.hash_new();
+    headers.foreach(|name: Value, value: Value| {
+        let text = header_text(value)?;
+        network_error |= text.contains('\0');
+        if host_reads {
+            shown.aset(name.funcall::<_, _, RString>("to_s", ())?, text)?;
+        }
+        Ok(ForEach::Continue)
+    })?;
+    if network_error {
+        return Ok(None);
+    }
     let out = hidden(ruby, "opaque", ruby.str_new("").as_value(), Some(encoded), Some(headers.as_value()))?;
     if body.len() > 0 {
         // SAFETY: copied at once, before anything could run Ruby code.
@@ -294,14 +307,9 @@ pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, bod
     out.aset("render_nosniff", header_named(headers, b"x-content-type-options")?)?;
     out.aset("render_url", url)?;
     if host_reads {
-        let shown = ruby.hash_new();
-        headers.foreach(|name: Value, value: Value| {
-            shown.aset(name.funcall::<_, _, RString>("to_s", ())?, header_text(value)?)?;
-            Ok(ForEach::Continue)
-        })?;
         out.aset("render_headers", shown)?;
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 // Capybara::Simulated::Native.opaque_redirect_wire(status, headers, body, url) -> an opaque-redirect filtered response's

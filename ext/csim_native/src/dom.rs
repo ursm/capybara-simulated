@@ -1150,6 +1150,8 @@ pub(crate) struct RealmArena {
     pub(crate) available_images: crate::image_requests::AvailableImages,
     pub(crate) coming_images: crate::image_requests::ComingImages,
     pub(crate) lazy_images: Vec<(NodeId, u32)>,
+    // …and the images whose `sizes` is `auto`, resumed, each with the width it had as its source was last selected.
+    pub(crate) auto_sized_images: Vec<(NodeId, f64)>,
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
     pub(crate) video_frames: rustc_hash::FxHashMap<NodeId, crate::image_requests::Pixels>,
@@ -1418,6 +1420,8 @@ pub(crate) struct RealmState {
     pub(crate) window_indices: crate::window_indices::WindowIndices,
     // Its window viewport and its resize steps' (viewport.rs).
     pub(crate) window_viewport: crate::viewport::Viewport,
+    // The media generation (`GEN_MEDIA`) its images selected their sources by (image_requests.rs `react_op`).
+    pub(crate) images_media: u32,
     // What its navigator says of the user agent (navigator.rs).
     pub(crate) navigator: crate::navigator::Navigator,
     // Its Geolocation's watch ids and cached position (geolocation.rs).
@@ -2442,6 +2446,7 @@ impl RealmArena {
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)
         self.navigation_plan = Default::default();
         self.laid_out_at = None;
+        self.images_media = self.generations.get(GEN_MEDIA);
         self.layout_counts = Default::default();
         self.generations.set(GEN_CONTAINERS, 0);
         self.form_facts.get_mut().clear();

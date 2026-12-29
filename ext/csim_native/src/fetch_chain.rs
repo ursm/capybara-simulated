@@ -19,6 +19,8 @@ pub(crate) struct RequestChain {
     pub(crate) target: String,
     pub(crate) headers: Headers,
     pub(crate) body_empty: bool,
+    // (…whether it is a stream's, which can't be sent again)
+    pub(crate) body_streamed: bool,
     pub(crate) effective_origin: Option<String>,
     pub(crate) taint: RedirectTaint,
     pub(crate) ref_policy: Option<String>,
@@ -96,6 +98,7 @@ impl RequestChain {
             origin: judged.origin,
             tainting_cors: judged.tainting_cors,
             taint: self.taint,
+            body_streamed: self.body_streamed,
         };
         let step = match follow_redirect(&request, status, &self.target, location.as_deref()) {
             Redirected::Answer => return Followed::Answer,
@@ -114,6 +117,7 @@ impl RequestChain {
         if step.to_get {
             self.method = "GET".to_owned();
             self.body_empty = true;
+            self.body_streamed = false;
             self.headers.retain(|(k, _)| !request_body_header(k) && !k.eq_ignore_ascii_case(b"content-length"));
         }
         Followed::Follow(from, step.to_get)
@@ -139,6 +143,7 @@ mod tests {
             target: target.to_owned(),
             headers: vec![(b"Content-Type".to_vec(), b"text/plain".to_vec()), (b"Authorization".to_vec(), b"Basic x".to_vec())],
             body_empty: false,
+            body_streamed: false,
             effective_origin: Some("http://a.test".to_owned()),
             taint: RedirectTaint::default(),
             ref_policy: None,

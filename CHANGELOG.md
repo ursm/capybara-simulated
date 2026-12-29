@@ -123,6 +123,13 @@
 - **The `Link` headers of a page's response are followed**: what one names with `rel=preload` — Rails sends one for each
   `stylesheet_link_tag` and `javascript_include_tag` — `prefetch` or `modulepreload` is requested before the page is parsed, once,
   and used by what asks for it.
+- **`fetch()` sends what a browser does**: a non-ASCII header value as its bytes, `Sec-Fetch-*` in a CORS preflight, a request again
+  that a server answered with 421, and not one whose body is a stream when a redirect or a 401 would need it a second time.
+- A response cut short of its `Content-Length` gives its body's first part and then fails, a header with a NUL in it is a network error
+  in `no-cors` mode too, and a page that defines `Object.prototype.then` reads bodies as any other.
+- `fetch` is a member of `WorkerGlobalScope.prototype` in a worker, where a script that wraps it looks for it.
+- A response of any status is cached for as long as its `Cache-Control` or `Expires` says, and what a `POST` redirects to is requested
+  again however fresh the cache's copy is. `Pragma: no-cache` beside an `immutable` is ignored.
 - A `<link rel=preload>` with a `type` its `as` does not have is not fetched, one with an `imagesrcset` fetches the source that
   selects, with no `href` too, and a change of its `type` does not fetch it again.
 - **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
@@ -145,6 +152,8 @@
 
 ### Images
 
+- **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
+  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.

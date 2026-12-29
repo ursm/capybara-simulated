@@ -11,7 +11,7 @@ this provides just enough of the request/response API the vendored handlers use
 Protocol: one long-lived process serves the runner's requests in turn, over its stdin and
 stdout. A request is one JSON line ({"handler", "method", "url", "headers", "doc_root",
 "stash_dir", "body_len"}) then its raw body bytes; the answer one JSON metadata line
-({"status", "status_text", "headers", "body_len"}) then the raw body bytes. A handler
+({"status", "status_text", "headers", "body_len", "cut_short"}) then the raw body bytes. A handler
 exception → status 500 with the traceback as the body (the harness logs it). Each request
 runs as a fresh process ran it: the handler module loaded anew, and every module of the WPT
 tree it imported let go of after it and sys.path as it was, so no handler's module-level state outlives its request
@@ -23,7 +23,7 @@ import sys
 # Never litter __pycache__ into the vendored WPT tree: bytecode is written only under a cache prefix outside it (the
 # runner's PYTHONPYCACHEPREFIX), which caches the standard library's too.
 sys.dont_write_bytecode = sys.pycache_prefix is None
-import os, json, io, re, base64, hashlib, importlib.util, pickle, posixpath
+import os, json, io, itertools, re, base64, hashlib, importlib.util, pickle, posixpath
 import time as _time_mod
 import timeit
 _real_time = _time_mod.time
@@ -428,6 +428,9 @@ class Cookies:
         return _b(name) in self._d
 
 
+_client_ports = itertools.count(1024)
+
+
 class Request:
     def __init__(self, method, url, headers, body, doc_root):
         self.method = method
@@ -439,7 +442,8 @@ class Request:
             '?' + self.url_parts.query if self.url_parts.query else '')
         self.body = body
         self.raw_input = io.BytesIO(body)
-        self.headers = RequestHeaders(headers)
+        # (…its bytes, which the runner's JSON carries Latin-1-decoded)
+        self.headers = RequestHeaders([(k.encode('latin-1'), v.encode('latin-1')) for k, v in headers])
         self.raw_headers = self.headers   # wptserve's raw (str-pair) view; same backing pairs
         self.cookies = Cookies(self.headers.get(b'cookie'))
         # wptserve's request.GET preserves the RAW percent-decoded bytes of each
@@ -476,6 +480,8 @@ class Request:
             'ports': {'http': [self.url_parts.port or 80], 'https': [443]},
         }, stash_path=posixpath.normpath(self.url_parts.path or '/'))
         self.auth = Auth(self.headers.get(b'authorization'))
+        # (…a connection of its own, as the driver keeps none open)
+        self.client_address = ('127.0.0.1', next(_client_ports))
 
 
 class Response:
@@ -571,24 +577,21 @@ def _status_reason(status):
 def _parse_raw_http(raw):
     """Parse a complete raw HTTP response (status line + headers + blank line + body)
     a handler streamed via response.writer.write. Bare-LF separators occur in the
-    corpus, so accept either. Returns (code, reason, [(name,value)bytes], body)."""
+    corpus, so accept either. Returns (code, reason, [(name,value)bytes], body), the code -1 for a status line that is
+    none, which the driver takes for a network error as `serve_asis`'s is."""
     idx, sep = raw.find(b'\r\n\r\n'), 4
     if idx == -1:
         idx, sep = raw.find(b'\n\n'), 2
     head = raw[:idx] if idx != -1 else raw
     body = raw[idx + sep:] if idx != -1 else b''
     lines = head.replace(b'\r\n', b'\n').split(b'\n')
-    m = re.match(rb'HTTP/\d\.\d\s+(\d{3})(?:\s+(.*))?', lines[0] if lines else b'')
-    code = int(m.group(1)) if m else 200
+    m = re.fullmatch(rb'HTTP/\d\.\d[ \t]+(\d{1,3})(?:[ \t]+(.*))?', lines[0])
+    code = int(m.group(1)) if m else -1
     # For a raw response the status line IS the wire, so statusText is exactly its reason
     # phrase — EMPTY when the phrase is empty ("HTTP/1.1 200 ") or entirely absent
     # ("HTTP/1.1 200"), NEVER synthesized to the standard reason (h1-parsing/status-code
-    # expects ""). Only a status line that doesn't parse at all leaves reason None so the
-    # client falls back to the standard reason.
-    if m:
-        reason = m.group(2).decode('latin-1') if m.group(2) is not None else ''
-    else:
-        reason = None
+    # expects "").
+    reason = (m.group(2) or b'').decode('latin-1') if m else None
     hdrs = []
     for line in lines[1:]:
         if b':' in line:
@@ -599,8 +602,8 @@ def _parse_raw_http(raw):
 
 def _dechunk(body):
     """Decode an HTTP chunked-transfer body: `<hex-size>[;ext]\\r\\n<data>\\r\\n` repeated,
-    ending at a `0\\r\\n` last-chunk (any trailers after it are discarded). Bytes after a
-    malformed size line are left as-is rather than raising."""
+    ending at a `0\\r\\n` last-chunk (any trailers after it are discarded). Returns (its data, whether
+    it was whole: one with a malformed size line or no last chunk ends in a network error)."""
     out = bytearray()
     i = 0
     while i < len(body):
@@ -614,12 +617,12 @@ def _dechunk(body):
             break
         i = eol + 2
         if size == 0:
-            break
+            return bytes(out), True
         out += body[i:i + size]
         i += size
         if body[i:i + 2] == b'\r\n':   # CRLF terminating the chunk data
             i += 2
-    return bytes(out)
+    return bytes(out), False
 
 
 class HTTPException(Exception):
@@ -792,11 +795,11 @@ def handle(handler_path, method, url, headers, doc_root, body):
     # `Trailer` header that announced them survives — getresponseheader-chunked-trailer).
     # Gated on writer.used: only a hand-framed writer body carries the chunk framing;
     # a tuple/content handler that merely sets the header returns an already-decoded
-    # body that must not be re-decoded. (A malformed/truncated stream — bad-chunk
-    # -encoding.py — is decoded leniently; surfacing it as a network error is the
-    # separate response-body-errors backlog item.)
+    # body that must not be re-decoded. (A malformed or truncated stream — bad-chunk
+    # -encoding.py — is its data as far as it goes, `cut_short`.)
+    whole = True
     if response.writer.used and any(k.lower() == b'transfer-encoding' and b'chunked' in v.lower() for k, v in hdrs):
-        out_body = _dechunk(out_body)
+        out_body, whole = _dechunk(out_body)
         hdrs = [(k, v) for k, v in hdrs if k.lower() != b'transfer-encoding']
 
     # wptserve injects Server + Date on every non-writer response (its
@@ -819,6 +822,7 @@ def handle(handler_path, method, url, headers, doc_root, body):
         'status_text': status_reason,
         'headers': [[k.decode('latin-1'), v.decode('latin-1')] for k, v in hdrs],
         'body_len': len(out_body),
+        'cut_short': not whole,
         # (…before its first byte, and after it)
         'slept': [responded, _accum_sleep[0] - responded],
     }

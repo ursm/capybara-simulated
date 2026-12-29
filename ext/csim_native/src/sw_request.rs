@@ -30,6 +30,8 @@ pub(crate) struct SwRequest {
     pub(crate) cache: String,
     pub(crate) integrity: String,
     pub(crate) keepalive: bool,
+    // (…whether its body is a stream's)
+    pub(crate) body_streamed: bool,
     // (…a fetch()'s, whose promise an opaque response's head settles)
     pub(crate) head_first: bool,
     // (…the determined referrer: '' no referrer; none where the request keeps its client's, `about:client`)
@@ -845,6 +847,7 @@ impl SwChain {
             crossed: self.crossed,
             taint: self.taint,
             hops: self.hops,
+            body_streamed: r.body_streamed,
         };
         let from = if response.url.is_empty() { hidden } else { response.url };
         match intercepted_hop(&hop, response) {
@@ -873,6 +876,7 @@ impl SwChain {
                 if next.to_get {
                     "GET".clone_into(&mut r.method);
                     r.body_b64.clear();
+                    r.body_streamed = false;
                 }
                 r.url = next.url;
                 // (…its referrer policy the redirect's where it names one — HTTP-redirect fetch "set request's referrer

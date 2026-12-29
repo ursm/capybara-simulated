@@ -1735,10 +1735,11 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         RENDER_CANVASES => arena.realm_state(realm).is_some_and(|s| !s.timers.canvases_owed.is_empty()),
         RENDER_POINTER => crate::pointer::under_pointer(arena, realm) && pointer_look_due(scope, realm),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
-        // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
+        // (…none where the realm has no `matchMedia` list, nor an image that selects among sources, or the screen they ask
+        // of has not moved since their last)
         RENDER_MEDIA => {
             let d = dom(scope);
-            d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
+            d.arena.images_react_due(realm) || d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
         }
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
         // pending until a frame starts them — animations.rs `commit_pending`)

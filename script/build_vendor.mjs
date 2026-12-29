@@ -17,6 +17,9 @@
 // pending is written in a microtask, as the tee's read requests write theirs; one it takes off the source's queue in
 // its own step, as it goes, is written there, so that the destination's backpressure is still asked before the next.
 //
+// And its "ReadableStreamDefaultReaderRead" is exported beside its interfaces, `readerRead`: what reads a chunk by a read
+// request, as Fetch reads a body, where a reader's `read()` resolves a promise with an object.
+//
 // A build that finds no file of the polyfill's to patch, or no literal, microtask queuing or pipe step in one to patch,
 // fails: a version that moved them would otherwise go out unpatched. The packages it bundles are recorded for the
 // third-party notices (bundled_packages.mjs).
@@ -76,7 +79,7 @@ const polyfillPatches = {
       const source = await readFile(args.path, 'utf8');
       const fail = (what) => { throw new Error(`build_vendor: ${args.path} ${what}`); };
       const edits = [];
-      let lists = 0, chunkLists = 0, microtask = null, pipeStep = null, pipeChunkSteps = null;
+      let lists = 0, chunkLists = 0, readerRead = null, microtask = null, pipeStep = null, pipeChunkSteps = null;
       const program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
       // (…its interfaces: the classes it exports)
       const interfaces = new Set();
@@ -99,6 +102,13 @@ const polyfillPatches = {
           edits.push({ start: node.value.start, end: node.value.end, text: `__csimInternalList(${node.value.elements.map((e) => e.name).join(', ')})` });
         }
         if (node.type === 'VariableDeclarator' && node.init?.type === 'ArrowFunctionExpression' && contains(node.init, 'queueMicrotask')) microtask = node.id.name;
+        // (…"ReadableStreamDefaultReaderRead", which `read()` calls with the reader and a read request)
+        if (node.type === 'VariableDeclarator' && node.init?.type === 'ClassExpression' && node.id.name === 'ReadableStreamDefaultReader') {
+          const read = node.init.body.body.find((m) => m.type === 'MethodDefinition' && propertyName(m) === 'read');
+          walk(read, (n) => {
+            if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.arguments.length === 2 && n.arguments[0].type === 'ThisExpression') readerRead = n.callee.name;
+          });
+        }
         // An interface's brand: stamped by its constructor, and on what it `Object.create`s of its prototype; asked by its
         // brand check in place of `instanceof`.
         if (node.type === 'VariableDeclarator' && node.init?.type === 'ClassExpression' && interfaces.has(node.id.name)) {
@@ -146,6 +156,7 @@ const polyfillPatches = {
       for (const path of [...Object.keys(CALL_TIME_INTRINSICS), ...Object.keys(LOAD_TIME_INTRINSICS), CALL]) {
         if (!intrinsics.has(path)) fail(`reads no ${path}, where it is patched to`);
       }
+      if (readerRead === null) fail("has no read of a default reader's by a read request to export");
       if (microtask === null || pipeStep === null || pipeChunkSteps === null) fail("has no microtask queuing, or no pipe's read request, to patch");
       const loop = pipeStep.value.body.body.find((statement) => statement.type === 'ForStatement');
       if (loop === undefined) fail("reads no queued chunk in a loop of its pipe's step");
@@ -165,7 +176,7 @@ const polyfillPatches = {
         '  hasOwn as __csimHasOwn, isView as __csimIsView, mathMin as __csimMathMin, objectCreate as __csimObjectCreate,',
         `  promiseAll as __csimPromiseAll, resolvedPromise as __csimResolvedPromise, then as __csimThen } from ${JSON.stringify(PLATFORM)};`
       ];
-      return { contents: `${imports.join('\n')}\n${contents}`, loader: 'js' };
+      return { contents: `${imports.join('\n')}\n${contents}\nexport { ${readerRead} as readerRead };`, loader: 'js' };
     });
   }
 };

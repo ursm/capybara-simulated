@@ -174,18 +174,31 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     }
     [['GET', 200], ['HEAD', 200], ['OPTIONS', 204], ['TRACE', 200], ['POST', 404], ['DELETE', 500], ['PUT', 199]].each do |method, status|
       keep.call
-      cache.invalidate('http://app/a.js', method, status)
+      cache.invalidate('http://app/a.js', method, status, {})
       expect([method, status, cache.lookup('http://app/a.js').nil?, cache.source('k').nil?]).to eq([method, status, false, false])
     end
     [['POST', 200], ['PUT', 204], ['PATCH', 200], ['DELETE', 200], ['POST', 303], ['MKCOL', 201]].each do |method, status|
       keep.call
-      cache.invalidate('http://app/a.js', method, status)
+      cache.invalidate('http://app/a.js', method, status, {})
       expect([method, status, cache.lookup('http://app/a.js'), cache.source('k')]).to eq([method, status, nil, nil])
     end
     # (…of that URL alone, and nothing where none is stored)
     store(cache, 'http://app/b.js', 'max-age=60')
-    cache.invalidate('http://app/a.js', 'POST', 200)
+    cache.invalidate('http://app/a.js', 'POST', 200, {})
     expect(cache.lookup('http://app/b.js')).not_to be_nil
+  end
+
+  # (…and what its Location and Content-Location name of its origin: a cache MAY — Firefox 162 does, Chrome 159 doesn't)
+  it 'lets go of the responses the answer to an unsafe request names' do
+    cache = described_class.new
+    paths = %w[http://app/posts/1 http://app/posts/2 http://app/posts/3 http://other/posts/1]
+    paths.each {|url| store(cache, url, 'max-age=60') }
+    cache.invalidate('http://app/posts/new', 'POST', 422, {'location' => '/posts/1'})
+    cache.invalidate('http://app/posts/new', 'GET', 200, {'location' => '/posts/1'})
+    expect(paths.map {|url| cache.lookup(url) }).to all(be_fresh)
+    cache.invalidate('http://app/posts/new', 'POST', 303, {'Location' => 'http://app/posts/1#new', 'content-location' => '2'})
+    cache.invalidate('http://app/posts/new', 'POST', 303, {'location' => 'http://other/posts/1'})
+    expect(paths.reject {|url| cache.lookup(url) }).to eq(%w[http://app/posts/1 http://app/posts/2])
   end
 
   # (…by its target URI: a URL's fragment is no part of the request, RFC 9110 §7.1 — Chrome and Firefox answer
@@ -198,7 +211,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     entry = cache.lookup('http://app/a.svg#two')
     cache.refresh('http://app/a.svg#three', entry, {'cache-control' => 'max-age=0'}, {}, 0)
     expect(cache.lookup('http://app/a.svg')).not_to be_fresh
-    cache.invalidate('http://app/a.svg#four', 'POST', 200)
+    cache.invalidate('http://app/a.svg#four', 'POST', 200, {})
     expect(cache.lookup('http://app/a.svg#one')).to be_nil
   end
 
@@ -683,12 +696,12 @@ RSpec.describe 'what the HTTP cache lets go of' do
     expect(get('/moved')).to eq('200 /moved 1')
     get('/moved', "{method: 'POST', redirect: 'manual'}")
     expect(get('/moved')).to eq('200 /moved 2')
-    # (…and each URL the unsafe request is sent to: a 307's next hop, a POST still, but not a 303's, a GET)
+    # (…and each URL the unsafe request is sent to: a 307's next hop, a POST still — and the one its answer names, a 303's)
     expect([get('/temporary'), get('/other'), get('/landing')]).to eq(['200 /temporary 1', '200 /other 1', '200 /landing 1'])
-    expect(get('/other', "{method: 'POST'}")).to eq('200 /landing 1')
+    expect(get('/other', "{method: 'POST'}")).to eq('200 /landing 2')
     expect(get('/other')).to eq('200 /other 2')
     expect(get('/temporary', "{method: 'POST'}")).to eq('200 done')
-    expect([get('/temporary'), get('/landing')]).to eq(['200 /temporary 2', '200 /landing 2'])
+    expect([get('/temporary'), get('/landing')]).to eq(['200 /temporary 2', '200 /landing 3'])
   end
 
   # (…by its target URI, whatever fragment the request's URL carries)

@@ -181,6 +181,10 @@ module WptRunner
   # the default www.example.com origin, so this is scoped to the `.sub.` set.
   SUB_HOST        = 'web-platform.test'
   SUB_ALT_HOST    = 'not-web-platform.test'
+  # (…and the default origin's host, with its alt host)
+  DEFAULT_HOST     = 'www.example.com'
+  DEFAULT_ALT_HOST = 'not-example.com'
+  # The first of the ports it serves each scheme at.
   SUB_HTTP_PORT   = '8000'
   SUB_HTTPS_PORT  = '8443'
   # `ports[http][1]` / `ports[https][1]` — the SECOND port wptserve exposes, a genuinely
@@ -309,6 +313,8 @@ module WptRunner
     # they're in the raw list with the author's casing, and re-adding would duplicate).
     headers << ['Content-Type', env['CONTENT_TYPE'].to_s] if env['CONTENT_TYPE'] && !seen.include?('content-type')
     headers << ['Content-Length', env['CONTENT_LENGTH'].to_s] if env['CONTENT_LENGTH'] && !seen.include?('content-length')
+    # (…each value the bytes the driver sends, its JSON's a code point each)
+    headers = headers.map {|name, value| [name, value.b.encode(Encoding::UTF_8, Encoding::ISO_8859_1)] }
     request = JSON.generate(
       handler:   pyfile,
       method:    req.request_method.to_s,
@@ -370,13 +376,15 @@ module WptRunner
     # (…the time its `time.sleep`s modeled the server's, as an app's sleep is: before its first byte, and as its body is
     # read)
     responded, streamed = meta['slept'].map(&:to_f)
+    # (…one the wire cut short had whole, its time all before its first byte)
+    rbody, responded, streamed = Capybara::Simulated::Browser::CutShortBody.new(rbody), responded + streamed, 0 if meta['cut_short']
     if block_given?
       yield responded + streamed
     else
       Capybara::Simulated::SleepHook.slept(responded) if responded.positive?
       rbody = SlowBody.new(rbody, streamed) if streamed.positive?
     end
-    [meta['status'].to_i, hdrs, rbody.is_a?(SlowBody) ? rbody : [rbody]]
+    [meta['status'].to_i, hdrs, rbody.is_a?(String) ? [rbody] : rbody]
   rescue StandardError, JSON::ParserError
     nil
   end
@@ -549,9 +557,6 @@ module WptRunner
     # Host header), so they keep the requesting host even when `{{host}}` below is
     # canonicalized to the family root.
     loc_host     = cur_port == (scheme == 'https' ? '443' : '80') ? host : "#{host}:#{cur_port}"
-    # (…`hosts[alt]` another SITE, as wptserve's alt domain is: `not-` before the host's registrable domain — the last
-    # two labels, realm_location.rs `site` — so a NOTSAMESITE origin is cross-site to the page, not a subdomain of it)
-    alt_host     = sub_family ? SUB_ALT_HOST : "not-#{host.split('.').last(2).join('.')}"
     # Real wptserve substitutes `{{host}}` with the CONFIG host (browser_host), never a
     # request subdomain: get-host-info.sub.js fetched FROM www1.web-platform.test must
     # still report ORIGINAL_HOST = web-platform.test — it derives REMOTE_HOST as
@@ -559,9 +564,18 @@ module WptRunner
     # comparison (navigation-redirect's other-origin helper then drops the top window's
     # messages on its origin filter) — nor the alt domain, whose pages' `{{host}}` is the
     # config host too (cookie-helper.sub.js on not-web-platform.test must still name
-    # web-platform.test its SECURE_ORIGIN). A NON-family host (www.example.com) keeps the
-    # request host: its own document origin is the family root there.
-    host = SUB_HOST if sub_family
+    # web-platform.test its SECURE_ORIGIN). The default origin's hosts are a family of their own, its root www.example.com for
+    # its subdomains and its alt host.
+    host = if sub_family
+      SUB_HOST
+    elsif host.end_with?(".#{DEFAULT_HOST}", DEFAULT_ALT_HOST)
+      DEFAULT_HOST
+    else
+      host
+    end
+    # (…`hosts[alt]` another SITE, as wptserve's alt domain is: `not-` before the host's registrable domain — the last
+    # two labels, realm_location.rs `site` — so a NOTSAMESITE origin is cross-site to the page, not a subdomain of it)
+    alt_host = "not-#{host.split('.').last(2).join('.')}"
     escape = escape == 'html' ? CGI.method(:escapeHTML) : :itself.to_proc
     # File.binread gives ASCII-8BIT; splicing the UTF-8 replacement strings below
     # would raise Encoding::CompatibilityError the moment the body carries any
@@ -1580,8 +1594,10 @@ module WptRunner
     nil
   end
   # …the files that need wptserve's origin with no substitution to say so: two take `http://www.example.com` for an origin
-  # that is not their own, and three their URL for one that names a port.
+  # that is not their own, and five their URL — or one their worker's script compares — for one that names a port.
   SUB_ORIGIN_FILES = %w[
+    content-security-policy/securitypolicyviolation/inside-dedicated-worker.html
+    content-security-policy/securitypolicyviolation/inside-shared-worker.html
     html/browsers/history/the-history-interface/001.html
     html/browsers/history/the-history-interface/002.html
     html/browsers/history/the-location-interface/location_port.html

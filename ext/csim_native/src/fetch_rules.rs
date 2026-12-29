@@ -170,6 +170,8 @@ pub(crate) struct Redirecting<'a> {
     pub(crate) origin: &'a str,
     pub(crate) tainting_cors: bool,
     pub(crate) taint: RedirectTaint,
+    // Whether its body is a stream's, with no source to be read again from (Fetch "body": its source null).
+    pub(crate) body_streamed: bool,
 }
 // The request after it: at `url`, a bodyless GET where `to_get` (step 12), its `Authorization` gone where `drop_authorization`
 // (step 13: the redirect leaves its current URL's origin), and its redirect-taint with `url` in its URL list
@@ -190,8 +192,9 @@ pub(crate) enum Redirected {
 // Fetch "HTTP-redirect fetch" steps 3-13 over a redirect response of `status` at `response_url` whose `Location` is
 // `location`, for the request `r`: its location URL parsed against the response's URL, the current URL's fragment where
 // it names none — a network error where it does not parse (step 3), is no HTTP(S) URL (step 5), has credentials where
-// the request is CORS-mode and of another origin (step 7) or its response tainting "cors" (step 8), or names a blocked
-// port (the next fetch's "should port be blocked?"). The redirect count (step 6) is the caller's, which counts its hops.
+// the request is CORS-mode and of another origin (step 7) or its response tainting "cors" (step 8), where the request's
+// body is a stream's and the status none that drops it (step 9: a 303), or names a blocked port (the next fetch's "should
+// port be blocked?"). The redirect count (step 6) is the caller's, which counts its hops.
 pub(crate) fn follow_redirect(r: &Redirecting<'_>, status: u32, response_url: &str, location: Option<&str>) -> Redirected {
     let Some(location) = location else { return Redirected::Answer };
     let base = ada_url::Url::parse(response_url, None).ok();
@@ -210,6 +213,9 @@ pub(crate) fn follow_redirect(r: &Redirecting<'_>, status: u32, response_url: &s
     let credentials = !to.username().is_empty() || !to.password().is_empty();
     if credentials && ((r.cors_mode && to.origin() != r.origin) || r.tainting_cors) {
         return Redirected::Fail(format!("a redirect to a URL with credentials: {}", to.href()));
+    }
+    if r.body_streamed && status != 303 {
+        return Redirected::Fail(format!("a redirect of a request whose body is a stream's: {}", to.href()));
     }
     if to.port().parse::<u32>().is_ok_and(bad_port) {
         return Redirected::Fail(format!("a redirect to a blocked port: {}", to.href()));
@@ -238,6 +244,8 @@ pub(crate) struct InterceptedHop<'a> {
     pub(crate) taint: RedirectTaint,
     // How many redirects the chain has followed to reach this hop.
     pub(crate) hops: u32,
+    // Whether the request's body is a stream's.
+    pub(crate) body_streamed: bool,
 }
 pub(crate) struct WorkerResponse<'a> {
     pub(crate) status: u32,
@@ -286,6 +294,7 @@ pub(crate) fn intercepted_hop(hop: &InterceptedHop<'_>, response: &WorkerRespons
         origin: hop.request_origin,
         tainting_cors: hop.mode == "cors" && crossed,
         taint: hop.taint,
+        body_streamed: hop.body_streamed,
     };
     // (…a synthetic response has no URL to anchor a relative location against, which is a network error:
     // `Response.redirect()` absolutizes at creation, so it always carries one)
@@ -700,6 +709,7 @@ mod tests {
             crossed: false,
             taint: RedirectTaint::SameOrigin,
             hops,
+            body_streamed: false,
         };
         let response = |status, location, url| WorkerResponse { status, response_type: "basic", url, redirected: false, location, referrer_policy: None };
         let r302 = response(302, Some("y"), "http://a.test/x");
@@ -740,7 +750,7 @@ mod tests {
     fn a_redirect_follows_the_fetch_steps() {
         let request = |current, cors_mode, tainting_cors, tainted: bool| {
             let taint = if tainted { RedirectTaint::SameSite } else { RedirectTaint::SameOrigin };
-            Redirecting { method: b"GET", current, cors_mode, origin: "http://a.test", tainting_cors, taint }
+            Redirecting { method: b"GET", current, cors_mode, origin: "http://a.test", tainting_cors, taint, body_streamed: false }
         };
         let follow = |r: &Redirecting<'_>, status, to: &str| match follow_redirect(r, status, r.current, Some(to)) {
             Redirected::Follow(step) => Some(step),
@@ -753,6 +763,9 @@ mod tests {
         assert_eq!(steps(&post, 302, "http://a.test/y"), Some((true, false)));
         assert_eq!(steps(&post, 307, "http://b.test/y"), Some((false, true)));
         assert_eq!(steps(&head, 303, "http://a.test/y"), Some((false, false)));
+        let streamed = Redirecting { method: b"POST", body_streamed: true, ..request("http://a.test/x", false, false, false) };
+        assert_eq!([301, 302, 307, 308].map(|status| steps(&streamed, status, "http://a.test/y")), [None; 4]);
+        assert_eq!(steps(&streamed, 303, "http://a.test/y"), Some((true, false)));
         assert_eq!(steps(&at_a, 301, "data:,x"), None);
         assert_eq!(steps(&at_a, 301, "http://a.test:6000/"), None);
         assert!(matches!(follow_redirect(&at_a, 301, "http://a.test/x", None), Redirected::Answer));

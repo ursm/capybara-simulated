@@ -57,6 +57,8 @@ struct State {
     drop_length: bool,
     revalidating: bool,
     answered: bool,
+    // …and whether a 421 of its has had the request sent again.
+    resent: bool,
 }
 
 #[magnus::wrap(class = "Capybara::Simulated::Native::FetchPlan", free_immediately)]
@@ -148,7 +150,8 @@ fn command(ruby: &Ruby, name: &str, payload: &[Value]) -> RArray {
 impl FetchPlan {
     // FetchPlan.new(request, sessions) -> the plan of the fetch `request` describes, or nil for a URL no fetch here goes
     // to (no HTTP(S) one; a blocked port — Fetch "port blocking": a network error before any connection). `request` is
-    // the host's description, by name: `method`, `url` (resolved), `headers` (pairs), `body_empty`, `redirect`, `mode`
+    // the host's description, by name: `method`, `url` (resolved), `headers` (pairs), `body_empty`, `body_streamed` (its
+    // body a stream's, which can't be sent again), `redirect`, `mode`
     // (nil a mode-less internal load's), `credentials`, `referrer_policy`, `referrer` (nil its client's URL, '' none),
     // `cache`, `initiator` (a worker re-issuing a navigation: the request's origin whatever its mode), `site_seed`,
     // `origin_null`, `redirect_taint` (the redirect-taint its URL list has so far, a network leg's after a service worker
@@ -265,6 +268,8 @@ impl FetchPlan {
                     target,
                     headers,
                     body_empty: flag("body_empty")?,
+                    // (…none where a worker's redirect made it a bodyless GET)
+                    body_streamed: flag("body_streamed")? && text("method")?.is_some_and(|m| m != "GET"),
                     effective_origin: if flag("origin_null")? { Some("null".to_owned()) } else { origin },
                     taint: RedirectTaint::named(text("redirect_taint")?.as_deref()),
                     ref_policy: text("referrer_policy")?,
@@ -285,6 +290,7 @@ impl FetchPlan {
                 drop_length: false,
                 revalidating: false,
                 answered: false,
+                resent: false,
             }),
         }))
     }
@@ -506,8 +512,8 @@ impl FetchPlan {
 
     // #response(status, fields, sent_authorization) -> what the hop's response makes of the chain, its `fields`
     // [WWW-Authenticate, Access-Control-Allow-Origin, -Credentials, Referrer-Policy (parsed), Location fields]:
-    // - ['retry_auth', authorization] — a Basic challenge answered: the host sends the request again with it, and asks
-    //   again;
+    // - ['resend', authorization] — the host sends the request again, and asks again: with `authorization`, a Basic
+    //   challenge answered, or nil as it was, one the server said it was no server for (a 421);
     // - ['revalidated', expose, tainted] — a 304 that revalidates the stored response, the host's to refresh and answer
     //   with (`expose` whether credentialed, where its headers are a CORS response's to filter; nil where not);
     // - ['error', message] — a network error;
@@ -523,7 +529,16 @@ impl FetchPlan {
         // Transparent HTTP Basic authentication (http_auth.rs `answers_challenge`): answered once.
         if !st.answered && crate::http_auth::answers_challenge(status, plan.challenge.is_some(), plan.cors && st.crossed, st.send_cookies, sent_authorization, www.as_deref()) {
             st.answered = true;
-            return Ok(command(ruby, "retry_auth", &[plan.challenge.clone().into_value_with(ruby)]));
+            return Ok(command(ruby, "resend", &[plan.challenge.clone().into_value_with(ruby)]));
+        }
+        // …which a body that is a stream's can't be sent again for (step 14.2), nor after a 421 ("Misdirected Request"),
+        // which has the request sent once more on a new connection (step 16).
+        if st.chain.body_streamed && status == 401 && !(plan.cors && st.crossed) && st.send_cookies {
+            return Ok(command(ruby, "error", &[ruby.qnil().as_value()]));
+        }
+        if status == 421 && !st.resent && !st.chain.body_streamed {
+            st.resent = true;
+            return Ok(command(ruby, "resend", &[ruby.qnil().as_value()]));
         }
         // (…the credentials an answered challenge brought kept for the origin that did not refuse them again)
         if let Some(challenge) = plan.challenge.as_ref().filter(|_| st.answered && status != 401) {

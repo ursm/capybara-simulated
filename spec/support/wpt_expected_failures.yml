@@ -7166,46 +7166,8 @@ fetch/api/abort/general.any.js:
   - no-cors"
 fetch/api/abort/keepalive.html:
 - aborting a keepalive fetch should work
-fetch/api/basic/error-after-response.any.js:
-- Response reader closed promise should reject after a network error happening after
-  resolving fetch promise
-- Response reader read() promise should reject after a network error happening after
-  resolving fetch promise
-- "[dedicatedworker] Response reader closed promise should reject after a network
-  error happening after resolving fetch promise"
-- "[dedicatedworker] Response reader read() promise should reject after a network
-  error happening after resolving fetch promise"
-- "[serviceworker] Response reader closed promise should reject after a network error
-  happening after resolving fetch promise"
-- "[serviceworker] Response reader read() promise should reject after a network error
-  happening after resolving fetch promise"
-fetch/api/basic/http-response-code.any.js:
-- Fetch on 425 response should not be retried for non TLS early data.
-- "[dedicatedworker] Fetch on 425 response should not be retried for non TLS early
-  data."
-- "[serviceworker] Fetch on 425 response should not be retried for non TLS early data."
 fetch/api/basic/mediasource.window.js:
 - 'Cannot fetch blob: URL from a MediaSource'
-fetch/api/basic/request-headers-nonascii.any.js:
-- Non-ascii bytes in request headers
-- "[dedicatedworker] Non-ascii bytes in request headers"
-- "[serviceworker] Non-ascii bytes in request headers"
-fetch/api/basic/request-upload.any.js:
-- Fetch with POST with text body on 421 response should be retried once on new connection.
-- "[dedicatedworker] Fetch with POST with text body on 421 response should be retried
-  once on new connection."
-- "[serviceworker] Fetch with POST with text body on 421 response should be retried
-  once on new connection."
-fetch/api/basic/request-upload.h2.any.js:
-- Fetch with POST with ReadableStream on 421 response should return the response and
-  not retry.
-- Streaming upload should fail on a 401 response
-- "[dedicatedworker] Fetch with POST with ReadableStream on 421 response should return
-  the response and not retry."
-- "[dedicatedworker] Streaming upload should fail on a 401 response"
-- "[serviceworker] Fetch with POST with ReadableStream on 421 response should return
-  the response and not retry."
-- "[serviceworker] Streaming upload should fail on a 401 response"
 fetch/api/basic/stream-response.any.js:
 - Stream response's body when content-type is not present
 - Stream response's body when content-type is present
@@ -7213,11 +7175,6 @@ fetch/api/basic/stream-response.any.js:
 - "[dedicatedworker] Stream response's body when content-type is present"
 - "[serviceworker] Stream response's body when content-type is not present"
 - "[serviceworker] Stream response's body when content-type is present"
-fetch/api/headers/header-values.any.js:
-- XMLHttpRequest with all valid values
-- "[dedicatedworker] fetch() with all valid values"
-- "[serviceworker] fetch() with all valid values"
-- fetch() with all valid values
 fetch/api/idlharness.https.any.js:
 - FetchLaterResult interface object length
 - FetchLaterResult interface object name
@@ -7233,36 +7190,11 @@ fetch/api/idlharness.https.any.js:
 - 'Window interface: operation fetchLater(RequestInfo, optional DeferredRequestInit)'
 - 'Window interface: window must inherit property "fetchLater(RequestInfo, optional
   DeferredRequestInit)" with the proper type'
-- "[dedicatedworker] WorkerGlobalScope interface: calling fetch(RequestInfo, optional
-  RequestInit) on self with too few arguments must throw TypeError"
-- "[dedicatedworker] WorkerGlobalScope interface: operation fetch(RequestInfo, optional
-  RequestInit)"
-- '[dedicatedworker] WorkerGlobalScope interface: self must inherit property "fetch(RequestInfo,
-  optional RequestInit)" with the proper type'
-- "[serviceworker] WorkerGlobalScope interface: calling fetch(RequestInfo, optional
-  RequestInit) on self with too few arguments must throw TypeError"
-- "[serviceworker] WorkerGlobalScope interface: operation fetch(RequestInfo, optional
-  RequestInit)"
-- '[serviceworker] WorkerGlobalScope interface: self must inherit property "fetch(RequestInfo,
-  optional RequestInit)" with the proper type'
 fetch/api/redirect/redirect-origin.any.js:
 - "[POST] Redirect 307 Same origin to same origin"
 - "[POST] Redirect 308 Same origin to same origin"
 - "[dedicatedworker] [POST] Redirect 307 Same origin to same origin"
 - "[dedicatedworker] [POST] Redirect 308 Same origin to same origin"
-fetch/api/redirect/redirect-upload.h2.any.js:
-- Fetch upload streaming should fail on 301
-- Fetch upload streaming should fail on 302
-- Fetch upload streaming should fail on 307
-- Fetch upload streaming should fail on 308
-- "[dedicatedworker] Fetch upload streaming should fail on 301"
-- "[dedicatedworker] Fetch upload streaming should fail on 302"
-- "[dedicatedworker] Fetch upload streaming should fail on 307"
-- "[dedicatedworker] Fetch upload streaming should fail on 308"
-- "[serviceworker] Fetch upload streaming should fail on 301"
-- "[serviceworker] Fetch upload streaming should fail on 302"
-- "[serviceworker] Fetch upload streaming should fail on 307"
-- "[serviceworker] Fetch upload streaming should fail on 308"
 fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
 fetch/api/request/request-consume-empty.any.js:
@@ -7275,22 +7207,7 @@ fetch/api/response/response-consume-empty.any.js:
 - Consume empty FormData response body as text
 - "[dedicatedworker] Consume empty FormData response body as text"
 - "[serviceworker] Consume empty FormData response body as text"
-fetch/api/response/response-stream-with-broken-then.any.js:
-- Attempt to inject 8.2 via Object.prototype.then.
-- Attempt to inject undefined via Object.prototype.then.
-- 'Attempt to inject value: undefined via Object.prototype.then.'
-- 'Attempt to inject {done: false, value: bye} via Object.prototype.then.'
-- "[dedicatedworker] Attempt to inject 8.2 via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject undefined via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject value: undefined via Object.prototype.then."
-- "[dedicatedworker] Attempt to inject {done: false, value: bye} via Object.prototype.then."
-- "[serviceworker] Attempt to inject 8.2 via Object.prototype.then."
-- "[serviceworker] Attempt to inject undefined via Object.prototype.then."
-- "[serviceworker] Attempt to inject value: undefined via Object.prototype.then."
-- "[serviceworker] Attempt to inject {done: false, value: bye} via Object.prototype.then."
 fetch/h1-parsing/lone-cr.window.js:
-- "Parsing response with a lone CR before message-body (HTTP/1.1\r200 OK\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200\rOK\n\nBODY)"
 - "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\n\rHeader:
   Value\n\nBODY)"
 - "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader\r:
@@ -7303,21 +7220,6 @@ fetch/h1-parsing/lone-cr.window.js:
 - "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\r\r\nBODY)"
 - "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\rHeader2:
   Value2\n\nBODY)"
-fetch/h1-parsing/resources-with-0x00-in-header.window.js:
-- Expect network error for fetch with 0x00 in a header
-fetch/h1-parsing/status-code.window.js:
-- HTTP/1.1  (network error)
-- HTTP/1.1 -200 TEST (network error)
-- 'HTTP/1.1 0 OK '
-- HTTP/1.1 0200 BOO (network error)
-- HTTP/1.1 0xA (network error)
-- 'HTTP/1.1 1 OK '
-- HTTP/1.1 1000 BOO (network error)
-- HTTP/1.1 131072 HI (network error)
-- HTTP/1.1 65736 NOT 200 OR SOME SUCH (network error)
-- 'HTTP/1.1 99 NOT OK '
-- HTTP/1.1 BLAH (network error)
-- HTTP/1.1 C8 (network error)
 fetch/http-cache/basic-auth-cache-test.html:
 - "== fetch/http-cache/basic-auth-cache-test-ref.html (never ready to capture)"
 fetch/http-cache/heuristic.any.js:
@@ -7327,49 +7229,6 @@ fetch/http-cache/heuristic.any.js:
   upon heuristic freshness when Cache-Control: public is present"
 - "[serviceworker] HTTP cache reuses an unknown response with Last-Modified based
   upon heuristic freshness when Cache-Control: public is present"
-fetch/http-cache/invalidate.any.js:
-- HTTP cache invalidates Content-Location URL after a successful response from a DELETE
-- HTTP cache invalidates Content-Location URL after a successful response from a POST
-- HTTP cache invalidates Content-Location URL after a successful response from a PUT
-- HTTP cache invalidates Content-Location URL after a successful response from an
-  unknown method
-- HTTP cache invalidates Location URL after a successful response from a DELETE
-- HTTP cache invalidates Location URL after a successful response from a POST
-- HTTP cache invalidates Location URL after a successful response from a PUT
-- HTTP cache invalidates Location URL after a successful response from an unknown
-  method
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a DELETE"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a POST"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a PUT"
-- "[dedicatedworker] HTTP cache invalidates Content-Location URL after a successful
-  response from an unknown method"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a DELETE"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a POST"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from a PUT"
-- "[dedicatedworker] HTTP cache invalidates Location URL after a successful response
-  from an unknown method"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a DELETE"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a POST"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from a PUT"
-- "[serviceworker] HTTP cache invalidates Content-Location URL after a successful
-  response from an unknown method"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a DELETE"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a POST"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from a PUT"
-- "[serviceworker] HTTP cache invalidates Location URL after a successful response
-  from an unknown method"
 fetch/http-cache/partial.any.js:
 - HTTP cache stores complete response and serves smaller ranges from it (absent last-byte-pos)
 - HTTP cache stores complete response and serves smaller ranges from it (byte-range-spec)
@@ -7425,58 +7284,15 @@ fetch/http-cache/post-patch.any.js:
   Content-Location and cache-allowing header"
 - "[serviceworker] HTTP cache uses content after POST request with response containing
   Content-Location and cache-allowing header"
-fetch/http-cache/pragma-no-cache-with-cache-control.html:
-- 'Response with Cache-Control: max-age=2592000, immutable and Pragma: no-cache should
-  be cached'
 fetch/http-cache/split-cache.html:
 - HTTP cache is not shared between same-site frames with cross-site top-level frames
 - "[harness] TIMEOUT"
-fetch/http-cache/status.any.js:
-- HTTP cache avoids going to the network if it has a fresh 299 response
-- HTTP cache avoids going to the network if it has a fresh 400 response
-- HTTP cache avoids going to the network if it has a fresh 499 response
-- HTTP cache avoids going to the network if it has a fresh 500 response
-- HTTP cache avoids going to the network if it has a fresh 502 response
-- HTTP cache avoids going to the network if it has a fresh 503 response
-- HTTP cache avoids going to the network if it has a fresh 504 response
-- HTTP cache avoids going to the network if it has a fresh 599 response
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 299
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 400
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 499
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 500
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 502
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 503
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 504
-  response"
-- "[dedicatedworker] HTTP cache avoids going to the network if it has a fresh 599
-  response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 299 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 400 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 499 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 500 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 502 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 503 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 504 response"
-- "[serviceworker] HTTP cache avoids going to the network if it has a fresh 599 response"
 fetch/http-cache/vary.any.js:
 - HTTP cache doesn't invalidate existing Vary response
 - "[dedicatedworker] HTTP cache doesn't invalidate existing Vary response"
 - "[serviceworker] HTTP cache doesn't invalidate existing Vary response"
 fetch/metadata/audio-worklet.https.html:
 - The fetch metadata for audio worklet
-fetch/metadata/fetch-preflight.https.sub.any.js:
-- Cross-site fetch with preflight
-- Same-site fetch with preflight
-- "[dedicatedworker] Cross-site fetch with preflight"
-- "[dedicatedworker] Same-site fetch with preflight"
-- "[serviceworker] Cross-site fetch with preflight"
-- "[serviceworker] Same-site fetch with preflight"
 fetch/metadata/generated/audioworklet.https.sub.html:
 - sec-fetch-dest
 - sec-fetch-mode
@@ -7511,52 +7327,7 @@ fetch/metadata/generated/element-frame.https.sub.html:
 fetch/metadata/generated/element-iframe.https.sub.html:
 - sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-img-environment-change.https.sub.html:
-- "[harness] TIMEOUT"
-- sec-fetch-dest - no attributes
-- 'sec-fetch-mode - attributes: crossorigin'
-- 'sec-fetch-mode - attributes: crossorigin=anonymous'
-- 'sec-fetch-mode - attributes: crossorigin=use-credentials'
-- sec-fetch-mode - no attributes
-- sec-fetch-site - Cross-Site -> Cross-Site, no attributes
-- sec-fetch-site - Cross-Site -> Same Origin, no attributes
-- sec-fetch-site - Cross-Site -> Same-Site, no attributes
-- sec-fetch-site - Cross-site, no attributes
-- sec-fetch-site - Same origin, no attributes
-- sec-fetch-site - Same site, no attributes
-- sec-fetch-site - Same-Origin -> Cross-Site -> Same-Origin redirect, no attributes
-- sec-fetch-site - Same-Origin -> Cross-Site, no attributes
-- sec-fetch-site - Same-Origin -> Same Origin, no attributes
-- sec-fetch-site - Same-Origin -> Same-Site -> Same-Origin redirect, no attributes
-- sec-fetch-site - Same-Origin -> Same-Site, no attributes
-- sec-fetch-site - Same-Site -> Cross-Site, no attributes
-- sec-fetch-site - Same-Site -> Same Origin, no attributes
-- sec-fetch-site - Same-Site -> Same-Site, no attributes
 - sec-fetch-storage-access - Cross-site, no attributes
-- sec-fetch-storage-access - Same site, no attributes
-- sec-fetch-user - no attributes
-fetch/metadata/generated/element-img-environment-change.sub.html:
-- "[harness] TIMEOUT"
-- sec-fetch-dest - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-dest - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-dest - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-mode - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-site - HTTPS downgrade (header not sent), no attributes
-- sec-fetch-site - HTTPS downgrade-upgrade, no attributes
-- sec-fetch-site - HTTPS upgrade, no attributes
-- sec-fetch-site - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-site - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-site - Not sent to non-trustworthy same-site destination, no attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy cross-site destination, no
-  attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy same-origin destination,
-  no attributes
-- sec-fetch-storage-access - Not sent to non-trustworthy same-site destination, no
-  attributes
-- sec-fetch-user - Not sent to non-trustworthy cross-site destination, no attributes
-- sec-fetch-user - Not sent to non-trustworthy same-origin destination, no attributes
-- sec-fetch-user - Not sent to non-trustworthy same-site destination, no attributes
 fetch/metadata/generated/element-img.https.sub.html:
 - sec-fetch-storage-access - src - Cross-site, no attributes
 - sec-fetch-storage-access - srcset - Cross-site, no attributes
@@ -9265,8 +9036,6 @@ service-workers/cache-storage/credentials.https.html:
 - Cache API matching includes credentials
 service-workers/service-worker/ServiceWorkerGlobalScope/error-message-event.https.html:
 - Verify error event is received
-service-workers/service-worker/ServiceWorkerGlobalScope/fetch-on-the-right-interface.https.any.js:
-- Fetch method on the right interface
 service-workers/service-worker/about-blank-replacement.https.html:
 - Initial about:blank is controlled, exposed to clients.matchAll(), and matches final
   Client.
@@ -9350,10 +9119,6 @@ service-workers/service-worker/referrer-policy-header.https.html:
   (origin) should only have origin.
 - Referrer for a main resource redirected with referrer-policy (origin) should only
   have origin.
-service-workers/service-worker/registration-script-module.https.html:
-- Registering invalid chunked encoding script with flush
-service-workers/service-worker/registration-script.https.html:
-- Registering invalid chunked encoding script with flush
 service-workers/service-worker/registration-security-error.https.html:
 - Registering redirected script
 service-workers/service-worker/skip-waiting-installed.https.html:
@@ -10060,9 +9825,6 @@ webstorage/localstorage-share-data-unrelated-origins.html:
 xhr/access-control-basic-allow-preflight-cache-timeout.any.js:
 - Preflight cache should be invalidated on timeout
 - "[dedicatedworker] Preflight cache should be invalidated on timeout"
-xhr/event-error.sub.any.js:
-- "[dedicatedworker] error while reading body should report zeros for loaded and total"
-- error while reading body should report zeros for loaded and total
 xhr/event-readystatechange-loaded.any.js:
 - "[dedicatedworker] [harness] TIMEOUT"
 - "[dedicatedworker] event-readystatechange-loaded"
@@ -10086,11 +9848,6 @@ xhr/overridemimetype-blob.html:
 - Loading data…
 xhr/progress-events-response-data-gzip.htm:
 - 'XMLHttpRequest: progress events and GZIP encoding'
-xhr/response-body-errors.any.js:
-- Asynchronous XMLHttpRequest should clear response on bad chunk
-- Synchronous XMLHttpRequest should throw on bad chunk
-- "[dedicatedworker] Asynchronous XMLHttpRequest should clear response on bad chunk"
-- "[dedicatedworker] Synchronous XMLHttpRequest should throw on bad chunk"
 xhr/response-data-progress.htm:
 - 'XMLHttpRequest: progress events grow response body size, known content-length'
 - 'XMLHttpRequest: progress events grow response body size, unknown content-length'

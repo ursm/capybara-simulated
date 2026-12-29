@@ -4548,7 +4548,7 @@ module Capybara
           content_type = body && header_field(headers, 'content-type')
           case Native.event_stream_response(body && status.to_i, content_type ? header_text(content_type) : '', Thread.current[:csim_event_stream_unreached] == true)
           when 'reconnect'
-            queue << {id: id, type: '__reconnect', lastEventId: request.dig('headers', 'Last-Event-ID').to_s, retry: nil}
+            queue << {id: id, type: '__reconnect', lastEventId: last_event_id(request), retry: nil}
             return
           when 'fail'
             queue << {
@@ -4565,7 +4565,7 @@ module Capybara
           # (…its stream of the last event ID string the source had: a reconnection's request says it — its body decoded of
           # its content codings as it comes)
           coding = header_field(headers, 'content-encoding')
-          parser = Native.event_stream_open(request.dig('headers', 'Last-Event-ID').to_s, coding ? header_text(coding) : '')
+          parser = Native.event_stream_open(last_event_id(request), coding ? header_text(coding) : '')
           begin
             body.each do |chunk|
               bytes += chunk.bytesize
@@ -10902,6 +10902,7 @@ module Capybara
           redirect_taint:        r['redirectTaint'],
           redirected_from:       r['redirectedFrom'],
           cors_preflight:        r['corsPreflight'] == true,
+          body_streamed:         r['bodyStreamed'] == true,
           origin_null:           r['originNull'] == true,
           client_url:            r['clientUrl'],
           client_origin:         r['clientOrigin'],
@@ -10976,7 +10977,7 @@ module Capybara
       # redirects before its fall-through). The method's case AS GIVEN: the engine normalized it already
       # (open-method-case-sensitive).
       # (…the same for a WebSocket's opening handshake, whose response is the socket it speaks the protocol on: ws_open)
-      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, redirects: nil, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
+      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, redirects: nil, cors_preflight: false, body_streamed: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
                              client_realm: nil, csp: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
         worker = Thread.current[:csim_worker_record]
         Native::FetchPlan.new(
@@ -10985,6 +10986,7 @@ module Capybara
             url:                   target,
             headers:               request_header_pairs(headers),
             body_empty:            body.to_s.empty?,
+            body_streamed:         body_streamed == true,
             redirect:              redirect_mode.to_s,
             mode:                  cors_mode,
             credentials:           credentials.to_s,
@@ -11027,7 +11029,7 @@ module Capybara
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
       # (…a block given asked of each URL a redirect leads to whether to go on there: nil where it says no)
-      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
+      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, cors_preflight: false, body_streamed: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
                      ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
         # at OPEN time (XHR open() / fetch()), in JS, NOT here — resolving at send time
@@ -11041,7 +11043,7 @@ module Capybara
         plan = fetch_plan(
           method, target, body, headers, redirect_mode, cors_mode,
           credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected_from:, redirects:,
-          cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, csp:, cookie_cross_site:,
+          cors_preflight:, body_streamed:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, csp:, cookie_cross_site:,
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         began = redirected_at = responded_at = server_slept
@@ -11097,14 +11099,14 @@ module Capybara
           end
           revalidate, preflight = args
           facts ||= plan.request_facts
-          _, _, hop_headers, _, hop_referer, cookie_context = facts
+          _, _, hop_headers, _, hop_referer, cookie_context, _, _, sec_fetch = facts
           env, presented = hop_request(facts, body, dest) unless env
           revalidation   = revalidate ? cache_entry.revalidation_headers : nil
           apply_request_headers(env, revalidation) if revalidation
           # The CORS-preflight a cross-origin CORS-unsafe hop sends first, unless the cache covers it (cors.rs).
           if preflight
             unsafe, preflight_origin = preflight
-            status, ph = cors_run_preflight(target, method, unsafe, preflight_origin, hop_referer)
+            status, ph = cors_run_preflight(target, method, unsafe, preflight_origin, hop_referer, sec_fetch)
             answer = [status.to_i, *PREFLIGHT_RESPONSE_HEADERS.map {|name| cors_value(ph, name) }]
             return nil unless plan.preflight_answer(answer, Process.clock_gettime(Process::CLOCK_MONOTONIC))
           end
@@ -11120,25 +11122,28 @@ module Capybara
           step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
-          # the authenticated response reaches script (send-authentication-basic / -existing-session).
+          # the authenticated response reaches script (send-authentication-basic / -existing-session). And one answered
+          # with a 421 re-sent once as it was.
           # (…a request of its own, made again as the first was: not the env the app has answered already, its input read)
-          if step == 'retry_auth'
+          if step == 'resend'
             close_rack_body(resp_body)
             env, presented = hop_request(facts, body, dest)
             apply_request_headers(env, revalidation) if revalidation
             env.merge!(env_extras) if env_extras
-            env['HTTP_AUTHORIZATION'] = args[0]
-            presented = presented.merge('HTTP_AUTHORIZATION' => args[0].dup.freeze)
+            if args[0]
+              env['HTTP_AUTHORIZATION'] = args[0]
+              presented = presented.merge('HTTP_AUTHORIZATION' => args[0].dup.freeze)
+            end
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
             status, resp_headers, resp_body, reason, responded_at = response
-            step, *args = plan.response(status.to_i, response_fields(resp_headers), true)
+            step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           end
           # (…its Set-Cookie stored in the hop's cookie context — not at all where it includes no credentials: Fetch
           # "HTTP-network fetch", a cross-origin `same-origin` request's like an `omit` one's)
           store_set_cookies(resp_headers, target, cookie_context)
           # (…and what the cache stored for its URL let go where it is an unsafe request's, answered without error:
           # RFC 9111 §4.4, http_cache.rs `invalidates`)
-          @http_cache.invalidate(target, method, status.to_i)
+          @http_cache.invalidate(target, method, status.to_i, resp_headers)
           case step
           when 'revalidated'
             trace_network(method, target, cache_entry.status, hop_headers, body, cache_headers, nil, t0, false)
@@ -11212,7 +11217,7 @@ module Capybara
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           if kind == 'opaque'
-            out = Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw)
+            out = Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) or return nil
             out['body_error'] = true if cut_short
             return out.merge!('timing' => timing)
           end
@@ -11248,9 +11253,9 @@ module Capybara
                     size:             size,
                     duration_ms:      (t0 && ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).round),
                     redirected:       (redirected || nil),
-                    request_headers:  normalize_trace_headers(req_headers) {|v| Array(v).join(', ') },
+                    request_headers:  normalize_trace_headers(req_headers),
                     request_body:     (req_body && !req_body.to_s.empty? ? cap_trace_body(req_body) : nil),
-                    response_headers: normalize_trace_headers(resp_headers) {|v| header_text(v) },
+                    response_headers: normalize_trace_headers(resp_headers),
                     response_body:    (resp_body ? cap_trace_body(resp_body) : nil))
       rescue StandardError => e
         # A trace-logging bug must NEVER break the real fetch: rack_fetch's
@@ -11276,10 +11281,9 @@ module Capybara
         s.bytesize > NETWORK_BODY_CAP ? (s.byteslice(0, NETWORK_BODY_CAP).scrub + "\n…[truncated, #{s.bytesize} bytes total]") : s
       end
 
-      # Each of the headers as one line of text, which the block reads: a request's are the page's text already, a
-      # response's are the server's bytes.
+      # Each of the headers as one line of text, of the bytes on the wire.
       def normalize_trace_headers(headers)
-        headers&.to_h {|k, v| [k.to_s, yield(v)] }
+        headers&.to_h {|k, v| [k.to_s, header_text(v)] }
       end
 
       # CGI convention: `Content-Type` and `Content-Length` land in env
@@ -13507,7 +13511,7 @@ module Capybara
         response[0] = response[0].to_i
         # (…a form's POST, answered without error, the end of what the cache stored for its URL, as a script's is:
         # `rack_fetch`)
-        @http_cache.invalidate(url.to_s, method, response[0])
+        @http_cache.invalidate(url.to_s, method, response[0], response[1])
         response
       end
 
@@ -13991,7 +13995,7 @@ module Capybara
       # Fetch "CORS-preflight fetch": an OPTIONS with Access-Control-Request-Method / -Headers (`unsafe`, the request's
       # CORS-unsafe header names) + Origin, sent — its [status, headers], or nil where nothing answered (what comes of it:
       # cors.rs `preflight`).
-      def cors_run_preflight(target, method, unsafe, req_origin, referer)
+      def cors_run_preflight(target, method, unsafe, req_origin, referer, sec_fetch)
         env = rack_env_for(target, method: 'OPTIONS')
         env['REQUEST_METHOD'] = 'OPTIONS'
         # The preflight's Referer is the request's referrer under its referrer policy —
@@ -14004,6 +14008,8 @@ module Capybara
         # preflight whose Accept isn't */* (preflight.py).
         env['HTTP_ACCEPT'] = '*/*'
         env['HTTP_ORIGIN'] = req_origin
+        # (…its Fetch Metadata the request's, whose origin, URL list, mode and destination it has)
+        env['HTTP_SEC_FETCH_SITE'], env['HTTP_SEC_FETCH_MODE'], env['HTTP_SEC_FETCH_DEST'] = sec_fetch if sec_fetch
         # Access-Control-Request-Method carries the request's (already-normalized) method
         # VERBATIM — `patch` stays `patch`, matching the byte-case-sensitive grant check.
         env['HTTP_ACCESS_CONTROL_REQUEST_METHOD'] = method.to_s
@@ -14014,8 +14020,18 @@ module Capybara
         [status, ph]
       end
 
-      # A request's author headers as [name, value] pairs, the plan's to carry across its hops (fetch_plan.rs).
-      def request_header_pairs(headers) = headers.is_a?(Hash) ? headers.map {|k, v| [k.to_s, v.to_s] } : []
+      # The last event ID string the request of an EventSource's reconnection sends, '' for none: its header's bytes, UTF-8.
+      def last_event_id(request) = request.dig('headers', 'Last-Event-ID').to_s.encode(Encoding::ISO_8859_1).force_encoding(Encoding::UTF_8)
+      # A request's author headers as [name, value] pairs, the plan's to carry across its hops (fetch_plan.rs), each value
+      # the bytes it is sent as: script's text has a code point for each (Fetch "isomorphic encode").
+      def request_header_pairs(headers)
+        return [] unless headers.is_a?(Hash)
+
+        headers.map {|name, value|
+          value = value.to_s
+          [name.to_s, value.ascii_only? ? value : value.encode(Encoding::ISO_8859_1).b]
+        }
+      end
       # …and the fields of a hop's response it reads: WWW-Authenticate, Access-Control-Allow-Origin and -Credentials,
       # Referrer-Policy (parsed) and the Location fields.
       def response_fields(headers)
