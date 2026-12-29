@@ -311,13 +311,15 @@ HORIZON_BYTES = 16 * 1024 * 1024
 
 class Writer:
     """wptserve response.writer: handlers that stream status/headers/body directly. `slept` is how long the handler had
-    slept (`now()`) as it first wrote: its response's first byte."""
+    slept (`now()`) as it first wrote: its response's first byte; `pieces` how far its body went and how long it had
+    slept, at each write after a sleep."""
     def __init__(self, now=lambda: 0.0):
         self._now = now
         self.slept = None
         self.status = None
         self.headers = []
         self.body = bytearray()
+        self.pieces = []
 
     @property
     def used(self):
@@ -351,6 +353,11 @@ class Writer:
         if data is None:
             raise ValueError(data)
         self.body += _to_bytes(data)
+        now = self._now()
+        if self.pieces and self.pieces[-1][1] == now:
+            self.pieces[-1][0] = len(self.body)
+        else:
+            self.pieces.append([len(self.body), now])
         if len(self.body) > HORIZON_BYTES:
             raise _PastTheHorizon()
 
@@ -825,6 +832,8 @@ def handle(handler_path, method, url, headers, doc_root, body):
         'cut_short': not whole,
         # (…before its first byte, and after it)
         'slept': [responded, _accum_sleep[0] - responded],
+        # (…and what of a body it wrote as it is sent came when, after that first byte)
+        'pieces': [[end, at - responded] for end, at in response.writer.pieces] if out_body == response.writer.body else [],
     }
     return meta, out_body
 

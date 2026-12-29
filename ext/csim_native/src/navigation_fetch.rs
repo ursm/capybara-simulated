@@ -500,7 +500,8 @@ impl NavigationFetch {
     // The headers a hop's network request carries of the navigation (its Rack env keys): its Fetch metadata (Fetch
     // "append the Fetch metadata headers for a request": Sec-Fetch-Site the initiator's relation to the hop widened across
     // the chain (`Nav::site_from`) — `none` a user's, an opaque initiator's cross-site — Sec-Fetch-Mode `navigate`, its destination, and
-    // Sec-Fetch-User where its source snapshot had transient activation); its Referer (the chain's: its policy over the
+    // Sec-Fetch-User where its source snapshot had transient activation); its `Upgrade-Insecure-Requests` (Upgrade Insecure
+    // Requests §3.2.1, which any navigation's has in Chrome 159 and Firefox 162); its Referer (the chain's: its policy over the
     // source the previous hop left, as a URL is sent: referrer.rs `referrer_url`); its Origin, an unsafe method's alone
     // (Fetch "append a request `Origin` header": `null` once a redirect tainted it or its initiator is opaque, and where
     // its referrer policy withholds it); and its cookies, the jar's for its URL in the hop's context — none where a service
@@ -513,6 +514,7 @@ impl NavigationFetch {
             ("HTTP_SEC_FETCH_SITE", site.as_bytes().to_vec()),
             ("HTTP_SEC_FETCH_MODE", b"navigate".to_vec()),
             ("HTTP_SEC_FETCH_DEST", self.dest.as_bytes().to_vec()),
+            ("HTTP_UPGRADE_INSECURE_REQUESTS", b"1".to_vec()),
         ];
         if self.user_activated {
             out.push(("HTTP_SEC_FETCH_USER", b"?1".to_vec()));

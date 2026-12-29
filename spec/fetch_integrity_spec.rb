@@ -38,6 +38,16 @@ RSpec.describe 'fetch() integrity', :app_answers_every_host do
     expect(got).to eq([body, 'TypeError'])
   end
 
+  it 'reads no digest that is not base64' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['page']] }).tap {|session| session.visit '/' }
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const attempt = (integrity) => fetch('/x', {integrity}).then((r) => r.text(), (e) => e.name);
+      Promise.all([attempt('sha256-#{'A' * 43}=%'), attempt('sha256-#{'A' * 43}====')]).then(done);
+    JS
+    expect(got).to eq(%w[page TypeError])
+  end
+
   # (…another origin served in-process)
   it "refuses an opaque response by any metadata, one of no algorithm SRI knows too" do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']] })

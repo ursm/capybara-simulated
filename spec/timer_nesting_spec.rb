@@ -27,6 +27,21 @@ RSpec.describe 'the timer nesting clamp' do
     expect(clamped.(got['ticks'])).to eq([false] * 5 + [true] * 3)
   end
 
+  # (…a microtask of a timer task, a promise's reaction: Chrome 159 and Firefox 162 run about 100 of them in 400 ms)
+  it 'clamps a timer an await sets after another' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8">']] })
+    s.visit '/'
+    runs = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], began = performance.now();
+      (async () => {
+        let runs = 0;
+        for (; runs < 5000 && performance.now() - began < 400; runs++) await new Promise((resolve) => setTimeout(resolve, 0));
+        done(runs);
+      })();
+    JS
+    expect(runs).to be_between(80, 110)
+  end
+
   # A repeating timer is scheduled again once its handler has run (the timer task's step 7), after every timer made
   # before then: an interval of 0 and a timeout of 0 made after it take turns. Chrome 155: `f, g, f, f`.
   it 'schedules an interval again after the timers made before its run' do

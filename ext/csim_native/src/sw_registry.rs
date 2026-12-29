@@ -954,7 +954,7 @@ impl Partition {
 }
 
 impl Registry {
-    // The job `id`'s script fetched (`error`: "mime", "scope", "blocked", or another failure; `changed`: its bytes differ from the
+    // The job `id`'s script fetched (`error`: "mime", "scope", "blocked", "redirect", or another failure; `changed`: its bytes differ from the
     // newest worker's): a redirect, a non-JS MIME type or a scope past the script's max scope rejects, an unchanged one
     // resolves — committing the job's mode — and a changed one runs: the client announced first (a worker may enumerate
     // its clients while its script evaluates; a worker client's the host's own record), then its worker spawned by the
@@ -966,6 +966,7 @@ impl Registry {
         let p = self.existing(partition)?;
         let j = p.job(id)?;
         let (site, scope, mode, registration) = (j.site.clone(), j.scope.clone(), j.update_via_cache.clone(), j.registration);
+        let register = j.kind == "register";
         if error.is_none() && checked.is_some() {
             self.at(partition, &site, &scope).last_update_check = checked;
         }
@@ -974,6 +975,9 @@ impl Registry {
             Some("mime") => p.fail(id, "SecurityError", "the script has an unsupported MIME type.", out),
             Some("blocked") => p.fail(id, "SecurityError", "the script is blocked by Content Security Policy.", out),
             Some("scope") => p.fail(id, "SecurityError", "the scope is outside the script's max scope.", out),
+            // (…a registration's, Chrome's and Firefox's; an update's, where the two part, the text's: a network error, a
+            // TypeError as any)
+            Some("redirect") if register => p.fail(id, "SecurityError", "the script is behind a redirect, which is disallowed.", out),
             Some(_) => p.fail(id, "TypeError", "the script fetch failed.", out),
             None if !changed => {
                 if let Some(mode) = mode {

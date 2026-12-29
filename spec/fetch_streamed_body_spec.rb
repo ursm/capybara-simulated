@@ -1,0 +1,92 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require 'digest'
+require_relative 'support/session_teardown'
+
+# A response whose app sleeps as it sends the body — a chat's answer written as it is thought of: `fetch()` settles as the
+# head comes, and each part of the body is read as the app sent it. (Chrome 159 and Firefox 162, 2026-12-30)
+RSpec.describe 'a fetch of a body its server takes its time over' do
+  let(:headers) { {} }
+  let(:session) {
+    simulated_session(->(env) {
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><p>page</p>']] if env['PATH_INFO'] == '/'
+
+      sleep 0.1
+      body = Enumerator.new {|parts|
+        parts << 'one '
+        parts << 'and '
+        sleep 0.2
+        parts << 'two '
+        sleep 0.3
+        parts << 'three'
+        sleep 0.4
+      }
+      [200, {'content-type' => 'text/plain'}.merge(headers), body]
+    }).tap {|s| s.visit '/' }
+  }
+
+  # What `steps` tells of with `tell(what)`, each with the time of the page's clock it came at after the fetch began, in
+  # tenths of a second.
+  def told(steps)
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0], began = performance.now(), rows = [];
+      const tell = (what) => rows.push([Math.round((performance.now() - began) / 100), what]);
+      const read = async (reader) => {
+        for (;;) {
+          const {value, done} = await reader.read();
+          if (done) return tell('end');
+          tell(new TextDecoder().decode(value));
+        }
+      };
+      const text = (error) => `${error.name} ${error.message}`;
+      (async () => { #{steps} })().catch((e) => tell(text(e))).then(() => done(rows));
+    JS
+  end
+
+  it 'is read part by part' do
+    expect(told("const r = await fetch('/slow'); tell(r.status); await read(r.body.getReader())")).to eq([
+      [1, 200],
+      [1, 'one and '],
+      [3, 'two '],
+      [6, 'three'],
+      [10, 'end']
+    ])
+  end
+
+  it 'is read whole once it is in, and is an entry of the timeline then' do
+    expect(told(<<~JS)).to eq([[1, 0], [10, 'one and two three'], [10, 1]])
+      const entries = () => performance.getEntriesByName(location.origin + '/slow').length;
+      const r = await fetch('/slow'); tell(entries());
+      tell(await r.text());
+      tell(entries());
+    JS
+  end
+
+  it 'ends with the reason of an abort in the middle of it' do
+    expect(told(<<~JS)).to eq([[1, 200], [1, 'one and '], [2, 'Error enough']])
+      const aborts = new AbortController(), r = await fetch('/slow', {signal: aborts.signal});
+      tell(r.status);
+      setTimeout(() => aborts.abort(new Error('enough')), 100);
+      await read(r.body.getReader());
+    JS
+  end
+
+  it 'waits for the last of it where its integrity is to be checked' do
+    digest = Digest::SHA256.base64digest('one and two three')
+    expect(told("const r = await fetch('/slow', {integrity: 'sha256-#{digest}'}); tell(r.status); await read(r.body.getReader())")).to eq([
+      [10, 200],
+      [10, 'one and two three'],
+      [10, 'end']
+    ])
+  end
+
+  it 'gives the parts it has to a cancelled reader and a clone alike' do
+    expect(told(<<~JS)).to eq([[1, 'one and '], [10, 'one and two three']])
+      const r = await fetch('/slow'), copy = r.clone(), reader = r.body.getReader();
+      tell(new TextDecoder().decode((await reader.read()).value));
+      reader.cancel();
+      tell(await copy.text());
+    JS
+  end
+end

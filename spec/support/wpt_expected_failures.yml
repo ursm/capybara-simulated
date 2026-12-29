@@ -1152,14 +1152,6 @@ content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/inheritance-from-initiator.sub.html:
-- 'blob: Changing contentWindow.location inherits from who changed it (apart from
-  javascript:, which keeps target policies, and blob:, which always inherits from
-  creator).'
-- 'blob: Click on anchor inherits from owner of the anchor (apart from javascript:,
-  which keeps target policies, and blob:, which always inherits from creator).'
-- 'blob: window.open() inherits from caller (apart from javascript:, which keeps target
-  policies, and blob:, which always inherits from creator).'
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
 - "[harness] TIMEOUT"
@@ -1204,8 +1196,6 @@ content-security-policy/script-src/scriptnonce-basic-blocked.sub.html:
   "violated-directive=script-src-elem", "violated-directive=script-src-elem"]'
 content-security-policy/securitypolicyviolation/blockeduri-inline.html:
 - Inline violations have a blockedURI of 'inline'
-content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
-- redirect
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image.sub.html:
@@ -7111,13 +7101,6 @@ fetch/api/abort/keepalive.html:
 - aborting a keepalive fetch should work
 fetch/api/basic/mediasource.window.js:
 - 'Cannot fetch blob: URL from a MediaSource'
-fetch/api/basic/stream-response.any.js:
-- Stream response's body when content-type is not present
-- Stream response's body when content-type is present
-- "[dedicatedworker] Stream response's body when content-type is not present"
-- "[dedicatedworker] Stream response's body when content-type is present"
-- "[serviceworker] Stream response's body when content-type is not present"
-- "[serviceworker] Stream response's body when content-type is present"
 fetch/api/idlharness.https.any.js:
 - FetchLaterResult interface object length
 - FetchLaterResult interface object name
@@ -7136,67 +7119,21 @@ fetch/api/idlharness.https.any.js:
 fetch/api/redirect/redirect-origin.any.js:
 - "[POST] Redirect 307 Same origin to same origin"
 - "[POST] Redirect 308 Same origin to same origin"
-- "[dedicatedworker] [POST] Redirect 307 Same origin to same origin"
-- "[dedicatedworker] [POST] Redirect 308 Same origin to same origin"
 fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
-fetch/api/request/request-consume-empty.any.js:
-- Consume empty FormData request body as text
-- "[dedicatedworker] Consume empty FormData request body as text"
-- "[serviceworker] Consume empty FormData request body as text"
 fetch/api/request/request-keepalive-quota.html:
 - A Keep-Alive fetch() should return only its allocated Quota upon promise resolution.
-fetch/api/response/response-consume-empty.any.js:
-- Consume empty FormData response body as text
-- "[dedicatedworker] Consume empty FormData response body as text"
-- "[serviceworker] Consume empty FormData response body as text"
-fetch/h1-parsing/lone-cr.window.js:
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\n\rHeader:
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader\r:
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader:\r
-  Value\n\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\n\r)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\n\rBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\r\n\nBody)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\r\r\nBODY)"
-- "Parsing response with a lone CR before message-body (HTTP/1.1 200 OK\nHeader: Value\rHeader2:
-  Value2\n\nBODY)"
 fetch/http-cache/basic-auth-cache-test.html:
 - "== fetch/http-cache/basic-auth-cache-test-ref.html (never ready to capture)"
-fetch/http-cache/heuristic.any.js:
-- 'HTTP cache reuses an unknown response with Last-Modified based upon heuristic freshness
-  when Cache-Control: public is present'
-- "[dedicatedworker] HTTP cache reuses an unknown response with Last-Modified based
-  upon heuristic freshness when Cache-Control: public is present"
-- "[serviceworker] HTTP cache reuses an unknown response with Last-Modified based
-  upon heuristic freshness when Cache-Control: public is present"
 fetch/http-cache/partial.any.js:
 - HTTP cache stores complete response and serves smaller ranges from it (absent last-byte-pos)
 - HTTP cache stores complete response and serves smaller ranges from it (byte-range-spec)
 - HTTP cache stores complete response and serves smaller ranges from it (suffix-byte-range-spec)
-- HTTP cache stores complete response and serves smaller ranges from it with only-if-cached
-- HTTP cache stores partial content and completes it
-- HTTP cache stores partial content and reuses it
-- HTTP cache stores partial response and serves smaller ranges from it (absent last-byte-pos)
-- HTTP cache stores partial response and serves smaller ranges from it (byte-range-spec)
-- HTTP cache stores partial response and serves smaller ranges from it (suffix-byte-range-spec)
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
   from it (absent last-byte-pos)"
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
   from it (byte-range-spec)"
 - "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it (suffix-byte-range-spec)"
-- "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it with only-if-cached"
-- "[dedicatedworker] HTTP cache stores partial content and completes it"
-- "[dedicatedworker] HTTP cache stores partial content and reuses it"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
-  from it (absent last-byte-pos)"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
-  from it (byte-range-spec)"
-- "[dedicatedworker] HTTP cache stores partial response and serves smaller ranges
   from it (suffix-byte-range-spec)"
 - "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
   it (absent last-byte-pos)"
@@ -7204,35 +7141,8 @@ fetch/http-cache/partial.any.js:
   it (byte-range-spec)"
 - "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
   it (suffix-byte-range-spec)"
-- "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
-  it with only-if-cached"
-- "[serviceworker] HTTP cache stores partial content and completes it"
-- "[serviceworker] HTTP cache stores partial content and reuses it"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (absent last-byte-pos)"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (byte-range-spec)"
-- "[serviceworker] HTTP cache stores partial response and serves smaller ranges from
-  it (suffix-byte-range-spec)"
-fetch/http-cache/post-patch.any.js:
-- HTTP cache uses content after PATCH request with response containing Content-Location
-  and cache-allowing header
-- HTTP cache uses content after POST request with response containing Content-Location
-  and cache-allowing header
-- "[dedicatedworker] HTTP cache uses content after PATCH request with response containing
-  Content-Location and cache-allowing header"
-- "[dedicatedworker] HTTP cache uses content after POST request with response containing
-  Content-Location and cache-allowing header"
-- "[serviceworker] HTTP cache uses content after PATCH request with response containing
-  Content-Location and cache-allowing header"
-- "[serviceworker] HTTP cache uses content after POST request with response containing
-  Content-Location and cache-allowing header"
 fetch/http-cache/split-cache.html:
 - HTTP cache is not shared between same-site frames with cross-site top-level frames
-fetch/http-cache/vary.any.js:
-- HTTP cache doesn't invalidate existing Vary response
-- "[dedicatedworker] HTTP cache doesn't invalidate existing Vary response"
-- "[serviceworker] HTTP cache doesn't invalidate existing Vary response"
 fetch/metadata/audio-worklet.https.html:
 - The fetch metadata for audio worklet
 fetch/metadata/generated/audioworklet.https.sub.html:
@@ -7262,7 +7172,6 @@ fetch/metadata/generated/element-area.https.sub.html:
 fetch/metadata/generated/element-audio.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/element-embed.https.sub.html:
-- sec-fetch-mode
 - sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-frame.https.sub.html:
 - sec-fetch-storage-access - Cross-site
@@ -7323,18 +7232,6 @@ fetch/metadata/generated/element-link-icon.sub.html:
 - sec-fetch-user - Not sent to non-trustworthy same-origin destination no attributes
 - sec-fetch-user - Not sent to non-trustworthy same-site destination no attributes
 fetch/metadata/generated/element-link-prefetch.https.optional.sub.html:
-- 'sec-fetch-dest attributes: as=audio'
-- 'sec-fetch-dest attributes: as=document'
-- 'sec-fetch-dest attributes: as=embed'
-- 'sec-fetch-dest attributes: as=fetch'
-- 'sec-fetch-dest attributes: as=font'
-- 'sec-fetch-dest attributes: as=image'
-- 'sec-fetch-dest attributes: as=object'
-- 'sec-fetch-dest attributes: as=script'
-- 'sec-fetch-dest attributes: as=style'
-- 'sec-fetch-dest attributes: as=track'
-- 'sec-fetch-dest attributes: as=video'
-- 'sec-fetch-dest attributes: as=worker'
 - sec-fetch-storage-access - Cross-site no attributes
 fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - img[src] - Cross-site, no attributes
@@ -7342,9 +7239,6 @@ fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - source[srcset] - Cross-site, no attributes
 fetch/metadata/generated/element-script.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
-fetch/metadata/generated/element-video-poster.https.sub.html:
-- sec-fetch-site - HTTPS downgrade-upgrade
-- sec-fetch-storage-access - Cross-site
 fetch/metadata/generated/element-video.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
@@ -7355,23 +7249,7 @@ fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
 fetch/metadata/generated/fetch.https.sub.html:
 - 'sec-fetch-storage-access - Cross-site, init: mode=no-cors, credentials=include'
 fetch/metadata/generated/header-link.https.sub.html:
-- sec-fetch-dest rel=icon
-- sec-fetch-mode rel=icon
 - sec-fetch-mode rel=stylesheet
-- sec-fetch-site rel=icon - Cross-Site -> Cross-Site
-- sec-fetch-site rel=icon - Cross-Site -> Same Origin
-- sec-fetch-site rel=icon - Cross-Site -> Same-Site
-- sec-fetch-site rel=icon - Cross-site
-- sec-fetch-site rel=icon - Same origin
-- sec-fetch-site rel=icon - Same site
-- sec-fetch-site rel=icon - Same-Origin -> Cross-Site
-- sec-fetch-site rel=icon - Same-Origin -> Cross-Site -> Same-Origin redirect
-- sec-fetch-site rel=icon - Same-Origin -> Same Origin
-- sec-fetch-site rel=icon - Same-Origin -> Same-Site
-- sec-fetch-site rel=icon - Same-Origin -> Same-Site -> Same-Origin redirect
-- sec-fetch-site rel=icon - Same-Site -> Cross-Site
-- sec-fetch-site rel=icon - Same-Site -> Same Origin
-- sec-fetch-site rel=icon - Same-Site -> Same-Site
 - sec-fetch-site rel=stylesheet - Cross-Site -> Cross-Site
 - sec-fetch-site rel=stylesheet - Cross-Site -> Same Origin
 - sec-fetch-site rel=stylesheet - Cross-Site -> Same-Site
@@ -7386,54 +7264,32 @@ fetch/metadata/generated/header-link.https.sub.html:
 - sec-fetch-site rel=stylesheet - Same-Site -> Cross-Site
 - sec-fetch-site rel=stylesheet - Same-Site -> Same Origin
 - sec-fetch-site rel=stylesheet - Same-Site -> Same-Site
-- sec-fetch-storage-access rel=icon - Cross-site
-- sec-fetch-storage-access rel=icon - Same site
 - sec-fetch-storage-access rel=stylesheet - Cross-site
 - sec-fetch-storage-access rel=stylesheet - Same site
-- sec-fetch-user rel=icon
 - sec-fetch-user rel=stylesheet
 fetch/metadata/generated/header-link.sub.html:
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-dest rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-mode rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-site rel=icon - HTTPS downgrade (header not sent)
-- sec-fetch-site rel=icon - HTTPS downgrade-upgrade
-- sec-fetch-site rel=icon - HTTPS upgrade
-- sec-fetch-site rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-site rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-site rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-site rel=stylesheet - HTTPS downgrade (header not sent)
 - sec-fetch-site rel=stylesheet - HTTPS downgrade-upgrade
 - sec-fetch-site rel=stylesheet - HTTPS upgrade
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-storage-access rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy cross-site
   destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-origin
   destination
 - sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-site
   destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy cross-site destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy same-origin destination
-- sec-fetch-user rel=icon - Not sent to non-trustworthy same-site destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy cross-site destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-origin destination
 - sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-site destination
 fetch/metadata/generated/svg-image.https.sub.html:
-- sec-fetch-dest no attributes
 - sec-fetch-storage-access - Cross-site no attributes
 fetch/metadata/generated/worker-dedicated-importscripts.https.sub.html:
 - sec-fetch-storage-access - Cross-site
@@ -8233,8 +8089,6 @@ html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 html/interaction/focus/sequential-focus-navigation-starting-point.html:
 - Focus navigation starting point should be maintained when slotted focused element
   is removed.
-html/interaction/focus/the-autofocus-attribute/same-origin-autofocus.html:
-- Autofocus should not work in the same origin grand child iframe
 html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
 - getComputedStyle(<input type=email>).lineHeight should return a used value that
   is no smaller than 'normal' (but should not literally be 'normal')
@@ -8741,21 +8595,15 @@ navigation-timing/prefetch-transfer-size-iframe.html:
 navigation-timing/response-start-after-coop-bcg-switch.https.html:
 - Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
   context group switch
-preload/link-header-on-subresource.html:
-- Makes sure that Link headers on subresources preload resources
 preload/modulepreload-sri-importmap.html:
 - Script should not be loaded if modulepreload's integrity is invalid
 preload/modulepreload-sri.html:
 - Script should not be loaded if modulepreload's integrity is invalid
-preload/modulepreload.html:
-- link rel=modulepreload with invalid integrity
 preload/onerror-event.html:
 - Makes sure that preloaded resources trigger the onerror event
 preload/onload-event.html:
 - Makes sure that preloaded resources trigger the onload event
 preload/preload-error.sub.html:
-- '404 (script): preload events'
-- '404 (style): preload events'
 - 'MIME-blocked (script): preload events'
 preload/preload-resource-match.https.html:
 - Loading font (anonymous) with link (no-cors) should discard the preloaded response
@@ -8778,10 +8626,7 @@ preload/subresource-integrity-font.html:
 - <crossorigin="anonymous"> Same-origin with sha256 mismatch, sha512 match.
 - <crossorigin="use-credentials"> Cross-origin with correct sha256 hash, CORS-eligible.
 - Same-origin, not CORS request, with correct sha256 hash.
-preload/subresource-integrity-partial-image.html:
-- "<link rel='image'> with progressive image shouldn't crash"
 preload/subresource-integrity.html:
-- Cross-origin image, not CORS request, with correct hash
 - Cross-origin script, not CORS request, with correct hash
 - Cross-origin style, not CORS request, with correct hash
 requestidlecallback/callback-timeout-when-busy.html:
@@ -9004,13 +8849,6 @@ service-workers/service-worker/clients-matchall-order.https.html:
 - Clients.matchAll() returns non-focused uncontrolled windows in creation order.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 1.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
-service-workers/service-worker/detached-context.https.html:
-- accessing a ServiceWorker object from a removed iframe
-service-workers/service-worker/extendable-event-async-waituntil.https.html:
-- Test calling waitUntil asynchronously inside microtask of respondWith promise (event
-  is not being dispatched).
-- Test calling waitUntil in a microtask at the end of an existing extension promise
-  handler throws (event is not being dispatched)
 service-workers/service-worker/fetch-audio-tainting.https.html:
 - Verify CORS XHR of fetch() in a Service Worker
 service-workers/service-worker/fetch-canvas-tainting-video-with-range-request.https.html:
@@ -9023,8 +8861,6 @@ service-workers/service-worker/fetch-event-throws-after-respond-with.https.html:
 - Fetch event handler throws after a successful respondWith()
 service-workers/service-worker/fetch-event.https.h2.html:
 - When the streaming request body is used, network fallback fails.
-service-workers/service-worker/fetch-mixed-content-to-outscope.https.html:
-- Verify Mixed content of fetch() in a Service Worker
 service-workers/service-worker/fetch-request-css-images.https.html:
 - Verify FetchEvent for css image (shapeOutside).
 - Verify FetchEvent for css image-set (backgroundImage).
@@ -9042,18 +8878,8 @@ service-workers/service-worker/multipart-image.https.html:
 - same-origin multipart image via SW should be readable
 service-workers/service-worker/navigate-window.https.html:
 - Clients.matchAll() should not show an old window after it navigates.
-service-workers/service-worker/navigation-preload/redirect.https.html:
-- Navigation Preload no-location redirect response with body.
-- Navigation Preload no-location redirect response.
-- Navigation Preload redirect response.
-- Navigation Preload redirect to the same scope.
-service-workers/service-worker/navigation-preload/request-headers.https.html:
-- Navigation Preload request headers.
 service-workers/service-worker/next-hop-protocol.https.html:
 - nextHopProtocol reports H2 correctly when routed via a service worker.
-service-workers/service-worker/postmessage-blob-url.https.html:
-- "[harness] TIMEOUT"
-- postMessage Blob URL to a ServiceWorker
 service-workers/service-worker/postmessage-to-client-message-queue.https.html:
 - Messages from ServiceWorker to Client only received after DOMContentLoaded event.
 - Messages from ServiceWorker to Client only received after calling startMessages().
@@ -9061,13 +8887,6 @@ service-workers/service-worker/postmessage-to-client-message-queue.https.html:
 - Microtasks run before dispatching messages after calling startMessages().
 - Microtasks run before dispatching messages after setting onmessage.
 - "[harness] TIMEOUT"
-service-workers/service-worker/referrer-policy-header.https.html:
-- Referrer for a main resource redirected with a module script with referrer-policy
-  (origin) should only have origin.
-- Referrer for a main resource redirected with referrer-policy (origin) should only
-  have origin.
-service-workers/service-worker/registration-security-error.https.html:
-- Registering redirected script
 service-workers/service-worker/skip-waiting-installed.https.html:
 - Test skipWaiting when a installed worker is waiting
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
@@ -9090,8 +8909,6 @@ service-workers/service-worker/update-after-oneday.https.html:
 - Update should be triggered after a functional event when last update time is over
   24 hours
 - "[harness] TIMEOUT"
-service-workers/service-worker/update-recovery.https.html:
-- Recover from a bad service worker by updating after a failed navigation.
 service-workers/service-worker/windowclient-ancestorOrigins.sub.https.html:
 - iframe referrerpolicy="", origin A
 - iframe referrerpolicy="no-referrer", origin A

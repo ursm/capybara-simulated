@@ -25,12 +25,18 @@ fn bytes_match(bytes: &[u8], metadata: &str) -> bool {
             let expression = token.split('?').next()?;
             let (alg, digest) = expression.split_once('-')?;
             let strength = ALGORITHMS.iter().position(|(name, _)| name.eq_ignore_ascii_case(alg))?;
-            (!digest.is_empty()).then_some((strength, digest))
+            base64_value(digest).then_some((strength, digest))
         })
         .collect();
     let Some(strongest) = entries.iter().map(|&(s, _)| s).max() else { return true };
     let actual = normalized(&crate::data_url::base64_encode(&ALGORITHMS[strongest].1.digest(bytes)));
     entries.iter().any(|&(s, digest)| s == strongest && normalized(digest) == actual)
+}
+// Whether `digest` is written in base64's characters, base64url's too: an entry of another, or of none, is no entry, as one
+// of an unknown algorithm is, in Chrome 159 and Firefox 162, where SRI §3.3.2 "parse metadata" takes any. (…which part on
+// an `=` out of its place — `====`, `AA=A` — Firefox having it no entry: the text refuses the response, as Chrome does.)
+fn base64_value(digest: &str) -> bool {
+    !digest.is_empty() && digest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'='))
 }
 // A digest's base64 with base64url's two letters taken as base64's and its padding gone.
 fn normalized(digest: &str) -> String {
@@ -64,6 +70,9 @@ mod tests {
         assert!(bytes_match(body, &format!("{sha256} {sha384}")));
         assert!(!bytes_match(body, &format!("{sha256} sha384-AAAA")));
         assert!(bytes_match(body, "md5-AAAA sha1-AAAA"));
+        assert!(bytes_match(body, "sha256-AAAA=% sha256-"));
+        assert!(!bytes_match(body, "sha256-AAAA=% sha256-AAAA"));
+        assert!(!bytes_match(body, "sha256-AAAA===="));
         assert!(bytes_match(body, ""));
         assert!(!bytes_match(b"other", sha256));
     }

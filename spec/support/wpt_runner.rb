@@ -269,10 +269,15 @@ module WptRunner
   end
 
   # A response's body `bytes`, which its server took `seconds` over after its headers.
-  SlowBody = Struct.new(:bytes, :seconds) {
+  # …in `pieces`, each up to a byte of it at so many of those seconds.
+  SlowBody = Struct.new(:bytes, :seconds, :pieces) {
     def each
-      Capybara::Simulated::SleepHook.slept(seconds)
-      yield bytes
+      from = passed = 0
+      [*pieces, [bytes.bytesize, seconds]].each do |to, at|
+        Capybara::Simulated::SleepHook.slept(at - passed) if at > passed
+        yield bytes.byteslice(from...to) if to > from
+        from, passed = to, [at, passed].max
+      end
     end
   }
 
@@ -382,7 +387,7 @@ module WptRunner
       yield responded + streamed
     else
       Capybara::Simulated::SleepHook.slept(responded) if responded.positive?
-      rbody = SlowBody.new(rbody, streamed) if streamed.positive?
+      rbody = SlowBody.new(rbody, streamed, meta['pieces']) if streamed.positive?
     end
     [meta['status'].to_i, hdrs, rbody.is_a?(String) ? [rbody] : rbody]
   rescue StandardError, JSON::ParserError
@@ -890,6 +895,22 @@ module WptRunner
     end
   end
 
+  # wptserve's HTTP ports speak no TLS, nor its HTTPS ones anything else: a request of the other scheme there — a mixed
+  # content image's, upgraded — ends in a network error (a status no response has: `serve_asis`).
+  class OneSchemePerPort
+    HTTP_PORTS  = [SUB_HTTP_PORT, SUB_HTTP_PORT2].freeze
+    HTTPS_PORTS = [SUB_HTTPS_PORT, SUB_HTTPS_PORT2].freeze
+
+    def initialize(app) = @app = app
+
+    def call(env)
+      other = env['rack.url_scheme'] == 'https' ? HTTP_PORTS : HTTPS_PORTS
+      return [-1, {}, []] if other.include?(env['SERVER_PORT'].to_s)
+
+      @app.call(env)
+    end
+  end
+
   # wptserve serves a `.h2.` test over HTTP/2, and so what the test fetches from it: a response with no reason phrase
   # (RFC 9113 §8.3.1), whatever its handler gave. The driver's transport is the app's own, one of no HTTP version, so the
   # server says so — its status line's reason phrase the empty one (Browser::REASON_PHRASE_ENV), before any handler
@@ -907,6 +928,7 @@ module WptRunner
   def app
     @app ||= Rack::Builder.new {
       use HandlerErrors
+      use OneSchemePerPort
       use NoReasonOverH2
       run lambda {|env|
         req  = Rack::Request.new(env)

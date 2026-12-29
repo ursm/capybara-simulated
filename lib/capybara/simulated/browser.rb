@@ -3848,10 +3848,16 @@ module Capybara
       def server_slept = Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || @server_slept
       # A request the app answers on this thread inside the block, its server's sleeps counted rather than run on the event
       # loop (`SleepHook`'s thread variable): its answer, a Hash, with how long they came to, `'slept'` (none for none) — a
-      # frame navigation's whose build waits for that much virtual time as a script's fetch lands (frame_response.rs).
+      # frame navigation's whose build waits for that much virtual time as a script's fetch lands (frame_response.rs) — and,
+      # where the server slept as it sent the body, `'paced'`, what of it had come when (`read_rack_body`).
       def server_timed
-        result, slept = server_timed_sleeps { yield }
-        result.is_a?(Hash) && slept.positive? ? result.merge('slept' => slept) : result
+        paced         = nil
+        result, slept = server_timed_sleeps {
+          yield.tap { paced = Thread.current.thread_variable_get(:csim_server_slept)[:paced] }
+        }
+        return result unless result.is_a?(Hash) && slept.positive?
+
+        result.merge('slept' => slept, 'paced' => paced)
       end
       # …the block's answer, and what its server's sleeps came to — counted on from `from`, what an earlier hop's of the
       # same navigation had.
@@ -11337,7 +11343,20 @@ module Capybara
       # Rack::Files's 8 KiB parts) is read whole where it is the `limit` long its message is. An app's bundle of megabytes
       # copied twice per fetch was most of what a cold HTTP cache cost the host beyond the app's own serving, and its
       # malloc pressure a Ruby GC every few fetches.
+      # (…its server's sleeps between its chunks noted where they are counted, `server_timed`: flat pairs, the ms it had slept
+      # as the body began to be sent, then at each chunk that came after another sleep, and at its end, with the bytes that
+      # had come by then)
       def read_rack_body(body, limit = nil)
+        counted    = Thread.current.thread_variable_get(:csim_server_slept)
+        at         = counted && counted[:slept]
+        size       = 0
+        paced      = nil
+        note_sleep = lambda {
+          next if counted[:slept] == at
+
+          (paced ||= []).push at, size
+          at = counted[:slept]
+        }
         in_app_call {
           begin
             path = body.to_path if limit && body.respond_to?(:to_path)
@@ -11346,6 +11365,10 @@ module Capybara
             first = buf = nil
             if body.respond_to?(:each)
               body.each do |chunk|
+                if counted
+                  note_sleep.call
+                  size += chunk.to_s.bytesize
+                end
                 if first.nil?
                   first = String.new(chunk.to_s)
                 else
@@ -11354,6 +11377,10 @@ module Capybara
                 end
                 break if limit && (buf || first).bytesize >= limit
               end
+            end
+            if counted
+              note_sleep.call
+              counted[:paced] = paced.push(at, size) if paced
             end
             buf || first || +''
           ensure
@@ -13717,6 +13744,9 @@ module Capybara
       # (…one of a status no response can have — no three digits — none at all: a network error, as a malformed one is)
       def framed_response(method, status, headers, body)
         return nil unless (0..999).cover?(status.to_i)
+
+        # (…what paced the response before it, a redirect's, none of this one's)
+        Thread.current.thread_variable_get(:csim_server_slept)&.delete :paced
         return [status, headers, body] if headers.any? {|k, _| field_name?(k, 'transfer-encoding') }
 
         fields         = headers.filter_map {|k, v| v if field_name?(k, 'content-length') }
