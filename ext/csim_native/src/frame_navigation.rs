@@ -384,6 +384,10 @@ impl FrameNavigations {
     pub(crate) fn first_awaited(&self) -> Option<u64> {
         self.0.values().flat_map(|n| n.host.iter().chain(&n.superseded)).map(|&(at, _)| at).filter(|&at| at > self.1.through).min()
     }
+    // Every navigation planned so far due, the navigation turn run or not.
+    pub(crate) fn make_all_due(&mut self) {
+        self.1.through = crate::navigation_plan::planned_so_far();
+    }
     // Whether a navigation planned in order `at` is due: the navigation turn has run since.
     pub(crate) fn due(&self, at: u64) -> bool {
         at <= self.1.through
@@ -1288,10 +1292,10 @@ fn navigation_turn_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 fn navigation_turn_ran(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let arena = &mut crate::dom::dom(scope).arena;
     let now = arena.event_loop.clock;
+    arena.frame_navigations.make_all_due();
     let plans = &mut arena.frame_navigations.1;
     plans.turn = None;
     plans.turn_ran = Some(now);
-    plans.through = crate::navigation_plan::planned_so_far();
     plans.turn_due.set(1);
 }
 // __dom.takeFrameNavigations(kind) -> the navigations of the kind `kind` ("navigate", "reload") the host planned of

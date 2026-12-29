@@ -29,7 +29,9 @@
 //    made anew where a hop crosses origins);
 // 8. none of it where a navigation begun as its response was awaited ended it ("this will abort other ongoing
 //    navigations": `superseded`);
-// 9. the step the host takes (`commit`): the document it makes, a download, none.
+// 9. the page going on to another document, its frames' navigations planned by then requested ahead of it (`leave_frames`:
+//    browser.rb `request_frames_left`);
+// 10. the step the host takes (`commit`): the document it makes, a download, none.
 
 use crate::http_cache::Posted;
 use std::cell::RefCell;
@@ -90,6 +92,7 @@ enum Phase {
     Sniffed,
     Discarded,
     Ended,
+    Responded,
     Done,
 }
 
@@ -796,6 +799,12 @@ impl Machine {
                         let rid = if matches!(self.outcome, Some(Outcome::Document | Outcome::Inline)) { self.rid.take() } else { None };
                         return Ok(Some(cmd(ruby, "superseded", &[rid.into_value_with(ruby)])));
                     }
+                    self.phase = Phase::Responded;
+                    if self.kind == Kind::Page && matches!(self.outcome, Some(Outcome::Document | Outcome::Inline | Outcome::Fail)) {
+                        return Ok(Some(cmd(ruby, "leave_frames", &[])));
+                    }
+                }
+                Phase::Responded => {
                     let fetch = self.fetch.as_ref().expect("made");
                     // (…none of a response that makes no document, which leaves the one there and what made it)
                     if fetch.request_method() == "POST" {

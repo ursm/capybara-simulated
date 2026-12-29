@@ -301,10 +301,12 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     // which the host takes as the task ends: a window's at the event loop's navigation turn, as a frame's is — behind what is
     // due at this instant, ahead of what falls due later: left to the end of the driver's step, a pop-up's document came after
     // every timer its opener had due in that step, 30 ms on and more (Chrome and Firefox: `t0, t4, popup-script`, rvw
-    // `L01`, `R13`)
+    // `L01`, `R13`) — and one of the page's with another under way at that turn too, the page then going on to it ahead of that
+    // one's response (browser.rb `take_frame_navigations_due`)
     let initiator = begun.initiator.map(|r| (r, source, policy));
+    let under_way = crate::session_history::ongoing_navigation_of(realm(scope, cid), cid).is_some();
     crate::navigation_plan::plan_location(scope, cid, begun.url, replace, initiator, policies, begun.activated, blob, prompted);
-    if dom(scope).arena.is_stepped_window(cid) {
+    if under_way || dom(scope).arena.is_stepped_window(cid) {
         call_host_step(scope, "queueNavigationTurn", &[])?;
     }
     finish_aborted(scope, cid)
