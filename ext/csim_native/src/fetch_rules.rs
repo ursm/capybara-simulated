@@ -506,13 +506,14 @@ fn beacon_cors_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let content_type = byte_string(scope, args.get(0));
     rv.set_bool(beacon_cors(&content_type));
 }
-// __dom.fetchRoute(url, flags, here) -> `fetch_route`.
+// __dom.fetchRoute(url, flags, here, plan) -> `fetch_route`, for a request of the plan `plan` (subresource_plan.rs).
 fn fetch_route_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (url, here) = (args.get(0).to_rust_string_lossy(scope), args.get(2).to_rust_string_lossy(scope));
     let mut flags = args.get(1).uint32_value(scope).unwrap_or(0);
-    // (…mixed content no service worker's to answer: fetch_request.rs)
+    // (…mixed content that is blocked no service worker's to answer: fetch_request.rs)
     let cid = crate::dom::realm_id(scope);
-    if flags & FETCH_CONTROLLED != 0 && crate::dom::realm(scope, cid).mixed_content(cid, &url) {
+    let destination = crate::subresource_plan::destination(args.get(3).uint32_value(scope).unwrap_or(0));
+    if flags & FETCH_CONTROLLED != 0 && crate::dom::realm(scope, cid).mixed_content_refused(cid, &url, destination) {
         flags &= !FETCH_CONTROLLED;
     }
     rv.set_uint32(fetch_route(&url, flags, &here));

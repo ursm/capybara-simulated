@@ -14,6 +14,8 @@
 use magnus::{prelude::*, r_hash::ForEach, Error, IntoValue, RHash, Ruby, TryConvert, Value};
 use serde_json::{Map, Value as Json};
 
+use crate::mixed_content::Verdict;
+
 #[derive(Clone, Default)]
 pub(crate) struct SwRequest {
     pub(crate) method: String,
@@ -771,6 +773,7 @@ impl Chains {
 // What the worker's answer to a hop does: answers the request (its `hops` and the hop's URL, which a response with no URL
 // list takes), an opaque redirect of the hop's URL, the next hop's request, or a network error, and why.
 const REFUSED: &str = "refused by the client's Content Security Policy";
+const MIXED: &str = "mixed content";
 #[derive(Debug, PartialEq)]
 pub(crate) enum ChainStep {
     Answer(u32, String),
@@ -781,7 +784,18 @@ pub(crate) enum ChainStep {
 impl SwChain {
     fn new(request: SwRequest, origin: String, csp: Option<u64>) -> Self {
         let made_for = request.url.clone();
-        SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None, made_for, csp: csp.and_then(crate::csp::request_check) }
+        let mut chain = SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None, made_for, csp: csp.and_then(crate::csp::request_check) };
+        // (…one blocked is offered to no worker: fetch_request.rs)
+        if let Verdict::Upgraded(url) = chain.mixed_content(&chain.request.url) {
+            chain.request.url = url;
+        }
+        chain
+    }
+    // What a hop to `url` is as mixed content, which Fetch's "main fetch" judges before a worker is offered it.
+    fn mixed_content(&self, url: &str) -> Verdict {
+        let ancestors = self.request.client.iter().flat_map(|(_, _, ancestors)| ancestors.iter().flatten().map(String::as_str));
+        let upgrading = self.csp.as_ref().and_then(|csp| csp.upgrades);
+        crate::mixed_content::judge(url, &self.request.destination, std::iter::once(self.origin.as_str()).chain(ancestors), upgrading)
     }
     // …the request the network is sent of the hop the worker let through — nil at its first, the request as it was made —
     // as the host takes a request (browser.rb `rack_fetch_request`), JSON: its method, URL, headers, modes, its referrer as
@@ -843,7 +857,12 @@ impl SwChain {
             HopOutcome::Follow(next, _) if self.csp.as_ref().is_some_and(|csp| csp.blocks_redirect(&self.made_for, &next.url, &r.destination)) => {
                 ChainStep::Fail(REFUSED.to_owned())
             }
-            HopOutcome::Follow(next, crossed) => {
+            HopOutcome::Follow(mut next, crossed) => {
+                match self.mixed_content(&next.url) {
+                    Verdict::Allowed => {}
+                    Verdict::Upgraded(url) => next.url = url,
+                    Verdict::Blocked => return ChainStep::Fail(MIXED.to_owned()),
+                }
                 // (…the Sec-Fetch-Site latch with this hop's URL in it, measured from the request's origin)
                 let site = crate::referrer::wider_site(self.site.as_deref(), crate::referrer::fetch_site(&self.origin, &self.request.url));
                 self.site = Some(site.to_owned());

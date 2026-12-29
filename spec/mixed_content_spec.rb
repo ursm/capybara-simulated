@@ -21,7 +21,14 @@ RSpec.describe 'mixed content', :every_host_local do
       when '/i.gif'   then [200, headers.merge('content-type' => 'image/gif'), [gif]]
       when '/x.js'    then [200, headers.merge('content-type' => 'text/javascript'), ['']]
       when '/x.css'   then [200, headers.merge('content-type' => 'text/css'), ['']]
-      when '/sw.js'   then [200, headers.merge('content-type' => 'text/javascript'), ['onfetch = (e) => { if (e.request.url.endsWith("/x")) e.respondWith(new Response("worker")); }']]
+      when '/sw.js'   then [200, headers.merge('content-type' => 'text/javascript'), [<<~JS]]
+        onfetch = (e) => {
+          if (e.request.url.endsWith('/x')) e.respondWith(new Response('worker'));
+          if (e.request.url === 'https://b.test/by-worker.gif') e.respondWith(fetch('/i.gif'));
+          if (e.request.url.endsWith('/to-http.gif')) e.respondWith(Response.redirect('http://b.test/by-worker.gif'));
+          if (e.request.url.endsWith('/to-http')) e.respondWith(Response.redirect('http://b.test/x'));
+        };
+      JS
       when '/to.gif'  then [302, headers.merge('location' => 'http://a.test/i.gif'), []]
       when '/to.html' then [302, headers.merge('location' => 'http://a.test/x.html'), []]
       else [200, headers.merge('content-type' => 'text/html'), ['<!doctype html><meta charset=utf-8><body>x']]
@@ -112,14 +119,27 @@ RSpec.describe 'mixed content', :every_host_local do
     expect(requests).to eq(['https /i.gif'])
   end
 
-  it 'asks no service worker for it' do
-    session.visit 'https://a.test/'
+  # A page at `origin` its service worker controls from the next on.
+  def register(origin)
+    session.visit "#{origin}/"
     session.evaluate_async_script(<<~JS)
       const done = arguments[0];
       navigator.serviceWorker.register('/sw.js');
       navigator.serviceWorker.ready.then(() => done(1));
     JS
+  end
+
+  it 'asks no service worker for it' do
+    register 'https://a.test'
     expect(told("for (const url of ['/x', 'http://a.test/x']) fetch(url).then((r) => r.text()).then(say, (e) => say(e.name))")).to contain_exactly('worker', 'TypeError')
+  end
+
+  # (…judged before a service worker is offered it: Fetch's "main fetch", Chrome 159 and Firefox 162)
+  it 'asks a service worker for the https image it makes of an http one, and of a redirect to one' do
+    register 'https://a.test'
+    expect(told("make('img', {src: 'http://b.test/by-worker.gif'})")).to eq(%w[load])
+    expect(told("make('img', {src: '/to-http.gif'})")).to eq(%w[load])
+    expect(told("fetch('/to-http').then(() => say('ok'), (e) => say(e.name))")).to eq(%w[TypeError])
   end
 
   # Upgrade Insecure Requests, of an https page's: everything it asks for, its frames' documents too.
@@ -176,6 +196,15 @@ RSpec.describe 'mixed content', :every_host_local do
         session.execute_script(js)
         expect(session).to have_current_path(url, url: true)
       end
+    end
+
+    it 'offers a service worker what it makes of it' do
+      register 'http://localhost'
+      expect(told(<<~JS, 'http://localhost')).to contain_exactly('load', 'load')
+        make('img', {src: 'http://b.test/by-worker.gif'});
+        fetch('http://b.test/by-worker.gif', {mode: 'no-cors'}).then(() => say('load'), (e) => say(e.name));
+      JS
+      expect(requests).to all(start_with('http '))
     end
 
     context 'at the default host, which stands for a loopback one' do

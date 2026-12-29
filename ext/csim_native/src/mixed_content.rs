@@ -53,11 +53,15 @@ pub(crate) fn judge<'c>(url: &str, destination: &str, contexts: impl IntoIterato
     if !contexts.into_iter().any(prohibits) {
         return if upgrading.is_some_and(|u| u.applies(url)) { Verdict::Upgraded(upgraded(url)) } else { Verdict::Allowed };
     }
-    if upgrading.is_some() || matches!(destination, "image" | "audio" | "video") {
+    if upgrading.is_some() || upgradeable(destination) {
         Verdict::Upgraded(upgraded(url))
     } else {
         Verdict::Blocked
     }
+}
+// Whether mixed content of the destination is made of https in its place, whatever the policy (Mixed Content §4.1).
+fn upgradeable(destination: &str) -> bool {
+    matches!(destination, "image" | "audio" | "video")
 }
 pub(crate) fn upgraded(url: &str) -> String {
     format!("https{}", &url[4..])
@@ -75,6 +79,10 @@ impl RealmArena {
     // …and one blocked, its policy upgrading none.
     pub(crate) fn mixed_content_blocked(&self, realm: i32, url: &str) -> bool {
         self.mixed_content(realm, url) && !self.upgrades_insecure_requests(realm)
+    }
+    // …a request of `destination` that is a network error, and so none a service worker is offered.
+    pub(crate) fn mixed_content_refused(&self, realm: i32, url: &str, destination: &str) -> bool {
+        !upgradeable(destination) && self.mixed_content_blocked(realm, url)
     }
     // …for the image element `el`, one that is blocked: selected by a `srcset` or a `<picture>` (Fetch's initiator
     // "imageset").
