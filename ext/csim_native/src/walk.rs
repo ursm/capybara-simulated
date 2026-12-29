@@ -582,14 +582,14 @@ pub(crate) const CONTROL_VALUE: u8 = 4;
 
 // What the walk knows of a record beyond the record: where the run, grid and inline streams stood as it went in, and —
 // for one a subtree was walked from — where its records and streams ended when the walk returned from it; for a block
-// child of a block container, what its walk read from outside it (`Ctx`). A subtree emits all it emits between its root
-// going in and the walk returning from it.
+// child of a block container, what its walk read from outside it (`Ctx`), which a splice shares. A subtree emits all it emits
+// between its root going in and the walk returning from it.
 // …and what the geometry asks of its box that no layout reads (`Traits`).
 #[derive(Clone)]
 pub(crate) struct Extent {
     pub(crate) start: [usize; 3],
     pub(crate) end: Option<[usize; 4]>,
-    pub(crate) ctx: Option<Ctx>,
+    pub(crate) ctx: Option<Rc<Ctx>>,
     pub(crate) traits: Traits,
 }
 
@@ -636,7 +636,7 @@ impl Traits {
 // a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
 // record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
 // containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub(crate) struct Ctx {
     columned: bool,
     parent_rtl: bool,
@@ -3623,7 +3623,7 @@ impl<'a> Walk<'a> {
         let at = self.inputs.len();
         self.record_as(c, parent, if matches!(part, Part::Cell(_)) { Role::Cell } else { Role::Flow })?;
         if at < self.inputs.len() {
-            self.extents[at].ctx = Some(ctx);
+            self.extents[at].ctx = Some(Rc::new(ctx));
         }
         Ok(())
     }
@@ -3669,7 +3669,7 @@ impl<'a> Walk<'a> {
         }
         let was = &prior.extents[j];
         let (Some(end), Some(was_ctx)) = (was.end, &was.ctx) else { return false };
-        if was_ctx != ctx || prior.reach[j].outside {
+        if **was_ctx != *ctx || prior.reach[j].outside {
             return false;
         }
         // (…nor where a box in it placed against the viewport or the root has another containing block now)
