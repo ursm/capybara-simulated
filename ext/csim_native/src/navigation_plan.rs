@@ -249,7 +249,8 @@ pub(crate) struct NavigationPlan {
     // traversal (Chrome 159 and Firefox 162: `navigate` twice, `push` and then `traverse`, whichever was begun first).
     ended: Option<FrameSubmission>,
     // The hyperlink's navigation the host took and is to ask the document of, once what is due before it ran (`asks_now`): what
-    // one of those tasks begins, or ends, finds it as if planned still, until its request is made (`navigation_awaited`).
+    // one of those tasks begins, or ends, finds it as if planned still, until its request is made (`navigation_awaited`) or it is
+    // declined.
     taken: Option<Navigation>,
     displaced: Option<Displaced>,
     // What the plan was as the host began running the tasks due before a navigation of the document — kept apart while
@@ -525,10 +526,11 @@ pub(crate) fn declined(arena: &mut crate::dom::RealmArena, cid: i32, planned: u6
 }
 
 // The navigation of realm `cid`'s document that the one under way, declined now, took the place of (`Displaced`) planned again,
-// and under way — whether there was one.
+// and under way — whether there was one. (…the one declined over, no later one to take its place: `taken`)
 fn give_back(arena: &mut crate::dom::RealmArena, cid: i32) -> bool {
     let ongoing = crate::session_history::ongoing_navigation_of(arena, cid);
     let Some(plan) = arena.realm_state_mut(cid).map(|st| &mut st.navigation_plan) else { return false };
+    plan.taken = None;
     let Some(displaced) = plan.displaced.take_if(|d| ongoing == Some(d.by)) else { return false };
     let number = match displaced.plan {
         DisplacedPlan::Navigation(navigation) => plan.navigation.insert(navigation).ongoing,
@@ -1642,12 +1644,18 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 // __dom.frameNavigationLeft() -> the kind (`TakeKind`) of the navigation of a frame planned first of those the host is yet to
 // take, -1 for none: all of them due now, the page going on to its next document (browser.rb `request_frames_left`).
+// (…of its own frames: a pop-up's, which stay, are set aside until none of the page's is left)
 fn frame_navigation_left(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     use TakeKind as K;
-    let frames = &mut crate::dom::dom(scope).arena.frame_navigations;
-    frames.make_all_due();
+    let cid = realm_id(scope);
+    let arena = &mut crate::dom::dom(scope).arena;
+    crate::frame_navigation::FrameNavigations::set_aside_beyond(arena, cid);
+    let frames = &mut arena.frame_navigations;
     let planned = [(frames.first_hosted(false), K::FrameNavigation), (frames.first_hosted(true), K::FrameReload), (frames.first_submission(), K::FrameSubmission)];
     let first = planned.into_iter().filter_map(|(at, kind)| at.map(|at| (at, kind))).min_by_key(|&(at, _)| at);
+    if first.is_none() {
+        frames.put_back();
+    }
     rv.set_int32(first.map_or(-1, |(_, kind)| i32::from(kind as u8)));
 }
 // __dom.plannedThrough() -> the order of the last plan made so far (`next_planned`): what a pass of the host's takes

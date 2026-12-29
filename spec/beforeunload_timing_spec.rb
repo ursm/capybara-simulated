@@ -125,6 +125,18 @@ RSpec.describe 'the time of beforeunload' do
     end
   end
 
+  # …but none the user declined before.
+  it 'stays where the user declines a link and, later, another' do
+    session.find('body').click
+    session.execute_script('handler = (e) => e.preventDefault()')
+    2.times do
+      session.dismiss_confirm { session.execute_script('setTimeout(() => a.click(), 0)') }
+      session.has_no_css?('absent')
+    end
+    expect(session).to have_current_path('/start')
+    expect(requests).not_to include('/x')
+  end
+
   # …and so where a navigate listener cancels the later, one whose server takes its time on its way (both, 2026-12-29).
   {
     "location.href = '/y'"            => 'location',

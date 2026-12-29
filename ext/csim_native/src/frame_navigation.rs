@@ -322,6 +322,9 @@ struct Plans {
     turn_ran: Option<f64>,
     // The frames whose attributes' navigation lazy loading put off (`PUT_OFF`), in the order it did.
     put_off: Vec<PutOff>,
+    // What the host plans of the frames of windows the page does not take with it, as it goes on to its next document
+    // (`set_aside_beyond`).
+    aside: Vec<(NodeId, Option<(u64, HostNavigation)>, Option<(u64, HostNavigation)>)>,
 }
 // A frame's navigation lazy loading put off, HTML's lazy load resumption steps: the URL it goes to — none for a `srcdoc`'s — and
 // the referrer policy it is made under, both the attributes' as they were processed; whether that was as it was inserted
@@ -387,6 +390,26 @@ impl FrameNavigations {
     // Every navigation planned so far due, the navigation turn run or not.
     pub(crate) fn make_all_due(&mut self) {
         self.1.through = crate::navigation_plan::planned_so_far();
+    }
+    // Every navigation of the frames of realm `cid`'s window planned so far due, the navigation turn run or not, and those the
+    // host plans of other windows' frames set aside (`put_back`).
+    pub(crate) fn set_aside_beyond(arena: &mut crate::dom::RealmArena, cid: i32) {
+        let hosted = arena.frame_navigations.0.iter().filter(|(_, n)| n.host.is_some() || n.superseded.is_some());
+        let beyond: Vec<NodeId> = hosted.map(|(&c, _)| c).filter(|&c| arena.get(c).is_some_and(|n| arena.top_level_realm(n.realm) != cid)).collect();
+        let frames = &mut arena.frame_navigations;
+        for c in beyond {
+            let Some(n) = frames.0.get_mut(&c) else { continue };
+            frames.1.aside.push((c, n.host.take(), n.superseded.take()));
+        }
+        frames.make_all_due();
+    }
+    // …planned again, but where the frame has another planned since.
+    pub(crate) fn put_back(&mut self) {
+        for (c, host, superseded) in std::mem::take(&mut self.1.aside) {
+            let n = self.0.entry(c).or_default();
+            n.host = n.host.take().or(host);
+            n.superseded = n.superseded.take().or(superseded);
+        }
     }
     // Whether a navigation planned in order `at` is due: the navigation turn has run since.
     pub(crate) fn due(&self, at: u64) -> bool {
