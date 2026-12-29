@@ -44,8 +44,16 @@ fn player_markup(url: &str, essence: &str) -> String {
     )
 }
 
+// The body of the response realm `cid`'s media document is of, at `url`, for the element it is shown in: taken once, a later
+// request for it the network's. HTML has the document show the response it was made of: Firefox 162 and, for an image,
+// Chrome 159, which asks again for an audio or a video (2026-12-30).
+pub(crate) fn take_body(arena: &mut crate::dom::RealmArena, url: &str) -> Option<Vec<u8>> {
+    arena.media_document_body.take_if(|(of, _)| of == url).map(|(_, body)| body)
+}
+
 // __dom.mediaDocumentBegin(bytes, essence) -> the markup of the calling realm's document, of a response of the type `essence`
-// whose body `bytes` is: an image's in the document's list of available images, for its `<img>` to take with no request.
+// whose body `bytes` is: an image's in the document's list of available images, for its `<img>` to take with no request —
+// what is no image, or an audio or a video, kept for its element (`take_body`).
 // Its Content Security Policy, which has no say in what the user agent makes of the response, waits for the end of its parse
 // (`mediaDocumentEnd`).
 fn begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -56,12 +64,13 @@ fn begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let url = arena.location.href().to_owned();
     let framed = arena.top_level_realm(cid) != cid;
     arena.media_document_csp = Some(std::mem::take(&mut arena.csp));
-    let markup = if crate::mime::is_image(&essence) {
+    let (markup, shown) = if crate::mime::is_image(&essence) {
         let size = crate::image_requests::image_of_document(scope, cid, &url, &bytes);
-        image_markup(&url, size, framed)
+        (image_markup(&url, size, framed), size.is_some())
     } else {
-        player_markup(&url, &essence)
+        (player_markup(&url, &essence), false)
     };
+    realm(scope, cid).media_document_body = (!shown).then_some((url, bytes));
     rv.set(crate::subresource_obtain::text(scope, &markup));
 }
 // __dom.mediaDocumentEnd() — its elements made.

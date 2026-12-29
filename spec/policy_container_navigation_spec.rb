@@ -18,15 +18,14 @@ RSpec.describe 'the policy container of a navigation' do
 
   # (…the entry's, as an about:blank or a data: document's: HTML keeps it for those alone, "requires storing the policy
   # container in history" — `blob:` is no such URL in the text)
-  it "of a blob: document gone back to is its creator's still" do
-    pages['/'] = [<<~'HTML', "script-src 'nonce-a'"]
-      <iframe></iframe>
+  it "of a blob: document gone back to is that of the document that navigated to it still" do
+    pages['/strict'] = [<<~'HTML', "script-src 'nonce-a'"]
       <script nonce=a>
-        ran = [];
         const parts = [' nonce=a>parent.ran.push("nonce")', '>parent.ran.push("none")'].map((script) => `<script${script}</${'script'}>`);
-        document.querySelector('iframe').src = URL.createObjectURL(new Blob(parts, {type: 'text/html'}));
+        parent.frames[0].location = URL.createObjectURL(new Blob(parts, {type: 'text/html'}));
       </script>
     HTML
+    pages['/'] = ['<script>ran = []</script><iframe src=/blank></iframe><iframe src=/strict></iframe>']
     session.visit '/'
     settle
     session.execute_script("frames[0].location = '/away'")

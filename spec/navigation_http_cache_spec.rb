@@ -271,7 +271,7 @@ RSpec.describe 'a navigation the HTTP cache revalidates' do
       asked << env['HTTP_IF_NONE_MATCH']
       etag   = %("#{version[0]}")
       fields = {'content-type' => 'text/html', 'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => etag}
-      next [304, fields.merge('content-security-policy' => "script-src 'nonce-b'"), []] if env['HTTP_IF_NONE_MATCH'] == etag
+      next [304, fields.merge('content-security-policy' => "script-src 'nonce-b'", 'set-cookie' => 'seen=2'), []] if env['HTTP_IF_NONE_MATCH'] == etag
 
       [200, fields.merge('content-security-policy' => "script-src 'nonce-a'"), [<<~HTML]]
         <!doctype html><title>#{version[0]}</title>
@@ -288,6 +288,12 @@ RSpec.describe 'a navigation the HTTP cache revalidates' do
     expect(session.title).to eq('1')
     expect(session.status_code).to eq(200)
     expect(session.evaluate_script("[ran, performance.getEntriesByType('navigation')[0].transferSize]")).to eq(['b', 300])
+  end
+
+  it 'stores the cookies of the answer' do
+    session.visit '/page'
+    session.visit '/page'
+    expect(session.evaluate_script('document.cookie')).to eq('seen=2')
   end
 
   it 'shows a page changed since' do

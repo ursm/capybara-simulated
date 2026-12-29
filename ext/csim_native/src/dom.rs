@@ -1548,6 +1548,8 @@ pub(crate) struct RealmState {
     pub(crate) csp: crate::csp::Csp,
     // …the list set aside while a media document's elements are made (media_document.rs).
     pub(crate) media_document_csp: Option<crate::csp::Csp>,
+    // …and its response's URL and body, for the element it is shown in to take.
+    pub(crate) media_document_body: Option<(String, Vec<u8>)>,
     // The endpoints its response named for its reports (reporting.rs).
     pub(crate) reporting: crate::reporting::Reporting,
     // …and that response's status, a document's.

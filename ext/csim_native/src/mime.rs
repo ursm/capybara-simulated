@@ -242,7 +242,7 @@ pub(crate) fn is_image(essence: &str) -> bool {
     SUPPORTED_IMAGES.contains(&essence)
 }
 fn is_playable(essence: &str) -> bool {
-    (matches!(essence.split_once('/').map(|(k, _)| k), Some("audio" | "video")) || essence == "application/ogg") && !crate::media::can_play_type(essence).is_empty()
+    !crate::media::can_play_type(essence).is_empty()
 }
 const SUPPORTED_IMAGES: [&str; 9] = [
     "image/png",
@@ -456,7 +456,7 @@ mod tests {
         for text in ["text/plain", "text/css", "text/vtt", "text/javascript", "application/json", "application/ld+json", "text/markdown", "text/x-foo", "text/foo+xml"] {
             assert_eq!(document_kind(text), DOCUMENT_TEXT, "{text}");
         }
-        for media in ["image/png", "image/webp", "video/webm", "audio/mpeg", "application/ogg"] {
+        for media in ["image/png", "image/webp", "video/webm", "audio/mpeg", "audio/ogg"] {
             assert_eq!(document_kind(media), DOCUMENT_MEDIA, "{media}");
         }
         assert_eq!(document_kind("application/jsonx"), DOCUMENT_HTML);

@@ -1809,6 +1809,12 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     let Ok(started) = now(scope, host) else { return };
     let network = crate::fetch_rules::fetch_route(&url, 0, "") == crate::fetch_rules::ROUTE_NETWORK;
     let mut r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: "img", started, leg: Cell::default() };
+    if let Some(body) = crate::media_document::take_body(realm(scope, cid), &r.url) {
+        r.load = crate::image_requests::begin_coming(scope, cid, el, load, &r.url, false);
+        let decoded = decode_image(&body);
+        crate::image_requests::land_decoded(scope, r.load, decoded, false, 0.0);
+        return;
+    }
     let Ok(blocked) = blocked(scope, host, &r) else { return };
     // (…and one of a scheme that fetches nothing, `mailto:`)
     // (…and one a `srcset` or a `<picture>` selected that is mixed content)
@@ -1976,6 +1982,9 @@ fn image_answered(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
 // fetch's are (Browser#media_bytes) — the virtual ms after the fetch began it lands at.
 pub(crate) fn fetch_media(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, cid: i32, el: NodeId, doc: NodeId, url: String, load: u32) -> (MediaFetched, f64) {
     let video = realm(scope, cid).get(el).is_some_and(|n| n.is_html_named("video"));
+    if let Some(body) = video.then(|| crate::media_document::take_body(realm(scope, cid), &url)).flatten() {
+        return (decoded_video(scope, &body, false).map_or(MediaFetched::Failed, MediaFetched::Arrived), 0.0);
+    }
     let kind = if video { crate::subresource_judge::J_VIDEO } else { crate::subresource_judge::J_AUDIO };
     let Ok(started) = now(scope, host) else { return (MediaFetched::Failed, 0.0) };
     let plan = plan_in(realm(scope, cid), kind, Some(el), Some(doc), None);
@@ -2035,11 +2044,17 @@ fn fetch_video(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functio
         // (…a scheme's, which never taints)
         (scheme_response(scope, host, &r.url)?.map(|(body, _)| body), false)
     };
-    let Some(bytes) = bytes.filter(|b| !b.is_empty()) else { return Ok(None) };
-    let Some(video) = std::panic::catch_unwind(|| crate::video::decode(&bytes)).ok().flatten() else { return Ok(None) };
+    Ok(bytes.and_then(|bytes| decoded_video(scope, &bytes, tainted)))
+}
+// The video whose file `bytes` is, its first frame decoded: none for one that can't be.
+fn decoded_video(scope: &mut v8::PinScope<'_, '_>, bytes: &[u8], tainted: bool) -> Option<crate::media::MediaResource> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let video = std::panic::catch_unwind(|| crate::video::decode(bytes)).ok().flatten()?;
     let frame = crate::dom::u8_clamped_array(scope, video.rgba);
     let frame = crate::image_requests::Pixels::of(scope, frame);
-    Ok(Some(crate::media::MediaResource::Video { width: f64::from(video.width), height: f64::from(video.height), duration: video.duration, tainted, frame }))
+    Some(crate::media::MediaResource::Video { width: f64::from(video.width), height: f64::from(video.height), duration: video.duration, tainted, frame })
 }
 
 fn fetch_audio(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: Request, took: &mut f64) -> Result<MediaFetched, Terminated> {

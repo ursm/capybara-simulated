@@ -29,12 +29,14 @@ RSpec.describe 'a page and its service worker' do
       when '/moved.js'      then [302, {'location' => '/sw.js'}, []]
       when '/preload.js'    then [200, {'content-type' => 'text/javascript'}, [<<~JS]]
         self.addEventListener('activate', (e) => e.waitUntil(self.registration.navigationPreload.enable()));
-        self.addEventListener('fetch', (e) => { if (e.request.mode === 'navigate') e.respondWith(e.preloadResponse); });
+        self.addEventListener('fetch', (e) => { if (e.request.mode === 'navigate') e.respondWith(e.preloadResponse.then((r) => { types.push(r.type); return r; })); });
+        const types = [];
+        self.addEventListener('message', (e) => e.source.postMessage(types));
       JS
       when '/preload/moved' then [302, {'location' => '/landing', 'referrer-policy' => 'origin'}, []]
       else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><p>page</p>']]
       end
-    }).tap {|s| s.visit '/' }
+    }).tap {|s| s.visit '/page' }
   }
 
   # `steps`' answer, the service worker of the scope /preload/ active as `worker`.
@@ -80,11 +82,12 @@ RSpec.describe 'a page and its service worker' do
   end
 
   it "follow a preload's redirect, under the referrer policy it came with" do
-    expect(answer(<<~JS, script: '/preload.js')).to eq('/landing')
+    expect(answer(<<~JS, script: '/preload.js')).to eq(['/landing', ['opaqueredirect']])
       const frame = document.createElement('iframe');
       frame.src = '/preload/moved';
       await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame); });
-      return frame.contentWindow.location.pathname;
+      worker.postMessage('types');
+      return [frame.contentWindow.location.pathname, await reply()];
     JS
     expect(requests.assoc('/landing').last).to eq('http://www.example.com/')
   end

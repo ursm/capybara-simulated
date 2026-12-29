@@ -66,6 +66,16 @@ RSpec.describe 'a media document' do
     expect(session.evaluate_script("[document.querySelector('video[controls] > source').src, document.contentType]")).to eq(%w[http://www.example.com/files/a.mp3 audio/mpeg])
   end
 
+  # (…Firefox's, as HTML has it; Chrome asks for an audio or a video once more)
+  it 'asks for its media no second time, whatever came' do
+    %w[/broken /files/a.mp3].each do |path|
+      requests.clear
+      session.visit path
+      session.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(requests).to eq([path])
+    end
+  end
+
   it 'has a broken image for bytes of none' do
     session.visit '/broken'
     expect(session.evaluate_script('[document.images.length, document.images[0].naturalWidth, document.title]')).to eq([1, 0, ''])

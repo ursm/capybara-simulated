@@ -402,7 +402,7 @@ impl FetchPlan {
         st.cookies = cookies;
         st.origin_sent = origin;
         st.sec = sec;
-        st.answered = false;
+        (st.answered, st.resent) = (false, false);
         None
     }
 

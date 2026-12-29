@@ -18,9 +18,12 @@ RSpec.describe 'what a fetch sends and reads', :every_host_local do
         postMessage([Object.hasOwn(self, 'fetch'), Object.hasOwn(WorkerGlobalScope.prototype, 'fetch'), typeof fetch]);
       JS
 
-      requests << env.slice('REQUEST_METHOD', 'PATH_INFO', 'HTTP_X_TEXT', 'HTTP_SEC_FETCH_MODE', 'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_DEST').merge('body' => env['rack.input']&.read)
+      requests << env.slice('REQUEST_METHOD', 'PATH_INFO', 'HTTP_X_TEXT', 'HTTP_SEC_FETCH_MODE', 'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_DEST', 'HTTP_AUTHORIZATION').merge('body' => env['rack.input']&.read)
       case path
       when '/misdirected' then [requests.size > 1 && env['QUERY_STRING'] == 'once' ? 200 : 421, cors, ["answer #{requests.size}"]]
+      when '/hop'         then requests.size == 2 ? [302, cors.merge('location' => '/hop2'), []] : [421, cors, []]
+      when '/hop2'        then [requests.size == 4 ? 200 : 421, cors, ["answer #{requests.size}"]]
+      when '/both'        then [[421, 401, 200][requests.size - 1], cors.merge('www-authenticate' => 'Basic realm="r"'), ["answer #{requests.size}"]]
       when '/challenge'   then [401, cors.merge('www-authenticate' => 'Basic realm="r"'), ['who?']]
       when %r{\A/to/}     then [path[/\d+/].to_i, cors.merge('location' => '/landing'), []]
       when '/nul'         then [200, cors.merge('x-nul' => "a\0b"), ['x']]
@@ -53,6 +56,15 @@ RSpec.describe 'what a fetch sends and reads', :every_host_local do
     requests.clear
     # (…but for a body that is a stream's)
     expect(run("told(streamed('/misdirected'))")).to eq('421 answer 1')
+  end
+
+  it 'goes once more at each hop of its redirects' do
+    expect(run("told(fetch('/hop'))")).to eq('200 answer 4')
+  end
+
+  it 'goes once more for each of a 421 and a challenge' do
+    expect(run("new Promise((r) => { const x = new XMLHttpRequest(); x.open('GET', '/both', true, 'u', 'p'); x.onload = () => r(x.status + ' ' + x.responseText); x.send(); })")).to eq('200 answer 3')
+    expect(requests.map {|r| r['HTTP_AUTHORIZATION'] }).to eq([nil, nil, 'Basic dTpw'])
   end
 
   it 'is a network error where a body that is a stream would have to be sent again' do

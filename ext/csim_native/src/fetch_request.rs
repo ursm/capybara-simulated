@@ -231,7 +231,7 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         crate::fetch_rules::request_route(&request.url, &request.mode, &client.origin, controlled && !mixed, request.keepalive)
     };
 
-    let fields = vec![
+    let mut fields = vec![
         ("method", text(scope, &request.method)),
         ("url", text(scope, &request.url)),
         ("headers", header_record(scope, &headers)),
@@ -247,9 +247,12 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         ("cookieCrossSite", flag(scope, request.cookie_cross_site)),
         ("navigationCrossSite", flag(scope, request.navigation_cross_site)),
         ("corsPreflight", flag(scope, request.use_cors_preflight)),
-        ("bodyStreamed", flag(scope, body_streamed)),
         ("navDest", optional(scope, Some(request.destination.as_str()).filter(|d| !d.is_empty()))),
     ];
+    // (…told of a stream's alone: each member more is a string and a value more for the host to read of every request)
+    if body_streamed {
+        fields.push(("bodyStreamed", flag(scope, true)));
+    }
     let described = host_record(scope, fields, &client);
     // (…the chain of hops through the worker where one answers it: sw_request.rs `SwChain`)
     let worker = (route == ROUTE_SERVICE_WORKER).then(|| {

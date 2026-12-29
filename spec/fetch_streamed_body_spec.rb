@@ -27,9 +27,9 @@ RSpec.describe 'a fetch of a body its server takes its time over' do
   }
 
   # What `steps` tells of with `tell(what)`, each with the time of the page's clock it came at after the fetch began, in
-  # tenths of a second.
+  # tenths of a second. (…its real wait more than the second the app sleeps)
   def told(steps)
-    session.evaluate_async_script(<<~JS)
+    Capybara.using_wait_time(10) { session.evaluate_async_script(<<~JS) }
       const done = arguments[0], began = performance.now(), rows = [];
       const tell = (what) => rows.push([Math.round((performance.now() - began) / 100), what]);
       const read = async (reader) => {
@@ -69,6 +69,53 @@ RSpec.describe 'a fetch of a body its server takes its time over' do
       tell(r.status);
       setTimeout(() => aborts.abort(new Error('enough')), 100);
       await read(r.body.getReader());
+    JS
+  end
+
+  {
+    'cancelled' => 'await reader.cancel()',
+    'aborted'   => 'aborts.abort()'
+  }.each do |how, step|
+    it "is an entry of the timeline too where it is #{how} in the middle" do
+      expect(told(<<~JS)).to eq([[1, 1]])
+        const aborts = new AbortController(), reader = (await fetch('/slow', {signal: aborts.signal})).body.getReader();
+        await reader.read();
+        #{step};
+        tell(performance.getEntriesByName(location.origin + '/slow').length);
+      JS
+    end
+  end
+
+  # (…Firefox's, as Fetch has it; Chrome's entry has no bytes at all)
+  it 'is an entry of what had come where it is let go of in the middle' do
+    expect(told(<<~JS)).to eq([[1, 'one and '], [1, [8, 8, 308]]])
+      const reader = (await fetch('/slow')).body.getReader();
+      tell(new TextDecoder().decode((await reader.read()).value));
+      await reader.cancel();
+      const [entry] = performance.getEntriesByName(location.origin + '/slow');
+      tell([entry.encodedBodySize, entry.decodedBodySize, entry.transferSize]);
+    JS
+  end
+
+  it 'ends as the loading of its document is stopped' do
+    expect(told(<<~JS)).to eq([[1, 'one and '], [1, 'TypeError'], [1, 1]])
+      const reader = (await fetch('/slow')).body.getReader();
+      tell(new TextDecoder().decode((await reader.read()).value));
+      stop();
+      await reader.read().catch((error) => tell(error.name));
+      tell(performance.getEntriesByName(location.origin + '/slow').length);
+    JS
+  end
+
+  it 'is one entry of the timeline where it is let go of once it is over' do
+    expect(told(<<~JS)).to eq([[10, 1], [10, 1]])
+      const entries = () => performance.getEntriesByName(location.origin + '/slow').length;
+      const aborts = new AbortController(), r = await fetch('/slow', {signal: aborts.signal}), copy = r.clone();
+      await r.text();
+      tell(entries());
+      aborts.abort();
+      await copy.body.cancel().catch(() => {});
+      tell(entries());
     JS
   end
 

@@ -3851,21 +3851,18 @@ module Capybara
       # frame navigation's whose build waits for that much virtual time as a script's fetch lands (frame_response.rs) — and,
       # where the server slept as it sent the body, `'paced'`, what of it had come when (`read_rack_body`).
       def server_timed
-        paced         = nil
-        result, slept = server_timed_sleeps {
-          yield.tap { paced = Thread.current.thread_variable_get(:csim_server_slept)[:paced] }
-        }
+        result, slept, paced = server_timed_sleeps { yield }
         return result unless result.is_a?(Hash) && slept.positive?
 
         result.merge('slept' => slept, 'paced' => paced)
       end
-      # …the block's answer, and what its server's sleeps came to — counted on from `from`, what an earlier hop's of the
-      # same navigation had.
+      # …the block's answer, what its server's sleeps came to — counted on from `from`, what an earlier hop's of the same
+      # navigation had — and what of a body read meanwhile had come when, where it slept over one.
       def server_timed_sleeps(from = 0.0)
         outer = Thread.current.thread_variable_get(:csim_server_slept)
         slept = {slept: from}
         Thread.current.thread_variable_set(:csim_server_slept, slept)
-        [yield, slept[:slept] - from]
+        [yield, slept[:slept] - from, slept[:paced]]
       ensure
         Thread.current.thread_variable_set(:csim_server_slept, outer)
       end
@@ -7787,7 +7784,10 @@ module Capybara
           close_rack_body(hop.rack_body)
           hop.rack_body = nil
           @http_cache.refresh(target, kept, hop.headers, hop.presented, resets)
-          return answer_from_cache(hop, kept, 'validated')
+          # (…its cookies the engine's to store, as any response's: the cache keeps none)
+          cookies         = header_field(hop.headers, 'set-cookie')
+          status, headers = answer_from_cache(hop, kept, 'validated')
+          return [status, cookies ? headers.merge('set-cookie' => cookies) : headers]
         end
         # (…a redirect stored as it is followed, no body of its own read)
         if hop.presented && hop.status.between?(300, 399) && Native.http_fresh(hop.status, hop.headers)
@@ -11140,16 +11140,18 @@ module Capybara
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
           # the authenticated response reaches script (send-authentication-basic / -existing-session). And one answered
-          # with a 421 re-sent once as it was.
+          # with a 421 re-sent once as it was, before a challenge or after one.
           # (…a request of its own, made again as the first was: not the env the app has answered already, its input read)
-          if step == 'resend'
+          authorization = nil
+          while step == 'resend'
+            authorization = args[0] || authorization
             close_rack_body(resp_body)
             env, presented = hop_request(facts, body, dest)
             apply_request_headers(env, revalidation) if revalidation
             env.merge!(env_extras) if env_extras
-            if args[0]
-              env['HTTP_AUTHORIZATION'] = args[0]
-              presented = presented.merge('HTTP_AUTHORIZATION' => args[0].dup.freeze)
+            if authorization
+              env['HTTP_AUTHORIZATION'] = authorization
+              presented = presented.merge('HTTP_AUTHORIZATION' => authorization.dup.freeze)
             end
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
             status, resp_headers, resp_body, reason, responded_at = response
@@ -11347,16 +11349,9 @@ module Capybara
       # as the body began to be sent, then at each chunk that came after another sleep, and at its end, with the bytes that
       # had come by then)
       def read_rack_body(body, limit = nil)
-        counted    = Thread.current.thread_variable_get(:csim_server_slept)
-        at         = counted && counted[:slept]
-        size       = 0
-        paced      = nil
-        note_sleep = lambda {
-          next if counted[:slept] == at
-
-          (paced ||= []).push at, size
-          at = counted[:slept]
-        }
+        counted = Thread.current.thread_variable_get(:csim_server_slept)
+        paced   = []
+        at      = counted[:slept] if counted
         in_app_call {
           begin
             path = body.to_path if limit && body.respond_to?(:to_path)
@@ -11365,9 +11360,9 @@ module Capybara
             first = buf = nil
             if body.respond_to?(:each)
               body.each do |chunk|
-                if counted
-                  note_sleep.call
-                  size += chunk.to_s.bytesize
+                if counted && counted[:slept] != at
+                  paced.push at, (buf || first).to_s.bytesize
+                  at = counted[:slept]
                 end
                 if first.nil?
                   first = String.new(chunk.to_s)
@@ -11378,11 +11373,12 @@ module Capybara
                 break if limit && (buf || first).bytesize >= limit
               end
             end
-            if counted
-              note_sleep.call
-              counted[:paced] = paced.push(at, size) if paced
+            read = buf || first || +''
+            if counted && !(paced.empty? && counted[:slept] == at)
+              paced.push at, read.bytesize if counted[:slept] != at
+              counted[:paced] = paced.push(counted[:slept], read.bytesize)
             end
-            buf || first || +''
+            read
           ensure
             close_rack_body(body)
           end
