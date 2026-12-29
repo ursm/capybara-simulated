@@ -183,8 +183,8 @@ module Capybara
         # nothing has been asked of but the QUIET_STEPS: those a session's reset ends with and a visit begins with, which
         # read the realm, collect what the last one left, or write what the document that loads into it is told anew.
         QUIET_STEPS = %w[
-          clockTell collectDiscarded documentInit forgetOrigins navigationAwaited realmIdentify setBrowsingContextGroup
-          setTraceActive timersActive timersIdle
+          clockTell collectDiscarded documentInit forgetOrigins frameNavigationLeft navigationAwaited realmIdentify
+          setBrowsingContextGroup setTraceActive timersActive timersIdle
         ].to_set.freeze
         def untouched? = @untouched
         def untouched! = @untouched = true
