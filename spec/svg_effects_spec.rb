@@ -248,6 +248,11 @@ RSpec.describe 'the effects of an SVG element' do
     }, head)
   end
 
+  # (…which filter-effects-2 §2 applies to graphics elements too)
+  it 'leaves what is behind a shape as it is, whatever its backdrop-filter' do
+    draws('<rect width="40" height="40" fill="red"/><rect width="40" height="40" fill="none" style="backdrop-filter:invert(1)"/>' => 'RR')
+  end
+
   it 'loads the font a text is clipped or masked by' do
     font     = File.binread(File.expand_path('wpt/fonts/Ahem.ttf', __dir__))
     requests = []

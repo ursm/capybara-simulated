@@ -752,6 +752,18 @@ Firefox 162, but for those that give a date:
   match nothing (`fetch_integrity_spec.rb`; 2026-12-30).
 - A timer set in a microtask of a timer's task has that task's nesting level, where HTML asks the running task, then the microtask
   (`timer_nesting_spec.rb`; 2026-12-30).
+- In css-shapes-1 (`shape_outside_spec.rb`; 2026-12-29): a line beside only part of a float's margin box also meets the parts of its
+  shape above and below the line, where the text has the line's own height; and a `shape-outside` image is fetched for an element
+  that has a box and does not float, where the property applies to floats alone.
+- Of the effects of an SVG element (`svg_effects_spec.rb`; 2026-12-30): a `<feImage>` of an image the page may read can be the map of
+  a `<feDisplacementMap>`, where Filter Effects 1 §15.1 taints every one; the `bias` of a `<feConvolveMatrix>` is added to each
+  premultiplied component, not scaled by the alpha; a mask of one image alone that has none to show leaves the element unmasked, where
+  css-masking-1 §7.1 has "an image layer of transparent black"; and `backdrop-filter` on a shape does nothing, where
+  filter-effects-2 §2 applies it to graphics elements too.
+- An SVG document's root `<svg>` is clipped to its size whatever its `overflow` (`svg_effects_spec.rb`; 2026-12-30).
+- Percentages in what a `<clipPath>` or a `<mask>` holds are of the viewport of the `<svg>` it is in, where css-masking-1 §6.1 has the
+  user coordinate system of the element referring to it; and the viewport of a file `url(file.svg#id)` names has no size for its
+  media queries and the `vw` in it (`svg_external_resources_spec.rb`; 2026-12-29).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
