@@ -57,6 +57,8 @@ module Capybara
         'frameUnloaded'                => ->(b, realm, traversable, id) { b.frame_document_unloaded(realm.to_i, traversable.to_i, id.to_i); nil },
         'setTimersActive'              => ->(b, active) { b.timers_active = !!active; nil },
         'navigationTurnQueued'         => ->(b) { b.navigation_turn_queued = true; nil },
+        # A submission a user's click or key asked of a form in realm `realm`, held back by a control of it.
+        'submissionHeldBack'           => ->(b, realm) { b.submission_held_back(realm.to_i); nil },
         'getDocumentCookie'            => ->(b, url, context) { b.document_cookie(url.to_s, context) },
         'setDocumentCookie'            => ->(b, cookie, url, context) { b.write_document_cookie(cookie.to_s, url.to_s, context); nil },
         # (…testdriver's `delete_all_cookies`: spec/wpt/resources/testdriver.js)

@@ -102,6 +102,8 @@
 - A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
 - **A link clicked is requested at once**: up to 100 ms of the page's timers ran first, so one that navigated elsewhere meanwhile had
   the link never requested, and a poller ran a tenth of a second more than in a browser.
+- **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
+  its message: the field and its validation message.
 
 ### Network
 

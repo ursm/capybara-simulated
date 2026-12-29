@@ -252,6 +252,7 @@ module Capybara
         # `current_url` read after the action returns the pre-action URL
         # instead of the navigated-to one (Avo filter `encoded_filters`).
         @action_url_baseline          = nil
+        @held_back                    = nil
         # Cookies are origin-shared in real browsers — the Driver injects
         # the jars so aux windows (per-window VMs) see the same auth state
         # as the primary. Tests without a Driver (gem-internal callers)
@@ -613,6 +614,7 @@ module Capybara
       # HTML's source snapshot params of no source document — and a window's opener's as it opened it otherwise; `replace`
       # its history handling "replace", another window's `location.replace()`'s)
       def visit(url, referer: nil, referrer_policy: nil, initiator: nil, user_activated: initiator.nil?, replace: false)
+        @held_back = nil
         # (…no Referer for a driver-initiated visit — address-bar semantics, site 'none' — one of no `referer` but an
         # `initiator` referred as that document refers: navigate.rs `Machine::new`)
         # (…one to a fragment of the page's document navigated in it, no request made — HTML "navigate", the realm's to say:
@@ -2022,6 +2024,7 @@ module Capybara
       # reset by `navigate` so a stale baseline can't leak across a document
       # boundary.
       def mark_action_baseline
+        @held_back = nil
         note_url_changes
         @action_url_baseline = page_url
         # A NEW user action makes the previous action's intermediate-URL chain
@@ -3160,6 +3163,25 @@ module Capybara
         else
           false
         end
+      end
+
+      # A submission the last action asked for held back by a control that does not validate, in the document of realm `realm` —
+      # with the window it acted in (`in_window`) and whatever error is being rescued, `$!`, one of before it.
+      def submission_held_back(realm)
+        @held_back = [realm, @top_realm_id, $!]
+      end
+      # …and the line that tells a test whose wait fails as `error` of it, nil for none: the test did nothing since on the page
+      # (`mark_action_baseline`: it waits for the answer, else it went on with the page), whose window and document are the
+      # same, the form and the control in it still, invalid still, and not submitted by a script meanwhile (dom-nodes.js
+      # `heldBackSubmission`).
+      def held_back_submission(error)
+        return unless @held_back
+
+        realm, window, earlier = @held_back
+        return if window != @top_realm_id || error.equal?(earlier) || !(realm.zero? || @runtime.frame_realm_alive?(realm))
+
+        # (…on one line, whatever the page's own message is)
+        @runtime.realm_call(realm, 'heldBackSubmission')&.split&.join(' ')
       end
 
       # Capybara's question as a matcher's try fails (`Driver#wait?`): whether to try again (`polling?`) — and, where it
