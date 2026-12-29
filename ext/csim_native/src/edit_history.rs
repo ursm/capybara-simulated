@@ -29,7 +29,8 @@ const STEPS: usize = 1000;
 
 // What an edit is part of a step as: the user's typing or a deletion, which go on one of the same at the caret that left; a
 // command, a step alone; and the two edits `insertHTML` and a paste of markup are (dom-nodes.js `hostFragment`), the
-// deletion of what is selected and the markup in its place.
+// deletion of what is selected and the markup in its place; and those of a selection dragged from one place to another, which
+// are one step (Chrome, Firefox) where one history has both — of two text controls, each its own (Firefox).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Part {
     Typing,
@@ -37,11 +38,17 @@ pub(crate) enum Part {
     Command,
     MarkupDeletion,
     Markup,
+    DragOut,
+    Drop,
 }
 impl Part {
     // Whether it goes on the step that ended with `last`.
     fn follows(self, last: Part) -> bool {
-        matches!((last, self), (Part::Typing, Part::Typing) | (Part::Deletion, Part::Deletion) | (Part::MarkupDeletion, Part::Markup))
+        matches!((last, self), (Part::Typing, Part::Typing) | (Part::Deletion, Part::Deletion) | (Part::MarkupDeletion, Part::Markup) | (Part::DragOut, Part::Drop | Part::MarkupDeletion | Part::Markup))
+    }
+    // …wherever the selection has gone since: nothing of the page's runs between markup's two edits, and a drop's is another place.
+    fn follows_anywhere(self, last: Part) -> bool {
+        self == Part::Markup || last == Part::DragOut
     }
 }
 
@@ -114,7 +121,8 @@ impl TextChange {
 }
 
 struct ControlStep {
-    change: TextChange,
+    // …more than one where they do not touch: a drag's.
+    changes: Vec<TextChange>,
     before: TextSelection,
     after: TextSelection,
     part: Part,
@@ -190,6 +198,11 @@ impl Histories {
     pub(crate) fn of_document(&self, doc: NodeId, redo: bool) -> Option<NodeId> {
         let h = self.documents.get(&doc).filter(|h| h.has(redo))?;
         h.steps.get(if redo { h.done } else { h.done - 1 }).map(|s| s.host)
+    }
+    // No drop follows what was dragged out of its place last.
+    pub(crate) fn end_drag(&mut self) {
+        let parts = self.controls.values_mut().filter_map(|h| Some(&mut h.steps.back_mut()?.part)).chain(self.documents.values_mut().filter_map(|h| Some(&mut h.steps.back_mut()?.part)));
+        parts.filter(|part| **part == Part::DragOut).for_each(|part| *part = Part::Command);
     }
     pub(crate) fn is_recording(&self) -> bool {
         self.recording.is_some()
@@ -278,15 +291,18 @@ impl RealmArena {
         let changed = self.write_edited(id, current, range, text, TextSelection { start: caret, end: caret, ..Default::default() });
         if !(change.removed.is_empty() && change.inserted.is_empty()) {
             let after = self.text_selection(id).0;
-            let unjoined = match history.last().filter(|s| part.follows(s.part) && (s.after.start, s.after.end) == (selected.start, selected.end)) {
+            let follows = |s: &&mut ControlStep| part.follows(s.part) && (part.follows_anywhere(s.part) || (s.after.start, s.after.end) == (selected.start, selected.end));
+            match history.last().filter(follows) {
                 Some(step) => {
                     step.after = after;
-                    step.change.join(change)
+                    step.part = part;
+                    let unjoined = match step.changes.last_mut() {
+                        Some(last) => last.join(change),
+                        None => Some(change),
+                    };
+                    step.changes.extend(unjoined);
                 }
-                None => Some(change),
-            };
-            if let Some(change) = unjoined {
-                history.push(ControlStep { change, before: selected, after, part });
+                None => history.push(ControlStep { changes: vec![change], before: selected, after, part }),
             }
         }
         if !history.steps.is_empty() {
@@ -303,11 +319,16 @@ impl RealmArena {
     // The text control `id`'s last step undone, or its last undone one done again (`redo`): what that changed, none for no
     // step.
     pub(crate) fn step_control(&mut self, id: NodeId, redo: bool) -> Option<u32> {
-        let value = self.get(id).map(|n| self.relevant_value(n))?;
+        let mut value = self.get(id).map(|n| self.relevant_value(n))?;
         let mut history = self.histories.controls.remove(&id)?;
         let changed = history.step(redo).map(|step| {
-            let (range, text) = step.change.replaces(redo, value.len()).unwrap_or((0..0, &[]));
-            self.write_edited(id, value, range, text, if redo { step.after } else { step.before })
+            for k in 0..step.changes.len() {
+                let change = &step.changes[if redo { k } else { step.changes.len() - 1 - k }];
+                if let Some((range, text)) = change.replaces(redo, value.len()) {
+                    value.splice(range, text.iter().copied());
+                }
+            }
+            self.write_edited(id, value, 0..0, &[], if redo { step.after } else { step.before })
         });
         self.histories.controls.insert(id, history);
         changed
@@ -326,7 +347,7 @@ pub(crate) fn recorded<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, (anchor, focus)
     let (Some(mut recording), Some(doc)) = (histories.recording.take(), doc) else { return };
     let after = recording.after.unwrap_or((anchor, focus));
     match histories.documents.get_mut(&doc).and_then(History::last) {
-        Some(last) if part.follows(last.part) && last.host == host && (part == Part::Markup || last.after == (anchor, focus)) => {
+        Some(last) if part.follows(last.part) && if part.follows_anywhere(last.part) { last.part == Part::DragOut || last.host == host } else { last.host == host && last.after == (anchor, focus) } => {
             if !recording.changes.is_empty() {
                 last.add(recording.changes);
                 last.held.append(&mut recording.held);

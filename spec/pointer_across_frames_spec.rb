@@ -155,15 +155,21 @@ RSpec.describe 'a pointer across frames', :every_host_local do
     expect(log_of { session.find('#f').right_click }.grep(/menu/)).to eq(%w[p:contextmenu:HTML#2])
   end
 
-  # …a drag of a draggable element being over the `<iframe>` element, not what is in it.
-  it 'drops nothing in it' do
+  # …a drag being over what is in it, the `<iframe>` element hearing nothing (real input, 2026-12-29; over the element in the
+  # browsers' WebDriver), and no element of another document a related target.
+  it 'drops in it' do
     session.execute_script(<<~JS)
       b.draggable = true;
-      window.over = [];
-      for (const doc of [document, f.contentDocument]) doc.addEventListener('dragover', (e) => { if (e.target !== b) over.push(e.target.id) });
+      window.heard = [];
+      for (const doc of [document, f.contentDocument]) {
+        for (const type of ['dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
+          doc.addEventListener(type, (e) => { heard.push(type + ':' + e.target.id + (e.relatedTarget ? '<' : '')); if (type === 'dragover') e.preventDefault(); });
+      }
     JS
     session.find('#b').drag_to(session.find('#f'))
-    expect(session.evaluate_script('over').uniq).to eq(%w[f])
+    expect(session.evaluate_script('heard').slice_when { |x, y| x != y }.map(&:first)).to eq(
+      %w[dragenter:b dragover:b dragenter:a dragleave:b dragover:a drop:a dragend:b]
+    )
   end
 
   it 'is in a frame of another origin' do
