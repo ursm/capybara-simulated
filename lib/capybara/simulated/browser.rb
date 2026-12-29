@@ -1318,11 +1318,12 @@ module Capybara
         return if window_busy? || !(steps_pending? || async_io_pending?)
 
         taking_window_tasks do
-          r = @runtime.run_loop_step(ms)
-          @find_cache_dirty = true if r['dirtied'] || r['fired'].to_i > 0
-          drain_async_channels
-          take_window_tasks!
-          drain_task_intents unless discard_due?
+          step_in_passes(ms, whole: true) {|left, ends|
+            passed = ending_at_page_plan(ends) { run_for(left, framed: false) }
+            drain_async_channels
+            take_window_tasks!
+            [passed, left] unless discard_due?
+          }
         end
       end
 
@@ -3268,25 +3269,36 @@ module Capybara
         # action or a find made for its own reasons.
         @read_owes_tick = false
         step_ms += owed_ms if step_ms
+        timed    = !step_ms.nil?
+        return step_windows(step_ms, timed:, ends: false) unless drain
+
+        step_in_passes(step_ms, whole: timed) {|left, ends| step_windows(left, timed:, ends:) }
+      end
+
+      # A step of `ms` of this window's — none given a poll's — taken a pass at a time by the block, given what is left of it and
+      # whether the pass is to end where the page goes on to another document (`ending_at_page_plan`): how long it ran, and how
+      # long it was to — none of a window that is to be discarded, which is done with it. What the handlers that fired in it left
+      # to do (e.g. `setTimeout(() => location.pathname = X)`) is done after each, outside the @ticking guard, so the navigate's
+      # rebuild_ctx is well-clear of the V8 call just made.
+      private def step_in_passes(ms, whole:)
         document = @documents_made
-        left     = step_ms
+        left     = ms
         briefly  = 0
         loop do
           # (…ending where the page goes on no more once that came soon again and again — a page that reloads itself at once,
           # which leaves a plan each time; one whose `setInterval(…, 4)` follows a `mailto:` link: the rest is one step)
-          passed, polled = step_windows(left, timed: !step_ms.nil?, ends: drain && briefly < PLAN_PASSES_PER_POLL)
-          # What the handlers that fired during the drain left to do (e.g. `setTimeout(() => location.pathname = X)`).
-          # Outside the @ticking guard so the navigate's rebuild_ctx is well-clear of the V8 call we just made.
-          return unless drain
+          passed, polled = yield(left, briefly < PLAN_PASSES_PER_POLL)
+          break unless passed
 
           cut, slept = step_cut?, server_slept
           drain_task_intents
           take_plans_left
           # (…and what is left of a step that ended as the page went on, once the server took its part of it: a poll's where
-          # the page stayed — a `mailto:` URL, a 204 — a time the test itself let pass, a `sleep`'s, the next page's too)
+          # the page stayed — a `mailto:` URL, a 204 — a time the test itself let pass, a `sleep`'s, or one another window's
+          # step took, the next page's too: a `whole` one)
           left     = polled - passed - (server_slept - slept)
           briefly += @plans_left ? PLAN_PASSES_PER_POLL : 1 if passed < FRAME_STEP_MS
-          break unless cut && left.positive? && (step_ms || document == @documents_made)
+          break unless cut && left.positive? && (whole || document == @documents_made)
         end
       end
 

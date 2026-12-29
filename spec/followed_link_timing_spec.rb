@@ -77,6 +77,34 @@ RSpec.describe 'the request of a followed link' do
     end
   end
 
+  # (…a window of its own page's, whichever window is the current one)
+  {
+    'a window the test opened'       => ->(s) { s.open_new_window.tap {|w| s.within_window(w) { s.visit '/begins' } } },
+    "a link's window"                => ->(s) { s.window_opened_by { s.click_link 'plain' } },
+    'a window that keeps its opener' => ->(s) { s.window_opened_by { s.click_link 'opener' } }
+  }.each do |what, open|
+    it "is made at the time a timer begins it in #{what}, current or not" do
+      [true, false].each do |current|
+        ticks = []
+        app   = lambda {|env|
+          ticks << env['HTTP_COOKIE'][/n=(\d+)/, 1].to_i if env['PATH_INFO'] == '/there'
+          body = {
+            '/'       => '<a target=_blank href=/begins>plain</a><a target=_blank rel=opener href=/begins>opener</a>',
+            '/begins' => "<script>let n = 0; setInterval(() => document.cookie = 'n=' + ++n, 10); setTimeout(() => location.href = '/there', 25)</script>"
+          }[env['PATH_INFO']]
+          [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><title>#{env['PATH_INFO']}</title>#{body}"]]
+        }
+        session = simulated_session(app)
+        session.visit '/'
+        first, opened = session.current_window, open.(session)
+        session.switch_to_window opened
+        session.switch_to_window first unless current
+        sleep 0.6
+        expect(ticks).to eq([2])
+      end
+    end
+  end
+
   # (…what is due at the time it was begun run first)
   it 'comes after what is due as a timer begins it' do
     _, requests = clicked("a.onclick = (e) => { e.preventDefault(); setTimeout(() => { setTimeout(() => fetch('/due'), 0); location.href = b.href; setTimeout(() => fetch('/late'), 50) }, 5) }") {|s| s.click_link 'slow' }
@@ -94,6 +122,24 @@ RSpec.describe 'the request of a followed link' do
     expect(session.evaluate_script('document.title')).to eq('late')
   end
 
+  it 'gives the next page of a window that is not the current one the rest of the time, too' do
+    app = lambda {|env|
+      body = {
+        '/begins' => "<script>setTimeout(() => location.href = '/next', 5)</script>",
+        '/next'   => "<script>setTimeout(() => document.title = 'late', 500)</script>"
+      }[env['PATH_INFO']]
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><body>#{body}"]]
+    }
+    session = simulated_session(app)
+    session.visit '/'
+    first, opened = session.current_window, session.open_new_window
+    session.within_window(opened) { session.visit '/begins' }
+    expect(session.current_window).to eq(first)
+    sleep 0.7
+    session.switch_to_window opened
+    expect(session.evaluate_script('document.title')).to eq('late')
+  end
+
   # (…a poll's step too: about 100 ms of the page's clock each)
   it 'leaves a page that stays where it is the rest of the time' do
     app = ->(_) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><script>setInterval(() => location.href = 'mailto:a@b', 4); setTimeout(() => document.title = 'late', 1000)</script>"]] }
@@ -108,15 +154,21 @@ RSpec.describe 'the request of a followed link' do
   end
 
   it 'has an end where the page reloads itself at once, again and again' do
-    requests = 0
-    app      = lambda {|_|
-      requests += 1
-      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><script>setTimeout(() => location.reload(), 0)</script>']]
-    }
-    session = simulated_session(app)
-    session.visit '/'
-    sleep 0.5
-    expect(requests).to be < 400
+    [false, true].each do |background|
+      requests = 0
+      app      = lambda {|_|
+        requests += 1
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><script>setTimeout(() => location.reload(), 0)</script>']]
+      }
+      session = simulated_session(app)
+      if background
+        session.within_window(session.open_new_window) { session.visit '/' }
+      else
+        session.visit '/'
+      end
+      sleep 0.5
+      expect(requests).to be < 400
+    end
   end
 
   # (…a click's work runs ahead of the submission it asks for, whatever a timer of the page began before)

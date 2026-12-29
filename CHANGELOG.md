@@ -103,7 +103,7 @@
 - **A link clicked is requested at once**: up to 100 ms of the page's timers ran first, so one that navigated elsewhere meanwhile had
   the link never requested, and a poller ran a tenth of a second more than in a browser.
 - **So is a navigation a timer begins** — a `location`, a link, a form, a reload: the rest of a 100 ms step of the page's timers ran
-  first. What is left of a test's `sleep` passes on the page it leads to.
+  first, in every window of the session. What is left of a test's `sleep` passes on the page it leads to.
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
 
