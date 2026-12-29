@@ -1479,8 +1479,10 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             data.is_some()
         }
     };
-    // (…a poster frame's no event of its video's: HTML's steps fire none)
-    if crate::dom::dom(scope).arena.get(id).and_then(kind_of) == Some(Kind::Poster) {
+    // (…a poster frame's no event of its video's: HTML's steps fire none; nor a `<feImage>`'s, which is none of SVG 2's
+    // "structurally external elements": Chrome 159, where Firefox 162 fires them)
+    let n = crate::dom::dom(scope).arena.get(id);
+    if n.is_some_and(|n| kind_of(n) == Some(Kind::Poster) || &*n.local_name == "feImage") {
         return;
     }
     settle_decodes(scope, el, loaded, "");

@@ -123,6 +123,9 @@
 - **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
   image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
   `no-store` — two links of one URL make one too.
+- An SVG `<use>` in an `about:srcdoc` or `about:blank` frame fetches the document it references.
+- A `<feImage>` fires no `load` or `error`, an image given to an `<audio>` is an `error`, and a style sheet whose link is removed
+  as it loads has its Resource Timing entry.
 - The Resource Timing entry of a video's, an audio's or a text track's file ends when its response does.
 - **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or

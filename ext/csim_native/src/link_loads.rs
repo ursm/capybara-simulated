@@ -382,10 +382,12 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
     Ok(())
 }
 // A link's load task, its fetch in: what is left of its `@import`s' servers' time, in ms — its `load` once its whole import
-// tree is in — or none, its event fired, or none to fire (a disconnected link's, a superseded preload's, a prefetch's that
+// tree is in — or none, its event fired, or none to fire (a disconnected link's, though a style sheet's fetch, begun, files
+// its entry: Chrome 159 and Firefox 162; a superseded preload's, a prefetch's that
 // a service worker answers, or a hint's whose server took its time: subresource_obtain.rs `link_from_network`, `run_preload`).
 fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, load: &LinkLoad, steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
-    if !crate::dom::dom(scope).arena.is_connected(el) {
+    let connected = crate::dom::dom(scope).arena.is_connected(el);
+    if !connected && load.fetch.is_none() {
         return Ok(None);
     }
     if load.preload_plan.is_some() && crate::subresource_obtain::link_preload_id(realm(scope, cid), el) != load.preload_plan {
@@ -411,7 +413,7 @@ fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 }
             }
         };
-        let Some(got) = got else { return Ok(None) };
+        let Some(got) = got.filter(|_| connected) else { return Ok(None) };
         got
     };
     // (…its sheet made now, which asks for its `@import`s — the cascade, made stale as its fetch landed, has it at the next

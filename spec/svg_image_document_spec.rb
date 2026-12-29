@@ -197,8 +197,9 @@ RSpec.describe 'an SVG image as a document' do
     expect(session.evaluate_script('[...document.images].map(image => image.naturalWidth)')).to eq([20, 40, 32])
   end
 
-  # (…its `load` and `error` are Firefox's, as an `<image>`'s are in both: Chrome fires none at one. Neither fetches the page
-  # for the element one names but Firefox, which files that in the timeline)
+  # (…with no `load` or `error`, as Chrome: SVG 2 §15.4 has them of the "structurally external elements" alone, which a
+  # `<feImage>` is none of; Firefox fires both at one, as both do at an `<image>`. Of the two Firefox
+  # alone fetches the page for the element one names, and files that in the timeline)
   it "draws and loads a page's <feImage>" do
     region  = 'x=0 y=0 width=1 height=1'
     page    = <<~HTML
@@ -227,7 +228,7 @@ RSpec.describe 'an SVG image as a document' do
     expect(Array.new(5) {|i| shown(raster, 0, i * 40) }).to eq([
       'RRBB/RRBB/RRBB/RRBB', '----/----/----/----', '-GG-/-GG-/----/----', 'RRBB/RRBB/RRBB/RRBB', 'RRBB/RRBB/RRBB/RRBB'
     ])
-    expect(session.evaluate_script('heard')).to contain_exactly('load a', 'error b', 'load d')
+    expect(session.evaluate_script('heard')).to eq([])
   end
 
   it 'draws what a filter brings in from past its edges' do

@@ -358,6 +358,40 @@ RSpec.describe 'subresources loaded beside the page' do
     end
   end
 
+  # Neither browser tells a link that is no longer there.
+  it 'has an entry and no event, a style sheet whose link is removed at once' do
+    s = page_with('<body>')
+    s.execute_script "#{link.("{rel: 'stylesheet', href: '/slow.css'}")} link.remove()"
+    expect(logged(s, 1, ms: 400)).to eq(['page'])
+    expect(entries(s, '/slow.css')).to eq([['link', true, 200]])
+  end
+
+  # A `<feImage>` is none of the elements SVG 2 §15.4 has a `load` and an `error` fire at ("structurally external"): Chrome's,
+  # and its initiator type, where Firefox fires both and has `img` or `feImage`.
+  it "fires nothing at a <feImage>, whose entry's initiator is `other`" do
+    s = page_with("<body><svg><filter><feImage href='/quick.png' onload='at(\"load\")' onerror='at(\"error\")'/><feImage href='/none' onload='at(\"load\")' onerror='at(\"error\")'/></filter></svg>")
+    expect(logged(s, 1)).to eq(['page'])
+    expect(entries(s, '/quick.png')).to eq([['other', false, 200]])
+  end
+
+  it 'is an error, an image given to an <audio>' do
+    s = page_with('<body>')
+    s.execute_script "const a = new Audio('/quick.png'); a.onloadedmetadata = () => at('metadata'); a.onerror = () => at(a.error.code)"
+    expect(logged(s, 2)).to eq(['page', 4])
+  end
+
+  # (…whose document's origin is its parent's, and its base URL)
+  it 'fetches the document a <use> of an about:srcdoc or an about:blank frame references' do
+    svg = "<svg><use href='/quick.svg#x'/></svg>"
+    ["<iframe srcdoc=\"#{svg}\"></iframe>", "<iframe></iframe><script>frames[0].document.write(\"#{svg}\"); frames[0].document.close()</script>"].each do |frame|
+      requests = []
+      s = page_with("<body>#{frame}", requests)
+      poll_until { requests.any? }
+      expect(requests).to eq(['/quick.svg'])
+      expect(s.evaluate_script("frames[0].document.querySelector('use').getBBox().width")).to eq(30)
+    end
+  end
+
   # HTML's "process the linked resource" has a network error alone be an `error`; a script's, a style sheet's and a font's is one
   # of a 404 too in both browsers, which part on a fetch's.
   it 'loads a preloaded image of an error status, and fails a script of one' do

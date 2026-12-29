@@ -2057,12 +2057,12 @@ fn audio_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
     }
 }
 // …its verdict, `bytes` its body: a usable one's resource — its duration its container's (audio.rs), +Infinity where it
-// says none — a refused one a failure.
+// says none — a refused one a failure, as an image is (Chrome 159 and Firefox 162).
 fn audio_settled(r: &Request, facts: &crate::subresource_judge::Facts, source: u32, bytes: Option<&[u8]>) -> MediaFetched {
     use crate::subresource_judge::{judge, Consumer, J_AUDIO, S_EMPTY, V_OK};
     let consumer = Consumer { kind: J_AUDIO, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(r.plan).0, quirks: false };
     let empty = bytes.is_none_or(<[u8]>::is_empty);
-    if judge(&consumer, source | if empty { S_EMPTY } else { 0 }, facts) & V_OK == 0 {
+    if judge(&consumer, source | if empty { S_EMPTY } else { 0 }, facts) & V_OK == 0 || bytes.is_some_and(|bytes| image::guess_format(bytes).is_ok()) {
         return MediaFetched::Failed;
     }
     let duration = bytes.and_then(crate::audio::duration).unwrap_or(f64::INFINITY);
