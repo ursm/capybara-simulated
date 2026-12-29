@@ -100,6 +100,8 @@
   navigates a frame to in the task that leaves the page is requested too.
 - A page's form submitted after a link into a new window or a frame asks `beforeunload` before the document of that one is made.
 - A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
+- **A link clicked is requested at once**: up to 100 ms of the page's timers ran first, so one that navigated elsewhere meanwhile had
+  the link never requested, and a poller ran a tenth of a second more than in a browser.
 
 ### Network
 

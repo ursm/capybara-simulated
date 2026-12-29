@@ -2165,15 +2165,18 @@ module Capybara
           follow_hyperlink(followed) if followed
         end
       end
-      # The work the handlers of the click that planned the navigation `pending` queued — an analytics flush timer's POST — run
-      # before it, a download they planned begun: the navigation to make then. None where a task of that work began another,
-      # which ended this one (HTML "set the ongoing navigation"; Chrome 159 ends `setTimeout(() => location = '/a');
-      # link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes a document of both), or planned a
-      # reload or a traversal — but where it followed a link in its turn, that one's, no more work run: an interval that clicks
-      # a link and outlasts its own delay has the next click due at every step, each ending the navigation before (Chrome gets
-      # to the link's page, Firefox never does).
+      # What the handlers of the click that planned the navigation `pending` queued and is due — a `setTimeout(…, 0)`'s POST — run
+      # before it, a download they planned begun: the navigation to make then, its request made at the time of the click as
+      # Chrome 159 and Firefox 162 make it (2026-12-29), a later timer run only as its server takes its time. None where a task
+      # of that work began another, which ended this one (HTML "set the ongoing navigation"; Chrome 159 ends `setTimeout(() =>
+      # location = '/a'); link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes a document of both),
+      # or planned a reload or a traversal — but where it followed a link in its turn, that one's, no more work run: an interval
+      # that clicks a link and outlasts its own delay has the next click due at every step, each ending the navigation before
+      # (Chrome gets to the link's page, Firefox never does).
       private def drain_work_of(pending)
-        tick_real_time(drain: false)
+        @runtime.run_loop_step(0, SETTLE_MAX_ITER_TASKS)
+        run_posted_workers
+        drain_async_channels
         consume_pending_download
         invalidate_find_cache
         if @session_history.page_navigation_ongoing?(pending['ongoing'].to_i)
@@ -2183,6 +2186,15 @@ module Capybara
           consume_planned_traversal
           @runtime.call('takePendingNavigation')
         end
+      end
+      # …and what the page's workers were posted by then run: a worker runs beside its page, a message's `fetch` sent though the
+      # page goes on at once (Chrome 159 and Firefox 162) — each to its inbox's end, or to where it waits on another: a
+      # bounded wait, none for one that has outlasted one already.
+      private def run_posted_workers
+        return if @workers.empty?
+
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + WORKER_ROUND_TRIP_BUDGET
+        Simulated.pause WORKER_GVL_YIELD until @worker_host.workers_caught_up? || worker_awaits_worker? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       end
       # A hyperlink's new window (HTML "follow the hyperlink" with a target that names none): named by its target but
       # for `_blank` — a second link of the name navigates the window the first opened — with the opener `opener` says
