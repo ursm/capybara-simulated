@@ -449,6 +449,7 @@ fn font_fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     }
     arena.family_faces.clear();
     arena.generations.bump(crate::dom::GEN_DIRTY);
+    arena.note_felt();
     for k in reading {
         if indexed_file(scope, cid, k, &host).is_err() {
             return;
@@ -504,6 +505,7 @@ pub(crate) fn faces_wanted(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     if there {
         arena.font_files.generation = arena.font_files.generation.wrapping_add(1);
         arena.generations.bump(crate::dom::GEN_DIRTY);
+        arena.note_felt();
     }
     there
 }

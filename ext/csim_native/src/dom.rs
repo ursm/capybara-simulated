@@ -1492,8 +1492,8 @@ pub(crate) struct RealmState {
     pub(crate) pointed: Option<NodeId>,
     pub(crate) pointed_at: Option<u32>,
     pub(crate) look_asked: bool,
-    // How many of the layout's dirty marks (`GEN_DIRTY`) moved nothing under a pointer that stays (`mark_shown`).
-    pub(crate) unfelt_marks: std::cell::Cell<u32>,
+    // How many changes may have moved a box from under a pointer that stays, or one there (`note_felt`).
+    pub(crate) felt: std::cell::Cell<u32>,
     // …and what the last hit test found, with what it saw (hit_test.rs `topmost`).
     pub(crate) last_hit: Option<(crate::hit_test::Seen, Option<NodeId>)>,
     // …and the boxes in tree order, as the last painting of a layout that keeps them found them (`TreeOrder::of`).
@@ -2017,7 +2017,7 @@ impl RealmArena {
     // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
         self.note_animated(id);
-        self.unfelt_marks.update(|n| n.wrapping_sub(1));
+        self.note_felt();
     }
     // …or one an animation alone moves where a pointer that stays does not feel it (style.rs `unfelt_change`).
     pub(crate) fn note_animated(&self, id: NodeId) {
@@ -2649,13 +2649,19 @@ impl RealmArena {
     pub(crate) fn note_shown_changed(&mut self, subtrees: u32) {
         self.mark_shown(subtrees);
         self.note_state_changed();
+        self.note_felt();
     }
     // …the marks alone, for a change no settle follows: what an animation's set moved — none that a pointer feels, which hears
     // of the restyle that moves a box (`note_restyled`).
     pub(crate) fn mark_shown(&self, subtrees: u32) {
         self.generations.bump_by(GEN_SUBTREE_MARKS, subtrees);
         self.generations.bump(GEN_DIRTY);
-        self.unfelt_marks.update(|n| n.wrapping_add(1));
+    }
+    // A change that may have moved a box, which a pointer that stays is told of (pointer.rs `places`): the layout's dirty marks
+    // but those of an animation that moves none, of an attribute that its rules alone read, and of a node
+    // that lays nothing out (mutation.rs `lays_out`).
+    pub(crate) fn note_felt(&self) {
+        self.felt.update(|n| n.wrapping_add(1));
     }
     // …those of `retargeted`, the elements whose animations' properties a style flush changed (a CSS animation made or
     // let go, an effect moved) in something a layout reads: each one in a tree a document roots — its own or a shadow tree
@@ -2739,6 +2745,7 @@ impl RealmArena {
             }
             // (…which says what is over what, and what may place a box anchors place)
             self.generations.bump(GEN_DIRTY);
+            self.note_felt();
             self.anchors.moved();
         }
         let moved = had ^ bits;

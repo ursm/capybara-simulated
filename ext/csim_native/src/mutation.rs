@@ -5,7 +5,7 @@
 // frame's discarding, a select's reset) called back where they fall, and those it ends with — the custom element
 // reactions, the connection walk — the bindings' to take as it returns.
 
-use crate::dom::{nid_arg, node_value, nodes_value, realm, realm_id, NodeId, NodeKind, RealmArena, GEN_DIRTY, GEN_NODES, GEN_SETTLE, GEN_SUBTREE_MARKS, GEN_TREE};
+use crate::dom::{nid_arg, node_value, nodes_value, realm, realm_id, NodeData, NodeId, NodeKind, RealmArena, GEN_DIRTY, GEN_NODES, GEN_SETTLE, GEN_SUBTREE_MARKS, GEN_TREE};
 
 use crate::dom::{
     ATTRIBUTE_NODE, CDATA_SECTION_NODE as CDATA, COMMENT_NODE as COMMENT, DOCUMENT_FRAGMENT_NODE as FRAGMENT, DOCUMENT_NODE as DOCUMENT,
@@ -616,6 +616,10 @@ fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set(node_value(scope, old));
 }
 
+// Whether a node put in or taken out may lay something out: not a comment, nor an element HTML's sheet hides wherever it is.
+fn lays_out(node: &NodeData) -> bool {
+    node.kind != NodeKind::Comment && !["style", "script", "link", "meta", "title", "template"].iter().any(|name| node.is_html_named(name))
+}
 // DOM "queue a tree mutation record" for a change of `target`'s children — `added` put in, `removed` taken out, the
 // siblings either side (`siblings`; for an insertion alone, those of the nodes it put in where they still are) — and what
 // moves with it: the target realm's layout marks (the target, its subtree where it is an element or a shadow root — what
@@ -637,6 +641,9 @@ pub(crate) fn record_child_list(
     let Some(cid) = crate::dom::dom(scope).arena.get(target).map(|n| n.realm) else { return true };
     let arena = realm(scope, cid);
     arena.note_children_change(target, added, removed, siblings);
+    if arena.get(target).is_none_or(lays_out) && added.iter().chain(removed).any(|&n| arena.get(n).is_none_or(lays_out)) {
+        arena.note_felt();
+    }
     let generations = &arena.generations;
     generations.bump(GEN_DIRTY);
     if arena.get(target).is_some_and(|n| n.kind == NodeKind::Element || n.host.is_some()) {

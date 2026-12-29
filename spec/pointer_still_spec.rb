@@ -273,6 +273,25 @@ RSpec.describe 'a pointer that stays' do
       expect(after_frame("s.title = 'x'; s.className = 'x'; s.dataset.x = 'x'; s.ariaBusy = 'true'")).to eq(%w[under/a under/a])
     end
 
+    # (…nor one that changes no box: a colour, a comment, a rule nothing is styled by. Firefox; Chrome looks as it lays out)
+    {
+      'a colour'                    => "s.style.color = 'red'",
+      'a comment put in'            => "s.append(new Comment('x'))",
+      'a rule that applies to none' => "document.head.append(Object.assign(document.createElement('style'), {textContent: '#none { width: 1px }'}))"
+    }.each do |what, change|
+      it "stays as a script writes #{what}" do
+        session.find('#a').hover
+        expect(at_rest("a.animate({translate: ['0px', '200px']}, {duration: 100, fill: 'forwards'})")).to eq('under/a')
+        expect(after_frame(change)).to eq(%w[under/a under/a])
+      end
+    end
+
+    it 'comes to what is there as a script writes a text' do
+      session.find('#a').hover
+      expect(at_rest("a.animate({translate: ['0px', '200px']}, {duration: 100, fill: 'forwards'})")).to eq('under/a')
+      expect(after_frame("c.textContent = 'x'")).to eq(%w[under/a under/s])
+    end
+
     # (…though a pointer that moves finds what it brings there)
     it 'stays as an animation changes the z-index' do
       style '#s { z-index: -1 }'
