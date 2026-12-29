@@ -24,6 +24,8 @@
 - An image or an inline-block that leaves the ellipsis no room is hidden by it, the lines of a vertical block have one, so has a line
   whose padding alone goes past its box, and `text-overflow` takes two values, one for each side.
 - The option a drop-down shows with `text-align: right` is beside its arrow, not under it.
+- **`url(file.svg#id)` names a filter, a clip, a mask, a marker, a gradient or a pattern of another file**, and an `offset-path` a shape
+  of one, where only the page's own were found. The file is fetched once, the page's `load` waits for it, and a click goes by the clip.
 
 ### Layout
 

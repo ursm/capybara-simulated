@@ -36,6 +36,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::computed_values::float::T as Float;
 use style::properties::ComputedValues;
+use style::values::computed::url::ComputedUrl;
 use style::values::specified::box_::DisplayOutside;
 
 mod background;
@@ -63,6 +64,7 @@ use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
+use crate::sprites::AskedFor;
 use crate::style::StyleEngine;
 use crate::svg_paint::Source;
 use crate::walk::WalkDisplay;
@@ -611,6 +613,10 @@ impl Painter<'_> {
     // hit test asks (`with_instance_styles`).
     fn styling_instances<R>(&self, ask: impl FnOnce(&RealmArena) -> R) -> R {
         crate::svg_geometry::with_instance_styles(self.engine, || ask(self.arena))
+    }
+    // What `ask` says of the resource `url` names for `el` (svg_geometry.rs `with_resource`), with its document's arena and engine.
+    fn with_resource<R>(&self, el: NodeId, url: &ComputedUrl, of: (AskedFor, &[&str]), ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> R) -> Option<R> {
+        self.styling_instances(|arena| crate::svg_geometry::with_resource(arena, el, url, of, |arena, engine, id, _| ask(arena, engine.unwrap_or(self.engine), id)))
     }
     // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
     fn clip_chain(&self, el: NodeId, at: Option<[f64; 4]>, content: bool) -> Vec<Cmd> {

@@ -12,7 +12,9 @@
 use crate::dom::{member, realm, realm_id, register, NodeId, RealmArena};
 use crate::font_files::Terminated;
 use crate::preload_map::{Body, Taken};
+use crate::rendered::OwedFetch;
 use crate::resource_timing::WorkerLeg;
+use crate::sprites::AskedFor;
 use crate::subresource_judge::Facts;
 use crate::subresource_plan::{destination, fields, plan_in, J_TIMED};
 use crate::subresources::{Landing, Lands, UseEvent};
@@ -261,11 +263,18 @@ fn asked_worker(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functi
 // The entry of `request` filed (performance.js `recordResourceTiming`) — none of an image's or a font's a sheet that is
 // not origin-clean asked for (sheet_fetch.rs `tells_of_fetches`).
 fn file(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answered: Answered) -> Result<(), Terminated> {
-    if r.initiator == "css" && !crate::sheet_fetch::tells_of_fetches(realm(scope, r.cid), r.cid, r.referrer.as_deref()) {
+    if !told(scope, r) {
         return Ok(());
     }
     let desc = entry_desc(scope, r, answered);
     file_described(scope, host, desc)
+}
+fn told(scope: &mut v8::PinScope<'_, '_>, r: &Request) -> bool {
+    r.initiator != "css" || crate::sheet_fetch::tells_of_fetches(realm(scope, r.cid), r.cid, r.referrer.as_deref())
+}
+// …of one that lands later, as its response `resp` arrived and as it is where that is cancelled: none of one that files none.
+fn entries_of(scope: &mut v8::PinScope<'_, '_>, r: &Request, resp: Option<v8::Global<v8::Value>>) -> Option<[v8::Global<v8::Value>; 2]> {
+    told(scope, r).then(|| [entry_desc(scope, r, Answered::Network(resp)), entry_desc(scope, r, Answered::Network(None))])
 }
 pub(crate) fn file_described(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, desc: v8::Global<v8::Value>) -> Result<(), Terminated> {
     let desc = v8::Local::new(scope, desc);
@@ -320,8 +329,12 @@ fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let owed = crate::rendered::take_owed_css_images(scope);
     let (Some(doc), Ok(host)) = (doc, v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope);
-    for (kind, initiator, url, referrer) in owed {
-        if fetch_css_image(scope, cid, doc, host, kind, initiator, url, referrer).is_err() {
+    for (what, url, referrer) in owed {
+        let fetched = match what {
+            OwedFetch::Image(kind, initiator) => fetch_css_image(scope, cid, doc, host, kind, initiator, url, referrer),
+            OwedFetch::Document(asked) => fetch_css_document(scope, (cid, doc), host, url, asked, referrer),
+        };
+        if fetched.is_err() {
             return;
         }
     }
@@ -384,6 +397,12 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
     Ok(())
 }
 
+// …and an SVG document a property names a piece of (sprites.rs), `asked` for so.
+fn fetch_css_document(scope: &mut v8::PinScope<'_, '_>, (cid, doc): (i32, NodeId), host: v8::Local<'_, v8::Function>, url: String, asked: AskedFor, referrer: Option<String>) -> Result<(), Terminated> {
+    let code = crate::subresources::document_request(realm(scope, cid), &url, asked);
+    fetch_timed(scope, (cid, None, doc), host, "css", url, (code, 0), referrer)
+}
+
 // …the network's answer to one: its body, whether that taints a canvas, and until when it is fresh — none of one whose server took
 // its time, which is coming.
 type CssImageAnswer = Option<(Option<Vec<u8>>, bool, f64)>;
@@ -395,8 +414,7 @@ fn css_image_answer(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Fu
         file(scope, host, r, Answered::Network(resp))?;
         return Ok(Some((body, tainted, fresh_until)));
     }
-    let told = crate::sheet_fetch::tells_of_fetches(realm(scope, r.cid), r.cid, r.referrer.as_deref());
-    let entries = told.then(|| [entry_desc(scope, r, Answered::Network(resp)), entry_desc(scope, r, Answered::Network(None))]);
+    let entries = entries_of(scope, r, resp);
     let image = body.as_deref().and_then(decode_image);
     crate::image_requests::css_image_coming(scope, host, (r.cid, mode, r.url.clone()), image, (tainted, fresh_until), entries, took);
     Ok(None)
@@ -431,21 +449,29 @@ fn fetch_timed_resources_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 }
 fn fetch_timed_of(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, NodeId), host: v8::Local<'_, v8::Function>, url: &str) -> Result<(), Terminated> {
     for (initiator, url, code) in crate::subresources::timed_resources(realm(scope, cid), el, url) {
-        fetch_timed(scope, (cid, el, doc), host, initiator, url, code, 0)?;
+        fetch_timed(scope, (cid, Some(el), doc), host, initiator, url, (code, 0), None)?;
     }
     Ok(())
 }
 
 // …one of them: `code` its request's (`timed_resources`), a preload of it taken first, and a same-origin one of
 // another origin's URL a network error before any service worker or network (Fetch "main fetch" step 12), filed as one —
-// `load` the number of the load it is for, a track's.
-fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, NodeId), host: v8::Local<'_, v8::Function>, initiator: &'static str, url: String, code: u32, load: u32) -> Result<(), Terminated> {
+// `load` the number of the load it is for, a track's. (`el` its element, none for what CSS names, which `referrer` is the sheet of.)
+fn fetch_timed(
+    scope: &mut v8::PinScope<'_, '_>,
+    (cid, el, doc): (i32, Option<NodeId>, NodeId),
+    host: v8::Local<'_, v8::Function>,
+    initiator: &'static str,
+    url: String,
+    (code, load): (u32, u32),
+    referrer: Option<String>,
+) -> Result<(), Terminated> {
     let started = now(scope, host)?;
     let kind = J_TIMED | code << 8;
     let arena = realm(scope, cid);
-    let plan = plan_in(arena, kind, Some(el), Some(doc), None);
-    let client = arena.get(el).map(|n| n.realm);
-    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator, started, leg: Cell::default() };
+    let plan = plan_in(arena, kind, el, Some(doc), referrer.as_deref());
+    let client = el.and_then(|el| arena.get(el)).map(|n| n.realm);
+    let r = Request { cid, kind, url, el, doc: Some(doc), plan, client, referrer, integrity: String::new(), preload: None, load, asked: None, initiator, started, leg: Cell::default() };
     if blocked(scope, host, &r)? {
         return timed_obtained(scope, host, &r, None, &Facts::default(), None, 0.0);
     }
@@ -459,7 +485,7 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, N
         return timed_obtained(scope, host, &r, None, &Facts::default(), None, 0.0);
     }
     // (…a `data:` or `blob:` URL's its scheme's, no request made)
-    if matches!(crate::fetch_rules::fetch_route(&r.url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) && matches!(initiator, "track" | "other" | "image") {
+    if matches!(crate::fetch_rules::fetch_route(&r.url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) && matches!(initiator, "track" | "other" | "image" | "css") {
         let (body, content_type) = scheme_response(scope, host, &r.url)?.unzip();
         return timed_obtained(scope, host, &r, body.as_deref(), &scheme_facts(content_type.unwrap_or_default()), None, 0.0);
     }
@@ -472,7 +498,7 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, N
 pub(crate) fn fetch_track(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, (track, media, doc): (NodeId, NodeId, NodeId), url: String, load: u32) {
     let cid = realm_id(scope);
     let code = crate::subresources::track_request(realm(scope, cid), media, &url);
-    let _ = fetch_timed(scope, (cid, track, doc), host, "track", url, code, load);
+    let _ = fetch_timed(scope, (cid, Some(track), doc), host, "track", url, (code, load), None);
 }
 // The body a service worker answered with, asked for as bytes.
 fn worker_body(scope: &mut v8::PinScope<'_, '_>, answer: &v8::Global<v8::Value>) -> Option<Vec<u8>> {
@@ -494,8 +520,8 @@ fn network_body(scope: &mut v8::PinScope<'_, '_>, r: &Request, resp: Option<&v8:
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
     let resp = network_answer(scope, host, r)?;
     let (body, facts, took, _) = network_body(scope, r, resp.as_ref());
-    let entries = [entry_desc(scope, r, Answered::Network(resp)), entry_desc(scope, r, Answered::Network(None))];
-    timed_obtained(scope, host, r, body.as_deref(), &facts, Some(entries), took)
+    let entries = entries_of(scope, r, resp);
+    timed_obtained(scope, host, r, body.as_deref(), &facts, entries, took)
 }
 // …what one of them obtained, `body` its body (none for a network error), landing in a task as late as its server took, its
 // entry filed then (`entries`: as it arrived, and cancelled; none for one that has filed it, or files none), `took` ms from now: a
@@ -512,7 +538,7 @@ fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
     }
     let sprite = facts.status.is_some_and(|s| (200..300).contains(&s)) && crate::mime::is_xml(&facts.content_type);
     let body = body.filter(|_| r.initiator == "image" || sprite).map(<[u8]>::to_vec);
-    let lands = if r.initiator == "image" { Lands::Image(r.url.clone(), body) } else { Lands::Document(r.url.clone(), body) };
+    let lands = if r.initiator == "image" { Lands::Image(r.url.clone(), body) } else { Lands::Document(r.url.split('#').next().unwrap_or_default().to_owned(), body) };
     let (id, data) = landing_task(scope, r.cid, host, lands, entries);
     let gate = queue_gated(scope, None, landed, data, took);
     realm(scope, r.cid).landings.gated(id, gate);
@@ -593,7 +619,7 @@ fn landed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 fn sprite_landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, body: Option<Vec<u8>>) -> Result<(), Terminated> {
     let ok = body.is_some();
     if let Some(body) = body {
-        realm(scope, cid).sprite_obtained(url.to_owned(), &body);
+        realm(scope, cid).sprite_obtained(url.to_owned(), &String::from_utf8_lossy(&body));
         for user in realm(scope, cid).sprite_users() {
             let arena = realm(scope, cid);
             let doc = arena.shadow_including_root(user);

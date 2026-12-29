@@ -105,9 +105,11 @@ impl CanvasFilter {
 fn with_element<R>(scope: &mut v8::PinScope<'_, '_>, of: &Applied, url: &ComputedUrl, ask: impl Fn(&StyleEngine, &RealmArena, NodeId) -> Option<R>) -> Option<R> {
     crate::rendered::ask_engine(scope, of.el, |engine, arena, now| {
         engine.flush(arena, now);
-        let filter = crate::svg_geometry::with_instance_styles(engine, || crate::svg_geometry::url_target(arena, of.el, url))?;
-        let primitives = |n: &crate::dom::NodeData| n.children.iter().any(|&c| arena.get(c).is_some_and(crate::svg_paint::is_primitive));
-        let applies = arena.get(filter).is_some_and(|n| &*n.local_name == "filter" && primitives(n)) && !crate::svg_paint::undone(arena, filter);
-        applies.then(|| ask(engine, arena, filter)).flatten()
+        crate::svg_geometry::with_instance_styles(engine, || {
+            crate::svg_geometry::with_resource(arena, of.el, url, crate::svg_paint::FILTER, |arena, its, filter, n| {
+                let primitives = n.children.iter().any(|&c| arena.get(c).is_some_and(crate::svg_paint::is_primitive));
+                (primitives && !crate::svg_paint::undone(arena, filter)).then(|| ask(its.unwrap_or(engine), arena, filter)).flatten()
+            })?
+        })
     })??
 }

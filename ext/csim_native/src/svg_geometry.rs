@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
+use style::values::computed::url::ComputedUrl;
 use style::values::computed::Length;
 use web_atoms::ns;
 
@@ -28,6 +29,7 @@ use crate::clip_path::{Clips, Left};
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::geometry::Frame;
+use crate::sprites::AskedFor;
 use crate::svg_lengths::Lengths;
 use crate::svg_text_layout::{scaling_text, text_layout};
 
@@ -1267,19 +1269,23 @@ fn counted() -> bool {
 // …on the one it makes of an element of another document (sprites.rs), given that one's arena: whose nodes are none of those
 // being expanded here.
 pub(crate) fn expand_external<R>(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, take: impl Fn(&RealmArena, NodeId, &NodeData) -> R) -> Option<R> {
-    struct Restore(Vec<Expansion>);
+    arena.in_sprite(id, n, |arena, engine, target| {
+        let tn = arena.get(target)?;
+        counted().then(|| elsewhere(engine, || expand_as(target, None, s.cloned(), || take(arena, target, tn))))
+    })
+}
+// `take` run on another document, `engine` its own — nothing of it being expanded, nor known, by what is of this one, but the
+// instances made there among those this one's are.
+fn elsewhere<R>(engine: &crate::style::StyleEngine, take: impl FnOnce() -> R) -> R {
+    struct Restore(Vec<Expansion>, u32);
     impl Drop for Restore {
         fn drop(&mut self) {
             EXPANDING.replace(std::mem::take(&mut self.0));
+            INSTANCES.set(INSTANCES.get().saturating_add(self.1));
         }
     }
-    arena.in_sprite(id, n, |arena, engine, target| {
-        let tn = arena.get(target)?;
-        counted().then(|| {
-            let _restore = Restore(EXPANDING.take());
-            with_instance_styles(engine, || expand_as(target, None, s.cloned(), || take(arena, target, tn)))
-        })
-    })
+    let _restore = Restore(EXPANDING.take(), INSTANCES.replace(0));
+    with_instance_styles(engine, || with_boxes(None, take))
 }
 // …whichever document it is of: its own first.
 fn instance<R>(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, take: impl Fn(&RealmArena, NodeId, &NodeData) -> R) -> Option<R> {
@@ -1320,12 +1326,49 @@ pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u 
     }
     Some(id)
 }
-// …the resource one names: a clip, a mask, a filter, a marker, a paint server.
-pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
-    resource(arena, from, url_text(url))
+// What `take` says of the resource a property's `url` names for `from` — a clip, a mask, a filter, a marker, a paint server, one of the
+// elements `tags` — with its document's arena, and its engine where it is of another document (sprites.rs), `asked` for so: None
+// for a reference to nothing, or to anything else.
+pub(crate) fn with_resource<R>(
+    arena: &RealmArena,
+    from: NodeId,
+    url: &ComputedUrl,
+    (asked, tags): (AskedFor, &[&str]),
+    take: impl Fn(&RealmArena, Option<&crate::style::StyleEngine>, NodeId, &NodeData) -> R,
+) -> Option<R> {
+    match own_resource(arena, from, url, tags) {
+        Some((id, n)) => Some(take(arena, None, id, n)),
+        None => with_external(arena, from, url, (asked, tags), |arena, engine, id, n| take(arena, Some(engine), id, n)),
+    }
 }
-fn url_text(url: &style::values::computed::url::ComputedUrl) -> &str {
-    use style::values::computed::url::ComputedUrl;
+// …of its own document's…
+pub(crate) fn own_resource<'a>(arena: &'a RealmArena, from: NodeId, url: &ComputedUrl, tags: &[&str]) -> Option<(NodeId, &'a NodeData)> {
+    let id = resource(arena, from, url_text(url))?;
+    arena.get(id).filter(|n| tags.contains(&&*n.local_name)).map(|n| (id, n))
+}
+// …and of another.
+pub(crate) fn with_external<R>(
+    arena: &RealmArena,
+    from: NodeId,
+    url: &ComputedUrl,
+    (asked, tags): (AskedFor, &[&str]),
+    take: impl Fn(&RealmArena, &crate::style::StyleEngine, NodeId, &NodeData) -> R,
+) -> Option<R> {
+    let reference = external_reference(arena, from, url)?;
+    arena.in_named_document(from, reference, asked, |arena, engine, id| {
+        elsewhere(engine, || {
+            let n = arena.get(id).filter(|n| tags.contains(&&*n.local_name) && available(arena, id))?;
+            Some(take(arena, engine, id, n))
+        })
+    })
+}
+// The URL of the document, not `from`'s, a property's `url` names a piece of, and the fragment that names it.
+pub(crate) fn external_reference<'u>(arena: &RealmArena, from: NodeId, url: &'u ComputedUrl) -> Option<(&'u str, &'u str)> {
+    let ComputedUrl::Valid(url) = url else { return None };
+    let reference = url.as_str().split_once('#')?;
+    own_fragment(arena, from, url.as_str()).is_none().then_some(reference)
+}
+fn url_text(url: &ComputedUrl) -> &str {
     match url {
         ComputedUrl::Invalid(reference) => reference,
         ComputedUrl::Valid(url) => url.as_str(),
@@ -1334,8 +1377,11 @@ fn url_text(url: &style::values::computed::url::ComputedUrl) -> &str {
 // …by a `reference`: one with a box, whatever SVG 2 says of `display` on it or around it ("available for referencing even when"
 // it is `none`), nor of `display: contents`, but for a `<marker>` (Chrome and Firefox).
 pub(crate) fn resource(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
-    let dissolved = |id| arena.get(id).is_some_and(|n| &*n.local_name != "marker") && style_in_place(arena, id).is_some_and(|s| boxless(&s));
-    referenced(arena, from, reference).filter(|&id| has_box(arena, id) && !dissolved(id))
+    referenced(arena, from, reference).filter(|&id| available(arena, id))
+}
+fn available(arena: &RealmArena, id: NodeId) -> bool {
+    let dissolved = || arena.get(id).is_some_and(|n| &*n.local_name != "marker") && style_in_place(arena, id).is_some_and(|s| boxless(&s));
+    has_box(arena, id) && !dissolved()
 }
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let placed = Placed::of(arena, n, s.map(|s| &**s), vp);
@@ -1738,8 +1784,8 @@ fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f
         };
         (rect.map(|v| v * zoom), [[0.0; 2]; 4])
     };
-    crate::clip_path::path_leaves(arena, id, s, reference, p.map(|v| v * zoom), |clip| {
-        clip_path_holds(arena, clip, p, &|| boxed(Extent::DRAWN))
+    crate::clip_path::path_leaves(arena, id, s, reference, p.map(|v| v * zoom), &|| boxed(Extent::DRAWN), |arena, clip, bbox| {
+        clip_path_holds(arena, clip, p, bbox)
     })
 }
 // Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in and whose
@@ -1833,8 +1879,8 @@ pub(crate) fn clip_region(arena: &RealmArena, id: NodeId, s: Option<&ComputedVal
         };
         (rect.map(|v| v * zoom), [[0.0; 2]; 4])
     };
-    let region_of = |clip| clip_path_region(arena, clip, &|| boxed(Extent::DRAWN)).map(&|(x, y)| (x * zoom, y * zoom));
-    crate::clip_path::path_region(arena, id, s, reference, region_of).map(|r| r.map(&|(x, y)| (x / zoom, y / zoom)))
+    let region_of = |arena: &RealmArena, clip, bbox: &dyn Fn() -> [f64; 4]| clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom, y * zoom));
+    crate::clip_path::path_region(arena, id, s, reference, &|| boxed(Extent::DRAWN), region_of).map(|r| r.map(&|(x, y)| (x / zoom, y / zoom)))
 }
 // The region the `<clipPath>` `clip` leaves of what refers to it, in that user space — what `clip_path_holds` asks of a
 // point, as rings: its children's regions, each under its transform and its own `clip-path`, all of it under the
@@ -2825,12 +2871,12 @@ impl Track {
         self.legs[self.legs.len() - 1].ends[1]
     }
 }
-// The shape an `offset-path` of `id`'s names by `url`.
-pub(crate) fn url_shape(arena: &RealmArena, id: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
-    let is_shape = |n: &NodeData| matches!(&*n.local_name, "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon");
-    url_target(arena, id, url).filter(|&target| arena.get(target).is_some_and(is_shape))
+// The path of the shape an `offset-path` of `id`'s names by `url`: None for one that names none, and one of no points none.
+pub(crate) fn url_track(arena: &RealmArena, id: NodeId, url: &ComputedUrl) -> Option<Option<Rc<Track>>> {
+    const SHAPES: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"];
+    with_resource(arena, id, url, (AskedFor::Cors, &SHAPES), |arena, _, shape, _| shape_track(arena, shape))
 }
-// …and its path: its own user space's, no transform in it, and the percentages in it of its own viewport, where css-motion-1
+// …a shape's: its own user space's, no transform in it, and the percentages in it of its own viewport, where css-motion-1
 // §2.1 has the `<coord-box>` be that (Chrome and Firefox).
 pub(crate) fn shape_track(arena: &RealmArena, shape: NodeId) -> Option<Rc<Track>> {
     Track::of_shape(arena, shape, viewport_of(arena, shape).unwrap_or_default())

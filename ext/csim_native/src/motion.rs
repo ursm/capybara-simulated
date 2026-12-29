@@ -16,7 +16,7 @@ use style::values::specified::motion::CoordBox;
 
 use crate::clip_path::{corner_distances, outline, unit, ReferenceBox};
 use crate::dom::{NodeId, RealmArena};
-use crate::svg_geometry::{apply, shape_track, then, translation, url_shape, Affine, Outline};
+use crate::svg_geometry::{apply, then, translation, url_track, Affine, Outline};
 
 // A box the offset transform is of: the corner of its border box and the rect its transform goes by, a half of its longer
 // side, and the boxes of the element that establishes its containing block — with the corners' radii that one declares.
@@ -88,9 +88,9 @@ fn position(arena: &RealmArena, id: NodeId, s: &ComputedValues, setting: &Settin
             let point = [x + at[0] + along[0] * distance, y + at[1] + along[1] * distance];
             return Some((point, bearing - std::f64::consts::FRAC_PI_2));
         }
-        Some(OffsetPathFunction::Url(url)) => match url_shape(arena, id, url) {
+        Some(OffsetPathFunction::Url(url)) => match url_track(arena, id, url) {
             // (…its own, no zoom of the box in it: Chrome and Firefox)
-            Some(shape) => (shape_track(arena, shape)?, [x, y], 1.0),
+            Some(track) => (track?, [x, y], 1.0),
             // (…a reference to no shape: `path("m 0 0")`)
             None => return Some((setting.corner, 0.0)),
         },

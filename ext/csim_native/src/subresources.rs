@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use web_atoms::ns;
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
-use crate::sprites::Wanted;
+use crate::sprites::{AskedFor, Wanted};
 
 // The resources `timed_resources` handed out for the page, by initiator and URL — and the images
 // and `@import`s whose entries it filed (resource_timing.rs `filed_once`: "img", "css"), as its memory cache serves them
@@ -187,8 +187,8 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, url: &str) -> 
         .into_iter()
         .map(|wanted| match wanted {
             Wanted::Document(url) => {
-                let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
-                ("other", url, cors)
+                let code = document_request(arena, &url, AskedFor::Use);
+                ("other", url, code)
             }
             Wanted::Image(url, crossorigin) => ("image", url, cors_code(crossorigin.as_deref())),
         })
@@ -223,6 +223,13 @@ fn cors_code(crossorigin: Option<&str>) -> u32 {
 // A same-origin request's code for a URL of `origin`: its document's own, else refused.
 fn same_origin(arena: &RealmArena, origin: String) -> u32 {
     if origin == arena.location.origin() { SAME_ORIGIN } else { SAME_ORIGIN_REFUSED }
+}
+// The code of the request for the SVG document `url` a property names a piece of, `asked` for so (sprites.rs).
+pub(crate) fn document_request(arena: &RealmArena, url: &str, asked: AskedFor) -> u32 {
+    match asked {
+        AskedFor::Cors => CORS,
+        AskedFor::Use | AskedFor::SameOrigin => ada_url::Url::parse(url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin())),
+    }
 }
 // …and the mode and credentials mode a `cors` code (`cors_of`) is.
 pub(crate) fn timed_cors_request(code: u32) -> (&'static str, &'static str) {

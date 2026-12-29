@@ -29,7 +29,7 @@ use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
 use crate::paint::effects::{function_step, Step};
-use crate::sprites::Held;
+use crate::sprites::{AskedFor, Held};
 use crate::svg_geometry::{self as geometry, Affine, Placed, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
 use crate::svg_text_layout::{text_layout, Fragment};
@@ -145,11 +145,11 @@ impl Applied {
     fn space(&self) -> Space {
         Space { bbox: Some(self.bbox), ..Space::of(self.rect) }
     }
-    // A document whose body is `content` of the picture's pixels in a group of the attributes `effects` finds.
-    fn document(&self, arena: &RealmArena, engine: &crate::style::StyleEngine, content: &str, effects: impl FnOnce(&mut Writer) -> Option<String>) -> Option<Document> {
+    // A document whose body is `content` of the picture's pixels in a group of the attributes `effects` finds, of the resource `from`.
+    fn document(&self, arena: &RealmArena, engine: &crate::style::StyleEngine, from: NodeId, content: &str, effects: impl FnOnce(&mut Writer) -> Option<String>) -> Option<Document> {
         let back = geometry::invert(&self.map)?;
         let [w, h] = self.size;
-        written(arena, engine, self.el, &Objects::default(), self.map, self.size, [0.0, 0.0, w, h], |writer| {
+        written(arena, engine, from, &Objects::default(), self.map, self.size, [0.0, 0.0, w, h], |writer| {
             let effects = effects(writer)?;
             writer.group(&self.map, &effects, |writer| {
                 let _ = write!(writer.out, r#"<g{}><{content} width="{w}" height="{h}"/></g>"#, transform("transform", &back));
@@ -161,12 +161,12 @@ impl Applied {
 // What the `<mask>` `mask` shows of a box, as deep as its picture is: by the luminance or the alpha of its content as
 // `by_alpha` says, else as its `mask-type` does. None for one that shows nothing.
 pub(crate) fn mask_document(arena: &RealmArena, engine: &crate::style::StyleEngine, of: &Applied, mask: NodeId, by_alpha: Option<bool>) -> Option<Document> {
-    of.document(arena, engine, "rect", |writer| Some(format!(r#" mask="url(#{})""#, writer.mask_element(mask, of.space(), by_alpha)?)))
+    of.document(arena, engine, mask, "rect", |writer| Some(format!(r#" mask="url(#{})""#, writer.mask_element(mask, of.space(), by_alpha)?)))
 }
 // The picture `object:0` of a box and all it holds, drawn through the `<filter>` `filter` — its primitives in sRGB whatever they
 // say, for a `backdrop-filter`'s (`srgb`).
 pub(crate) fn filter_document(arena: &RealmArena, engine: &crate::style::StyleEngine, of: &Applied, filter: NodeId, srgb: bool) -> Option<Document> {
-    of.document(arena, engine, r#"image image-rendering="optimizeSpeed" href="object:0""#, |writer| {
+    of.document(arena, engine, filter, r#"image image-rendering="optimizeSpeed" href="object:0""#, |writer| {
         writer.srgb = srgb;
         Some(format!(r#" filter="url(#{})""#, writer.filter(filter, of.space(), &of.map, f64::INFINITY)?))
     })
@@ -301,6 +301,14 @@ struct At {
 }
 // What a resource was written as: for which viewport, and for which box where its bounding-box units were resolved.
 type Made = (NodeId, SpaceKey);
+// The resources written of a document, and each one's id: None for one that is nothing.
+type Written = FxHashMap<Made, Option<String>>;
+// What a property's `url()` may name (svg_geometry.rs `with_resource`).
+pub(crate) const FILTER: (AskedFor, &[&str]) = (AskedFor::SameOrigin, &["filter"]);
+pub(crate) const MASK: (AskedFor, &[&str]) = (AskedFor::Cors, &["mask"]);
+const CLIP_PATH: (AskedFor, &[&str]) = (AskedFor::Cors, &["clipPath"]);
+const MARKER: (AskedFor, &[&str]) = (AskedFor::Cors, &["marker"]);
+const SERVER: (AskedFor, &[&str]) = (AskedFor::Cors, &["linearGradient", "radialGradient", "pattern"]);
 
 struct Writer<'a> {
     arena: &'a RealmArena,
@@ -309,9 +317,10 @@ struct Writer<'a> {
     // The map from the outer `<svg>`'s content box to the picture: what a stroke that does not scale is under.
     page: Affine,
     out: String,
-    // The resources written so far, and each one's id: None for one that is nothing.
+    // The resources written so far, this document's and, by their URLs, those of others.
     defs: String,
-    made: FxHashMap<Made, Option<String>>,
+    made: Written,
+    made_elsewhere: FxHashMap<String, Written>,
     ids: usize,
     // What of the picture is shown, `[left, top, right, bottom]`.
     limit: [f64; 4],
@@ -322,9 +331,18 @@ struct Writer<'a> {
     srgb: bool,
 }
 
+// …what one that wrote a piece of another document hands on.
+struct Carried {
+    out: String,
+    defs: String,
+    made_elsewhere: FxHashMap<String, Written>,
+    ids: usize,
+    images: Vec<Shown>,
+}
+
 impl<'a> Writer<'a> {
     fn new(arena: &'a RealmArena, svg: NodeId, objects: &'a Objects, page: Affine, limit: [f64; 4]) -> Self {
-        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, limit, images: Vec::new(), in_resource: false, srgb: false }
+        Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: Written::default(), made_elsewhere: FxHashMap::default(), ids: 0, limit, images: Vec::new(), in_resource: false, srgb: false }
     }
     // `content` written in a group of the transform `m` and the attributes `effects`.
     fn group(&mut self, m: &Affine, effects: &str, content: impl FnOnce(&mut Self)) {
@@ -455,19 +473,36 @@ impl<'a> Writer<'a> {
     // …the one a `<use>` makes of an element of another document, written by `write` with a writer of that document's, its
     // resources' ids following these.
     fn external(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, write: impl Fn(&mut Writer, NodeId, &NodeData)) {
-        let (page, ids, limit, srgb, in_resource) = (self.page, self.ids, self.limit, self.srgb, self.in_resource);
-        let written = geometry::expand_external(self.arena, id, n, Some(s), |arena, target, tn| {
-            let objects = Objects::default();
-            let mut writer = Writer { ids, srgb, in_resource, images: self.images.clone(), ..Writer::new(arena, target, &objects, page, limit) };
-            write(&mut writer, target, tn);
-            (writer.out, writer.defs, writer.ids, writer.images)
-        });
-        if let Some((out, defs, ids, images)) = written {
-            self.images = images;
-            self.out.push_str(&out);
-            self.defs.push_str(&defs);
-            self.ids = ids;
+        let written = geometry::expand_external(self.arena, id, n, Some(s), |arena, target, tn| self.apart(arena, target, |w| write(w, target, tn)));
+        if let Some((carried, ())) = written {
+            self.carry_on(carried);
         }
+    }
+    // What `write` writes with a writer of the document of `from`, another's than this one's, which goes on from this one…
+    fn apart<R>(&self, arena: &RealmArena, from: NodeId, write: impl FnOnce(&mut Writer) -> R) -> (Carried, R) {
+        let objects = Objects::default();
+        let url = arena.location.href().to_owned();
+        let mut made_elsewhere = self.made_elsewhere.clone();
+        let made = made_elsewhere.remove(&url).unwrap_or_default();
+        let mut writer = Writer {
+            ids: self.ids,
+            srgb: self.srgb,
+            in_resource: self.in_resource,
+            images: self.images.clone(),
+            made,
+            made_elsewhere,
+            ..Writer::new(arena, from, &objects, self.page, self.limit)
+        };
+        let answer = write(&mut writer);
+        let Writer { out, defs, made, mut made_elsewhere, ids, images, .. } = writer;
+        made_elsewhere.insert(url, made);
+        (Carried { out, defs, made_elsewhere, ids, images }, answer)
+    }
+    // …and this one from there.
+    fn carry_on(&mut self, Carried { out, defs, made_elsewhere, ids, images }: Carried) {
+        self.out.push_str(&out);
+        self.defs.push_str(&defs);
+        (self.made_elsewhere, self.ids, self.images) = (made_elsewhere, ids, images);
     }
     // …of `target`, a `<symbol>` or an `<svg>` in a viewport of the `size` its `<use>` gives it.
     fn instanced(&mut self, target: NodeId, tn: &NodeData, size: [Option<f64>; 2], at: At) {
@@ -494,7 +529,7 @@ impl<'a> Writer<'a> {
             let svg = s.get_inherited_svg();
             for (name, marker) in [("marker-start", &svg.marker_start), ("marker-mid", &svg.marker_mid), ("marker-end", &svg.marker_end)] {
                 let style::values::computed::url::UrlOrNone::Url(url) = marker else { continue };
-                if let Some(id) = self.reference(url, "marker").and_then(|marker| self.marker(marker, at)) {
+                if let Some(id) = self.resourced(url, MARKER, |w, marker, _| w.marker(marker, at)).flatten() {
                     let _ = write!(markers, r#" {name}="url(#{id})""#);
                 }
             }
@@ -707,9 +742,9 @@ impl<'a> Writer<'a> {
         match &paint.kind {
             Kind::Color(c) => colored(c),
             Kind::PaintServer(url) => {
-                let server = self.referenced(url).filter(|&(_, n)| matches!(&*n.local_name, "linearGradient" | "radialGradient" | "pattern"));
-                let gradient = server.is_some_and(|(_, n)| &*n.local_name != "pattern");
-                match (server.and_then(|(server, _)| self.server(server, space)), &paint.fallback) {
+                let server = self.resourced(url, SERVER, |w, server, n| (w.server(server, space), &*n.local_name != "pattern"));
+                let (server, gradient) = server.unwrap_or_default();
+                match (server, &paint.fallback) {
                     (Some(id), _) => format!(r#" {name}="url(#{id})" {name}-opacity="{opacity}""#),
                     (None, Fallback::Color(c)) if !gradient => colored(c),
                     (None, _) => none,
@@ -751,13 +786,14 @@ impl<'a> Writer<'a> {
 
     // ── resources ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-    // The element of the `<svg>`'s tree a `url(#id)` names (one of another document, which is not fetched, none).
-    fn referenced(&self, url: &ComputedUrl) -> Option<(NodeId, &'a NodeData)> {
-        let id = geometry::url_target(self.arena, self.svg, url)?;
-        Some((id, self.arena.get(id)?))
-    }
-    fn reference(&self, url: &ComputedUrl, tag: &str) -> Option<NodeId> {
-        self.referenced(url).filter(|(_, n)| &*n.local_name == tag).map(|(id, _)| id)
+    // What `write` writes of the resource a `url()` names, one of the `<svg>`'s tree or of another document: None for none.
+    fn resourced<R>(&mut self, url: &ComputedUrl, of: (AskedFor, &[&str]), write: impl Fn(&mut Writer, NodeId, &NodeData) -> R) -> Option<R> {
+        if let Some((id, n)) = geometry::own_resource(self.arena, self.svg, url, of.1) {
+            return Some(write(self, id, n));
+        }
+        let (carried, answer) = geometry::with_external(self.arena, self.svg, url, of, |arena, _, id, n| self.apart(arena, id, |w| write(w, id, n)))?;
+        self.carry_on(carried);
+        Some(answer)
     }
     fn id(&mut self) -> String {
         self.ids += 1;
@@ -916,8 +952,8 @@ impl<'a> Writer<'a> {
     // content as its `mask-type` says.
     fn mask(&mut self, s: &ComputedValues, vp: [f64; 2]) -> Option<String> {
         use style::values::generics::image::GenericImage as Image;
-        let id = s.get_svg().mask_image.0.iter().find_map(|image| if let Image::Url(url) = image { self.reference(url, "mask") } else { None })?;
-        self.mask_element(id, Space::of(vp), None)
+        let named = |image: &style::values::computed::Image| if let Image::Url(url) = image { self.resourced(url, MASK, |w, id, _| w.mask_element(id, Space::of(vp), None)) } else { None };
+        s.get_svg().mask_image.0.iter().find_map(named)?
     }
     // …in `space`, whose bounding box its units are resolved in where it has one; by its content's alpha or not as
     // `by_alpha` says, where that is said.
@@ -952,10 +988,7 @@ impl<'a> Writer<'a> {
         use style::values::computed::basic_shape::ClipPath;
         match &s.get_svg().clip_path {
             ClipPath::None => None,
-            ClipPath::Url(url) => {
-                let clip = self.reference(url, "clipPath")?;
-                self.clip_path(clip, vp)
-            }
+            ClipPath::Url(url) => self.resourced(url, CLIP_PATH, |w, clip, _| w.clip_path(clip, vp))?,
             _ => {
                 let Region::Fill(rings, even_odd) = geometry::clip_region(self.arena, id, Some(s), vp, None)? else { return None };
                 let name = self.id();
@@ -1027,15 +1060,15 @@ impl<'a> Writer<'a> {
         for filter in filters.iter() {
             match filter {
                 Filter::Url(url) => {
-                    let Some(id) = self.reference(url, "filter") else { return Vec::new() };
-                    if undone(self.arena, id) {
-                        continue;
-                    }
-                    let Some(name) = self.filter(id, Space::of(vp), &m, reach) else { continue };
-                    // (…upright, and so is the region it cuts by: one turned is cut again)
-                    let [_, b, c, ..] = turned(&m);
-                    let clip = if b != 0.0 || c != 0.0 { self.region_clip(id, vp) } else { String::new() };
-                    out.push(filter_attribute(&name) + &clip);
+                    let written = self.resourced(url, FILTER, |w, id, _| {
+                        let name = if undone(w.arena, id) { None } else { w.filter(id, Space::of(vp), &m, reach) }?;
+                        // (…upright, and so is the region it cuts by: one turned is cut again)
+                        let [_, b, c, ..] = turned(&m);
+                        let clip = if b != 0.0 || c != 0.0 { w.region_clip(id, vp) } else { String::new() };
+                        Some(filter_attribute(&name) + &clip)
+                    });
+                    let Some(written) = written else { return Vec::new() };
+                    out.extend(written);
                 }
                 Filter::DropShadow(shadow) => {
                     let (color, alpha) = color(s, &shadow.color);
@@ -1080,12 +1113,13 @@ impl<'a> Writer<'a> {
         if filters.is_empty() {
             return at;
         }
-        let elements = filters.iter().filter_map(|filter| if let Filter::Url(url) = filter { self.referenced(url) } else { None });
+        let reach_of = |url| geometry::with_resource(self.arena, self.svg, url, FILTER, |arena, _, _, n| filter_reach(arena, n).0);
+        let elements = filters.iter().filter_map(|filter| if let Filter::Url(url) = filter { reach_of(url) } else { None });
         // (…how far in the picture a length is at most, whichever way it goes)
         let [a, b, c, d, ..] = at.m;
         let (squares, area) = (a * a + b * b + c * c + d * d, a * d - b * c);
         let scale = ((squares + (squares * squares - 4.0 * area * area).max(0.0).sqrt()) / 2.0).sqrt();
-        let own = crate::canvas_filter::reach(filters) + elements.map(|(_, n)| filter_reach(self.arena, n).0).sum::<f64>();
+        let own = crate::canvas_filter::reach(filters) + elements.sum::<f64>();
         let reach = if own > 0.0 { at.reach + own * scale } else { at.reach };
         At { reach: if reach < MOST_REACH { reach } else { MOST_REACH }, ..at }
     }

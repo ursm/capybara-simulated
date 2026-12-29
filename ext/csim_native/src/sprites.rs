@@ -1,8 +1,9 @@
-// The external documents of the page's `<use>`s (SVG 2 §5.6, §3.1: `sprite.svg#icon`), each by the URL it was fetched from
-// (subresources.rs `use_reference`: the page's own origin's alone) — a document in an arena and with a style engine of its own
-// (svg_image.rs `Styled`), so that its style sheets apply to what is in it and the page's do not (§5.6.1; Chrome, where
-// Firefox has the page's do). What an instance of it holds is the page's to fetch (`sprite_wants`): its `<image>`s, and the
-// documents its own `<use>`s reference. Its text is set in the system's faces.
+// The external documents the page references a piece of (SVG 2 §5.6, §3.1: `sprite.svg#icon`), a `<use>` or a property's `url()` —
+// a clip, a mask, a filter, a marker, a paint server, an `offset-path` (rendered.rs `note_css_documents`) — each by the URL it was
+// fetched from: a document in an arena and with a style engine of its own (svg_image.rs `Styled`), so that its style sheets apply
+// to what is in it and the page's do not (§5.6.1; Chrome, where Firefox has the page's do to a `<use>`'s). What an instance a
+// `<use>` makes of it holds is the page's to fetch (`sprite_wants`): its `<image>`s, and the documents its own `<use>`s reference.
+// Its text is set in the system's faces.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -42,6 +43,15 @@ struct Shelf {
 }
 // A document's URL, and the fragment that names a piece of it.
 type Reference = (String, Option<String>);
+// How a document was asked for, which says whose of those obtained it is told of: a `<use>`'s its own origin's alone; a filter's
+// that, or a `data:` URL's (Filter Effects 1 §12 asks "same-origin"; Chrome and Firefox) — and any other resource's another
+// origin's too that let it be read, asked for with CORS (CSS Masking 1 §5.1, SVG 2 §3.1; Chrome, Firefox its own origin's alone).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum AskedFor {
+    Use,
+    SameOrigin,
+    Cors,
+}
 struct Sprite {
     source: String,
     // Whether anything in it may be fetched.
@@ -49,6 +59,13 @@ struct Sprite {
     // …made as it is asked of, for a viewport of the page's, one for each place it is asked of at once — in the instance of
     // another it leads to: None for one that is no SVG document.
     made: RefCell<Vec<([f64; 2], Option<Styled>)>>,
+}
+impl Sprite {
+    fn of(source: &str) -> Rc<Sprite> {
+        let source = source.trim_start_matches('\u{feff}').to_owned();
+        let leads_on = source.contains("image") || source.contains("use");
+        Rc::new(Sprite { source, leads_on, made: RefCell::default() })
+    }
 }
 impl Sprites {
     fn shelf(&self) -> Option<Rc<Shelf>> {
@@ -95,11 +112,15 @@ struct Wants {
 
 impl RealmArena {
     // The external document `url` obtained `bytes`: what is drawn of it drawn anew.
-    pub(crate) fn sprite_obtained(&mut self, url: String, bytes: &[u8]) {
-        let source = String::from_utf8_lossy(bytes).trim_start_matches('\u{feff}').to_owned();
-        let leads_on = source.contains("image") || source.contains("use");
-        self.sprites.own.documents.borrow_mut().insert(url, Rc::new(Sprite { source, leads_on, made: RefCell::default() }));
+    pub(crate) fn sprite_obtained(&mut self, url: String, source: &str) {
+        let naming = self.css_images.get_mut().naming.remove(&url).unwrap_or_default();
+        self.sprites.own.documents.borrow_mut().insert(url, Sprite::of(source));
+        self.restyled_by_image(naming);
         self.sprites_changed();
+    }
+    // Whether the external document `url` was obtained.
+    pub(crate) fn has_document(&self, url: &str) -> bool {
+        self.sprites.own.documents.borrow().contains_key(url)
     }
     // …and an `<image>` in one, `url`.
     pub(crate) fn sprite_image_obtained(&mut self, url: String, bytes: &[u8]) {
@@ -194,13 +215,34 @@ impl RealmArena {
     }
     // …of the document itself, where it `leads_on` if that is asked.
     fn in_sprite_styled<R>(&self, id: NodeId, n: &NodeData, leads_on: bool, ask: impl FnOnce(&mut Styled, NodeId) -> R) -> Option<R> {
-        let shelf = self.realm_state(n.realm)?.sprites.shelf()?;
+        let shelf = self.shelf_of(n)?;
         if shelf.documents.borrow().is_empty() {
             return None;
         }
-        let reference = self.sprite_reference(id, n)?;
+        self.in_document(&shelf, self.sprite_reference(id, n)?, AskedFor::Use, leads_on, ask)
+    }
+    // …and of the one a property of `from`'s names by `document` and `fragment`, `asked` for so: a `data:` URL's document is there
+    // as it is named.
+    pub(crate) fn in_named_document<R>(&self, from: NodeId, (document, fragment): (&str, &str), asked: AskedFor, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> Option<R>) -> Option<R> {
+        let shelf = self.shelf_of(self.get(from)?)?;
+        if document.starts_with("data:") && !shelf.documents.borrow().contains_key(document) {
+            let (_, bytes) = crate::data_url::process(document).filter(|(mime, _)| crate::mime::is_xml(mime))?;
+            shelf.documents.borrow_mut().insert(document.to_owned(), Sprite::of(&String::from_utf8_lossy(&bytes)));
+        }
+        let reference = (document.to_owned(), Some(fragment.to_owned()));
+        self.in_document(&shelf, reference, asked, false, |styled, target| styled.with_faces(|arena, engine, _| ask(arena, engine, target)))?
+    }
+    fn shelf_of(&self, n: &NodeData) -> Option<Rc<Shelf>> {
+        self.realm_state(n.realm)?.sprites.shelf()
+    }
+    // Whether a document of `url` obtained is one what `asked` for it so is told of.
+    fn told_of(&self, url: &str, asked: AskedFor) -> bool {
+        let own = || ada_url::Url::parse(url, None).is_ok_and(|url| url.origin() == self.location.origin());
+        asked == AskedFor::Cors || (asked == AskedFor::SameOrigin && url.starts_with("data:")) || own()
+    }
+    fn in_document<R>(&self, shelf: &Rc<Shelf>, reference: Reference, asked: AskedFor, leads_on: bool, ask: impl FnOnce(&mut Styled, NodeId) -> R) -> Option<R> {
         let sprite = shelf.documents.borrow().get(&reference.0).filter(|sprite| sprite.leads_on || !leads_on)?.clone();
-        if shelf.followed.borrow().contains(&reference) {
+        if shelf.followed.borrow().contains(&reference) || !self.told_of(&reference.0, asked) {
             return None;
         }
         let viewport = self.window_viewport.size();
@@ -215,7 +257,7 @@ impl RealmArena {
             None => Some(styled.root),
         });
         let answer = styled.as_mut().zip(target).map(|(styled, target)| {
-            let _following = Following::of(&shelf, reference);
+            let _following = Following::of(shelf, reference);
             ask(styled, target)
         });
         sprite.made.borrow_mut().push((viewport, styled));

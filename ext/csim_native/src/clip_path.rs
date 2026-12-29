@@ -17,9 +17,11 @@ use crate::geometry::{box_style, declared_edges, is_boxless, laid, laid_frags, l
 use crate::intersection::intersect;
 use crate::layout::{CLIP_X, CLIP_Y};
 use crate::paint::edges::{sliced, ClipPieces};
-use crate::svg_geometry::{Outline, Shape, Within};
+use crate::sprites::AskedFor;
+use crate::svg_geometry::{external_reference, own_resource, with_external, Outline, Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
+use style::values::computed::url::ComputedUrl;
 use style::values::computed::{Appearance, BorderCornerRadius, Length, LengthPercentage, Position};
 use style::values::generics::basic_shape::{self as generic, FillRule, ShapeBox, ShapeGeometryBox as Reference};
 use style::values::generics::position::PositionOrAuto;
@@ -186,11 +188,11 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
         }
     }
     let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    !path_leaves(arena, id, &s, reference, p, |clip| {
-        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
-        let zoom = f64::from(s.effective_zoom.value());
-        let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], &|| [0.0, 0.0, bw / zoom, bh / zoom])
+    // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
+    let zoom = f64::from(s.effective_zoom.value());
+    let [bx, by, bw, bh] = border;
+    !path_leaves(arena, id, &s, reference, p, &|| [0.0, 0.0, bw / zoom, bh / zoom], |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], bbox)
     })
 }
 
@@ -243,8 +245,8 @@ fn clip_path_leaves(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: 
     let reference = |of: Reference| reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
     // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
     let zoom = f64::from(s.effective_zoom.value());
-    path_region(arena, id, s, reference, |clip| {
-        crate::svg_geometry::clip_path_region(arena, clip, &|| [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
+    path_region(arena, id, s, reference, &|| [0.0, 0.0, bw / zoom, bh / zoom], |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
     })
 }
 
@@ -397,22 +399,30 @@ pub(crate) fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2
     corners.map(|c| c.map(|r| r * f))
 }
 
+// What `take` says of the `<clipPath>` `url` names for `id`, whose bounding box is `bbox` — asked only where it is read, but ahead of
+// going to one of another document, which has nothing of this one's at hand.
+fn of_named<R>(arena: &RealmArena, id: NodeId, url: &ComputedUrl, bbox: &dyn Fn() -> [f64; 4], take: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> R) -> Option<R> {
+    const CLIP: [&str; 1] = ["clipPath"];
+    if external_reference(arena, id, url).is_none() {
+        return own_resource(arena, id, url, &CLIP).map(|(clip, _)| take(arena, clip, bbox));
+    }
+    let bbox = bbox();
+    with_external(arena, id, url, (AskedFor::Cors, &CLIP), |arena, _, clip, _| take(arena, clip, &|| bbox))
+}
 // Whether the `clip-path` of `id`, of style `s`, leaves the point `p`, given its reference boxes in the space `p` is in, and
-// whether a `<clipPath>` it names does. A reference to no `<clipPath>` clips nothing (§5).
+// whether a `<clipPath>` it names does, of its bounding box `bbox`. A reference to no `<clipPath>` clips nothing (§5).
 pub(crate) fn path_leaves(
     arena: &RealmArena,
     id: NodeId,
     s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
     p: [f64; 2],
-    holds: impl Fn(NodeId) -> bool,
+    bbox: &dyn Fn() -> [f64; 4],
+    holds: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> bool,
 ) -> bool {
     match &s.get_svg().clip_path {
         ClipPath::None => true,
-        // (…one into another document, which is not fetched, among them)
-        ClipPath::Url(url) => crate::svg_geometry::url_target(arena, id, url)
-            .filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath"))
-            .is_none_or(holds),
+        ClipPath::Url(url) => of_named(arena, id, url, bbox, holds).unwrap_or(true),
         ClipPath::Box(of) => {
             let (rect, corners) = reference(*of);
             Shape::rounded(rect, corners).holds(p, true)
@@ -432,13 +442,12 @@ pub(crate) fn path_region(
     id: NodeId,
     s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
-    region_of: impl Fn(NodeId) -> Region,
+    bbox: &dyn Fn() -> [f64; 4],
+    region_of: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> Region,
 ) -> Option<Region> {
     match &s.get_svg().clip_path {
         ClipPath::None => None,
-        ClipPath::Url(url) => {
-            crate::svg_geometry::url_target(arena, id, url).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
-        }
+        ClipPath::Url(url) => of_named(arena, id, url, bbox, region_of),
         ClipPath::Box(of) => {
             let (rect, corners) = reference(*of);
             Some(Region::Fill(Shape::rounded(rect, corners).rings(), false))

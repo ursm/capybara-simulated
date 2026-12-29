@@ -14,7 +14,6 @@ use super::edges::{Piece, Rounded};
 use super::effects::{Step, Subject};
 use super::{affine_product, transformed_bounds, Cmd, Group, List, Painter, Svg, IDENTITY};
 use crate::canvas_state::Color;
-use crate::dom::NodeId;
 
 // Whether a box of style `s` is masked.
 pub(super) fn has_mask(s: &ComputedValues) -> bool {
@@ -54,8 +53,8 @@ impl Painter<'_> {
         let (s, m) = (of.s, of.m);
         let svg = s.get_svg();
         let mode = *nth(&svg.mask_mode.0, i);
-        if let Some(mask) = self.mask_element(of.el, &svg.mask_image.0[i]) {
-            return self.paint_mask_element(of, rect, mask, mode);
+        if self.paint_mask_element(of, rect, &svg.mask_image.0[i], mode) {
+            return;
         }
         let image = |p: &mut Self| {
             let under = p.under(Some(&m));
@@ -74,28 +73,35 @@ impl Painter<'_> {
             self.list.group(Group { steps: vec![Step::Luminance], ..Group::of(list, rect) });
         }
     }
-    // The `<mask>` an image of a mask names, where it does: a reference to anything else is an image that is none, and shows
-    // nothing.
-    fn mask_element(&self, el: NodeId, image: &CssImage) -> Option<NodeId> {
-        let CssImage::Url(url) = image else { return None };
-        let id = self.styling_instances(|arena| crate::svg_geometry::url_target(arena, el, url))?;
-        self.arena.get(id).filter(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "mask").map(|_| id)
-    }
-    fn paint_mask_element(&mut self, of: &Subject<'_>, [left, top, w, h]: [f64; 4], mask: NodeId, mode: MaskMode) {
+    // The `<mask>` an `image` of a mask names, where it does, and whether it does: a reference to anything else of the document is
+    // an image that is none, and shows nothing.
+    fn paint_mask_element(&mut self, of: &Subject<'_>, [left, top, w, h]: [f64; 4], image: &CssImage, mode: MaskMode) -> bool {
+        let CssImage::Url(url) = image else { return false };
         let by_alpha = match mode {
             MaskMode::MatchSource => None,
             mode => Some(mode == MaskMode::Alpha),
         };
         // (…of a box of no size, which bounding box units cannot be of, none: the box as it is, in Chrome and Firefox)
-        let units = |name: &str, or: &str| self.arena.get(mask).and_then(|n| n.plain_attr(name)).unwrap_or(or) == "objectBoundingBox";
-        if of.rect[2] <= 0.0 && of.rect[3] <= 0.0 && (units("maskUnits", "objectBoundingBox") || units("maskContentUnits", "userSpaceOnUse")) {
-            let black = self.list.color(Color::of(style::color::AbsoluteColor::BLACK));
-            self.list.cmds.extend([Cmd::Save, Cmd::Matrix(IDENTITY), Cmd::FillRect(black, [0.0, 0.0, w, h]), Cmd::Restore]);
-            return;
+        let sizeless = of.rect[2] <= 0.0 && of.rect[3] <= 0.0;
+        let applied = Subject { bbox: None, ..*of }.applied([left, top], [w, h]);
+        let drawn = self.with_resource(of.el, url, crate::svg_paint::MASK, |arena, engine, mask| {
+            let units = |name: &str, or: &str| arena.get(mask).and_then(|n| n.plain_attr(name)).unwrap_or(or) == "objectBoundingBox";
+            let boxed = units("maskUnits", "objectBoundingBox") || units("maskContentUnits", "userSpaceOnUse");
+            (!(sizeless && boxed)).then(|| crate::svg_paint::mask_document(arena, engine, &applied, mask, by_alpha))
+        });
+        match drawn {
+            None => return false,
+            Some(None) => {
+                let black = self.list.color(Color::of(style::color::AbsoluteColor::BLACK));
+                self.list.cmds.extend([Cmd::Save, Cmd::Matrix(IDENTITY), Cmd::FillRect(black, [0.0, 0.0, w, h]), Cmd::Restore]);
+            }
+            Some(Some(document)) => {
+                let Some(document) = document else { return true };
+                self.list.cmds.push(Cmd::Svg(self.list.svgs.len()));
+                self.list.svgs.push(Svg { document, limit: [0.0, 0.0, w, h], objects: Vec::new() });
+            }
         }
-        let Some(document) = crate::svg_paint::mask_document(self.arena, self.engine, &Subject { bbox: None, ..*of }.applied([left, top], [w, h]), mask, by_alpha) else { return };
-        self.list.cmds.push(Cmd::Svg(self.list.svgs.len()));
-        self.list.svgs.push(Svg { document, limit: [0.0, 0.0, w, h], objects: Vec::new() });
+        true
     }
     // All the paint can reach, in the space `m` maps to the page.
     fn canvas_under(&self, m: &[f64; 6]) -> [f64; 4] {

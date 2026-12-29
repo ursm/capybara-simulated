@@ -46,6 +46,10 @@ impl Pictures {
             Decoded::Broken => None,
         }
     }
+    // The document of the image `url` obtained under `mode`, where that is an SVG one.
+    pub(crate) fn source(&mut self, mode: Mode, url: &str) -> Option<String> {
+        Some(self.decoded(mode, url)?.vector.as_ref()?.source.clone())
+    }
     // Whether it obtained anything.
     pub(crate) fn has(&self, mode: Mode, url: &str) -> bool {
         self.0[usize::from(mode != NO_CORS)].contains_key(url)
