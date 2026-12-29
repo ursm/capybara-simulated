@@ -288,7 +288,8 @@ RSpec.describe 'a pointer that stays' do
     # (…what moves a box with no restyle)
     {
       'a value that sizes its control' => ['field.value = "long".repeat(20)', '<input id=field style="field-sizing: content; width: auto; min-width: 0; font: 20px monospace; padding: 0; border: 0; vertical-align: top" value="x">'],
-      'a counter style'                => ["document.head.insertAdjacentHTML('beforeend', '<style>@counter-style far { system: cyclic; symbols: \"wwwwwwwwwwwwwwwwwwww\"; suffix: \"\" }</style>')", '<span id=field></span>']
+      'a counter style'                => ["document.head.insertAdjacentHTML('beforeend', '<style>@counter-style far { system: cyclic; symbols: \"wwwwwwwwwwwwwwwwwwww\"; suffix: \"\" }</style>')", '<span id=field></span>'],
+      'a shown script taken out'       => ['field.previousSibling.remove()', '<script type=x style="display: inline-block; width: 60px; height: 40px"></script><b id=field style="display: inline-block; width: 1px"></b>']
     }.each do |what, (change, before)|
       it "comes to what #{what} moves there" do
         style '#line { white-space: nowrap; width: 600px; top: 0; left: 0; height: 40px } #field::before { content: counter(n, far); font: 20px monospace } #hit { display: inline-block; width: 60px; height: 40px }'
