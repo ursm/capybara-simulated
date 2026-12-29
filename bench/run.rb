@@ -53,9 +53,9 @@ DRIVERS.each do |d|
   }.compact
   next if runs.empty?
   results[d] = {
-    seconds:  median(runs.map { it[:seconds] }),
+    seconds:  median(runs.map {|run| run[:seconds] }),
     examples: runs.first[:examples],
-    failures: runs.map { it[:failures] }.max
+    failures: runs.map {|run| run[:failures] }.max
   }
 end
 
