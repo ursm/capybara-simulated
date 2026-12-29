@@ -306,7 +306,6 @@ const STEP_SCRIPT: u32 = 1 << 1; // a script's `src` added: prepare it
 const STEP_SHEET: u32 = 1 << 2; // a `<link>`'s or `<style>`'s that selects or obtains its sheet: it follows
 const STEP_NAMED: u32 = 1 << 4; // an `id` or a `name` set: a named property
 const STEP_CANVAS: u32 = 1 << 5; // a canvas's `width` / `height`: its bitmap reset
-const STEP_POSTER: u32 = 1 << 6; // a video's `poster` set, changed or removed: its poster frame obtained anew
 const STEP_DETAILS: u32 = 1 << 7; // a details element's `open` came or went: its toggle, its group closed
 const STEP_DETAILS_NAME: u32 = 1 << 8; // …its `name`
 const STEP_SELECTED: u32 = 1 << 9; // an option's `selected`
@@ -681,6 +680,7 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
         "img" if n.is_html() => key == "src" && value.is_some() || changed && (matches!(key, "src" | "srcset" | "sizes" | "referrerpolicy") || key == "crossorigin" && cors(old) != cors(value)),
         "image" | "feImage" if svg => changed && matches!(qualified(key), "href" | "xlink:href" | "crossorigin"),
         "input" if n.is_html() => changed && matches!(key, "src" | "type" | "crossorigin"),
+        "video" if n.is_html() => key == "poster",
         _ => false,
     };
     if image {
@@ -736,7 +736,6 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     steps |= flag(frame && renavigates, STEP_FRAME_SRC);
     steps |= flag((frame || html && tag == "img") && local == "loading" && !value.is_some_and(|v| crate::image_requests::lazy_state(&String::from_utf16_lossy(v))), STEP_LOADING);
     steps |= flag(local == "src" && (set || (html && tag == "track")), STEP_MEDIA_SRC);
-    steps |= flag(html && tag == "video" && local == "poster", STEP_POSTER);
     // (…its resource's attribute set — to the value it had, too — changed or removed, or its `type` changed — an
     // `<object>`'s only while it has no `data`: HTML's embed setup steps and object processing model run for each)
     let resource = match (tag, local) {

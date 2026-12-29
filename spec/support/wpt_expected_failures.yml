@@ -7648,47 +7648,9 @@ fetch/metadata/generated/element-picture.https.sub.html:
 - sec-fetch-storage-access - source[srcset] - Cross-site, no attributes
 fetch/metadata/generated/element-script.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
-# A poster is there as soon as its video is inserted, so the `poll()` of these returns no promise.
 fetch/metadata/generated/element-video-poster.https.sub.html:
-- sec-fetch-dest
-- sec-fetch-mode
-- sec-fetch-site - Cross-Site -> Cross-Site
-- sec-fetch-site - Cross-Site -> Same Origin
-- sec-fetch-site - Cross-Site -> Same-Site
-- sec-fetch-site - Cross-site
 - sec-fetch-site - HTTPS downgrade-upgrade
-- sec-fetch-site - Same origin
-- sec-fetch-site - Same site
-- sec-fetch-site - Same-Origin -> Cross-Site
-- sec-fetch-site - Same-Origin -> Cross-Site -> Same-Origin redirect
-- sec-fetch-site - Same-Origin -> Same Origin
-- sec-fetch-site - Same-Origin -> Same-Site
-- sec-fetch-site - Same-Origin -> Same-Site -> Same-Origin redirect
-- sec-fetch-site - Same-Site -> Cross-Site
-- sec-fetch-site - Same-Site -> Same Origin
-- sec-fetch-site - Same-Site -> Same-Site
 - sec-fetch-storage-access - Cross-site
-- sec-fetch-storage-access - Same site
-- sec-fetch-user
-fetch/metadata/generated/element-video-poster.sub.html:
-- sec-fetch-dest - Not sent to non-trustworthy cross-site destination
-- sec-fetch-dest - Not sent to non-trustworthy same-origin destination
-- sec-fetch-dest - Not sent to non-trustworthy same-site destination
-- sec-fetch-mode - Not sent to non-trustworthy cross-site destination
-- sec-fetch-mode - Not sent to non-trustworthy same-origin destination
-- sec-fetch-mode - Not sent to non-trustworthy same-site destination
-- sec-fetch-site - HTTPS downgrade (header not sent)
-- sec-fetch-site - HTTPS downgrade-upgrade
-- sec-fetch-site - HTTPS upgrade
-- sec-fetch-site - Not sent to non-trustworthy cross-site destination
-- sec-fetch-site - Not sent to non-trustworthy same-origin destination
-- sec-fetch-site - Not sent to non-trustworthy same-site destination
-- sec-fetch-storage-access - Not sent to non-trustworthy cross-site destination
-- sec-fetch-storage-access - Not sent to non-trustworthy same-origin destination
-- sec-fetch-storage-access - Not sent to non-trustworthy same-site destination
-- sec-fetch-user - Not sent to non-trustworthy cross-site destination
-- sec-fetch-user - Not sent to non-trustworthy same-origin destination
-- sec-fetch-user - Not sent to non-trustworthy same-site destination
 fetch/metadata/generated/element-video.https.sub.html:
 - sec-fetch-storage-access - Cross-site, no attributes
 fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
@@ -9112,15 +9074,9 @@ preload/onerror-event.html:
 - Makes sure that preloaded resources trigger the onerror event
 preload/onload-event.html:
 - Makes sure that preloaded resources trigger the onload event
-preload/prefetch-load-event.html:
-- Prefetch should not block the load event
-- "[harness] TIMEOUT"
 preload/preload-error.sub.html:
-- '404 (fetch): preload events'
-- '404 (image): preload events'
 - '404 (script): preload events'
 - '404 (style): preload events'
-- '404 (xhr): preload events'
 - 'MIME-blocked (script): preload events'
 preload/preload-imagesrcset-no-href.html:
 - Dynamically added preload with imagesrcset (w descriptors) and no href

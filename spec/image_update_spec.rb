@@ -57,6 +57,38 @@ RSpec.describe 'update the image data' do
     expect(s.evaluate_script('log')).to eq(['micro', 't0', 'a load', 'b error'])
   end
 
+  # Chrome 159 and Firefox 162, 2026-12-29: one the page has loaded, which a policy refuses since, is broken at once; one it never
+  # asked for fires its `error` behind the timer.
+  it 'fires the error of a loaded image a policy has come to refuse ahead of a timer set next' do
+    s = image_session(png, small)
+    s.execute_script(<<~JS)
+      window.log = [];
+      window.image = (name, src) => {
+        const img = new Image();
+        img.onload  = () => log.push(`${name} load`);
+        img.onerror = () => log.push(`${name} error`);
+        img.src = src;
+        setTimeout(() => log.push(`${name} t0`), 0);
+        return img;
+      };
+      image('first', '/a.png');
+    JS
+    poll_until { s.evaluate_script('log.length') >= 2 }
+    s.execute_script(<<~JS)
+      log.length = 0;
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content   = "img-src 'none'";
+      document.head.append(meta);
+      log.push(image('loaded', '/a.png').complete);
+    JS
+    poll_until { s.evaluate_script('log.length') >= 3 }
+    expect(s.evaluate_script('log')).to eq([true, 'loaded error', 'loaded t0'])
+    s.execute_script "log.length = 0; image('new', '/b.png')"
+    poll_until { s.evaluate_script('log.length') >= 2 }
+    expect(s.evaluate_script('log')).to eq(['new t0', 'new error'])
+  end
+
   # A fragment parse's image elements are updated as their adoption into the context's document has them: an innerHTML
   # `<img>`, one in a declarative shadow root setHTMLUnsafe attaches, and in an XHTML document an XML fragment's prefixed
   # `<h:img>` — not one in template contents, nor an `<input>` of no image type.

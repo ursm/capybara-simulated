@@ -118,11 +118,17 @@ fn fields_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         [mode, credentials, policy, destination(plan)].iter().filter_map(|t| v8::String::new(scope, t)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
+// The `crossorigin` of `n` a `kind` consumer's request goes by: none an image input's, which has no CORS settings attribute,
+// nor a video's for its poster frame, whose request is of its credentials included whatever the video's data is asked by
+// (HTML's poster frame steps).
+pub(crate) fn crossorigin_of(n: &crate::dom::NodeData, kind: u32) -> Option<&str> {
+    let poster = kind & 0xff == J_IMAGE && n.is_html_named("video");
+    n.plain_attr("crossorigin").filter(|_| !poster && !n.is_html_named("input"))
+}
 // …the plan of it in `realm`: what of the element, its document and the sheet `plan` takes.
 pub(crate) fn plan_in(realm: &crate::dom::RealmArena, kind: u32, el: Option<crate::dom::NodeId>, doc: Option<crate::dom::NodeId>, sheet: Option<&str>) -> u32 {
     let node = el.and_then(|id| realm.get(id));
-    // (…an `<input type=image>`'s request no potential-CORS one: it has no CORS settings attribute)
-    let crossorigin = node.filter(|n| !n.is_html_named("input")).and_then(|n| n.plain_attr("crossorigin"));
+    let crossorigin = node.and_then(|n| crossorigin_of(n, kind));
     // (…the attribute of an element that has one: an `<img>`'s, a `<script>`'s, a `<link>`'s — no media element's, no
     // plugin's, no `<use>`'s, no image input's, no SVG `<image>`'s)
     let referring = match kind & 0xff {

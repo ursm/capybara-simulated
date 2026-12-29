@@ -551,7 +551,21 @@ module Capybara
       # polling changes nothing, so it fails fast via the `wait? = false`
       # synchronize path — the sleep before the next try owing the page the
       # time it stands for (`Browser#retry_wait?`, `#retry_slept`).
-      def wait?               = retry_asked(current_browser, :retry_wait?)
+      # (…asked in the rescue of the try's error, which says what may have kept the element from coming: `HeldBackNote`)
+      def wait?
+        note_held_back_submission $! if $!.is_a?(Capybara::ElementNotFound) && !$!.is_a?(Capybara::Ambiguous)
+        retry_asked(current_browser, :retry_wait?)
+      end
+      # A line more in the message of a failed find, or of a matcher's expectation, right after a click or a key whose form a
+      # browser does not submit, a control of it being invalid: the error Capybara raises, itself.
+      module HeldBackNote
+        attr_writer :held_back
+        def to_s = "#{super}\n#{@held_back}"
+      end
+      private def note_held_back_submission(error)
+        line = current_browser.held_back_submission(error) or return
+        error.extend(HeldBackNote).held_back = line unless error.is_a?(HeldBackNote)
+      end
       # …and whether a modal not raised yet still may be (`Browser#modal_wait?`), the sleep before the next look owing the
       # page as a matcher's does.
       private def modal_wait? = retry_asked(current_browser, :modal_wait?)

@@ -124,6 +124,14 @@ impl RealmArena {
         users.sort_by_key(|id| id.to_f64() as u64);
         users
     }
+    // Whether all there is to fetch for the page's `<use>` `id` is the document `url`, obtained already.
+    pub(crate) fn sprite_leads_nowhere(&self, id: NodeId, url: &str) -> bool {
+        let settled = self.sprites.own.documents.borrow().get(url).is_some_and(|sprite| !sprite.leads_on);
+        if settled {
+            self.sprites.own.users.borrow_mut().remove(&id);
+        }
+        settled
+    }
     // What the instance of the page's `<use>` `id` needs: the document it references, the
     // `<image>`s in it, whatever they are hidden by, and what the `<use>`s in it need alike (Chrome; Firefox fetches the
     // documents of every `<use>` in a document it obtained). Not those of a pattern's or a mask's, nor a `<feImage>`'s (Firefox;
@@ -132,12 +140,7 @@ impl RealmArena {
         let mut wants = Wants::default();
         self.gather_wants(id, &mut wants, &mut FxHashSet::default());
         let mut users = self.sprites.own.users.borrow_mut();
-        let settled = |url: &String| self.sprites.own.documents.borrow().get(url).is_some_and(|sprite| !sprite.leads_on);
-        match &wants.all[..] {
-            [] => users.remove(&id),
-            [Wanted::Document(url)] if settled(url) => users.remove(&id),
-            _ => users.insert(id),
-        };
+        if wants.all.is_empty() { users.remove(&id) } else { users.insert(id) };
         wants.all
     }
     // …those of `id` and all it holds, `seen` the elements of its document referenced already.

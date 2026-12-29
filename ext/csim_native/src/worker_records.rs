@@ -632,6 +632,11 @@ impl WorkerHost {
     fn workers_parked(&self, reading: Vec<i64>) -> bool {
         self.records().map.iter().all(|(h, r)| !r.alive() || (r.idle() && !reading.contains(h)))
     }
+    // #workers_caught_up? -> whether every live worker has run what it was posted, or leaves the window's ticks unanswered
+    // (`lagging`).
+    fn workers_caught_up(&self) -> bool {
+        self.records().map.values().all(|r| !r.alive() || r.idle() || (r.lagging && r.ticks > 0))
+    }
     // #worker_idle_to(handle, window) -> where a quiet poll of its inbox moves its clock to (`Record::idle_to`).
     fn worker_idle_to(&self, handle: i64, window: f64) -> f64 {
         self.with(handle, window, |r| r.idle_to(window))
@@ -1053,6 +1058,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_at_inbox?", method!(WorkerHost::is_at_inbox, 1))?;
     class.define_method("inbox_pending?", method!(WorkerHost::inbox_pending, 0))?;
     class.define_method("sw_parked?", method!(WorkerHost::sw_parked, 1))?;
+    class.define_method("workers_caught_up?", method!(WorkerHost::workers_caught_up, 0))?;
     class.define_method("workers_parked?", method!(WorkerHost::workers_parked, 1))?;
     class.define_method("worker_timers_pending?", method!(WorkerHost::worker_timers_pending, 0))?;
     class.define_method("worker_next_timer", method!(WorkerHost::worker_next_timer, 0))?;
@@ -1143,7 +1149,9 @@ mod tests {
         host.worker_timers_left(1, 0.0, 0);
         assert_eq!(host.lockstep_due(100.0), vec![1]);
         assert_eq!(host.lockstep_due(100.0), vec![1]);
+        assert!(!host.workers_caught_up());
         host.with(1, (), |r| r.lagging = true);
+        assert!(host.workers_caught_up());
         assert_eq!(host.lockstep_next_at(100.0), None);
         // (…each of them: the answer to an earlier tick is none to the last)
         host.worker_timers_left(1, 0.0, 1);

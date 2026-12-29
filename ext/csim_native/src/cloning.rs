@@ -334,8 +334,8 @@ fn copy_of(n: &NodeData) -> (NodeData, u32, Option<Box<[u16]>>, bool) {
         ..NodeData::of_kind(n.kind, n.data.clone())
     };
     // (…an image's data the bindings' to update — an `<img>`, an `<input>` (an image button is one by its type, which
-    // may change), an SVG `<image>`: dom-nodes.js `isImageElement`)
-    let image = n.is_html_named("img") || n.is_html_named("input") || crate::image_requests::is_svg_image(n);
+    // may change), an SVG `<image>`, a `<video poster>`: dom-nodes.js `hasImageRequest`)
+    let image = n.is_html_named("input") || crate::image_requests::is_image_element(n);
     let media = crate::media::is_media(n);
     let bindings = n.kind == NodeKind::Element
         && (n.attributes.iter().any(|(k, _)| bindings_steps(k, media)) || image || n.is_html_named("select"));

@@ -121,6 +121,9 @@ pub(crate) fn judge(consumer: &Consumer<'_>, source: u32, facts: &Facts) -> u32 
             J_IMAGE | J_FONT => true,
             J_PREFETCH => true,
             J_LINK if consumer.obtains == crate::link_resource::OBTAINS_PREFETCH => true,
+            // (…a preload's, whose `error` is a network error's alone in HTML — but a script's, a style sheet's or a font's
+            // of no ok status in Chrome 159 and Firefox 162 both, which part on a fetch's: 2026-12-29)
+            J_LINK if consumer.obtains == crate::link_resource::OBTAINS_PRELOAD && !matches!(consumer.preload_destination, "script" | "style" | "font") => true,
             J_AUDIO | J_VIDEO => status < 400,
             J_CLASSIC_SCRIPT | J_WORKER_IMPORT | J_SHEET | J_CSS_MODULE | J_LINK => (200..=299).contains(&status),
             _ => false,

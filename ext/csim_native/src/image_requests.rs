@@ -1,15 +1,15 @@
 // An image element's image requests (HTML §4.8.4.3 "images processing model") — an `<img>`'s, an SVG `<image>`'s, an
-// `<input type=image>`'s — and "update the image data", the engine's: its current request and its pending one, each its
-// current URL, its state (unavailable, completely available or broken: nothing here is partially available, a resource
-// being decoded whole as it lands) and its image data — the decoded image's size, whether it taints a canvas it is drawn
-// into, the EXIF turn the decode applied, its natural size and its bitmap, which a canvas draws and the painter paints —
-// and the pixel density of its source; which instance of the algorithm was begun last, which alone takes effect at the
-// stable state it awaits; the document's list of available images, which a source in it takes at once; the requests lazy
-// loading puts off until they near the viewport; and the element task each response lands in — as far after its fetch as
-// its server took — which delays its document's load (a load gate: bridge.entry.js `loadGateTask`), fires its `load` or
-// `error` and settles the `decode()`s waiting on it (native-query-shadow.js `settleImageDecodes`). The request itself —
-// a preload's, a controlling service worker's, the network's — is subresource_obtain.rs `obtain_image`'s. Kept per
-// element in the arena (`RealmArena::images`), from its first update.
+// `<input type=image>`'s, a `<video>`'s for its poster frame — and "update the image data", the engine's: its current request
+// and its pending one, each its current URL, its state (unavailable, completely available or broken: nothing here is partially
+// available, a resource being decoded whole as it lands) and its image data — the decoded image's size, whether it taints a
+// canvas it is drawn into, the EXIF turn the decode applied, its natural size and its bitmap, which a canvas draws and the
+// painter paints — and the pixel density of its source; which instance of the algorithm was begun last, which alone takes effect
+// at the stable state it awaits; the document's list of available images, which a source in it takes at once; the requests lazy
+// loading puts off until they near the viewport; and the element task each response lands in — as far after its fetch as its
+// server took — which delays its document's load (a load gate: bridge.entry.js `loadGateTask`), fires its `load` or `error` and
+// settles the `decode()`s waiting on it (native-query-shadow.js `settleImageDecodes`). The request itself — a preload's, a
+// controlling service worker's, the network's — is subresource_obtain.rs `obtain_image`'s. Kept per element in the arena
+// (`RealmArena::images`), from its first update.
 
 use std::sync::Arc;
 
@@ -495,12 +495,21 @@ impl RealmArena {
     }
     // The current request's image data become `data` (none: no image), its natural size laid out by it — and what the
     // element shows moved, its box laid out again before an event a listener reads its size in, in the realm whose tree
-    // it is in.
+    // it is in. (…a video's its poster frame, whose size it lays out while it shows that: media.rs `video_natural_size`)
     fn show(&mut self, id: NodeId, data: Option<&Data>) {
+        if self.get(id).is_some_and(|n| n.is_html_named("video")) {
+            return self.replaced_resized(id);
+        }
         self.set_natural_size(id, data.and_then(|d| d.natural));
         if let Some(cid) = self.get(id).map(|n| n.realm) {
             self.enter(cid).note_shown_changed(1);
         }
+    }
+    // The size of the poster frame of the video `id` (HTML §4.8.12): the image its `poster` obtained — none for one with no
+    // pixels, or none.
+    pub(crate) fn poster_size(&self, id: NodeId) -> Option<[f64; 2]> {
+        let data = self.image(id)?.current.data.as_ref()?;
+        (data.has_pixels() && !data.size.contains(&0)).then(|| data.size.map(f64::from))
     }
     // The EXIF turn its decode applied, which `imageOrientation: "flipY"` undoes (0 for no image).
     pub(crate) fn image_orientation(&self, id: NodeId) -> u8 {
@@ -584,6 +593,8 @@ enum Kind {
     Img,
     SvgImage,
     InputImage,
+    // (…a video, for its poster frame)
+    Poster,
 }
 fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
     if n.is_html_named("img") {
@@ -592,6 +603,8 @@ fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
         Some(Kind::InputImage)
     } else if is_svg_image(n) {
         Some(Kind::SvgImage)
+    } else if n.is_html_named("video") {
+        Some(Kind::Poster)
     } else {
         None
     }
@@ -600,9 +613,9 @@ fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
 pub(crate) fn is_svg_image(n: &crate::dom::NodeData) -> bool {
     n.kind == crate::dom::NodeKind::Element && n.ns == web_atoms::ns!(svg) && matches!(&*n.local_name, "image" | "feImage")
 }
-// Whether an element is one of the image elements.
+// Whether an element is one of the image elements — a video where it has a `poster`.
 pub(crate) fn is_image_element(n: &crate::dom::NodeData) -> bool {
-    kind_of(n).is_some()
+    kind_of(n).is_some_and(|kind| kind != Kind::Poster || n.plain_attr("poster").is_some())
 }
 // Whether an `<img>` "uses srcset or picture": it has a `srcset`, or its parent is a `<picture>`.
 pub(crate) fn uses_srcset_or_picture(arena: &RealmArena, id: NodeId) -> bool {
@@ -611,7 +624,7 @@ pub(crate) fn uses_srcset_or_picture(arena: &RealmArena, id: NodeId) -> bool {
 }
 // The source the element's own attribute names, as the first steps of "update the image data" take it: an `<img>`'s
 // `src` where it uses no `srcset` or `<picture>` (none where it does), an SVG `<image>`'s `href` — its XLink one where it
-// has none (SVG 2: an empty `href` still wins, as in Chrome and Firefox) — an `<input type=image>`'s `src`.
+// has none (SVG 2: an empty `href` still wins, as in Chrome and Firefox) — an `<input type=image>`'s `src`, a video's `poster`.
 fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     let n = arena.get(id)?;
     match kind {
@@ -619,6 +632,7 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
         // (…a `<feImage>`'s of an element of its document none: the painter draws that, svg_paint.rs `fe_image`)
         Kind::SvgImage => n.svg_href().filter(|href| &*n.local_name == "image" || crate::svg_geometry::own_fragment(arena, id, href).is_none()).map(str::to_owned),
         Kind::InputImage => n.plain_attr("src").map(str::to_owned),
+        Kind::Poster => n.plain_attr("poster").map(str::to_owned),
     }
 }
 // …and "selecting an image source" at the stable state: an `<img>`'s picture's selected `<source>`'s candidates, or its
@@ -672,12 +686,14 @@ const MADE: u32 = 8;
 // a clone, `host` the steps its request is made by (subresource-host.js):
 //   - an `<img>` that names no source of its own and uses no `srcset` or `<picture>` drops what it has at once — its
 //     requests aborted, the current one broken with no URL: Chrome and Firefox read `complete` and a 0 `naturalWidth`
-//     right after `src` is emptied or removed (csim-bench img13 `i5`);
+//     right after `src` is emptied or removed (csim-bench img13 `i5`) — as a video does whose `poster` is;
 //   - a source of its own in the list of available images is taken at once: the current request completely available
 //     with that entry's data, its URL set and its `load` fired as an element task (`take_available`) — an `<img>`'s just made
 //     (`MADE`) in a `<picture>` or with a `srcset` too, where that is the source it selects: `complete` right after an
 //     `innerHTML` or a `cloneNode()`, where HTML awaits the stable state (Chrome 159 and Firefox 162, 2026-12-28; the two part
 //     on a `<source>`'s, and on an element made before its source was set);
+//   - one of that list the document's Content Security Policy has come to refuse is broken at once, its `error` an element
+//     task's queued now (Chrome 159 and Firefox 162, 2026-12-29: `complete`, and its `error` ahead of a timer set next);
 //   - else the stable state is awaited (a microtask), where only the last instance begun takes effect (`stable_state`).
 fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
@@ -713,8 +729,8 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let arena = crate::dom::realm(scope, cid);
     let source = own_source(arena, id, kind);
     let url = source.as_deref().filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, s));
-    if kind == Kind::Img && source.as_deref().is_none_or(str::is_empty) && !uses_srcset_or_picture(arena, id) {
-        // (…an `<img>` that never had a source has nothing to drop, nor an `error` to fire: it stays as it was made)
+    if matches!(kind, Kind::Img | Kind::Poster) && source.as_deref().is_none_or(str::is_empty) && !uses_srcset_or_picture(arena, id) {
+        // (…one that never had a source has nothing to drop, nor an `error` to fire: it stays as it was made)
         if arena.image(id).is_none() && source.is_none() {
             return;
         }
@@ -727,10 +743,11 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             return;
         }
     }
+    let refused = url.as_ref().is_some_and(|url| lists_one_refused(crate::dom::realm(scope, cid), cid, id, url.href()));
     let r = crate::dom::realm(scope, cid).image_mut(id);
     r.update += 1;
     let update = r.update;
-    if flags & STABLE != 0 {
+    if flags & STABLE != 0 || refused {
         stable_state(scope, cid, id, update, host);
         return;
     }
@@ -751,6 +768,10 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn available(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: Mode, url: &str, host: v8::Local<'_, v8::Function>) -> Option<Data> {
     let data = loaded(scope, cid, mode, url, host)?;
     crate::csp::image_shared(scope, cid, url).then_some(data)
+}
+// …whether it is in the list, and refused.
+fn lists_one_refused(arena: &RealmArena, cid: i32, id: NodeId, url: &str) -> bool {
+    !arena.csp.is_empty() && arena.available_images.get(cid, cors_mode(arena, id), url).is_some() && crate::csp::image_refused(arena, url)
 }
 fn loaded(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: Mode, url: &str, host: v8::Local<'_, v8::Function>) -> Option<Data> {
     let arena = crate::dom::realm(scope, cid);
@@ -850,9 +871,10 @@ fn run_stable_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     stable_state(scope, cid, id, update, host);
     crate::csp::asked_from(crate::dom::realm(scope, cid), None);
 }
-// The element's CORS mode, as the list of available images keys it: its `crossorigin` state.
+// The element's CORS mode, as the list of available images keys it: its `crossorigin` state (subresource_plan.rs
+// `crossorigin_of`).
 fn cors_mode(arena: &RealmArena, id: NodeId) -> Mode {
-    cors_state(arena.get(id).and_then(|n| n.plain_attr("crossorigin")))
+    cors_state(arena.get(id).and_then(|n| crate::subresource_plan::crossorigin_of(n, crate::subresource_judge::J_IMAGE)))
 }
 pub(crate) fn cors_state(crossorigin: Option<&str>) -> Mode {
     match crossorigin {
@@ -1457,6 +1479,10 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             data.is_some()
         }
     };
+    // (…a poster frame's no event of its video's: HTML's steps fire none)
+    if crate::dom::dom(scope).arena.get(id).and_then(kind_of) == Some(Kind::Poster) {
+        return;
+    }
     settle_decodes(scope, el, loaded, "");
     let ty = v8::String::new(scope, if loaded { "load" } else { "error" }).map_or_else(|| v8::undefined(scope).into(), Into::into);
     let no = v8::Boolean::new(scope, false).into();
@@ -1476,7 +1502,8 @@ fn settle_decodes(scope: &mut v8::PinScope<'_, '_>, el: v8::Local<'_, v8::Value>
 // delaying the load no more, broken on an element task with no event, as Firefox has it, where Chrome fires `error`. An
 // instance whose stable state has not come has made no request yet: it goes on to its `load` or its `error` as it would —
 // Chrome and Firefox, with a real image, for an `src` set, a node inserted or a `document.write` in the same task as the
-// `stop()` (rvfn x_real_*, 2026-11-06).
+// `stop()` (rvfn x_real_*, 2026-11-06). (…and what its `<use>`s, its links and its media elements fetch:
+// subresource_obtain.rs `landings_stop`)
 fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
@@ -1500,7 +1527,8 @@ fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
         }
     }
     stopped.retain(|&(id, load)| arena.image_request_live(id, load));
-    rv.set_uint32(stopped.len() as u32);
+    let uses = crate::subresource_obtain::landings_stop(scope, cid);
+    rv.set_uint32((stopped.len() + uses) as u32);
     for (id, load) in stopped {
         queue_task(scope, id, load, Task::Cancelled, 0.0);
     }
@@ -1524,22 +1552,8 @@ impl crate::dom::RealmArena {
 // 162, 2026-12-28).
 fn complete_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return rv.set_bool(false) };
-    let complete = crate::dom::dom(scope).arena.image_complete(id) || selects_the_shown_again(scope, id) || refuses_one_it_has(scope, id) || nothing_comes(scope, id);
+    let complete = crate::dom::dom(scope).arena.image_complete(id) || selects_the_shown_again(scope, id) || nothing_comes(scope, id);
     rv.set_bool(complete);
-}
-// …or an update awaited is of an image the document's list has and its Content Security Policy has come to refuse, broken from the
-// start: its `error` to come still (Chrome 159 and Firefox 162, 2026-12-29).
-fn refuses_one_it_has(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {
-    let arena = &crate::dom::dom(scope).arena;
-    let Some((cid, kind)) = arena.get(id).and_then(|n| Some((n.realm, kind_of(n)?))) else { return false };
-    if arena.realm_state(cid).is_none_or(|st| st.csp.is_empty()) || !arena.image(id).is_some_and(ImageRequest::updating) || uses_srcset_or_picture(arena, id) {
-        return false;
-    }
-    let (mode, Some(doc)) = (cors_mode(arena, id), crate::dom::node_document(scope, id)) else { return false };
-    let arena = crate::dom::realm(scope, cid);
-    let source = own_source(arena, id, kind).filter(|s| !s.is_empty());
-    let Some(url) = source.and_then(|s| arena.parse_document_url(doc, &s)) else { return false };
-    arena.available_images.get(cid, mode, url.href()).is_some() && crate::csp::image_refused(arena, url.href())
 }
 fn nothing_comes(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {
     let doc = crate::dom::node_document(scope, id);

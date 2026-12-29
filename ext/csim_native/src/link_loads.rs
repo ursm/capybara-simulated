@@ -131,6 +131,8 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     if !crate::dom::dom(scope).arena.is_connected(el) {
         return Ok(());
     }
+    // (…what it prefetched before given up)
+    crate::subresource_obtain::landing_dropped(scope, cid, el);
     // What the link obtains, and whether it fetches at all (link_resource.rs `link_plan`): nothing for a disabled one, a
     // modulepreload's or a preload's whose `media` does not match (until a change of it does), a preload's whose `as`
     // names no preload destination, one with no `href`; a modulepreload whose `as` names no module fails without a
@@ -216,11 +218,10 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     }
     // (…a style sheet that blocks scripts blocks them until its task has run)
     let blocking = crate::script_lists::sheet_queued(realm(scope, cid), cid, el, true, delay);
-    // (…none the document's load waits for of a preload or a modulepreload: HTML "A user agent must not delay the load event
-    // for this link type" — Chrome and Firefox `load … pre:l`, csim-bench rv-r13-probe `r3_pre2`, `r3_mpreload`; a style
-    // sheet's holding it however late it is — one whose server takes its time too: HTML "delay the load event" until it is
-    // processed, WPT html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html)
-    let delays_load = stylesheet || (!preload && !modulepreload);
+    // (…none the document's load waits for of a preload, a modulepreload or a prefetch: HTML "A user agent must not delay
+    // the load event for this link type" — Chrome and Firefox `load … pre:l`, csim-bench rv-r13-probe `r3_pre2`,
+    // `r3_mpreload`; a style sheet's holding it however late it is — one whose server takes its time too: HTML "delay the
+    // load event" until it is processed, WPT html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html)
     let holds = fetch.is_some();
     let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch };
     let owned = load.fetch.is_some();
@@ -228,7 +229,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // (…a task, not a microtask, whatever its delay: a parse-time microtask checkpoint would fire its `load` mid-parse —
     // before the rest of the document, the element its sheet styles, was parsed (render-blocking
     // script-inserted-stylesheet-link))
-    steps.push(if delays_load { Action::QueueGated(el, id, delay, holds) } else { Action::Queue(id, delay) });
+    steps.push(if stylesheet { Action::QueueGated(el, id, delay, holds) } else { Action::Queue(id, delay) });
     Ok(())
 }
 
@@ -381,8 +382,8 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
     Ok(())
 }
 // A link's load task, its fetch in: what is left of its `@import`s' servers' time, in ms — its `load` once its whole import
-// tree is in — or none, its event fired, or none to fire (a disconnected link's, a superseded preload's, a prefetch a
-// service worker answers).
+// tree is in — or none, its event fired, or none to fire (a disconnected link's, a superseded preload's, a prefetch's that
+// a service worker answers, or whose server took its time: subresource_obtain.rs `link_from_network`).
 fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, load: &LinkLoad, steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
     if !crate::dom::dom(scope).arena.is_connected(el) {
         return Ok(None);

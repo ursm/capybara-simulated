@@ -380,6 +380,8 @@ fn initiator_of(realm: &crate::dom::RealmArena, kind: u32, nid: Option<crate::do
     Some(match kind & 0xff {
         J_IMAGE if node.is_some_and(|n| n.is_html_named("input")) => "input",
         J_IMAGE if node.is_some_and(|n| &*n.local_name == "image") => "image",
+        // (…a poster frame's: Chrome's, resource-timing/initiator-type/video.html, where Firefox says `img`)
+        J_IMAGE if node.is_some_and(|n| n.is_html_named("video")) => "video",
         J_IMAGE => "img",
         J_CLASSIC_SCRIPT | crate::subresource_plan::J_MODULE_SCRIPT => "script",
         // (…a media element's data, the element's own fetch)

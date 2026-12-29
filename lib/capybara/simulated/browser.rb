@@ -252,6 +252,7 @@ module Capybara
         # `current_url` read after the action returns the pre-action URL
         # instead of the navigated-to one (Avo filter `encoded_filters`).
         @action_url_baseline          = nil
+        @held_back                    = nil
         # Cookies are origin-shared in real browsers — the Driver injects
         # the jars so aux windows (per-window VMs) see the same auth state
         # as the primary. Tests without a Driver (gem-internal callers)
@@ -613,6 +614,7 @@ module Capybara
       # HTML's source snapshot params of no source document — and a window's opener's as it opened it otherwise; `replace`
       # its history handling "replace", another window's `location.replace()`'s)
       def visit(url, referer: nil, referrer_policy: nil, initiator: nil, user_activated: initiator.nil?, replace: false)
+        @held_back = nil
         # (…no Referer for a driver-initiated visit — address-bar semantics, site 'none' — one of no `referer` but an
         # `initiator` referred as that document refers: navigate.rs `Machine::new`)
         # (…one to a fragment of the page's document navigated in it, no request made — HTML "navigate", the realm's to say:
@@ -2022,6 +2024,7 @@ module Capybara
       # reset by `navigate` so a stale baseline can't leak across a document
       # boundary.
       def mark_action_baseline
+        @held_back = nil
         note_url_changes
         @action_url_baseline = page_url
         # A NEW user action makes the previous action's intermediate-URL chain
@@ -2165,16 +2168,20 @@ module Capybara
           follow_hyperlink(followed) if followed
         end
       end
-      # The work the handlers of the click that planned the navigation `pending` queued — an analytics flush timer's POST — run
-      # before it, a download they planned begun: the navigation to make then. None where a task of that work began another,
-      # which ended this one (HTML "set the ongoing navigation"; Chrome 159 ends `setTimeout(() => location = '/a');
-      # link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes a document of both), or planned a
-      # reload or a traversal — but where it followed a link in its turn, that one's, no more work run: an interval that clicks
-      # a link and outlasts its own delay has the next click due at every step, each ending the navigation before (Chrome gets
-      # to the link's page, Firefox never does).
+      # What the handlers of the click that planned the navigation `pending` queued and is due — a `setTimeout(…, 0)`'s POST — run
+      # before it, a download they planned begun: the navigation to make then, its request made at the time of the click as
+      # Chrome 159 and Firefox 162 make it (2026-12-29), a later timer run only as its server takes its time. None where a task
+      # of that work began another, which ended this one (HTML "set the ongoing navigation"; Chrome 159 ends `setTimeout(() =>
+      # location = '/a'); link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes a document of both),
+      # or planned a reload or a traversal — but where it followed a link in its turn, that one's, no more work run: an interval
+      # that clicks a link and outlasts its own delay has the next click due at every step, each ending the navigation before
+      # (Chrome gets to the link's page, Firefox never does).
       private def drain_work_of(pending)
-        tick_real_time(drain: false)
+        @runtime.run_loop_step(0, SETTLE_MAX_ITER_TASKS)
+        run_posted_workers
+        drain_async_channels
         consume_pending_download
+        invalidate_find_cache
         if @session_history.page_navigation_ongoing?(pending['ongoing'].to_i)
           # (…its document asked already where another window's was made meanwhile: `ask_of_page_plan`)
           pending.merge('prompted' => @runtime.call('takenNavigationAsked')) if own_planned.nobits?(Native::OWN_RELOAD)
@@ -2182,6 +2189,15 @@ module Capybara
           consume_planned_traversal
           @runtime.call('takePendingNavigation')
         end
+      end
+      # …and what the page's workers were posted by then run: a worker runs beside its page, a message's `fetch` sent though the
+      # page goes on at once (Chrome 159 and Firefox 162) — each to its inbox's end, or to where it waits on another: a
+      # bounded wait, none for one that has outlasted one already.
+      private def run_posted_workers
+        return if @workers.empty?
+
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + WORKER_ROUND_TRIP_BUDGET
+        Simulated.pause WORKER_GVL_YIELD until @worker_host.workers_caught_up? || worker_awaits_worker? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       end
       # A hyperlink's new window (HTML "follow the hyperlink" with a target that names none): named by its target but
       # for `_blank` — a second link of the name navigates the window the first opened — with the opener `opener` says
@@ -3149,6 +3165,25 @@ module Capybara
         end
       end
 
+      # A submission the last action asked for held back by a control that does not validate, in the document of realm `realm` —
+      # with the window it acted in (`in_window`) and whatever error is being rescued, `$!`, one of before it.
+      def submission_held_back(realm)
+        @held_back = [realm, @top_realm_id, $!]
+      end
+      # …and the line that tells a test whose wait fails as `error` of it, nil for none: the test did nothing since on the page
+      # (`mark_action_baseline`: it waits for the answer, else it went on with the page), whose window and document are the
+      # same, the form and the control in it still, invalid still, and not submitted by a script meanwhile (dom-nodes.js
+      # `heldBackSubmission`).
+      def held_back_submission(error)
+        return unless @held_back
+
+        realm, window, earlier = @held_back
+        return if window != @top_realm_id || error.equal?(earlier) || !(realm.zero? || @runtime.frame_realm_alive?(realm))
+
+        # (…on one line, whatever the page's own message is)
+        @runtime.realm_call(realm, 'heldBackSubmission')&.split&.join(' ')
+      end
+
       # Capybara's question as a matcher's try fails (`Driver#wait?`): whether to try again (`polling?`) — and, where it
       # will, what the sleep before the next try owes the page, which a browser's lives through. A try that moved no time
       # since the matcher looked (its find) or last slept left the page where it was, so the next would read it
@@ -4061,8 +4096,11 @@ module Capybara
       # (…a mode's verdicts judged against `client_url`'s origin, a worker script's 'same-origin')
       # An element's GET of `url` (a script inserted, a `<link>` that is no sheet, a hint) as its node document — realm
       # `realm` — requests it, as the engine's `plan` of it says (`request_of_plan`): `rack_fetch`'s answer — a CORS
-      # request where its `crossorigin` makes it one.
-      def subresource_fetch(url, realm, plan)
+      # request where its `crossorigin` makes it one — the time its server took counted where it lands that much later
+      # (`counted_fetch`).
+      def subresource_fetch(url, realm, plan, counted: false)
+        return counted_fetch { subresource_fetch(url, realm, plan) } if counted
+
         mode, credentials, policy, dest, headers = request_of_plan(plan)
         client = client_for(realm, policy)
         rack_fetch('GET', url, '', headers, 'follow', mode, ua_headers: PREFETCH_HEADERS, credentials: credentials, referrer_policy: client[:policy], referrer: client[:referrer], client_url: client[:url], dest: dest,
@@ -4147,16 +4185,17 @@ module Capybara
       # (…an element's of the document of realm `realm`, its request the engine's `plan` of it — subresource_plan.rs — its
       # mode as it says, no-cors too, and its destination — referred by `referrer` where it names one of its own: a CSS
       # image's, its sheet's location)
-      # (…`counted` one landing as long after its fetch began as its server took: a track's, a CSS image's)
-      def resource_timing_fetch(url, realm, plan, referrer = nil, counted: false)
+      # (…each landing as long after its fetch began as its server took: `counted_fetch`)
+      def resource_timing_fetch(url, realm, plan, referrer = nil)
         key = resolve_against_current(url.to_s)
         return nil unless key.is_a?(String)
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
         client = client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer)
-        # (…and an image's — a poster's, a background's — or a track's its body, whatever type it is served as, which no
-        # browser goes by; its bytes as they came, which a text body would mangle — an opaque response's too, which it shows)
-        body  = %w[image track].include?(dest.to_s)
-        fetch = -> {
+        # (…and an image's — a background's, an SVG `<use>`'s document — or a track's its body, whatever type it is served as,
+        # which no browser goes by; its bytes as they came, which a text body would mangle — an opaque response's too, which it
+        # shows)
+        body = %w[image track].include?(dest.to_s)
+        counted_fetch {
           result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                               credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                               initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: body)
@@ -4167,7 +4206,6 @@ module Capybara
           end
           meta
         }
-        counted ? counted_fetch(&fetch) : fetch.call
       end
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the

@@ -23,7 +23,7 @@ module Capybara
         'externalAsset'                => lambda {|b, r|
           b.planned_external_asset(r['url'], r['document'], r['realm'], r['plan'], r['referrer'], since: r['since'], waits: r['waits'] != false)
         },
-        'subresourceFetch'             => ->(b, url, realm, plan) { b.subresource_fetch(url, realm.to_i, plan) },
+        'subresourceFetch'             => ->(b, url, realm, plan, counted) { b.subresource_fetch(url, realm.to_i, plan, counted: counted) },
         'assetDocumentStarted'         => ->(b) { b.asset_document_started },
         # fetch(…, {keepalive}) — dispatched on a detached host thread, its answer delivered as it comes (Browser#keepalive_answered).
         'keepaliveStart'               => ->(b, request, body) { b.keepalive_start(request, body) },
@@ -57,6 +57,8 @@ module Capybara
         'frameUnloaded'                => ->(b, realm, traversable, id) { b.frame_document_unloaded(realm.to_i, traversable.to_i, id.to_i); nil },
         'setTimersActive'              => ->(b, active) { b.timers_active = !!active; nil },
         'navigationTurnQueued'         => ->(b) { b.navigation_turn_queued = true; nil },
+        # A submission a user's click or key asked of a form in realm `realm`, held back by a control of it.
+        'submissionHeldBack'           => ->(b, realm) { b.submission_held_back(realm.to_i); nil },
         'getDocumentCookie'            => ->(b, url, context) { b.document_cookie(url.to_s, context) },
         'setDocumentCookie'            => ->(b, cookie, url, context) { b.write_document_cookie(cookie.to_s, url.to_s, context); nil },
         # (…testdriver's `delete_all_cookies`: spec/wpt/resources/testdriver.js)
@@ -195,7 +197,7 @@ module Capybara
         'webFontFetch'                 => ->(b, url, realm, referrer, policy) { b.web_font_fetch(url, realm.to_i, referrer, policy) },
         'fontFetchStart'               => ->(b, url, realm, referrer, policy, id) { b.font_fetch_start(url, realm.to_i, referrer, policy, id) },
         'fontFileKnown'                => ->(b, url, realm, referrer, policy) { b.font_file_known(url, realm.to_i, referrer, policy)&.first },
-        'resourceTimingFetch'          => ->(b, url, realm, plan, referrer, counted) { b.resource_timing_fetch(url, realm.to_i, plan, referrer, counted: counted == true) },
+        'resourceTimingFetch'          => ->(b, url, realm, plan, referrer) { b.resource_timing_fetch(url, realm.to_i, plan, referrer) },
         'takeModuleRt'                 => ->(b) { b.take_module_rt },
         'fontFileFromBytes'            => ->(b, bytes) { b.font_file_from_bytes(bytes) },
         'imageFetch'                   => ->(b, url, realm, plan) { b.image_fetch(url, plan, realm: realm) },

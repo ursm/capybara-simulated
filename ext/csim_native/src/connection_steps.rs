@@ -21,7 +21,7 @@ pub(crate) const CONNECT_OPTION: u32 = 1;
 pub(crate) const CONNECT_SELECT: u32 = 1 << 1;
 pub(crate) const CONNECT_DIALOG: u32 = 1 << 2;
 pub(crate) const CONNECT_SELECTEDCONTENT: u32 = 1 << 3;
-pub(crate) const CONNECT_MEDIA: u32 = 1 << 4;
+pub(crate) const CONNECT_PLUGIN: u32 = 1 << 4;
 pub(crate) const CONNECT_USE: u32 = 1 << 5;
 pub(crate) const CONNECT_SCRIPT: u32 = 1 << 6;
 pub(crate) const CONNECT_LINK: u32 = 1 << 7;
@@ -55,7 +55,7 @@ pub(crate) fn connection_steps(n: &NodeData) -> u32 {
         "select" => CONNECT_SELECT,
         "dialog" if n.plain_attr("open").is_some() => CONNECT_DIALOG,
         "selectedcontent" => CONNECT_SELECTEDCONTENT,
-        "video" | "audio" | "embed" | "object" => CONNECT_MEDIA,
+        "embed" | "object" => CONNECT_PLUGIN,
         "link" => CONNECT_LINK,
         "source" => CONNECT_SOURCE,
         "base" => CONNECT_BASE,

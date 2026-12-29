@@ -711,6 +711,10 @@ Firefox 162, but for those that give a date:
   has them in the order they were inserted; and a frame's document that a `javascript:` URL's string replaces as it loads fires no
   `load` (`javascript_url_frame_spec.rb`; 2026-12-28).
 - An `<img>` whose request is refused is `complete` before its `error` is fired (`image_update_spec.rb`; 2026-12-28).
+- An `<img>` set to a URL its document has loaded, which a policy has come to refuse since, fires `error`, where HTML takes it from
+  the list of available images and asks no policy (`image_update_spec.rb`; 2026-12-29).
+- A preload of a script, a style sheet or a font answered with a status that is not ok fires `error`, where HTML has a network
+  error alone do so (whatwg/html#1142; `async_subresources_spec.rb`; 2026-12-29).
 - A request let go of before its response, that of an image given another `src` too, has a Resource Timing entry
   (`resource_timing_spec.rb`; 2026-12-28).
 - As the system focus leaves a window, its focused element has its `change`, `blur` and `focusout` before the Window's `blur`, and

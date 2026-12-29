@@ -100,6 +100,10 @@
   navigates a frame to in the task that leaves the page is requested too.
 - A page's form submitted after a link into a new window or a frame asks `beforeunload` before the document of that one is made.
 - A form into a new `noopener` window sends the Referer of when the task that submitted it ended.
+- **A link clicked is requested at once**: up to 100 ms of the page's timers ran first, so one that navigated elsewhere meanwhile had
+  the link never requested, and a poller ran a tenth of a second more than in a browser.
+- **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
+  its message: the field and its validation message.
 
 ### Network
 
@@ -109,6 +113,12 @@
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 - So has a style sheet's import, a CSS image, and an image a service worker was asked for.
+- **A `<video poster>` loads as an image does**, and the document an SVG `<use>` references beside the page: the page's timers run while
+  the app works on them, and the `load` of a page that has one waits for it. A poster is one request with an `<img>` or a CSS image of
+  its URL, and a `<use>` fires `load` and `error`, as in Chrome.
+- **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
+  response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- The Resource Timing entry of a video's, an audio's or a text track's file ends when its response does.
 - **An `https:` page's requests to an `http:` host are mixed content**, as in Chrome and Firefox: an image, an audio or a video is
   asked for over `https:`, and a script, a style sheet, a frame's document, a `fetch()` or an image of a `srcset` is refused — or
   asked for over `https:` too where the page's policy has `upgrade-insecure-requests`. Hosts of this machine (`localhost`,
@@ -123,7 +133,8 @@
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
-- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`.
+- An image a content security policy refuses, or whose URL has none, is `complete` before its `error`. One the page had loaded before
+  the policy came fires it ahead of a timer set after its `src`.
 - An image a CSS rule asks for takes its server's time on the page's clock while the page's timers go on.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
