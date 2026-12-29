@@ -49,4 +49,55 @@ RSpec.describe 'a preload’s destination' do
     loads = ['bad data error', *%w[barrier fetch font later print same].map {|n| "#{n} load" }]
     expect([got.sort, requested.sort]).to eq([loads, %w[/barrier /fetch /font /later /print /same]])
   end
+
+  # …and so does one whose `type` names none of its destination's MIME types the browser reads ("matches"), until a change of
+  # it does — which a change from one that matched asks for nothing (Chrome 159; Firefox 162 too).
+  it 'fetches one of a `type` its destination has, and not again as that changes' do
+    requested = []
+    types     = {
+      'image/png' => 'image', 'image/unknown' => 'image', 'font/ttf' => 'font', 'font/none' => 'font', 'text/javascript1.5' => 'script', 'text/foo' => 'script',
+      'text/css' => 'style', 'text/plain' => 'style', 'text/vtt' => 'track', 'nonsense' => 'fetch'
+    }
+    page      = types.map {|type, as| "<link rel=preload as=#{as} type='#{type}' href='/#{type}'>" }.join
+    s         = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8>#{page}<body>"]] if env['PATH_INFO'] == '/'
+
+      requested << env['PATH_INFO'].delete_prefix('/')
+      [200, {'content-type' => 'text/plain'}, ['x']]
+    })
+    s.visit '/'
+    fetched = %w[font/ttf image/png nonsense text/css text/javascript1.5 text/vtt]
+    expect(poll_until { requested.size == fetched.size }).to be true
+    expect(requested.sort).to eq(fetched)
+    s.execute_script(<<~JS)
+      const at = (type) => document.querySelector(`[type="${type}"]`);
+      at('image/png').type = 'image/gif';
+      at('text/css').removeAttribute('type');
+      at('font/none').type = 'font/woff2';
+      at('text/foo').removeAttribute('type');
+    JS
+    expect(poll_until { s.evaluate_script('0') && requested.size == fetched.size + 2 }).to be true
+    expect(requested.last(2)).to eq(%w[font/none text/foo])
+  end
+
+  # A preload of an image with an `imagesrcset` fetches the source that selects, with an `href` or none.
+  it 'fetches the image its `imagesrcset` selects' do
+    requested = []
+    s         = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, [<<~HTML]] if env['PATH_INFO'] == '/'
+        <!doctype html><meta charset=utf-8>
+        <link rel=preload as=image href="/default" imagesrcset="/200 200w, /400 400w, /800 800w" imagesizes=400px>
+        <link rel=preload as=image imagesrcset="/x1 1x, /x2 2x">
+        <link rel=preload as=image href="/x1b" imagesrcset="/x2b 2x">
+        <link rel=preload as=fetch href="/fetch" imagesrcset="/not 1x">
+        <link rel=preload as=fetch imagesrcset="/not 1x"><body>
+      HTML
+
+      requested << env['PATH_INFO']
+      [200, {'content-type' => 'text/plain'}, ['x']]
+    })
+    s.visit '/'
+    expect(poll_until { requested.size == 4 }).to be true
+    expect(requested).to eq(%w[/400 /x1 /x1b /fetch])
+  end
 end

@@ -30,7 +30,7 @@ pub(crate) fn picture_source(arena: &RealmArena, img: NodeId, media_matches: &dy
 }
 // A `type` naming an image format the decoder reads (image_decode.rs: as Chrome, no TIFF or HEIF), told apart from the
 // `image/bogus` a page uses to force the fallback.
-fn decodable_image_type(t: &str) -> bool {
+pub(crate) fn decodable_image_type(t: &str) -> bool {
     let t = t.to_ascii_lowercase();
     matches!(
         t.strip_prefix("image/").unwrap_or(""),
@@ -151,27 +151,36 @@ fn with_auto(sizes: &str, width: f64) -> String {
 // largest — with its density. None where it names nothing.
 pub(crate) fn select(arena: &RealmArena, img: NodeId, media_matches: &dyn Fn(&str) -> bool, source_size: &dyn Fn(&str) -> f64) -> Option<(String, f64)> {
     let node = arena.get(img)?;
+    // (…a preload's `<link>`: its `imagesrcset`'s and `imagesizes`', over its `href` — HTML "create link options from element")
+    if node.is_html_named("link") {
+        return choose(node.plain_attr("href"), node.plain_attr("imagesrcset"), true, &|| source_size(node.plain_attr("imagesizes").unwrap_or("")));
+    }
     let picked = picture_source(arena, img, media_matches);
     let (srcset, sizes) = match picked.and_then(|s| arena.get(s)) {
         Some(s) => (s.plain_attr("srcset"), s.plain_attr("sizes")),
         None => (node.plain_attr("srcset"), node.plain_attr("sizes")),
     };
-    let src = node.plain_attr("src");
+    // (…`auto` the image's laid-out width where it has a box — HTML: "the concrete object size's width" — which only a
+    // resumed lazy load is chosen after: image_requests.rs `resume`)
+    choose(node.plain_attr("src"), srcset, picked.is_none(), &|| {
+        let auto = allows_auto_sizes(arena, img);
+        let laid = auto.then(|| crate::geometry::rendered_box(arena, img)).flatten().map(|b| b[2]).filter(|w| *w > 0.0);
+        let sizes = sizes.unwrap_or(if auto { "auto" } else { "" });
+        laid.map_or_else(|| source_size(sizes), |width| source_size(&with_auto(sizes, width)))
+    })
+}
+// …of the candidates of `srcset`, `size` their source size, and `src`, which joins those of its own element's (`joins`).
+fn choose(src: Option<&str>, srcset: Option<&str>, joins: bool, size: &dyn Fn() -> f64) -> Option<(String, f64)> {
     let mut candidates = parse_srcset(srcset.unwrap_or(""));
     if candidates.is_empty() {
         return src.map(|s| (s.to_owned(), 1.0));
     }
     if candidates.iter().any(|c| c.width.is_some()) {
-        // (…`auto` the image's laid-out width where it has a box — HTML: "the concrete object size's width" — which only a
-        // resumed lazy load is chosen after: image_requests.rs `resume`)
-        let auto = allows_auto_sizes(arena, img);
-        let laid = auto.then(|| crate::geometry::rendered_box(arena, img)).flatten().map(|b| b[2]).filter(|w| *w > 0.0);
-        let sizes = sizes.unwrap_or(if auto { "auto" } else { "" });
-        let size = laid.map_or_else(|| source_size(sizes), |width| source_size(&with_auto(sizes, width)));
+        let size = size();
         for c in &mut candidates {
             c.density = c.width.map_or(c.density, |width| f64::from(width) / size);
         }
-    } else if picked.is_none() && !candidates.iter().any(|c| c.density == 1.0) {
+    } else if joins && !candidates.iter().any(|c| c.density == 1.0) {
         if let Some(src) = src.filter(|s| !s.is_empty()) {
             candidates.push(Candidate { url: src, density: 1.0, width: None });
         }

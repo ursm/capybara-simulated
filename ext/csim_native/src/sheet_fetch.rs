@@ -718,9 +718,9 @@ fn preloaded_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
         }
         return Ok(Some(Sheet::none(url)));
     };
-    let facts = resp.facts();
-    let verdict = judge_sheet(scope, cid, env, owner, &facts, SRC_NETWORK, &|| resp.body().to_vec());
-    let text = (verdict & V_OK != 0).then(|| decode(scope, cid, env, url, resp.body(), resp.header("content-type").unwrap_or(""), owner, environment));
+    let (facts, body) = (resp.facts(), resp.body(scope));
+    let verdict = judge_sheet(scope, cid, env, owner, &facts, SRC_NETWORK, &|| body.to_vec());
+    let text = (verdict & V_OK != 0).then(|| decode(scope, cid, env, url, &body, resp.header("content-type").unwrap_or(""), owner, environment));
     let location = if resp.url().is_empty() { url.to_owned() } else { resp.url().to_owned() };
     let mut sheet = Sheet::of_verdict(verdict, text, location);
     sheet.policy = resp.header("referrer-policy").map(str::to_owned);

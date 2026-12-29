@@ -120,6 +120,11 @@
   its URL, and a `<use>` fires `load` and `error`, as in Chrome.
 - **A `<link rel=prefetch>` loads beside the page** as well, its `load` or `error` and its Resource Timing entry coming with the
   response, and no longer holds the page's `load`. A preload of an image or a `fetch` answered with an error status fires `load`.
+- **The `Link` headers of a page's response are followed**: what one names with `rel=preload` — Rails sends one for each
+  `stylesheet_link_tag` and `javascript_include_tag` — `prefetch` or `modulepreload` is requested before the page is parsed, once,
+  and used by what asks for it.
+- A `<link rel=preload>` with a `type` its `as` does not have is not fetched, one with an `imagesrcset` fetches the source that
+  selects, with no `href` too, and a change of its `type` does not fetch it again.
 - **A `<link rel=preload>` loads beside the page**: its server's time passed inside the append. A script, a style sheet, a font, an
   image, a `fetch()` or an `XMLHttpRequest` that asks for it meanwhile waits for it, one request made, though its response says
   `no-store` — two links of one URL make one too. (One a service worker answers itself still has its time pass inside the append.)

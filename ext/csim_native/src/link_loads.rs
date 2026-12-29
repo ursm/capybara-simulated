@@ -31,7 +31,7 @@ const FLUSH_TIMING: u32 = 2;
 const END_BLOCK: u32 = 3;
 const QUEUE: u32 = 4;
 const QUEUE_GATED: u32 = 5;
-enum Action {
+pub(crate) enum Action {
     Fire(NodeId, bool),
     Rebuild,
     FlushTiming,
@@ -66,7 +66,10 @@ struct Task {
     // (…an owner's: one `LinkLoads::owners` may supersede)
     owned: bool,
     step: Step,
+    // (…a `Link` header's link, in no document: what keeps its element till then — link_header.rs)
+    held: Option<Held>,
 }
+type Held = v8::cppgc::Persistent<crate::node_handle::NodeHandle>;
 enum Step {
     // A link's load task.
     Link(Box<LinkLoad>),
@@ -115,22 +118,24 @@ fn link_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope);
     let mut steps = Vec::new();
-    if link_begin(scope, cid, host, el, false, &mut steps).is_ok() {
+    if !crate::dom::dom(scope).arena.is_connected(el) || link_begin(scope, cid, host, el, false, None, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
     }
 }
 // …a `<link rel=preload>`'s the parser inserts, its fetch planned alone — none for any other element.
 pub(crate) fn preload_inserted(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
     let preload = |n: &crate::dom::NodeData| n.is_html_named("link") && crate::token_list::link_types(n.plain_attr("rel").unwrap_or("")) & crate::token_list::LINK_PRELOAD != 0;
-    if !realm(scope, cid).get(el).is_some_and(preload) {
+    if !realm(scope, cid).get(el).is_some_and(preload) || !crate::dom::dom(scope).arena.is_connected(el) {
         return Ok(());
     }
-    link_begin(scope, cid, host, el, true, &mut Vec::new())
+    link_begin(scope, cid, host, el, true, None, &mut Vec::new())
 }
-fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, steps: &mut Vec<Action>) -> Result<(), Terminated> {
-    if !crate::dom::dom(scope).arena.is_connected(el) {
-        return Ok(());
-    }
+// …and the steps of a link a `Link` header has (link_header.rs), of the element `el` made for it, `held`, which no document
+// has: its resource obtained as a `<link>`'s is, no event told of it.
+pub(crate) fn header_link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, (el, held): (NodeId, Held), steps: &mut Vec<Action>) -> Result<(), Terminated> {
+    link_begin(scope, cid, host, el, false, Some(held), steps)
+}
+fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, mut held: Option<Held>, steps: &mut Vec<Action>) -> Result<(), Terminated> {
     // (…what it prefetched before given up)
     crate::subresource_obtain::landing_dropped(scope, cid, el);
     // What the link obtains, and whether it fetches at all (link_resource.rs `link_plan`): nothing for a disabled one, a
@@ -142,7 +147,8 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // event fired — Firefox 162; Chrome 159 fires `error`)
     let plan = crate::link_resource::link_plan_here(scope, cid, el);
     let doc = crate::node_handle::node_document_of(scope, el);
-    if (plan.verdict != PLAN_FAIL && plan.verdict != PLAN_FETCH) || !names_a_url(scope, cid, doc, el) {
+    let href = href_of(scope, cid, el, &plan);
+    if (plan.verdict != PLAN_FAIL && plan.verdict != PLAN_FETCH) || !names_a_url(scope, doc, href.as_deref()) {
         if let Some(loads) = loads_of(realm(scope, cid), cid) {
             loads.owners.remove(&el);
         }
@@ -158,7 +164,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     let kind = crate::subresource_judge::J_LINK | (plan.obtains << 8);
     let planned = crate::subresource_plan::plan_in(realm(scope, cid), kind, Some(el), doc, None);
     let arena = realm(scope, cid);
-    let (href, attr_integrity) = arena.get(el).map_or((None, None), |n| (n.plain_attr("href").map(str::to_owned), n.plain_attr("integrity").map(str::to_owned)));
+    let attr_integrity = arena.get(el).and_then(|n| n.plain_attr("integrity")).map(str::to_owned);
     let integrity = if stylesheet { crate::sheet_fetch::owner_integrity(arena, el) } else { attr_integrity.clone().unwrap_or_default() };
     // A preload's fetch is one its consumers may need before its task runs: planned now, its entry in its document's map
     // pending — a consumer that finds it runs it then — the task its event's alone, as the preload's fetch begins as its
@@ -215,7 +221,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
             }
             None => None,
         };
-        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::ModulePreload(gid) });
+        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::ModulePreload(gid), held: held.take() });
         steps.push(Action::Queue(id, 0.0));
         if !stylesheet {
             return Ok(());
@@ -230,7 +236,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     let holds = fetch.is_some();
     let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch };
     let owned = load.fetch.is_some();
-    let id = queue_task(scope, cid, Task { el, blocking, owned, step: Step::Link(Box::new(load)) });
+    let id = queue_task(scope, cid, Task { el, blocking, owned, step: Step::Link(Box::new(load)), held });
     // (…a task, not a microtask, whatever its delay: a parse-time microtask checkpoint would fire its `load` mid-parse —
     // before the rest of the document, the element its sheet styles, was parsed (render-blocking
     // script-inserted-stylesheet-link))
@@ -279,7 +285,7 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
         if blocking != 0 {
             steps.push(Action::EndBlock(el, blocking));
         }
-        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::Style(ok) });
+        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::Style(ok), held: None });
         steps.push(Action::QueueGated(el, id, 0.0, false));
     }
     Ok(())
@@ -293,7 +299,7 @@ fn queue_imports(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, due: f6
     if blocking != 0 {
         crate::script_lists::sheet_queued(realm(scope, cid), cid, el, true, due);
     }
-    let id = queue_task(scope, cid, Task { el, blocking, owned: true, step: Step::Imports });
+    let id = queue_task(scope, cid, Task { el, blocking, owned: true, step: Step::Imports, held: None });
     steps.push(Action::QueueGated(el, id, due, true));
 }
 
@@ -328,7 +334,7 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Func
     crate::sheet_fetch::forget_flight(scope, cid, host, task.el)
 }
 fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, id: u32, task: Task, steps: &mut Vec<Action>) -> Result<(), Terminated> {
-    let Task { el, blocking, step, .. } = task;
+    let Task { el, blocking, step, held, .. } = task;
     let connected = |scope: &mut v8::PinScope<'_, '_>| crate::dom::dom(scope).arena.is_connected(el);
     match step {
         Step::Link(load) => {
@@ -339,7 +345,7 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
                 None => true,
             };
             let imports = if landed {
-                link_task(scope, cid, host, el, &load, steps)?
+                link_task(scope, cid, host, el, (&load, held.is_some()), steps)?
             } else {
                 steps.push(Action::Fire(el, false));
                 None
@@ -376,14 +382,17 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
             };
             if due > 0.0 {
                 if let Some(loads) = loads_of(realm(scope, cid), cid) {
-                    loads.tasks.insert(id, Task { el, blocking, owned: false, step: Step::ModulePreload(gid) });
+                    loads.tasks.insert(id, Task { el, blocking, owned: false, step: Step::ModulePreload(gid), held });
                 }
                 steps.push(Action::Queue(id, due));
                 return Ok(());
             }
             let ok = gid.is_some_and(|gid| crate::module_map::preload_loaded(scope, cid, gid));
-            if connected(scope) {
+            let connected = connected(scope);
+            if connected || held.is_some() {
                 steps.push(Action::FlushTiming);
+            }
+            if connected {
                 steps.push(Action::Fire(el, ok));
             }
         }
@@ -393,10 +402,10 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
 // A link's load task, its fetch in: what is left of its `@import`s' servers' time, in ms — its `load` once its whole import
 // tree is in — or none, its event fired, or none to fire (a disconnected link's, though a style sheet's fetch, begun, files
 // its entry: Chrome 159 and Firefox 162; a superseded preload's, a prefetch's that
-// a service worker answers, or a hint's whose server took its time: subresource_obtain.rs `link_from_network`, `run_preload`).
-fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, load: &LinkLoad, steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
+// a service worker answers, a `Link` header's (`header`), or a hint's whose server took its time: subresource_obtain.rs `link_from_network`, `run_preload`).
+fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, (load, header): (&LinkLoad, bool), steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
     let connected = crate::dom::dom(scope).arena.is_connected(el);
-    if !connected && load.fetch.is_none() {
+    if !connected && !header && load.fetch.is_none() {
         return Ok(None);
     }
     if load.preload_plan.is_some() && crate::subresource_obtain::link_preload_id(realm(scope, cid), el) != load.preload_plan {
@@ -441,10 +450,18 @@ fn as_it_begins(scope: &mut v8::PinScope<'_, '_>, cid: i32, planned: u32, el: No
     let now = crate::subresource_plan::plan_in(realm(scope, cid), kind, Some(el), doc, None);
     (planned & !PLAN_REQUEST) | (now & PLAN_REQUEST)
 }
-// Whether the `href` of the link `el`, of node document `doc`, names a URL.
-fn names_a_url(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: Option<NodeId>, el: NodeId) -> bool {
-    let href = realm(scope, cid).get(el).and_then(|n| n.plain_attr("href")).unwrap_or("").to_owned();
-    doc.is_none_or(|doc| crate::dom::dom(scope).arena.parse_document_url(doc, &href).is_some())
+// What the link `el` of `plan` names: its `href` — an image's preload's the source it selects of its `imagesrcset` and that
+// (HTML `preload`: "selecting an image source from a source set").
+fn href_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, plan: &Plan) -> Option<String> {
+    let n = realm(scope, cid).get(el)?;
+    if plan.preload_destination == Some("image") && n.plain_attr("imagesrcset").is_some() {
+        return crate::image_requests::select_source(scope, cid, el).map(|(url, _)| url);
+    }
+    n.plain_attr("href").map(str::to_owned)
+}
+// Whether `href`, of a link of node document `doc`, names a URL.
+fn names_a_url(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&str>) -> bool {
+    doc.is_none_or(|doc| crate::dom::dom(scope).arena.parse_document_url(doc, href.unwrap_or("")).is_some())
 }
 // The URL a link's `href` names, parsed relative to its node document `doc` — the value as it is where it parses to none.
 fn url_of(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&str>) -> String {
@@ -481,7 +498,7 @@ fn ids_value<'s>(scope: &mut v8::PinScope<'s, '_>, ids: &[u32]) -> v8::Local<'s,
     let items: Vec<v8::Local<v8::Value>> = ids.iter().map(|&id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
     v8::Array::new_with_elements(scope, &items).into()
 }
-fn steps_value<'s>(scope: &mut v8::PinScope<'s, '_>, steps: &[Action]) -> v8::Local<'s, v8::Value> {
+pub(crate) fn steps_value<'s>(scope: &mut v8::PinScope<'s, '_>, steps: &[Action]) -> v8::Local<'s, v8::Value> {
     let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(steps.len() * 3);
     let number = |scope: &mut v8::PinScope<'s, '_>, n: u32| -> v8::Local<'s, v8::Value> { v8::Integer::new_from_unsigned(scope, n).into() };
     for step in steps {

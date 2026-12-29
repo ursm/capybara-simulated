@@ -637,10 +637,9 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
 }
 // …and "selecting an image source" at the stable state: an `<img>`'s picture's selected `<source>`'s candidates, or its
 // own `srcset`'s, over its `src` (image_source.rs `select`, a `media` and a `sizes` judged on its realm's viewport) — with
-// the pixel density of the one chosen — the others' own.
+// the pixel density of the one chosen — an image's preload's `<link>`'s `imagesrcset`'s — the others' own.
 pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<(String, f64)> {
-    let kind = crate::dom::realm(scope, cid).get(id).and_then(kind_of)?;
-    if kind != Kind::Img {
+    if let Some(kind) = crate::dom::realm(scope, cid).get(id).and_then(kind_of).filter(|kind| *kind != Kind::Img) {
         return own_source(crate::dom::realm(scope, cid), id, kind).map(|s| (s, 1.0));
     }
     // (…again once a face its `sizes` was measured without, an `lh`'s, is told)

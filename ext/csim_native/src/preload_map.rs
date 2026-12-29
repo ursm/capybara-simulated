@@ -7,6 +7,8 @@
 // available"). Kept in the arena (`RealmArena::preloads`) until it is consumed, or its document
 // goes or loads anew (`forget_preloads`).
 
+use std::borrow::Cow;
+
 use crate::dom::{member, NodeId, RealmArena};
 use crate::subresource_plan::PLAN_REQUEST;
 
@@ -48,7 +50,22 @@ pub(crate) struct Response {
     redirected: bool,
     tainted: bool,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body: Body,
+}
+// …its body: its bytes, or the text the host answered, whose UTF-8 they are — a script's the string the isolate holds
+// (subresource_obtain.rs `held_text_in`), which its consumer compiles as it is.
+#[derive(Clone)]
+pub(crate) enum Body {
+    Bytes(Vec<u8>),
+    Text(v8::Global<v8::Value>),
+}
+impl Body {
+    fn bytes(&self, scope: &mut v8::PinScope<'_, '_>) -> Cow<'_, [u8]> {
+        match self {
+            Body::Bytes(bytes) => Cow::Borrowed(bytes),
+            Body::Text(text) => Cow::Owned(v8::Local::new(scope, text).to_rust_string_lossy(scope).into_bytes()),
+        }
+    }
 }
 
 impl Key {
@@ -73,8 +90,14 @@ impl Response {
             ..Default::default()
         }
     }
-    pub(crate) fn into_body(self) -> Vec<u8> {
+    pub(crate) fn into_body(self) -> Body {
         self.body
+    }
+    pub(crate) fn into_bytes(self, scope: &mut v8::PinScope<'_, '_>) -> Vec<u8> {
+        match self.body {
+            Body::Bytes(bytes) => bytes,
+            body => body.bytes(scope).into_owned(),
+        }
     }
 }
 
@@ -209,22 +232,22 @@ pub(crate) fn response_of(scope: &mut v8::PinScope<'_, '_>, resp: Option<v8::Loc
             redirected: flag(scope, "redirected"),
             tainted: flag(scope, "tainted"),
             headers,
-            body,
+            body: Body::Bytes(body),
         })
     })
 }
 impl Response {
     // …one of a body alone, its facts none kept: an asset's cached before they were.
-    pub(crate) fn of_body(body: Vec<u8>) -> Response {
+    pub(crate) fn of_body(body: Body) -> Response {
         Response { status: 200, status_text: String::new(), kind: "basic".to_owned(), url: String::new(), redirected: false, tainted: false, headers: Vec::new(), body }
     }
     // …its body replaced: an asset's, whose facts the cache keeps beside it.
-    pub(crate) fn with_body(self, body: Vec<u8>) -> Response {
+    pub(crate) fn with_body(self, body: Body) -> Response {
         Response { body, ..self }
     }
     // (…its body's bytes, and whether it is opaque: what its integrity is checked against)
-    pub(crate) fn body(&self) -> &[u8] {
-        &self.body
+    pub(crate) fn body(&self, scope: &mut v8::PinScope<'_, '_>) -> Cow<'_, [u8]> {
+        self.body.bytes(scope)
     }
     pub(crate) fn opaque(&self) -> bool {
         self.kind == "opaque"
@@ -258,7 +281,8 @@ pub(crate) fn preloaded<'s>(
     let doc = crate::dom::realm(scope, cid).realm_document(cid)?;
     let plan = crate::subresource_plan::request_bits(&request.mode, &request.credentials);
     let Taken { response, wait } = consume(scope, cid, (doc, &request.url, &request.destination, plan), &request.integrity, host).ok()??;
-    let Some(r) = response else { return Some((v8::null(scope).into(), wait)) };
+    let Some(mut r) = response else { return Some((v8::null(scope).into(), wait)) };
+    let body = std::mem::replace(&mut r.body, Body::Bytes(Vec::new())).bytes(scope).into_owned();
     let obj = v8::Object::new(scope);
     let headers = v8::Object::new(scope);
     for (name, value) in &r.headers {
@@ -273,7 +297,7 @@ pub(crate) fn preloaded<'s>(
         ("redirected", v8::Boolean::new(scope, r.redirected).into()),
         ("tainted", v8::Boolean::new(scope, r.tainted).into()),
         ("headers", headers.into()),
-        ("body_bytes", crate::blob_data::byte_array(scope, r.body)),
+        ("body_bytes", crate::blob_data::byte_array(scope, body)),
     ];
     for (name, value) in fields {
         let Some(name) = v8::String::new(scope, name) else { continue };

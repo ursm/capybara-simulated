@@ -11,7 +11,7 @@
 
 use crate::dom::{member, realm, realm_id, register, NodeId, RealmArena};
 use crate::font_files::Terminated;
-use crate::preload_map::Taken;
+use crate::preload_map::{Body, Taken};
 use crate::resource_timing::WorkerLeg;
 use crate::subresource_judge::Facts;
 use crate::subresource_plan::{destination, fields, plan_in, J_TIMED};
@@ -349,11 +349,11 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
         // (…one still to come lands with it)
         if wait > 0.0 {
             let tainted = response.as_ref().is_some_and(|response| css_image_tainted(&r, &response.facts()));
-            let image = response.and_then(|response| decode_image(response.body()));
+            let image = response.and_then(|response| decode_image(&response.body(scope)));
             crate::image_requests::css_image_coming(scope, host, (cid, mode, r.url), image, (tainted, 0.0), None, wait);
             return Ok(());
         }
-        response.map(crate::preload_map::Response::into_body)
+        response.map(|response| response.into_bytes(scope))
     } else {
         let args = request_args(scope, &r);
         match asked_worker(scope, host, &r, &args)? {
@@ -451,7 +451,8 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, (cid, el, doc): (i32, NodeId, N
     }
     if let Some(Taken { response, wait }) = preloaded(scope, host, &r)? {
         let facts = response.as_ref().map(crate::preload_map::Response::facts).unwrap_or_default();
-        return timed_obtained(scope, host, &r, response.as_ref().map(crate::preload_map::Response::body), &facts, None, wait);
+        let body = response.map(|response| response.into_bytes(scope));
+        return timed_obtained(scope, host, &r, body.as_deref(), &facts, None, wait);
     }
     if code & 15 == crate::subresources::SAME_ORIGIN_REFUSED {
         file(scope, host, &r, Answered::Network(None))?;
@@ -874,7 +875,7 @@ pub(crate) fn font_fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: 
     if let Some(Taken { response, wait }) = preloaded(scope, host, &r)? {
         let Some(response) = response else { return Ok(FontFlight::answered(None, r, wait)) };
         let facts = response.facts();
-        let body = response.into_body();
+        let body = response.into_bytes(scope);
         if judge(&consumer, SRC_NETWORK | empty(&body), &facts) & V_OK == 0 {
             return Ok(FontFlight::answered(None, r, wait));
         }
@@ -1293,8 +1294,8 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         let ok = link_verdict(scope, &r, &facts, SRC_ASSET | no_body, bytes.or(body), "no-cors", ("", destination));
         // (…the body the cache holds: its bytes, where they are not its text's UTF-8)
         let held = match (bytes, body) {
-            (Some(b), _) => view_bytes(scope, b),
-            (None, Some(t)) => Some(t.to_rust_string_lossy(scope).into_bytes()),
+            (Some(b), _) => view_bytes(scope, b).map(Body::Bytes),
+            (None, Some(t)) => Some(Body::Text(v8::Global::new(scope, t))),
             (None, None) => None,
         };
         let response = match (crate::preload_map::response_of(scope, meta), held) {
@@ -1319,10 +1320,11 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         file(scope, host, &r, answered)?;
         None
     };
-    if let Some(resp) = response.as_ref().filter(|_| destination == "script") {
-        report_hash(scope, &r, &facts, 0, resp.body());
+    if let Some(resp) = response.as_ref().filter(|_| destination == "script" && reports_hash(scope, &r)) {
+        let body = resp.body(scope);
+        report_hash(scope, &r, &facts, 0, &body);
     }
-    let response = response.filter(|resp| !crate::integrity::integrity_refuses(resp.body(), &r.integrity, resp.opaque()));
+    let response = response.filter(|resp| r.integrity.is_empty() || !crate::integrity::integrity_refuses(&resp.body(scope), &r.integrity, resp.opaque()));
     let arena = realm(scope, r.cid);
     let due_at = arena.event_loop.now() + wait;
     let key = r.doc.map(|doc| crate::preload_map::Key::new(doc, &r.url, destination, r.plan));
@@ -1382,7 +1384,7 @@ fn link_sheet(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function
     let owner = crate::sheet_fetch::Owner { id: el, doc: r.doc };
     if let Some(preloaded) = crate::sheet_fetch::owner_preload(scope, cid, host, owner, &r.url, r.plan)? {
         let Some(resp) = preloaded else { return Ok(false) };
-        let body = if r.integrity.is_empty() { Vec::new() } else { resp.body().to_vec() };
+        let body = if r.integrity.is_empty() { Vec::new() } else { resp.body(scope).into_owned() };
         return Ok(link_verdict_of(scope, r, &resp.facts(), SRC_NETWORK, &body, "no-cors", ("", "")));
     }
     let (answer, leg) = crate::sheet_fetch::worker_answer(scope, cid, host, &r.url, r.plan, &r.integrity, None, Some(owner), false)?;
@@ -1550,9 +1552,15 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
     if let Some(Taken { response, wait }) = crate::preload_map::consume(scope, cid, (doc, &r.url, "script", plan), &r.integrity, host)? {
         let landed = match response {
             Some(resp) => {
-                let v = classic_verdict(scope, cid, &r, &resp.facts(), SRC_NETWORK, resp.body());
+                let judged_by_bytes = !r.integrity.is_empty() || reports_hash(scope, &r);
+                let bytes = if judged_by_bytes { resp.body(scope).into_owned() } else { Vec::new() };
+                let v = classic_verdict(scope, cid, &r, &resp.facts(), SRC_NETWORK, &bytes);
                 let content_type = resp.header("content-type").unwrap_or("").to_owned();
-                classic_answer(scope, cid, &r, (v, content_type, None), (true, Some(resp.into_body()), None))
+                let body = match resp.into_body() {
+                    Body::Bytes(bytes) => (true, Some(bytes), None),
+                    Body::Text(text) => (false, None, Some(text)),
+                };
+                classic_answer(scope, cid, &r, (v, content_type, None), body)
             }
             None => classic_answer(scope, cid, &r, (0, String::new(), None), (false, None, None)),
         };
@@ -1818,7 +1826,7 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     if let Some(Taken { response, wait }) = preloaded {
         let consumer = Consumer { kind: J_IMAGE, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(plan).0, quirks: false };
         let verdict = response.as_ref().map_or(0, |r| judge(&consumer, SRC_NETWORK, &r.facts()));
-        let decoded = response.filter(|_| verdict & V_OK != 0).and_then(|r| decode_image(r.body()));
+        let decoded = response.filter(|_| verdict & V_OK != 0).and_then(|r| decode_image(&r.body(scope)));
         crate::image_requests::land_decoded(scope, r.load, decoded, verdict & V_CROSS_ORIGIN != 0, wait);
         return;
     }

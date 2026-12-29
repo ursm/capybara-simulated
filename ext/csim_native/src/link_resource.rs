@@ -2,11 +2,11 @@
 // resource", by its link types): the engine's plan of a link's load, and its verdict on the response — its load's steps
 // link_loads.rs's, its fetch subresource_obtain.rs's.
 
-use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_MEDIA_SKIPPED};
+use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_SKIPPED};
 use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
-    crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op);
+    crate::dom::register(scope, ns, "linkSkipped", link_skipped_op);
 }
 
 // What a link's load does (`link_plan`): nothing — no fetch, no event; fail at once — its `error`, no fetch; or fetch.
@@ -48,10 +48,12 @@ pub(crate) fn link_destination(obtains: u32, module: Option<&'static str>, prelo
 // sheet whose `type` names no styling language no sheet (HTML `rel=stylesheet`: "If the type attribute is present ...
 // the user agent must not fetch", Chrome and Firefox no event at all — rv-r13-probe `s4_badtype`); a
 // modulepreload or a preload whose `media` does not match obtains nothing — a preload until a change of it matches (the
-// element's `STATE_LINK_MEDIA_SKIPPED`, which `linkMediaSkipped` reads: HTML `rel=preload`'s "previously not obtained
-// due to the media attribute not matching the environment, is changed or removed"), a modulepreload not then either,
+// element's `STATE_LINK_SKIPPED`, which `linkSkipped` reads: HTML `rel=preload`'s "previously not obtained
+// due to the media attribute not matching the environment, is changed or removed"), and so one whose `type` names none of its
+// destination's (`matches_destination`) — a modulepreload not then either,
 // whose appropriate times name no `media` change (Firefox 162 alike; Chrome 158 fetches a lone one, and neither a style
-// sheet's — measured 2026-12-11); a preload whose `as` names no preload destination nothing; one with no `href` nothing;
+// sheet's — measured 2026-12-11); a preload whose `as` names no preload destination nothing; one with no `href` nothing — but an image's preload with an
+// `imagesrcset`;
 // a modulepreload whose `as` names a destination no module is fails without a fetch; anything else fetches.
 pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl FnOnce(&str) -> bool) -> Plan {
     let none = Plan { verdict: PLAN_NONE, obtains: 0, module_destination: None, preload_destination: None };
@@ -73,11 +75,13 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     let as_value = n.plain_attr("as").unwrap_or("");
     let module_destination = if module { crate::script::modulepreload_destination(as_value) } else { None };
     let preload_destination = if preload { crate::script::preload_destination(as_value) } else { None };
-    let href = n.plain_attr("href").is_some_and(|h| !h.is_empty());
-    let skipped = (module || preload) && !stylesheet && !media_matched;
-    let owed = preload && !media_matched;
+    let named = |attr: &str| n.plain_attr(attr).is_some_and(|value| !value.is_empty());
+    let href = named("href") || (preload_destination == Some("image") && named("imagesrcset"));
+    let typed = preload_destination.is_none_or(|d| matches_destination(n.plain_attr("type").unwrap_or(""), d));
+    let skipped = (module || preload) && !stylesheet && !(media_matched && typed);
+    let owed = preload && skipped;
     if let Some(n) = arena.get_mut_quietly(id) {
-        n.state = if owed { n.state | STATE_LINK_MEDIA_SKIPPED } else { n.state & !STATE_LINK_MEDIA_SKIPPED };
+        n.state = if owed { n.state | STATE_LINK_SKIPPED } else { n.state & !STATE_LINK_SKIPPED };
     }
     let verdict = if skipped || (preload && preload_destination.is_none()) || obtains == 0 || !href {
         PLAN_NONE
@@ -88,6 +92,28 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     };
     Plan { verdict, obtains, module_destination, preload_destination }
 }
+
+// Whether a preload's `type` matches its `destination` (HTML "matches", §4.6.7 `preload`): none, one of a `fetch`'s, or a MIME
+// type of that destination's the engine reads.
+fn matches_destination(ty: &str, destination: &str) -> bool {
+    if ty.is_empty() || destination.is_empty() {
+        return true;
+    }
+    let Some(essence) = crate::mime::parse(ty).map(|m| m.essence) else { return false };
+    match destination {
+        "font" => FONT_TYPES.contains(&essence.as_str()),
+        "image" => crate::image_source::decodable_image_type(&essence),
+        "script" => crate::script::is_javascript_mime(&essence),
+        "style" => essence == "text/css",
+        _ => essence == "text/vtt",
+    }
+}
+// …the font MIME types (MIME Sniffing) of the formats font_files.rs reads.
+const FONT_TYPES: [&str; 16] = [
+    "application/font-cff", "application/font-off", "application/font-sfnt", "application/font-ttf", "application/font-woff", "application/vnd.ms-opentype",
+    "application/x-font-opentype", "application/x-font-otf", "application/x-font-truetype", "application/x-font-ttf", "font/collection", "font/otf", "font/sfnt",
+    "font/ttf", "font/woff", "font/woff2",
+];
 
 // Whether a link's fetched response is what it obtains (HTML "process the linked resource", by its link types),
 // whoever answered it, the network or a service worker: a style sheet's — `sheet_owners.rs` `sheet_response_accepted`;
@@ -139,12 +165,12 @@ pub(crate) fn media_matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
     crate::media_query_lists::matches(scope, cid, &media, (w as f32, h as f32))
 }
 
-// __dom.linkMediaSkipped(nid) -> whether the link's last plan obtained nothing for its `media` (a change of that is
-// what plans it again).
-fn link_media_skipped_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.linkSkipped(nid) -> whether the link's last plan obtained nothing for its `media` or its `type` (a change of
+// that is what plans it again).
+fn link_skipped_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let cid = realm_id(scope);
-    rv.set_bool(realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_LINK_MEDIA_SKIPPED != 0));
+    rv.set_bool(realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_LINK_SKIPPED != 0));
 }
 
 #[cfg(test)]

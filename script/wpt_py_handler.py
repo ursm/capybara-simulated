@@ -100,6 +100,9 @@ class MultiDict:
     def get(self, key, default=None):
         return self.first(key, default)
 
+    def get_list(self, key):
+        return list(self._d.get(_b(key), []))
+
     def __getitem__(self, key):
         v = self._d.get(_b(key))
         if not v:
