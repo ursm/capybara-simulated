@@ -416,21 +416,20 @@ fn parsed_sheets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // …of realm `cid`, the current one: its sheets fetched through its bindings' steps (`fresh`), none where it has none, and
 // then its containers settled (container_queries.rs `settle`).
 fn brought_up(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
-    if !feed_due(realm(scope, cid), cid) {
-        return Ok(());
+    if feed_due(realm(scope, cid), cid) {
+        let Some(host) = crate::dom::host_step(scope, "subresourceHost") else { return Ok(()) };
+        fresh(scope, cid, host)?;
     }
-    let Some(host) = crate::dom::host_step(scope, "subresourceHost") else { return Ok(()) };
-    fresh(scope, cid, host)?;
     crate::container_queries::settle(scope, cid);
     Ok(())
 }
-// Whether `fresh` has anything to do: what generations.js `styleFeedDue` reads off the same words with no call.
+// Whether `fresh` has anything to do: what generations.js `styleFeedDue` reads off the same words with no call, but for
+// whether a style may ask a container its size, which is `settle`'s to ask.
 fn feed_due(arena: &RealmArena, cid: i32) -> bool {
     let g = &arena.generations;
     let cascade = g.get(GEN_CASCADE);
     g.get(GEN_STYLE_STALE) != 0
         || g.get(GEN_STYLE_FED) != cascade
-        || g.get(GEN_CONTAINERS) != 0
         || (arena.realm_state(cid).is_some_and(|s| s.shadow_hosts) && [g.get(GEN_SHADOWS_FED), g.get(GEN_SHADOWS_TREE)] != [cascade, g.get(GEN_TREE)])
 }
 // __dom.styleFlush(): the realm's document styled as it stands (`styled`), as a forced `getComputedStyle` has it.

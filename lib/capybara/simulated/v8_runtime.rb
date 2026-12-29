@@ -65,6 +65,11 @@ begin
   # `new Error().stack` (core-js reads one as it loads, cloning an Error) — and again each time its bytecode is dropped
   # and read back from the bytecode cache (script_cache.rb), which has none V8 had not collected.
   RustyRacer::Platform.set_flags!(:'no-enable-lazy-source-positions')
+  # A function is optimized once it has run as often as V8 has any run, in each realm: never sooner for having been
+  # optimized before. V8 remembers that on the code every realm of the isolate shares, and optimizes the function again
+  # 30 calls into each later one — for a page that keeps its realm, a saving; for a realm a visit, each thrown away in a
+  # moment, compilation over and over of what never runs long enough to repay it (a tenth of all V8 did over Avo's suite).
+  RustyRacer::Platform.set_flags!(:'no-profile-guided-optimization')
   # `CSIM_V8_PROF=1` turns on V8's tick-sampling profiler. Output
   # lands in `isolate-*-v8.log`; process with:
   #   node --prof-process isolate-*-v8.log > prof.txt

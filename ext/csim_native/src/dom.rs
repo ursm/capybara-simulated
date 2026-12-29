@@ -3483,6 +3483,8 @@ pub(crate) struct Dom {
     pub(crate) realm_contexts: rustc_hash::FxHashMap<i32, v8::Global<v8::Context>>,
     // …and the one it carries its engine ops under (`engine_of`): another realm's code holding the window reaches them so.
     engine_key: Option<v8::Global<v8::Private>>,
+    // …and the mark of a bound function that is the platform's (`platform_key`).
+    platform_key: Option<v8::Global<v8::Private>>,
     // The ids of the snapshot's script as each realm's deserialized it — the bindings' and the vendor bundle's one script,
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
@@ -3893,26 +3895,30 @@ fn read_attrs_flat(scope: &mut v8::PinScope<'_, '_>, val: v8::Local<'_, v8::Valu
     (attributes, attr_u16)
 }
 
-// The private key a realm's global carries its realm id under, made once per isolate.
+// The private key a realm's global carries its realm id under.
 fn realm_key<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Private> {
-    if let Some(key) = &dom(scope).realm_key {
-        let key = key.clone();
-        return v8::Local::new(scope, key);
-    }
-    let name = v8::String::new(scope, "csim#realm").expect("a short string");
-    let key = v8::Private::for_api(scope, Some(name));
-    dom(scope).realm_key = Some(v8::Global::new(scope, key));
-    key
+    private_key(scope, "csim#realm", |state| &mut state.realm_key)
 }
-// …and the key its engine ops are under.
+// …the key its engine ops are under.
 fn engine_key<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Private> {
-    if let Some(key) = &dom(scope).engine_key {
-        let key = key.clone();
+    private_key(scope, "csim#engine", |state| &mut state.engine_key)
+}
+// …and the key a bound function that is a platform function is marked under (`mark_platform_function`).
+fn platform_key<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Private> {
+    private_key(scope, "csim#platform", |state| &mut state.platform_key)
+}
+// The private key `name`, made once per isolate and kept at `slot`.
+fn private_key<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    name: &str,
+    slot: fn(&mut Dom) -> &mut Option<v8::Global<v8::Private>>,
+) -> v8::Local<'s, v8::Private> {
+    if let Some(key) = slot(dom(scope)).clone() {
         return v8::Local::new(scope, key);
     }
-    let name = v8::String::new(scope, "csim#engine").expect("a short string");
+    let name = v8::String::new(scope, name).expect("a short string");
     let key = v8::Private::for_api(scope, Some(name));
-    dom(scope).engine_key = Some(v8::Global::new(scope, key));
+    *slot(dom(scope)) = Some(v8::Global::new(scope, key));
     key
 }
 // __dom.engineOf(global) -> the engine ops of the realm whose global `global` is (its raw global: a JS Proxy of it, a
@@ -3941,10 +3947,10 @@ fn function_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let context = v8::Local::<v8::Function>::try_from(f).ok().and_then(|f| f.get_creation_context(scope)).unwrap_or_else(|| scope.get_current_context());
     rv.set(context.global(scope).into());
 }
-// __dom.defineLazyData(o, names, make): each of `names` a property of `o` as an interface object is one of the global, or
-// an interface prototype's `constructor` (writable, configurable, not enumerable), its value `make(name)`'s, asked the
-// first time it is read — a data property all along, as V8 makes it (`SetLazyDataProperty`), keeping the place among
-// `o`'s properties of one it replaces: what a realm need not be made with until a page reads it.
+// __dom.defineLazyData(o, names, make, attributes): each of `names` a property of `o` of `attributes` (V8's
+// `PropertyAttribute`: none a property as an assignment makes it), its value `make(name)`'s, asked the first time it is
+// read — a data property all along, as V8 makes it (`SetLazyDataProperty`), keeping the place among `o`'s properties of
+// one it replaces: what a realm need not be made with until a page reads it.
 fn define_lazy_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (Ok(o), Ok(names), Ok(make)) = (
         v8::Local::<v8::Object>::try_from(args.get(0)),
@@ -3953,6 +3959,13 @@ fn define_lazy_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     ) else {
         return;
     };
+    let given = args.get(3).uint32_value(scope).unwrap_or(0);
+    let attributes = || {
+        [(1, v8::PropertyAttribute::READ_ONLY), (2, v8::PropertyAttribute::DONT_ENUM), (4, v8::PropertyAttribute::DONT_DELETE)]
+            .into_iter()
+            .filter(|(bit, _)| given & bit != 0)
+            .fold(v8::PropertyAttribute::NONE, |all, (_, attribute)| all | attribute)
+    };
     for i in 0..names.length() {
         let Some(name) = names.get_index(scope, i).and_then(|n| v8::Local::<v8::Name>::try_from(n).ok()) else { continue };
         o.set_lazy_data_property_with_data(
@@ -3960,7 +3973,7 @@ fn define_lazy_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             name,
             lazy_data,
             make.into(),
-            v8::PropertyAttribute::DONT_ENUM,
+            attributes(),
             v8::SideEffectType::HasSideEffect,
             v8::SideEffectType::HasSideEffect,
         );
@@ -3999,14 +4012,26 @@ fn proxy_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.isPlatformFunction(fn) -> whether `fn` is one the snapshot's script made — the bindings' (and the vendor
 // bundle's) as the realm was made from it, every realm's alike: what `Function.prototype.toString` answers native code
 // for (engine.js `installPlatformToString`). A page's function — a script's, an `eval`'s, a handler compiled from its
-// markup — is another script's.
+// markup — is another script's. So is one marked (`markPlatformFunction`): a function bound to one of the bindings', which
+// has no script of its own.
 fn is_platform_function(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(function) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         rv.set_bool(false);
         return;
     };
     // (…by the script's id, never its name: a page names its own script anything, `//# sourceURL=<snapshot>` too)
-    rv.set_bool(dom(scope).snapshot_scripts.contains(&function.script_id()));
+    let bound = |scope: &mut v8::PinScope<'_, '_>| {
+        let key = platform_key(scope);
+        function.has_private(scope, key).unwrap_or(false)
+    };
+    rv.set_bool(dom(scope).snapshot_scripts.contains(&function.script_id()) || bound(scope));
+}
+// __dom.markPlatformFunction(fn): `fn`, a function bound to one of the bindings', a platform function too
+// (interface-objects.js).
+fn mark_platform_function(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(function) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    let (key, mark) = (platform_key(scope), v8::Boolean::new(scope, true));
+    function.set_private(scope, key, mark.into());
 }
 // Whether a realm's global names its engine ops `__dom` besides (`Native.engine_global=`): for a spec that reads the
 // engine's own state off a page — never a page's of an app, whose scripts it would hand every op of the engine.
@@ -4455,6 +4480,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "isProxy", is_proxy);
     register(scope, ns, "proxyTarget", proxy_target);
     register(scope, ns, "isPlatformFunction", is_platform_function);
+    register(scope, ns, "markPlatformFunction", mark_platform_function);
     // The ops are no property of the global: the realm's bindings take them as the realm is made, before any script of a
     // page's runs (engine.js `__csimTakeEngine`, which the snapshot's global holds until then and loses as it is called),
     // with the realm's host object — rusty_racer's namespace and the host's procs on it, no global's, where the bindings
