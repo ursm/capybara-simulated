@@ -4140,7 +4140,8 @@ module Capybara
       # (…an element's of the document of realm `realm`, its request the engine's `plan` of it — subresource_plan.rs — its
       # mode as it says, no-cors too, and its destination — referred by `referrer` where it names one of its own: a CSS
       # image's, its sheet's location)
-      def resource_timing_fetch(url, realm, plan, referrer = nil)
+      # (…`counted` one landing as long after its fetch began as its server took: a track's, a CSS image's)
+      def resource_timing_fetch(url, realm, plan, referrer = nil, counted: false)
         key = resolve_against_current(url.to_s)
         return nil unless key.is_a?(String)
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
@@ -4159,8 +4160,7 @@ module Capybara
           end
           meta
         }
-        # (…a track's landing as long after its fetch began as its server took)
-        dest.to_s == 'track' ? counted_fetch(&fetch) : fetch.call
+        counted ? counted_fetch(&fetch) : fetch.call
       end
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the
@@ -8704,6 +8704,9 @@ module Capybara
         planned = @session_history.take_planned or return false
         url     = planned[:url]
         made    = {initiator: planned[:initiator], user_activated: planned[:activated]}
+        # (…a form's Referer its document's as its task runs, past the one that submitted it: `open_form_window`)
+        referrer, @submission_referrer = @submission_referrer&.call, nil
+        made[:initiator] = made[:initiator].merge(referrer: referrer) if referrer
         if (blob = planned[:blob])
           fail_blob_document(url) unless @driver.respond_to?(:load_blob_document) && @driver.load_blob_document(self, url, *blob)
         elsif url.match?(/\Ablob:/i)
@@ -11357,6 +11360,8 @@ module Capybara
             source, spec, *route = plan
             next from_document(source) { submit_routed_form(source, spec, submission_route(*route)) }
           end
+          # (…one a traversal of the window ends, told and asked of all the same: navigation_plan.rs `NavigationPlan::ended`)
+          next ask_of_ended_submission(realm_id, *plan) if kind == 'ended'
 
           # (…a traversal that makes its document again, applied as the page's are)
           next traverse_window(realm_id, *plan) if kind == 'traverse'
@@ -11365,6 +11370,12 @@ module Capybara
         rescue StandardError => e
           log_console('warn', "window realm self-navigation failed: #{e.message}")
         end
+      end
+      private def ask_of_ended_submission(window, source, spec, *route)
+        method, url = form_request(spec, spec['action'].to_s)
+        return unless method && submission_navigates?(source, spec, submission_route(*route), url, method != 'GET')
+
+        @runtime.realm_call window, 'askToUnload', window
       end
       # …one of them — or the driver's own, the user's (`by_user`: Capybara's `visit` / `refresh` in the window, which no
       # document initiates — its request's `Sec-Fetch-Site: none`, an about:blank one's origin a new opaque one, its
@@ -11600,7 +11611,8 @@ module Capybara
           # the driver waits for it, as it does for any task — in the order they were planned: `take_planned`)
           apply_planned_traversals_before_navigations(at_turn: true)
           take_planned(TURN_PLANS)
-          tell_planned_submission
+          # (…and the page asked of the link or the form that navigates it on as the response of its navigation is awaited)
+          @navigating ? ask_of_page_plan : tell_planned_submission
         ensure
           @taking_frame_navigations = false
         end
@@ -12005,7 +12017,7 @@ module Capybara
 
           navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
         when :page
-          submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check)
+          submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check, prompted: spec['prompted'] == true)
         end
       end
       # …whether it goes on, the document told — of a replaced entry only where the form's own isn't completely loaded: a GET's to
@@ -12049,8 +12061,8 @@ module Capybara
       end
       # …into the page: the page's own form navigating it in place, or a frame's (`replace`: `submit_routed_form`). Referred as its route says (`referrer`: the form document's, under its policy or
       # `rel=noreferrer`'s).
-      private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:)
-        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check) }
+      private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:, prompted:)
+        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check, prompted: prompted) }
       end
       # …a `javascript:` action's script run in realm `target`'s document, navigated by realm `realm_id`'s.
       # (…none of a frame realm disposed since it was routed: `realm_call` would run it in the page)
@@ -12099,9 +12111,18 @@ module Capybara
         end
 
         method, url, body, content_type = request
-        @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
+        return unless url
+
+        handle = @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET'))
+        # (…its Referer its document's policy's as its navigation's task runs, which one that submitted it may set after: the
+        # text and Firefox 162, where Chrome 159 has the policy it was submitted under, 2026-12-29)
+        unless route[:referrer][1] == 'no-referrer'
+          document = @worker_host.client_id(realm_id)
+          @driver.window_browser(handle)&.submission_referrer = -> { navigation_source(realm_id)&.fetch(:referrer) if @worker_host.client_id(realm_id) == document }
+        end
         nil
       end
+      attr_writer :submission_referrer
       # A step of the host's that a page's script called for (a host function's), whose failure is no exception of the
       # script's — a browser's script never sees its user agent fail — but the driver command's whose task ran it: kept,
       # the first of them, and raised as that command takes what its task planned (`take_planned`), where the same step
@@ -12388,10 +12409,13 @@ module Capybara
         @runtime.call('navigationsTaken')
         @plans_left = !(kind.negative? ? @runtime.call('plannedNext', ALL_PLANS, 0) : kind).negative?
       end
-      # The page asked whether it may be unloaded for the link it follows, before another navigable whose navigation was planned
-      # first makes its document: the link's is under way by the time that one's response is in (Chrome 159 and Firefox 162,
-      # 2026-12-28).
-      private def ask_of_page_plan = @runtime.call('askOfPagePlan')
+      # The page asked whether it may be unloaded for the link it follows or the form it submits — that one told to its
+      # `navigation` first — before another navigable whose navigation was planned first makes its document: the page's is under
+      # way by the time that one's response is in (Chrome 159 and Firefox 162, 2026-12-28).
+      private def ask_of_page_plan
+        tell_planned_submission
+        @runtime.call 'askOfPagePlan'
+      end
       PLAN_TAKES_MAX = 32
       # …each kind's take of one plan, by the engine's kinds (navigation_plan.rs `TakeKind`, `Native.plan_take_kinds`).
       PLAN_TAKE_STEPS = {

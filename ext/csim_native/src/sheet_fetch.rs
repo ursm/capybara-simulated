@@ -73,8 +73,8 @@ pub(crate) struct RealmSheets {
     flights: FxHashMap<NodeId, LinkFlight>,
     cancelled: rustc_hash::FxHashSet<NodeId>,
     // …and an `@import`'s fetch under way, by request — `"{plan & PLAN_REQUEST} {url}"` — whoever's sheet asked for it
-    // first (`resolve_imports`): its slot, and when its response comes in on the clock.
-    import_flights: HashMap<String, (u32, f64)>,
+    // first (`resolve_imports`).
+    import_flights: HashMap<String, ImportFlight>,
     // …and what one of those answered, taken as it came in — a failure too — kept for the fetch that hands its sheet over
     // (`asset`) — the asset memo keeps no `no-store` response, which that fetch made again, on the clock — and for another
     // owner's import still under way with its key, which reads it as it lands rather than fetch again. Dropped as the last
@@ -103,6 +103,12 @@ impl RealmSheets {
 struct LinkFlight {
     slot: u32,
     request: String,
+    began: f64,
+    due_at: f64,
+}
+#[derive(Clone, Copy)]
+struct ImportFlight {
+    slot: u32,
     began: f64,
     due_at: f64,
 }
@@ -337,16 +343,19 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     // (…and the owners whose `@import` tree has a fetch under way: their load tasks' to fire `error`, rv-sh-probe
     // `q16_stop_style_import`, Firefox `stopped serr lerr`)
     owners.extend(fetches.trees.iter().filter(|(_, t)| t.under_way.iter().any(|i| i.key.as_ref().is_some_and(|k| fetches.import_flights.contains_key(k)))).map(|(&el, _)| el));
-    slots.extend(fetches.import_flights.drain().map(|(_, (id, _))| id));
+    let mut imports: Vec<(String, ImportFlight)> = fetches.import_flights.drain().collect();
+    imports.sort_by(|(a, x), (b, y)| x.began.total_cmp(&y.began).then_with(|| x.slot.cmp(&y.slot)).then_with(|| a.cmp(b)));
+    slots.extend(imports.iter().map(|(_, flight)| flight.slot));
     fetches.cancelled.extend(owners.iter().copied());
     for id in slots {
         let id = v8::Integer::new_from_unsigned(scope, id).into();
         call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id])?;
     }
-    // (…a link's entry a network error's: Chrome 159 and Firefox 162)
-    for (el, flight) in flights {
-        let Some((plan, url)) = flight.request.split_once(' ') else { continue };
-        crate::subresource_obtain::link_sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - flight.began)?;
+    // (…each one's entry a network error's: Chrome 159 and Firefox 162)
+    let links = flights.into_iter().map(|(el, flight)| (Some(el), flight.request, flight.began));
+    for (el, request, began) in links.chain(imports.into_iter().map(|(request, flight)| (None, request, flight.began))) {
+        let Some((plan, url)) = request.split_once(' ') else { continue };
+        crate::subresource_obtain::sheet_cancelled(scope, cid, host, el, (url.to_owned(), plan.parse().unwrap_or(0)), clock - began)?;
     }
     // (…in tree order, the order their errors come in)
     let arena = realm(scope, cid);
@@ -975,16 +984,16 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
         return Ok(clock);
     }
     let flight = fetches.and_then(|f| f.import_flights.get(&key)).copied();
-    let (id, due_at) = match flight {
+    let ImportFlight { slot: id, began, due_at } = match flight {
         Some(flight) => flight,
         None => match begin_flight(scope, cid, host, None, &import.url, plan, import.referrer.as_deref(), import.since)? {
-            Flight::Slot(id, due) => (id, clock + due),
+            Flight::Slot(slot, due) => ImportFlight { slot, began: import.since, due_at: clock + due },
             Flight::Answered(_) | Flight::None => return Ok(clock),
         },
     };
     if due_at > clock {
         if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
-            s.sheet_fetches.import_flights.insert(key.clone(), (id, due_at));
+            s.sheet_fetches.import_flights.insert(key.clone(), ImportFlight { slot: id, began, due_at });
         }
         import.key = Some(key);
         return Ok(due_at);

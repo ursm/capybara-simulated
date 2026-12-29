@@ -3839,7 +3839,7 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         arena.navigation_plan.plan_frame_traversal(traversal, by_host);
     }
     if let Some(traversal) = planned {
-        crate::dom::realm(scope, top).navigation_plan.plan_traversal(traversal);
+        crate::dom::realm(scope, top).navigation_plan.plan_traversal(traversal, top == 0);
     }
     let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(moves.len() * 5 + 3);
     items.push(v8::Integer::new(scope, top).into());

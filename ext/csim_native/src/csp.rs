@@ -1428,15 +1428,21 @@ pub(crate) fn image_shared(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str
     if arena.csp.is_empty() {
         return true;
     }
-    let origin = arena.csp_self_origin();
-    let request = Request { url, destination: "image", ..Request::default() };
-    let policies = &arena.csp.policies;
-    if violated(policies, &request, origin.as_ref(), 0).iter().any(|&(i, _)| policies[i].disposition == Disposition::Enforce) {
+    if image_refused(arena, url) {
         return false;
     }
-    arena.csp.request_blocked(&request, origin.as_ref());
+    let origin = arena.csp_self_origin();
+    arena.csp.request_blocked(&image_request(url), origin.as_ref());
     flush(scope, cid);
     true
+}
+// …whether an enforced policy of the realm entered refuses it, nothing reported.
+pub(crate) fn image_refused(arena: &crate::dom::RealmArena, url: &str) -> bool {
+    let policies = &arena.csp.policies;
+    violated(policies, &image_request(url), arena.csp_self_origin().as_ref(), 0).iter().any(|&(i, _)| policies[i].disposition == Disposition::Enforce)
+}
+fn image_request(url: &str) -> Request<'_> {
+    Request { url, destination: "image", ..Request::default() }
 }
 
 // …a plugin's of no URL, an `<object>`'s or an `<embed>`'s chosen by its `type` alone: "it MUST be blocked if object-src's

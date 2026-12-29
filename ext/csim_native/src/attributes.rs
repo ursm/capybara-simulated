@@ -414,9 +414,18 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     };
     let Some(changed) = change(scope, cid, caller, element, id, &key, value.as_deref(), record) else { return };
     noted(scope, cid, caller, id, changed.0);
+    if felt_by_rules_alone(&key) {
+        realm(scope, cid).unfelt_marks.update(|n| n.wrapping_add(1));
+    }
     let changed = Changed { element: id, steps: changed.0, key, old: changed.1, local: changed.2 };
     let value = changed_value(scope, &changed);
     rv.set(value);
+}
+// Whether a write of the attribute `key` moves no box but as the rules that read it say, whose restyle tells a pointer that stays
+// of it (pointer.rs `places`): Chrome 159 and Firefox 162 look at what is under it for none of a `title` or a class nothing
+// names (2026-12-29).
+fn felt_by_rules_alone(key: &str) -> bool {
+    matches!(key, "title" | "class" | "role") || key.starts_with("data-") || key.starts_with("aria-")
 }
 // (…what the element shows, and what is inside it — a `class` or `style` written, or an attribute a selector reads,
 // reaches what is measured inside it too — moved in the realm whose tree it is in, and the change observable there and

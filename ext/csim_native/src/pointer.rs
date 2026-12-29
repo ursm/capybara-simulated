@@ -1623,8 +1623,8 @@ fn finds(scope: &mut v8::PinScope<'_, '_>, cid: i32, found: Option<NodeId>) -> b
 // as of: what is under a pointer that stays moves with it alone — whatever moved them, a state, an animation of what a layout
 // reads, and the `:hover` of the pointer's own coming there, one that moves the element from under it having it come and go for
 // as long as something asks for frames (Chrome 159, Firefox 162) — but not with an animation that moves no box (dom.rs
-// `mark_shown`). Any mutation counts as having moved them, one that moved none (a `title` written) too: the look after it finds
-// what such an animation brought there, where neither engine looks.
+// `mark_shown`), nor with a write of an attribute that no rule reads (attributes.rs `felt_by_rules_alone`). Any other mutation
+// counts as having moved them, one that moved none too.
 fn places(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<u32> {
     let moved = crate::walk_ops::geometry_generation(scope, cid).ok()?;
     Some(moved.wrapping_sub(crate::dom::realm(scope, cid).unfelt_marks.get()))

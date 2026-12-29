@@ -691,10 +691,11 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
 // and blur a focused input of a page that calls `window.focus()` on itself, which no browser does.) Nothing in the `blur`
 // its Window is told as the focus goes into a frame of it, which keeps the focus (Chrome, Firefox); nor, for the top-level
 // window the focus stays within, in the `blur` of any Window (both — a document between the two takes the focus as the
-// text has it and Firefox does, Chrome's going on to where it was bound).
+// text has it and Firefox does, Chrome's going on to where it was bound); nor of a window that is closing, in the `blur` of its
+// close (both, 2026-12-29).
 fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
-    if arena.realm_document(realm).is_none() || !crate::focus::allow_focus_steps(arena, realm) {
+    if arena.realm_document(realm).is_none() || arena.window_closing(arena.top_level_realm(realm)) || !crate::focus::allow_focus_steps(arena, realm) {
         return Some(());
     }
     let chain = arena.focus_chain();

@@ -177,17 +177,25 @@ fn ask_of_planned_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         ask_of_planned(scope, cid);
     }
 }
-// __dom.askOfPagePlan(): `ask_of_planned` of the calling realm's document, the page's, where a hyperlink is to navigate it,
-// after the frames whose navigations were planned before that.
+// __dom.askOfPagePlan(): `ask_of_planned` of the calling realm's document, the page's, where a hyperlink or a form's submission
+// is to navigate it, after the frames whose navigations were planned before that.
 fn ask_of_page_plan(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let page = realm_id(scope);
     let arena = realm(scope, page);
-    let Some(planned) = arena.navigation_plan.unasked_hyperlink() else { return };
+    let Some(planned) = arena.navigation_plan.unasked_plan() else { return };
     let frames: Vec<i32> = arena.frame_navigations.unasked_before(planned).into_iter().filter_map(|c| arena.frame_realm(c)).collect();
-    for cid in frames.into_iter().chain([page]) {
+    for cid in frames {
         if ask_of_planned(scope, cid).is_none() {
             return;
         }
+    }
+    if realm(scope, page).unloading(page) {
+        return;
+    }
+    match realm(scope, page).navigation_plan.asks_submission_now() {
+        Some(planned) if may_unload(scope, page) == Some(false) => crate::navigation_plan::declined(&mut dom(scope).arena, page, planned),
+        Some(_) => {}
+        None => drop(ask_of_planned(scope, page)),
     }
 }
 
