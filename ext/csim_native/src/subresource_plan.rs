@@ -68,8 +68,15 @@ pub(crate) fn plan(kind: u32, crossorigin: Option<&str>, worker: bool, attr: &st
     let noted = noted.map(|p| if p.is_empty() { crate::url_ops::DEFAULT_POLICY } else { p });
     let load = matches!(kind, J_IMAGE | J_VIDEO | J_CSS_IMAGE);
     let policy = if !attr.is_empty() { attr } else { noted.unwrap_or(if load { document } else { "" }) };
-    let policy = crate::url_ops::POLICIES.iter().position(|p| *p == policy).map_or(0, |i| i as u32 + 1);
-    request_bits(mode, credentials) | policy << 4 | if opaque { OPAQUE } else { 0 }
+    request_bits(mode, credentials) | policy_bits(policy) | if opaque { OPAQUE } else { 0 }
+}
+// …the bits of the referrer policy `policy`, none for one that names none.
+fn policy_bits(policy: &str) -> u32 {
+    crate::url_ops::POLICIES.iter().position(|p| *p == policy).map_or(0, |i| i as u32 + 1) << 4
+}
+// Capybara::Simulated::Native.subresource_plan_under(plan, policy) -> `plan` with the referrer policy `policy` for its own.
+pub(crate) fn plan_under_for_ruby(plan: u32, policy: String) -> u32 {
+    plan & !(15 << 4) | policy_bits(&policy)
 }
 // …its request fields alone (`PLAN_REQUEST`'s): its mode's and its credentials mode's.
 pub(crate) fn request_bits(mode: &str, credentials: &str) -> u32 {

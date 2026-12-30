@@ -187,6 +187,8 @@
 
 ### Network
 
+- What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
+  sheet asks for.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
   `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
   had come in the Resource Timing timeline.

@@ -203,6 +203,7 @@ fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, s
             b"timing-allow-origin" => "tao",
             b"server-timing" => "serverTiming",
             b"content-encoding" => "contentEncoding",
+            b"referrer-policy" => "referrerPolicy",
             _ => return Ok(ForEach::Continue),
         };
         out.aset(field, header_text(value)?)?;
@@ -393,6 +394,11 @@ pub(crate) fn resource_timing_meta(ruby: &Ruby, wire: RHash) -> Result<RHash, Er
             }
             Ok(ForEach::Continue)
         })?;
+    }
+    // (…its referrer policy the one it was sent, whatever a CORS filter shows script of it)
+    let policy = get("referrerPolicy");
+    if !policy.is_nil() {
+        headers.aset("referrer-policy", policy)?;
     }
     out.aset("headers", headers)?;
     out.aset("bytes", count("bytes")?)?;
