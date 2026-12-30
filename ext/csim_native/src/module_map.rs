@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
-use crate::dom::{realm, realm_id, register};
+use crate::dom::{nid_arg, realm, realm_id, register};
 use crate::font_files::Terminated;
 use crate::import_map::{self, ImportMap, Resolved};
 use crate::subresource_obtain::{call, next_slot, slept_ms, text};
@@ -320,11 +320,13 @@ fn string_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> 
 
 // ── the import map ──
 
-// __dom.importMapRegister(text, base) — HTML "register an import map": the map `text` parses to against `base` merged
-// into the document's ("merge existing and new import maps", its resolved module set heeded); where `text` is no import
+// __dom.importMapRegister(nid, base) — HTML "register an import map": the map the script's text parses to against `base` merged
+// into the document's ("merge existing and new import maps", its resolved module set heeded); where that is no import
 // map, the SyntaxError or TypeError parsing it throws.
 fn import_map_register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (map_text, base) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
+    let base = args.get(1).to_rust_string_lossy(scope);
+    let map_text = nid_arg(scope, &args, 0).map_or_else(Vec::new, |id| crate::dom::dom(scope).arena.script_text(id));
+    let map_text = String::from_utf16_lossy(&map_text);
     let new = match import_map::parse(&map_text, &base) {
         Ok(new) => new,
         Err(error) => {

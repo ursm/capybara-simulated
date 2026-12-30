@@ -380,14 +380,6 @@ content-security-policy/reporting/post-redirect-stacktrace.https.html:
 - CSP report do not leak cross-origin post-redirect URL
 - CSP report do not leak cross-site post-redirect URL
 - "[harness] TIMEOUT"
-content-security-policy/reporting/report-clips-sample.https.html:
-- Async Function constructor is also clipped.
-- AsyncGenerator Function constructor is also clipped.
-- Function constructor - the other kind of eval - is clipped.
-- Generator Function constructor is also clipped.
-- Trusted Types violation sample is clipped to 40 characters excluded the sink name.
-- Unsafe eval violation sample is clipped to 40 characters.
-- Unsafe indirect eval violation sample is clipped to 40 characters.
 content-security-policy/reporting/report-multiple-violations-02.html:
 - Test number of sent reports.
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:
@@ -399,15 +391,6 @@ content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
-content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html:
-- "[harness] TIMEOUT"
-- "[harness] no subtests"
-content-security-policy/script-src/script-src-trusted_types_eval_with_report_only_require_trusted_types_eval.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-content-security-policy/script-src/script-src-trusted_types_eval_with_require_trusted_types_eval.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 content-security-policy/script-src/scriptnonce-basic-blocked.sub.html:
 - 'Expecting alerts: ["PASS (closely-quoted nonce)","PASS (nonce w/whitespace)", "violated-directive=script-src-elem",
   "violated-directive=script-src-elem", "violated-directive=script-src-elem"]'
@@ -421,9 +404,14 @@ content-security-policy/securitypolicyviolation/securitypolicyviolation-block-im
 - Non-redirected cross-origin URLs are not stripped.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image.sub.html:
 - Non-redirected same-origin URLs are not stripped.
+# IN SCOPE, against the test: CSP3 §5.4 "Strip URL for use in reports" has "If url's scheme is not an HTTP(S) scheme, then return
+# url's scheme", so `wss`, and takes off the fragment, the username and the password, not the query. The test wants a WebSocket
+# URL whole and no query, as Chrome 159 has them; Firefox 162 keeps a script file's query, and heeds no `sourceURL` in what a
+# violation says (2026-12-30).
 content-security-policy/securitypolicyviolation/source-file.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Basic WS URL
+- Basic WSS URL
+- Query
 content-security-policy/securitypolicyviolation/targeting.html:
 - Elements created in this document, but pushed into a same-origin frame trigger on
   that frame's document, not on this frame's document.
@@ -6537,22 +6525,12 @@ html/dom/idlharness.any.js:
 html/dom/idlharness.https.html:
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument
   with too few arguments must throw TypeError'
-- 'Element interface: document.createElement("div") must inherit property "innerHTML"
-  with the proper type'
-- 'Element interface: document.createElement("div") must inherit property "outerHTML"
-  with the proper type'
-- 'Element interface: document.createElement("noscript") must inherit property "innerHTML"
-  with the proper type'
-- 'Element interface: document.createElement("noscript") must inherit property "outerHTML"
-  with the proper type'
 - 'HTMLElement interface: attribute headingOffset'
 - 'HTMLElement interface: attribute headingReset'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingOffset" with the proper type'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingReset" with the proper type'
-- 'HTMLIFrameElement interface: document.createElement("iframe") must inherit property
-  "srcdoc" with the proper type'
 - 'HTMLMediaElement interface: attribute srcObject'
 - 'HTMLMediaElement interface: document.createElement("audio") must inherit property
   "srcObject" with the proper type'

@@ -387,6 +387,11 @@ const INTERFACES = [
   }],
   ['mathml-core', 'MathMLElement', { install: true, omit: NO_TOUCH }],
   ['html', 'Sanitizer', { shell: true, asAsked: 'sanitizer' }],
+  ['trusted-types', 'TrustedHTML', { classOnly: true, asAsked: 'trustedTypes' }],
+  ['trusted-types', 'TrustedScript', { classOnly: true, asAsked: 'trustedTypes' }],
+  ['trusted-types', 'TrustedScriptURL', { classOnly: true, asAsked: 'trustedTypes' }],
+  ['trusted-types', 'TrustedTypePolicyFactory', { shell: true, platform: 0, asAsked: 'trustedTypes' }],
+  ['trusted-types', 'TrustedTypePolicy', { shell: true, platform: 2, asAsked: 'trustedTypes', slots: ['name'] }],
   ['html', 'TextTrackList', { shell: true, platform: 1, asAsked: 'textTracks' }],
   ['html', 'TextTrack', {
     shell: true, platform: 1, asAsked: 'textTracks',
@@ -421,7 +426,6 @@ const INTERFACES = [
       PushManagerAttribute: 'pushManager: the Push API is not implemented',
       'scheduling-apis': 'scheduler: the Prioritized Task Scheduling API is not implemented',
       'speech-api': 'speechSynthesis: the Web Speech API is not implemented',
-      'trusted-types': 'trustedTypes: Trusted Types are not implemented',
       'web-app-launch': 'launchQueue: app launch handling is not implemented',
       'window-management': 'getScreenDetails: multi-screen window placement is not implemented'
     },
@@ -894,8 +898,7 @@ const INTERFACES = [
     classOnly: true,
     omit: {
       fetch: 'fetch: the Fetch polyfill converts its own arguments',
-      'scheduling-apis': 'scheduler: the Prioritized Task Scheduling API is not implemented',
-      'trusted-types': 'trustedTypes: Trusted Types are not implemented'
+      'scheduling-apis': 'scheduler: the Prioritized Task Scheduling API is not implemented'
     }
   }],
   ['html', 'DedicatedWorkerGlobalScope', { classOnly: true, omit: { 'webrtc-encoded-transform': 'onrtctransform: WebRTC encoded transforms are not implemented' } }],
@@ -1028,7 +1031,13 @@ const EDITORS_DRAFT_ADDITIONS = {
   // https://drafts.csswg.org/css-font-loading-3/#fontface-interface (and the WPT's fontface-size-adjust-descriptor)
   'css-font-loading-ed': `
     partial dictionary FontFaceDescriptors { CSSOMString sizeAdjust = "100%"; };
-    partial interface FontFace { attribute CSSOMString sizeAdjust; };`
+    partial interface FontFace { attribute CSSOMString sizeAdjust; };`,
+  // https://html.spec.whatwg.org/multipage/scripting.html#htmlscriptelement: over HTMLElement's and Node's
+  'html-script-ed': `
+    partial interface HTMLScriptElement {
+      [CEReactions] attribute (TrustedScript or [LegacyNullToEmptyString] DOMString) innerText;
+      [CEReactions] attribute (TrustedScript or DOMString)? textContent;
+    };`
 };
 for (const [spec, text] of Object.entries(EDITORS_DRAFT_ADDITIONS)) all[spec] = parseIdl(text);
 // …and the members no spec has that Chrome and pages built on it call (Blink's IDL; Firefox has
@@ -1112,7 +1121,18 @@ const REDEFINITIONS = {
     };`,
   // Chrome and Firefox require `inherits`, which the draft came to default to true
   'css-properties-values-api-engines': `
-    partial dictionary PropertyDefinition { required boolean inherits; };`
+    partial dictionary PropertyDefinition { required boolean inherits; };`,
+  // https://html.spec.whatwg.org/multipage/scripting.html#htmlscriptelement
+  'html-script-ed': `
+    partial interface HTMLScriptElement {
+      [CEReactions] attribute (TrustedScriptURL or USVString) src;
+      [CEReactions] attribute (TrustedScript or DOMString) text;
+    };`,
+  // (…what `insertHTML` inserts a TrustedHTML too in Chrome and Firefox, which HTML's IDL has not come to say)
+  'exec-command-engines': `
+    partial interface Document {
+      [CEReactions] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (TrustedHTML or DOMString) value = "");
+    };`
 };
 // Every interface, callback interface, mixin and dictionary of every spec, by name: what an interface type, an
 // `includes` or a dictionary type names. And what adds to one beside its definition — a mixin it includes, a partial
@@ -1145,10 +1165,12 @@ for (const spec of Object.keys(EDITORS_DRAFT_ADDITIONS)) {
 
 for (const [spec, text] of Object.entries(REDEFINITIONS)) {
   for (const d of parseIdl(text)) {
-    const { members } = dictionaries.get(d.name);
+    const defined = [dictionaries.get(d.name) ?? definitions.get(d.name), ...(additions.get(d.name) || []).filter((a) => a.partial).map((a) => a.def)];
     for (const m of d.members) {
+      const { members } = defined.find((o) => o.members.some((x) => x.name === m.name)) ?? defined[0];
       const at = members.findIndex((o) => o.name === m.name);
-      const same = (o) => typeName(o.idlType) === typeName(m.idlType) && o.required === m.required;
+      const types = (o) => [o, ...(o.arguments ?? [])].map((t) => typeName(t.idlType)).join();
+      const same = (o) => types(o) === types(m) && o.required === m.required;
       if (at === -1 || same(members[at])) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
       members[at] = m;
     }
@@ -1285,13 +1307,12 @@ const REFLECT_ENUMS = {
 // `cols`, [ReflectPositiveWithFallback] — which the kind's definition makes one that reflects its own name)
 const REFLECT_IMPLIED_BY = ['ReflectNonNegative', 'ReflectPositive', 'ReflectPositiveWithFallback', 'ReflectRange'];
 // (…one the prose makes reflect, its IDL saying no [Reflect] — DOM's `id`, `className` and `slot` ("must reflect the …
-// content attribute"), an iframe's `srcdoc` (HTML: the attribute's value, or the empty string), HTML Media Capture's
+// content attribute"), HTML Media Capture's
 // `capture` and the Entries API's `webkitdirectory` — by the content attribute it reflects)
 const REFLECT_PROSE = {
   'Element.id': 'id',
   'Element.className': 'class',
   'Element.slot': 'slot',
-  'HTMLIFrameElement.srcdoc': 'srcdoc',
   'HTMLInputElement.capture': 'capture',
   'HTMLInputElement.webkitdirectory': 'webkitdirectory'
 };
@@ -1329,9 +1350,7 @@ function reflectionOf(iface, m, where) {
     (REFLECT_IMPLIED_BY.some((name) => ext.has(name)) || REFLECT_ENUMS[`${iface}.${m.name}`] || proseAttribute ? { name: 'Reflect' } : null);
   if (!named) return null;
   const attr = JSON.stringify(named.rhs ? JSON.parse(named.rhs.value) : proseAttribute ?? m.name.toLowerCase());
-  // (…a string a Trusted Types union admits — `(TrustedHTML or DOMString)` — a string's: no Trusted Type is made here)
-  const type = m.idlType.union && m.idlType.idlType.every((t) => t.idlType === 'DOMString' || /^Trusted/.test(t.idlType))
-    ? 'DOMString' : m.idlType.idlType;
+  const type = m.idlType.idlType;
   const nullable = m.idlType.nullable;
   let get, set;
   if (type === 'DOMString' || type === 'USVString') {
@@ -1512,12 +1531,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 }
 
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
-// none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
-// no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
+// none, a dictionary member of one no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
 // VideoFrame, a media element's audio and video tracks, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox) and
 // Media Source Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone).
 const ABSENT_INTERFACES = new Set([
-  'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'AnimationTrigger', 'VideoFrame',
+  'AnimationTrigger', 'VideoFrame',
   'InputDeviceCapabilities', 'MediaSource', 'AudioTrack', 'VideoTrack'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: two WICG
@@ -1597,7 +1615,7 @@ function unionConversion(t, expr, where, checks, argExtAttrs) {
   // (…a string the string type's at once — every test before its would fail on one: the common BlobPart, the common
   // string-or-options argument, asks nothing else)
   if (string && ifaces.length + buffers.length + sequences.length + records.length + callbacks.length + dicts.length + objects.length) {
-    steps.push([`typeof ${expr} === 'string'`, convert(string)]);
+    steps.push([`typeof ${expr} === 'string'`, string.idlType === 'DOMString' ? expr : convert(string)]);
   }
   if (dict) steps.push([nullish(expr), convert(dict)]);
   for (const u of ifaces) {

@@ -2106,17 +2106,17 @@ impl RealmArena {
         let Some(nav) = self.live_container(cid).and_then(|c| self.frame_navigations.0.get(&c)) else { return false };
         nav.host.is_some() || nav.flags & (COMMIT_PENDING | BUILD_QUEUED | PUT_OFF) != 0
     }
-    // A navigation of the container's navigable to the `javascript:` URL `url`, where the one its attributes began to another
-    // has its build to come still: its script held for that build, which runs them in the order they were navigated to until
-    // one's string makes a document (bridge.entry.js `frameWindow`; Chrome 159 and Firefox 162 alike). Whether it was.
-    pub(crate) fn hold_javascript(&mut self, container: NodeId, url: &str) -> bool {
-        let Some(nav) = self.frame_navigations.0.get_mut(&container).filter(|nav| nav.flags & BUILD_QUEUED != 0) else { return false };
+    // Whether a navigation of the container's navigable to a `javascript:` URL, where the one its attributes began to another
+    // has its build to come still, has its script held for that build, which runs them in the order they were navigated to
+    // until one's string makes a document (bridge.entry.js `frameWindow`; Chrome 159 and Firefox 162 alike)…
+    pub(crate) fn holds_javascript(&self, container: NodeId) -> bool {
+        let Some(nav) = self.frame_navigations.0.get(&container).filter(|nav| nav.flags & BUILD_QUEUED != 0) else { return false };
         let javascript = |src: &Vec<u16>| ada_url::Url::parse(String::from_utf16_lossy(src), None).is_ok_and(|url| url.protocol() == "javascript:");
-        let holds = nav.src.iter().flatten().any(javascript);
-        if holds {
-            nav.javascript.push(crate::url_ops::javascript_url_source(url));
-        }
-        holds
+        nav.src.iter().flatten().any(javascript)
+    }
+    // …and `url`'s held.
+    pub(crate) fn hold_javascript(&mut self, container: NodeId, url: &str) {
+        self.frame_navigation(container).javascript.push(crate::url_ops::javascript_url_source(url));
     }
     // …and every navigation of the frame of navigable `nav`, a traversal making its document again — HTML "apply the
     // history step" sets its ongoing navigation to "traversal": the one its attributes began and the one the host plans of

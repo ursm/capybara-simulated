@@ -287,6 +287,9 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = realm_id(scope);
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
+    if !crate::script::prepare_text(scope, el, crate::script::BY_PARSER) {
+        return;
+    }
     let end_tag = realm(scope, cid).list_parser_script(cid, el, doc);
     crate::csp::flush_of(scope, el);
     let (listed, source) = match end_tag {
@@ -825,6 +828,9 @@ fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let awaited = args.get(2).is_true();
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
     let cid = realm_id(scope);
+    if by != crate::script::BY_PARSER_LIST && !crate::script::prepare_text(scope, el, by) {
+        return;
+    }
     let prepared = prepare(scope, cid, el, by, awaited, host);
     crate::csp::flush_of(scope, el);
     if let Ok(what) = prepared {

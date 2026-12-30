@@ -42,6 +42,23 @@ RSpec.describe 'a form submitted to a javascript: or a data: URL' do
     expect(poll_until { session.evaluate_script('frames[0].document.title') == 'in frame' && session.title }).to eq('start')
   end
 
+  # (…the second form's in place of the first's: HTML's "planned navigation" and Firefox 162; Chrome 159 runs both)
+  it 'takes the place of a form submitted before it in the same task, and of no link followed' do
+    session.visit '/'
+    ran = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], log = window.log = [], link = document.createElement('a'), [first, second] = document.forms;
+      link.href = "javascript:void(log.push('link'))";
+      first.action = "javascript:void(log.push('first'))";
+      second.action = "javascript:void(log.push('second'))";
+      document.body.append(link);
+      link.click();
+      first.submit();
+      second.submit();
+      setTimeout(() => done(log), 50);
+    JS
+    expect(ran).to eq(%w[link second])
+  end
+
   it 'opens no window for a javascript: one' do
     session.visit '/'
     session.click_button 'pop js'

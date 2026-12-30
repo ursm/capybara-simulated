@@ -457,6 +457,12 @@ struct EntrySeed {
     // (…where its container stands in its document: `Nested::place`)
     place: Option<FramePlace>,
 }
+// The `javascript:` URLs a navigable has been navigated to: the number of the first, the script of each numbered from there on to
+// run — but of those a form was submitted to, `submitted`, the last alone.
+struct JavascriptUrls {
+    first: u64,
+    submitted: Vec<u64>,
+}
 
 #[derive(Default)]
 struct Traversable {
@@ -498,9 +504,9 @@ struct Traversable {
     next_ongoing: u64,
     // …a window's the one it was opened with, `window.open(url)`'s (`opened`).
     opened_with: Option<u64>,
-    // …and, for a navigable `javascript:` URLs have been navigated to since its last navigation or traversal, the number of
-    // the first of them (`begin_javascript`): the script of each numbered from there on is to run.
-    javascript: FxHashMap<u32, u64>,
+    // …and the `javascript:` URLs each navigable has been navigated to since its last navigation or traversal
+    // (`begin_javascript`).
+    javascript: FxHashMap<u32, JavascriptUrls>,
     // …and each frame's navigation to the document a `javascript:` URL's string makes, that document to come
     // (`begin_javascript_document`).
     javascript_documents: FxHashMap<u32, u64>,
@@ -1318,12 +1324,21 @@ impl Traversable {
     // navigation an `onclick` of an `<a href="javascript:void(0)">` begins (whatwg/html#2590, #12120).
     fn begin_javascript(&mut self, nav: u32) -> u64 {
         self.next_ongoing += 1;
-        self.javascript.entry(nav).or_insert(self.next_ongoing);
+        self.javascript_urls(nav, self.next_ongoing);
         self.next_ongoing
+    }
+    fn javascript_urls(&mut self, nav: u32, first: u64) -> &mut JavascriptUrls {
+        self.javascript.entry(nav).or_insert_with(|| JavascriptUrls { first, submitted: Vec::new() })
+    }
+    // …the next one a form's, which takes the place of the one a form was submitted to before it (HTML "plan to navigate",
+    // Firefox 162), and of no other (Chrome 159 and Firefox 162).
+    fn submit_javascript(&mut self, nav: u32) {
+        let next = self.next_ongoing + 1;
+        self.javascript_urls(nav, next).submitted.push(next);
     }
     // …and whether the one numbered `id` has been ended by none.
     fn javascript_due(&self, nav: u32, id: u64) -> bool {
-        self.javascript.get(&nav).is_some_and(|&first| id >= first)
+        self.javascript.get(&nav).is_some_and(|urls| id >= urls.first && (urls.submitted.last() == Some(&id) || !urls.submitted.contains(&id)))
     }
     // …and a frame's navigation to the document its string result makes begun, its number — none where the document of one
     // before it is to come still, which both browsers go on to make — and that one ended as the document is made: whether
@@ -3025,6 +3040,13 @@ mod tests {
         assert!(h.lock().javascript_due(1, frame));
         // (…one begun after it due, those before it none the more)
         let third = h.lock().begin_javascript(TOP);
+        h.lock().submit_javascript(TOP);
+        let form = h.lock().begin_javascript(TOP);
+        assert!(h.lock().javascript_due(TOP, form));
+        h.lock().submit_javascript(TOP);
+        let later = h.lock().begin_javascript(TOP);
+        assert!(!h.lock().javascript_due(TOP, form));
+        assert!(h.lock().javascript_due(TOP, later));
         assert!(h.lock().javascript_due(TOP, third));
         assert!(!h.lock().javascript_due(TOP, second));
         h.lock().begin_traversal(TOP);
@@ -3590,10 +3612,10 @@ pub(crate) fn end_traversal_of(arena: &crate::dom::RealmArena, realm: i32) {
 pub(crate) fn begin_javascript_of(arena: &crate::dom::RealmArena, realm: i32) -> u64 {
     traversable_of(arena, realm).map_or(0, |(t, _)| lock(&t).begin_javascript(arena.realm_tree(realm).2))
 }
-// …those begun so far ended.
-pub(crate) fn end_javascript_of(arena: &crate::dom::RealmArena, realm: i32) {
+// …the next one a form's (`Traversable::submit_javascript`).
+pub(crate) fn submit_javascript_of(arena: &crate::dom::RealmArena, realm: i32) {
     if let Some((t, _)) = traversable_of(arena, realm) {
-        lock(&t).javascript.remove(&arena.realm_tree(realm).2);
+        lock(&t).submit_javascript(arena.realm_tree(realm).2);
     }
 }
 pub(crate) fn javascript_due_of(arena: &crate::dom::RealmArena, realm: i32, id: u64) -> bool {

@@ -335,6 +335,7 @@ mod walk;
 mod walk_ops;
 mod walk_reuse;
 mod window_indices;
+mod trusted_types;
 mod window_mail;
 mod wasm;
 mod web_locks;

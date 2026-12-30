@@ -143,6 +143,16 @@
   `PerformanceObserver`).
 - An `<iframe>` moved from a frame into the page, and navigated by the frame's own script, holds the `load` of the page it is in.
 - An import map that comes later changes nothing a module resolved already.
+- A `javascript:` link followed in the task a form with a `javascript:` action is submitted in runs its script too, and a policy is
+  asked of a `javascript:` URL as its script is to run.
+
+### Content Security Policy
+
+- **Trusted Types are enforced**: a page whose policy has `require-trusted-types-for 'script'` or `trusted-types` is held to it at
+  `innerHTML`, a script's `src` and text, `setAttribute` of an event handler, `eval`, `setTimeout` of a string, `document.write`, a
+  worker's URL and the other injection sinks, through `trustedTypes.createPolicy` and the `default` policy; what a page breaks of
+  it is reported as any violation is. An app that turns it on had its tests pass on what browsers refuse.
+- What a policy violation quotes of a script keeps a character of two halves whole.
 
 ### Network
 

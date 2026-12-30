@@ -2,7 +2,7 @@
 // and as what it runs — the engine's to say from its attributes, and its flags the engine's to keep. Running it, fetching
 // it, the bindings'.
 
-use crate::dom::{dom, nid_arg, NodeData, NodeId, NodeKind, RealmArena};
+use crate::dom::{dom, nid_arg, NodeData, NodeId, RealmArena};
 
 // What a script element's type is: none it runs as (a data block), a classic script, a module script, an import map,
 // speculation rules.
@@ -26,6 +26,8 @@ pub(crate) const SCRIPT_FROM_EXTERNAL_FILE: u8 = 1 << 3;
 pub(crate) const SCRIPT_PARSER_INSERTED: u8 = 1 << 4;
 // …and that its tag had an attribute twice (HTML §13.2.2 "duplicate-attribute"), which takes the say of its nonce (csp.rs `csp_nonce`).
 pub(crate) const SCRIPT_DUPLICATE_ATTRIBUTES: u8 = 1 << 5;
+// …and that a parser or a sink of its own (`text`, `textContent`, `innerText`) gave it text (trusted_types.rs `note`).
+pub(crate) const SCRIPT_OWN_TEXT: u8 = 1 << 6;
 
 // The JavaScript MIME type essences (MIME Sniffing §4.6), each matched ASCII case-insensitively.
 const JAVASCRIPT_MIME_TYPES: [&str; 16] = [
@@ -129,7 +131,7 @@ impl RealmArena {
     // `list_parser_script` prepares there, and "the end" takes what that decided: `take_listed`)
     pub(crate) fn prepare_script(&mut self, id: NodeId, scripting: bool, by: u32) -> u32 {
         let Some(n) = self.get(id) else { return PREPARE_NONE };
-        if n.script_flags & if by == BY_SCRIPT { SCRIPT_ALREADY_STARTED } else { SCRIPT_RUN } != 0 {
+        if n.script_flags & started(by) != 0 {
             return PREPARE_NONE;
         }
         // (…and one no parser is preparing runs no text of the parser's: the line of its document the parser made it on
@@ -174,8 +176,7 @@ impl RealmArena {
     // connected, and its type runs as something here.
     fn ready_to_start(&self, id: NodeId) -> bool {
         let Some(n) = self.get(id) else { return false };
-        let has_text = n.children.iter().any(|&c| self.get(c).is_some_and(|t| t.kind == NodeKind::Text && !t.data.is_empty()));
-        if (script_source(n).is_none() && !has_text) || !self.is_connected(id) {
+        if (script_source(n).is_none() && !self.has_script_text(id)) || !self.is_connected(id) {
             return false;
         }
         matches!(script_type(n), CLASSIC | MODULE | IMPORT_MAP)
@@ -203,7 +204,7 @@ pub(crate) struct Listed {
     pub(crate) url: Option<String>,
 }
 
-// What a script runs by, as its element was when it was prepared: its child text (an inline one's), or the URL its `src`
+// What a script runs by, as its element was when it was prepared: its script text (an inline one's), or the URL its `src`
 // parsed to against its document's base URL — none for one that is no URL — and the script's own (`name`), the attribute
 // as written for that one.
 pub(crate) enum Source {
@@ -271,7 +272,7 @@ impl RealmArena {
     // What the script element `id`, of document `doc`, runs by as it is now (`Source`).
     pub(crate) fn source_of(&mut self, id: NodeId, doc: NodeId) -> Source {
         let Some(src) = self.get(id).and_then(script_source).filter(|s| !s.is_empty()).map(str::to_owned) else {
-            return Source::Inline(self.child_text(id));
+            return Source::Inline(self.script_text(id));
         };
         let url = self.parse_document_url(doc, &src).map(|u| u.href().to_owned());
         Source::External { name: url.clone().unwrap_or(src), url }
@@ -1090,6 +1091,24 @@ impl RealmArena {
     }
 }
 
+// "Prepare the script text" of the script `id`, where preparing it `by` whom goes on to it — trusted_types.rs — false where
+// it goes no further: one the parser prepares left preparable then.
+pub(crate) fn prepare_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, by: u32) -> bool {
+    let arena = &mut crate::dom::dom(scope).arena;
+    if arena.script_texts.is_none() || !arena.is_connected(id) || arena.get(id).is_none_or(|n| n.script_flags & started(by) != 0) {
+        return true;
+    }
+    let prepared = crate::trusted_types::prepare_script_text(scope, id);
+    if !prepared && by != BY_SCRIPT {
+        crate::dom::dom(scope).arena.leave_preparable(id);
+    }
+    prepared
+}
+// The flag that says a script prepared `by` whom has been (`prepare_script`).
+fn started(by: u32) -> u8 {
+    if by == BY_SCRIPT { SCRIPT_ALREADY_STARTED } else { SCRIPT_RUN }
+}
+
 // __dom.scriptBlocksParser(nid) -> whether the script element blocks the parser (`blocks_parser`).
 fn script_blocks_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = nid_arg(scope, &args, 0);
@@ -1104,6 +1123,7 @@ fn prepare_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let cid = crate::dom::realm_id(scope);
     let (id, by) = (nid_arg(scope, &args, 0), args.get(1).uint32_value(scope).unwrap_or(BY_SCRIPT));
     let found = id.and_then(|id| Some((id, crate::node_handle::node_document_of(scope, id)?)));
+    let found = found.filter(|&(id, _)| prepare_text(scope, id, by));
     let arena = crate::dom::realm(scope, cid);
     let what = found.map_or(PREPARE_NONE, |(id, doc)| arena.prepare_script(id, arena.document_states.has_browsing_context(doc), by));
     let source = found.filter(|_| matches!(what, PREPARE_MODULE | PREPARE_CLASSIC)).map(|(id, doc)| arena.source_of(id, doc));

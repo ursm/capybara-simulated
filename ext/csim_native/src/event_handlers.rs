@@ -16,6 +16,14 @@ fn forwarded(name: &str) -> bool {
     FORWARDED_EVENT_HANDLERS.binary_search(&name).is_ok()
 }
 
+// The event handlers no element here has as a content attribute — SVG's animation elements', Encrypted Media Extensions' and
+// Fullscreen's — which are Trusted Types sinks all the same.
+const OTHER_EVENT_HANDLERS: [&str; 7] = ["onbegin", "onencrypted", "onend", "onfullscreenchange", "onfullscreenerror", "onrepeat", "onwaitingforkey"];
+// Whether `name` is the name of an event handler content attribute of some element.
+pub(crate) fn is_handler_name(name: &str) -> bool {
+    ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok() || forwarded(name) || OTHER_EVENT_HANDLERS.contains(&name)
+}
+
 // The attribute `name` (in no namespace) of the element `id` as an event handler content attribute: none where it is
 // none of that element's — an element outside HTML, SVG and MathML has none — else whether the handler is its Window's,
 // a body's or frameset's forwarded one.

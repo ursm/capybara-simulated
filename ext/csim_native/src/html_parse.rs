@@ -1759,12 +1759,18 @@ impl<'s> Build<'s> {
         // (…once, as the parser first inserts it: one it moves later may be preparable again, `leave_preparable`)
         if script && n.script_flags & crate::script::SCRIPT_NOT_FORCE_ASYNC == 0 {
             if let Some(n) = arena.get_mut_quietly(node) {
-                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
+                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | crate::script::SCRIPT_OWN_TEXT | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
             }
         }
     }
-    // Text into `parent` before `before` (none: last): into the text node there before it, where there is one.
+    // Text into `parent` before `before` (none: last): into the text node there before it, where there is one — a script's
+    // script text with it (trusted_types.rs).
     fn text(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
+        self.put_text(scope, parent, text, before);
+        let standins = &self.standins;
+        crate::dom::realm(scope, self.cid).parser_wrote(parent, || standins.units(text));
+    }
+    fn put_text(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
         let arena = crate::dom::realm(scope, self.cid);
         let prev = match before {
             Some(b) => arena.sibling(b, -1),
@@ -1937,6 +1943,11 @@ impl<'s> Build<'s> {
                 OP_APPEND => {
                     let (parent, child) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
                     self.insert(scope, parent, child, None);
+                    // (…a CDATA section a script's text too)
+                    let arena = crate::dom::realm(scope, self.cid);
+                    if let Some(section) = arena.get(child).filter(|n| n.cdata).map(|n| n.data.clone()) {
+                        arena.parser_wrote(parent, || section);
+                    }
                 }
                 OP_APPEND_TEXT => {
                     let (parent, text) = (self.node(int(ops.next())?)?, string(ops.next())?);

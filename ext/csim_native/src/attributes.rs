@@ -296,6 +296,10 @@ const BIND: u32 = 4;
 const REMOVE: u32 = 5;
 const REMOVE_NS: u32 = 6;
 const REMOVE_KEY: u32 = 7;
+// …and `SET` or `SET_NS` as a page's `setAttribute()` or `setAttributeNS()`, a Trusted Types sink where the attribute is one:
+// answered `TRUST_ASKED`, nothing written, where a policy has a say of it, or for a value that is no string.
+const BY_PAGE: u32 = 8;
+const TRUST_ASKED: i32 = 8;
 // …and why one was refused: the extract errors of `validateAndExtract` (1..6), and an invalid attribute name.
 const INVALID_NAME: i32 = 7;
 
@@ -333,8 +337,14 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let element = args.get(0);
     let Some(id) = crate::node_handle::nid_of(scope, element) else { return };
     let caller = realm_id(scope);
-    let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
+    let arena = &crate::dom::dom(scope).arena;
+    let trust_asked = arena.script_texts.is_some();
+    let Some(cid) = arena.get(id).map(|n| n.realm) else { return };
     let how = args.get(1).uint32_value(scope).unwrap_or(SET);
+    if how & BY_PAGE != 0 && (trust_asked || !args.get(if how == SET | BY_PAGE { 3 } else { 4 }).is_string()) {
+        return rv.set_int32(TRUST_ASKED);
+    }
+    let how = how & !BY_PAGE;
     let units = |scope: &mut v8::PinScope<'_, '_>, i: i32| crate::dom::utf16_arg(scope, args.get(i));
     let namespace = |scope: &mut v8::PinScope<'_, '_>, i: i32| (!args.get(i).is_null_or_undefined()).then(|| units(scope, i)).filter(|u| !u.is_empty());
     let text = |u: &[u16]| String::from_utf16_lossy(u);
@@ -656,6 +666,14 @@ fn change(
     // or removed, if the control's dirty value flag is false", HTML §4.10.5.4)
     if plain && local == "value" && realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_CLEAN_VALUE != 0) {
         clear_live_value(scope, cid, element, id);
+    }
+    // (…a `<link rel=expect>`'s that says what it waits for, and a name an expect link may wait for: HTML "process internal
+    // resource links")
+    if plain && matches!(local.as_str(), "rel" | "href" | "media" | "blocking") && realm(scope, cid).get(id).is_some_and(|n| n.is_html_named("link")) {
+        crate::render_blocking::process_expect(scope, cid, id, false);
+    }
+    if steps & STEP_NAMED != 0 {
+        realm(scope, cid).settle_expects(cid, None);
     }
     Some((steps, old, local))
 }

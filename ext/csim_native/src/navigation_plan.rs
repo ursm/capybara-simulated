@@ -1255,7 +1255,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         return rv.set_uint32(FORM_NEW_WINDOW);
     }
     // (…a `javascript:` URL's script run as any other's is, the navigation under way going on past it: Chrome 159 and Firefox
-    // 162 — but in place of a submission planned before it, and of a `javascript:` URL's, HTML's and Firefox's answer)
+    // 162 — but in place of a submission planned before it, one to a `javascript:` URL too, HTML's and Firefox's answer)
     if action.starts_with("javascript:") {
         let arena = realm(scope, cid);
         let choice = arena.choose_navigable(cid, &target);
@@ -1269,7 +1269,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
             }
             arena.navigation_plan.submission = None;
             arena.navigation_plan.own.submission = None;
-            crate::session_history::end_javascript_of(arena, chosen);
+            crate::session_history::submit_javascript_of(arena, chosen);
         }
         return rv.set_uint32(FORM_JAVASCRIPT);
     }
