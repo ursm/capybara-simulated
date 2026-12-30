@@ -219,6 +219,8 @@
 
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
   sheet asks for.
+- **A script, a module or a style sheet a service worker answers with a response it was redirected to loads**
+  (`respondWith(fetch(…))` of a URL that redirects); it fired `error`.
 - A worker whose `data:` URL is none fires `error`, and a module worker of an empty `blob:` no longer does.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
   `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
