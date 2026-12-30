@@ -49,7 +49,7 @@ use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
 use style::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedStyle, StyleResolverForElement};
-use style::stylesheets::container_rule::ContainerSizeQuery;
+use style::stylesheets::container_rule::{ContainerScrollState, ContainerSizeQuery};
 use style::values::computed::Context;
 use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree, StrongRuleNode};
 use style::stylesheets::layer_rule::LayerOrder;
@@ -2412,7 +2412,8 @@ impl StyleEngine {
         }
     }
 
-    // The containers `moved` are another size than their contents were styled with: those are styled again.
+    // The containers `moved` are another size, or in another scroll state, than their contents were styled with: those are
+    // styled again.
     pub(crate) fn containers_moved(&mut self, arena: &RealmArena, moved: &[NodeId]) {
         if moved.is_empty() {
             return;
@@ -2423,6 +2424,7 @@ impl StyleEngine {
             }
         });
         self.styled = None;
+        self.containers.unsettle();
     }
 
     // What `commitStyles()` writes for animation `id`: the values of the model's effect stack up to it, for the properties its
@@ -5279,7 +5281,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             el.arena().anchors.note_styled(el.id, after.iter().flatten());
             if el.arena().anchors.has_styled() != had_styled {
                 el.arena().note_observers();
-                el.arena().owe_observations(crate::observations::ANCHORED);
+                el.arena().owe_observations(crate::observations::POST_LAYOUT);
             }
             for (pseudo, (o, n)) in PSEUDOS.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {
@@ -6184,6 +6186,9 @@ impl<'a> TElement for StyleNode<'a> {
     }
     fn query_container_size(&self, display: &style::values::specified::Display) -> euclid::default::Size2D<Option<app_units::Au>> {
         self.engine().containers.size_of(self.arena(), self.id, display)
+    }
+    fn query_container_scroll_state(&self) -> ContainerScrollState {
+        crate::scroll_state::shown(self.arena(), self.id)
     }
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
         self.slot().selector_flags.get().contains(flags)

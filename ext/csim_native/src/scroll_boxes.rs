@@ -170,6 +170,17 @@ pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     }
     moved
 }
+// …and the move a RELATIVE scroll makes (`scrollBy`, a key), which a container's `scrolled` state goes by (scroll_state.rs).
+pub(crate) fn relative_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
+    let at = |scope: &mut v8::PinScope<'_, '_>| crate::dom::realm(scope, cid).get(id).map_or([0.0; 2], |n| n.scroll);
+    let was = at(scope);
+    let moved = scroll_move(scope, cid, id, to);
+    if moved {
+        let now = at(scope);
+        crate::dom::realm(scope, cid).scroll_states.scrolled_by(id, [now[0] - was[0], now[1] - was[1]]);
+    }
+    moved
+}
 // …and the move a SCROLL ANCHORING adjustment makes (scroll_anchoring.rs `adjust`), after a layout moved the anchor: a
 // scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2) — but no `scrollend`, as no scrolling the
 // page or the user began ends in it, and its anchor kept.
@@ -244,7 +255,11 @@ pub(crate) fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId,
     } else {
         to
     };
-    scroll_move(scope, cid, id, to);
+    if by {
+        relative_move(scope, cid, id, to);
+    } else {
+        scroll_move(scope, cid, id, to);
+    }
 }
 // The scale box `id`'s scroll offsets are given and read in: none for the root, whose are the viewport's in its pixels,
 // as the window's are; any other box's its effective zoom (geometry.rs `zoom_of`), its offsets in its own coordinate space

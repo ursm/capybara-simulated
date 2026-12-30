@@ -14,7 +14,7 @@ use crate::rendered::Skipped;
 use crate::walk::Side;
 use crate::layout::CLIP_SCROLLS;
 use crate::keys::{SCROLL_ACROSS, SCROLL_FORWARD, SCROLL_LINE, SCROLL_PAGE};
-use crate::scroll_boxes::{scroll_holder, scroll_move, user_scrolls};
+use crate::scroll_boxes::{relative_move, scroll_holder, scroll_move, user_scrolls};
 use crate::scroll_snap::{snapped, Aim};
 use crate::walk_ops::lay_out_realm;
 
@@ -354,11 +354,14 @@ fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: Dr
             DriverScroll::Bottom => ([at[0], end], Aim::Place),
             DriverScroll::Center => ([at[0], end / 2.0], Aim::Place),
         };
-        Some((p, snapped(arena, p, to.map(Some), aim)))
+        Some((p, snapped(arena, p, to.map(Some), aim), aim))
     });
-    if let Some((p, to)) = planned.flatten() {
-        scroll_move(scope, cid, p, to);
-        crate::anchors::show(scope, cid);
+    if let Some((p, to, aim)) = planned.flatten() {
+        match aim {
+            Aim::Place => scroll_move(scope, cid, p, to),
+            Aim::Way => relative_move(scope, cid, p, to),
+        };
+        crate::observations::show_post_layout(scope, cid);
     }
 }
 
@@ -520,7 +523,7 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     let moved = make(scope, cid, plan);
     // (…and what goes with it, as the user is then to find it)
     if moved {
-        crate::anchors::show(scope, cid);
+        crate::observations::show_post_layout(scope, cid);
     }
     moved
 }
@@ -805,7 +808,7 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let mut to = [None; 2];
     to[axis] = Some(end);
     let to = snapped(arena, p, to, Aim::Way);
-    scroll_move(scope, cid, p, to);
+    relative_move(scope, cid, p, to);
 }
 // __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
 // — the select's scroll alone, no ancestor's (Chrome, Firefox).

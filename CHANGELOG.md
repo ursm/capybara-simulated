@@ -72,6 +72,17 @@
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
 
+### Styles
+
+- **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
+  (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.
+- A `@container` condition with a feature no browser knows holds for nothing, `not (…)` of one too.
+- `style(--a: b)` leaves out the white space a value ends in, `var(--none, b )`; and a container broken over columns is as wide as a
+  piece of it.
+- `moveBefore()` keeps the scroll offsets of what it moves.
+- A registered property refuses an initial value in container units (`cqw`), as in Chrome.
+- The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
+
 ### Canvas
 
 - A text's glyphs are each drawn over the ones before, which shows where they are translucent; `letterSpacing` keeps a bidi
