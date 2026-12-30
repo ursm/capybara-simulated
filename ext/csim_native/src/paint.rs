@@ -62,6 +62,7 @@ pub(crate) use images::{content_size, is_mask_picture, masks_svg, natural_size, 
 
 use effects::isolated_by;
 
+use crate::backdrops::{backdrop_box, BackdropBox};
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
@@ -849,17 +850,33 @@ impl Painter<'_> {
         }
     }
 
-    // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
-    // hit test takes it; a backdrop's own sizes and borders are not modelled.
+    // A top layer element's `::backdrop` (backdrops.rs): its shadows, its background, its borders and its outline, clipped by
+    // nothing.
     fn paint_backdrop(&mut self, el: NodeId) {
-        let paints = |s: &ComputedValues| background::has_background(s) || effects::filters_backdrop(s);
+        let paints = |s: &ComputedValues| {
+            background::has_background(s) || effects::filters_backdrop(s) || borders::has_borders(s) || borders::has_outline(s) || !s.get_effects().box_shadow.0.is_empty()
+        };
         let Some(s) = self.style(el, Some("backdrop")).filter(|s| visible(s) && !s.get_box().clone_display().is_none() && paints(s)) else { return };
-        let [w, h] = self.arena.viewport;
-        let rect = [0.0, 0.0, w, h];
-        let fill = |p: &mut Self| p.paint_background(None, el, &s, &[edges::Piece::unbroken(&s, rect, [0.0; 4], [0.0; 4])], None);
+        let at = backdrop_box(self.arena, &s);
+        let Some(m) = at.drawn_under().filter(|m| !singular(m)) else { return };
+        let BackdropBox { rect, border, padding, .. } = at;
+        let fill = |p: &mut Self| {
+            // (…on the canvas it is drawn on, a group's own)
+            let map = affine_product(&p.view.map, &m);
+            let scale = map[0].hypot(map[1]).max(map[2].hypot(map[3]));
+            let pieces = [edges::Piece::unbroken(&s, rect, border, padding)];
+            p.list.cmds.extend([Cmd::Save, Cmd::Matrix(map)]);
+            p.paint_outer_shadows(&s, &pieces, scale);
+            p.paint_background(None, el, &s, &pieces, Some(m));
+            p.paint_inset_shadows(&s, &pieces, scale);
+            p.paint_borders(&s, &pieces, &map);
+            p.paint_outline(&s, &pieces, &map);
+            p.list.cmds.push(Cmd::Restore);
+        };
         if effects::groups(&s) {
-            let of = effects::Subject { el, of_box: false, s: &s, rect, m: IDENTITY, map: self.view.map, bbox: None };
-            self.composite(&of, f64::from(s.get_effects().opacity), self.bounds(rect, IDENTITY), fill);
+            let of = effects::Subject { el, of_box: false, s: &s, rect, m, map: affine_product(&self.view.map, &m), bbox: None };
+            let reach = shadows::shadow_reach(&s).max(borders::image_reach(&s)).max(borders::outline_reach(&s));
+            self.composite(&of, f64::from(s.get_effects().opacity), self.bounds(grown(rect, reach), m), fill);
         } else {
             self.list.clips(Vec::new());
             fill(self);

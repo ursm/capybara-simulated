@@ -18,6 +18,7 @@ mod anchors;
 mod audio;
 mod autofocus;
 mod av1;
+mod backdrops;
 mod bidi;
 mod blob_data;
 mod blob_registry;

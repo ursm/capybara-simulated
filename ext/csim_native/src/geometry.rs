@@ -1312,7 +1312,12 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if is_boxless(arena, node, &style) || !takes_transforms(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = frame.of(arena, node, reference_box(arena, node, &style)?);
+    let rect = frame.of(arena, node, reference_box(arena, node, &style)?);
+    style_transform(b, rect, |origin| offset_transform(arena, node, &style, origin))
+}
+// …of a box styled `b` whose reference box is the rectangle given, `moved` the offset transform about the origin it is handed
+// (css-motion-1 §2.7), None for none.
+pub(crate) fn style_transform(b: &style::properties::style_structs::Box, [x, y, w, h]: [f64; 4], moved: impl FnOnce([f64; 2]) -> Option<M4>) -> Option<M4> {
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
@@ -1326,7 +1331,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     let origin = &b.transform_origin;
     let [ox, oy] = [resolve(&origin.horizontal, w), resolve(&origin.vertical, h)];
     let mut m = matrix(translate([0.0; 3]), &individual_transforms(b))?;
-    if let Some(moved) = offset_transform(arena, node, &style, [ox, oy]) {
+    if let Some(moved) = moved([ox, oy]) {
         m = multiply(&m, &moved);
     }
     let m = matrix(m, &b.transform.0)?;
@@ -1335,7 +1340,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     }
     Some(about([x + ox, y + oy, f64::from(origin.depth.px())], &m))
 }
-// The offset transform of `node`, a box, about its transform's `origin` in its reference box (css-motion-1 §2.7).
+// The offset transform of `node`, a box, about its transform's `origin` in its reference box.
 fn offset_transform(arena: &RealmArena, node: NodeId, style: &ComputedValues, [ox, oy]: [f64; 2]) -> Option<M4> {
     if matches!(style.get_box().offset_path, style::values::generics::motion::GenericOffsetPath::None) {
         return None;
@@ -1687,17 +1692,19 @@ pub(crate) fn first_box_origin(arena: &RealmArena, id: NodeId) -> Option<[f64; 2
 // box has no area. Three corners is all an affine has room for, so the fourth lands at `p1 + p2 - p0` — a parallelogram
 // where the truth is a trapezoid — and the painter clips to the true quad (`paint_quad`).
 pub(crate) fn paint_transform(arena: &RealmArena, id: NodeId) -> Option<Option<[f64; 6]>> {
-    let m = transform_chain(arena, id)?;
+    transform_chain(arena, id).map(|m| drawn_affine(&m, || laid_out_box(arena, id)))
+}
+// …`m` as that affine, of the box `rect` gives.
+pub(crate) fn drawn_affine(m: &M4, rect: impl FnOnce() -> Option<[f64; 4]>) -> Option<[f64; 6]> {
     if m[3] == 0.0 && m[7] == 0.0 {
         let w = if m[15] == 0.0 { 1.0 } else { 1.0 / m[15] };
-        return Some(Some([m[0] * w, m[1] * w, m[4] * w, m[5] * w, m[12] * w, m[13] * w]));
+        return Some([m[0] * w, m[1] * w, m[4] * w, m[5] * w, m[12] * w, m[13] * w]);
     }
-    let Some([x, y, w, h]) = laid_out_box(arena, id).filter(|r| r[2] != 0.0 && r[3] != 0.0) else { return Some(None) };
-    let corners = (project(&m, x, y), project(&m, x + w, y), project(&m, x, y + h));
-    let (Some(p0), Some(p1), Some(p2)) = corners else { return Some(None) };
+    let [x, y, w, h] = rect().filter(|r| r[2] != 0.0 && r[3] != 0.0)?;
+    let [p0, p1, p2] = [project(m, x, y)?, project(m, x + w, y)?, project(m, x, y + h)?];
     let [a, b] = [(p1[0] - p0[0]) / w, (p1[1] - p0[1]) / w];
     let [c, d] = [(p2[0] - p0[0]) / h, (p2[1] - p0[1]) / h];
-    Some(Some([a, b, c, d, p0[0] - a * x - c * y, p0[1] - b * x - d * y]))
+    Some([a, b, c, d, p0[0] - a * x - c * y, p0[1] - b * x - d * y])
 }
 // …and the true QUAD a projected box covers, its corners clockwise from the top left — for the painter to clip that
 // parallelogram to. None where the map is affine (the quad is exactly what the matrix draws) or a corner has no image.

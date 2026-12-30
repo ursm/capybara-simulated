@@ -55,6 +55,21 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # …a translucent one too, whose borders on the far sides, its shadow and its outline a group's own picture left out.
+  it 'paints the borders, the shadow and the outline of a `::backdrop`, faded and moved' do
+    css = 'dialog{display:none}::backdrop{inset:0 auto auto 0;width:80px;height:60px;border:10px dashed red;outline:4px solid blue;box-shadow:0 0 0 14px lime;opacity:.5;transform:translate(100px,50px)}'
+    s = page_with('<dialog id=d></dialog>', css: "#{css}dialog[open]{display:block;left:0;top:200px;margin:0;width:1px;height:1px;border:0;padding:0}")
+    s.execute_script('d.showModal()')
+    shot(s) do |_img, px|
+      red = ->(points) { points.count {|at| px.(*at) == [255, 128, 128] } }
+      expect(red.((110...190).map {|x| [x, 125] })).to be_between(30, 60)
+      expect(red.((60...120).map {|y| [195, y] })).to be_between(20, 45)
+      expect(px.(202, 90)).to eq([128, 128, 255])
+      expect(px.(209, 90)).to eq([128, 255, 128])
+      expect(px.(50, 40)).to eq([255, 255, 255])
+    end
+  end
+
   it 'paints a box where the layout puts it, with its background and border' do
     s = page_with('<div class="box"></div>',
                   css: '.box{width:200px;height:80px;background:rgb(255,0,0);border:4px solid rgb(0,0,255)}')

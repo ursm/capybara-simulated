@@ -82,6 +82,8 @@
 
 - An element taken out of the page and put elsewhere begins its CSS animations again and ends its transitions, as in a browser;
   they went on. `moveBefore()` keeps them.
+- `::backdrop` is the box its own `inset`, `width`, `height`, margins, padding and borders make, drawn and clicked there, transformed
+  and with its corners rounded; it always covered the viewport.
 - `getAnimations({pseudoElement: '::before'})`.
 - **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
   (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.

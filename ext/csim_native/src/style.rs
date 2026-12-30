@@ -4191,7 +4191,8 @@ impl StyleEngine {
     }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)
+        let style = self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)?;
+        Some(crate::anchors::computed_values(self, style))
     }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:

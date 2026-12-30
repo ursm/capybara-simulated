@@ -226,6 +226,33 @@ RSpec.describe 'the top layer' do
       expect(read(session("<style>dialog::backdrop{pointer-events:none}</style>#{body}", 't.showModal()'), at: [1000, 700])['hit']).to eq('html')
     end
 
+    # …which is where its own insets, size, margins, padding and borders put it, the viewport scrolled or not: Chrome 159 and
+    # Firefox 162.
+    it "takes a hit on a `::backdrop` smaller than the viewport, and none beside it" do
+      css = '<style>dialog::backdrop{inset:50px auto auto 50px;width:100px;height:20%;padding:3px;border:2px solid;margin:5px}</style>'
+      s = session("#{css}<div style='height:3000px'></div><dialog id=t style='top:400px'>x</dialog>", 't.showModal()')
+      hits = -> { [54, 56, 164, 166].map {|x| read(s, at: [x, 60])['hit'] } }
+      expect(hits.()).to eq(%w[html t t html])
+      s.execute_script('scrollTo(0, 40)')
+      expect(hits.()).to eq(%w[html t t html])
+    end
+
+    # …turned, scaled and rounded as any box, and as tall as its `aspect-ratio` makes it: Chrome 159, Firefox 162.
+    it "takes a hit on a `::backdrop` where its transforms, its corners and its ratio leave it" do
+      hits = lambda {|css, *points|
+        s = session("<style>dialog::backdrop{inset:0 auto auto 0;width:200px;height:100px;#{css}}</style><dialog id=t style='top:400px'>x</dialog>", 't.showModal()')
+        points.map {|at| read(s, at:)['hit'] == 't' }
+      }
+      expect(hits.('transform:translate(300px)', [250, 50], [350, 50])).to eq([false, true])
+      expect(hits.('transform:rotate(90deg)', [20, 50], [100, 120])).to eq([false, true])
+      expect(hits.('translate:300px;scale:.5', [310, 50], [400, 50], [460, 50])).to eq([false, true, false])
+      expect(hits.('scale:0', [100, 50])).to eq([false])
+      expect(hits.('border-radius:50%', [5, 5], [100, 50])).to eq([false, true])
+      expect(hits.('height:auto;aspect-ratio:1/2', [100, 350], [100, 410])).to eq([true, false])
+      expect(hits.('inset:0;width:auto;aspect-ratio:3/1', [250, 50], [350, 50])).to eq([true, false])
+      expect(hits.('inset:anchor(--none top, 100px) auto auto 0', [100, 50], [100, 150])).to eq([false, true])
+    end
+
     # A modal dialog blocks the popover shown before it: inert, it is hit nowhere.
     it 'hits nothing a modal dialog makes inert under it' do
       got = read(session('<div id="p" popover="manual" style="width:200px;height:200px;padding:0;border:0">p</div>' \

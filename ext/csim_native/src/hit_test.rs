@@ -66,10 +66,12 @@ impl Layer {
     }
 }
 
-// …and what a backdrop does: take a hit, paint anything (`Painting::backdrop`).
+// …and what a backdrop does: take a hit, paint anything, and where (`Painting::backdrop`), of its style.
 struct Backdrop {
+    style: style::servo_arc::Arc<ComputedValues>,
     hit: bool,
     inked: bool,
+    at: crate::backdrops::BackdropBox,
 }
 
 // A KEY of the painting order, by its last level's place in `Painting::levels`: each level a phase and a place in the tree
@@ -254,20 +256,23 @@ impl<'a> Painting<'a> {
 
     // What the top layer element `id`'s `::backdrop` is: whether it generates a box — not `display: none` — that is
     // visible, takes a hit — not `pointer-events: none`, as a popover's is by the UA sheet — and paints anything: a
-    // background, which a popover's is not by the UA sheet, or what is behind it, filtered (all of which is taken to of a
-    // realm without a style engine).
-    fn backdrop(&self, id: NodeId) -> Backdrop {
+    // background, which a popover's is not by the UA sheet, a border, or what is behind it, filtered. None for one with no box.
+    fn backdrop(&self, id: NodeId) -> Option<Backdrop> {
         use style::computed_values::pointer_events::T as PointerEvents;
         // (…a select's picker has none)
         if self.arena.get(id).is_some_and(|n| n.is_picker()) {
-            return Backdrop { hit: false, inked: false };
+            return None;
         }
-        let Some(engine) = self.engine else { return Backdrop { hit: true, inked: true } };
-        let Some(s) = engine.backdrop_style(self.arena, id) else { return Backdrop { hit: false, inked: false } };
-        let shows = s.get_box().clone_display() != style::values::computed::Display::None && s.get_inherited_box().visibility == Visibility::Visible;
+        let s = self.engine?.backdrop_style(self.arena, id)?;
+        if s.get_box().clone_display().is_none() || s.get_inherited_box().visibility != Visibility::Visible {
+            return None;
+        }
         let bg = s.get_background();
         let inked = s.resolve_color(&bg.background_color).alpha > 0.0 || bg.background_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None)) || !s.get_effects().backdrop_filter.0.is_empty();
-        Backdrop { hit: shows && s.get_inherited_ui().pointer_events != PointerEvents::None, inked: shows && inked }
+        let at = crate::backdrops::backdrop_box(self.arena, &s);
+        let inked = inked || at.border.iter().any(|&w| w > 0.0);
+        let hit = s.get_inherited_ui().pointer_events != PointerEvents::None;
+        Some(Backdrop { style: s, hit, inked, at })
     }
     fn has_box(&self, id: NodeId) -> bool {
         self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
@@ -791,11 +796,10 @@ impl<'a> Painting<'a> {
                 self.offer(&mut found, layer, key, all);
             }
         }
-        // (…and each top layer element's `::backdrop`, over the whole viewport — the UA sheet's `inset: 0`; a
-        // backdrop's own sizes are not modelled — answering as its element, where that has a box and is not inert)
+        // (…and each top layer element's `::backdrop`, answering as its element, where that has a box and is not inert)
         for e in self.backdrops() {
             let shown_there = self.subtree(e).is_some_and(|within| shown_in_it(within.start));
-            if in_viewport && !shown_there && !self.arena.is_inert(e) && self.backdrop(e).hit {
+            if in_viewport && !shown_there && !self.arena.is_inert(e) && self.backdrop(e).is_some_and(|b| b.hit && b.at.holds(&b.style, x, y)) {
                 let key = self.key(Layer::Backdrop(e));
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
@@ -921,11 +925,11 @@ impl<'a> Painting<'a> {
                 return true;
             }
         }
-        // (…and the `::backdrop` of an element in the top layer above it, over the whole viewport, where it paints anything
-        // — a popover's, transparent, does not)
+        // (…and the `::backdrop` of an element in the top layer above it, where it paints anything over the box — a popover's,
+        // transparent, does not)
         self.backdrops().into_iter().any(|e| {
             let key = self.key(Layer::Backdrop(e));
-            self.backdrop(e).inked && self.above(Layer::Backdrop(e), key, Layer::Box(target), tkey)
+            self.backdrop(e).is_some_and(|b| b.inked && b.at.meets([tx, ty, tw, th])) && self.above(Layer::Backdrop(e), key, Layer::Box(target), tkey)
         })
     }
     // A box's rendered rect as the clips above it leave it, `[x0, y0, x1, y1]` — None where they leave nothing — once
