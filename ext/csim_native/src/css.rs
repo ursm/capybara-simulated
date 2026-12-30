@@ -41,6 +41,15 @@ impl Css {
         if let CssKind::Animation(a) = &mut self.kind { Some(a) } else { None }
     }
 
+    // Where it stands among those of its class, while it has an owner.
+    pub(crate) fn place(&self) -> Option<CssPlace> {
+        let (transition, order) = match &self.kind {
+            CssKind::Animation(animation) => (false, animation.position as u64),
+            CssKind::Transition(transition) => (true, transition.generation),
+        };
+        Some(CssPlace { owner: self.owner.clone()?, transition, order, name: self.name() })
+    }
+
     pub(crate) fn transition(&self) -> Option<&CssTransition> {
         if let CssKind::Transition(t) = &self.kind { Some(t) } else { None }
     }
@@ -59,20 +68,25 @@ impl Css {
     }
 }
 
+// Where a CSS animation or transition stands among the others of its class: the element (and pseudo-element) it is of, and
+// its place among the owner's (`animation-name` position, or the style change that started a transition) and its name.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct CssPlace {
+    pub(crate) owner: Target,
+    pub(crate) transition: bool,
+    pub(crate) order: u64,
+    pub(crate) name: String,
+}
+
 // An event a CSS animation or transition owes (css-animations-2 §4.2, css-transitions-2 §6.1): its type and
-// `elapsedTime` (seconds); the element (and pseudo-element) it is about, and the name and place among the owner's that
-// the animation or transition had when it was queued (`animation-name` position, or the style change that started a
-// transition); and when it was due on the timeline (ms) — which, then the composite order, is the order a rendering
+// `elapsedTime` (seconds); the place the animation or transition had when it was queued; and when it was due on the timeline (ms) — which, then the composite order, is the order a rendering
 // update dispatches them in.
 #[derive(Clone, Debug)]
 pub(crate) struct CssEvent {
     pub(crate) animation: AnimationId,
     pub(crate) kind: &'static str,
     pub(crate) elapsed: f64,
-    pub(crate) owner: Target,
-    pub(crate) transition: bool,
-    pub(crate) name: String,
-    pub(crate) order: u64,
+    pub(crate) place: CssPlace,
     pub(crate) scheduled: f64,
 }
 
@@ -138,7 +152,7 @@ impl Animations {
         }
         let Some(a) = self.animations.get(&id) else { return };
         let Some(css) = a.css.as_ref() else { return };
-        let Some(owner) = css.owner.clone() else { return };
+        let Some(place) = css.place() else { return };
         let timing = a.effect.and_then(|e| self.effects.get(&e)).map(|e| e.timing.clone());
         let current = self.current_time(id);
         let (phase, iteration) = self.css_phase(id, canceling);
@@ -152,10 +166,7 @@ impl Animations {
         let start = (-timing.delay).min(active_duration).max(0.0);
         let end = (timing.end_time() - timing.delay).min(active_duration).max(0.0);
         let ran = current.map_or(0.0, |t| (t - timing.delay).clamp(0.0, active_duration));
-        let (transition, order) = match &css.kind {
-            CssKind::Animation(animation) => (false, animation.position as u64),
-            CssKind::Transition(transition) => (true, transition.generation),
-        };
+        let transition = place.transition;
         let events = if transition {
             transition_events(was, phase, start, end, ran)
         } else {
@@ -170,7 +181,6 @@ impl Animations {
             (Some(start), rate) if rate != 0.0 && !kind.ends_with("cancel") => start + (timing.delay + elapsed) / rate,
             _ => timeline,
         };
-        let name = css.name();
         let queued: Vec<CssEvent> = events
             .iter()
             // (…an interval end that is no number — an infinite iteration count's, its animation set iterating again
@@ -181,15 +191,16 @@ impl Animations {
                 animation: id,
                 kind,
                 elapsed: elapsed / 1000.0,
-                owner: owner.clone(),
-                transition,
-                name: name.clone(),
-                order,
+                place: place.clone(),
                 scheduled: due(kind, elapsed) + origin,
             })
             .collect();
         self.css_events.extend(queued);
-        self.animations.get_mut(&id).unwrap().css.as_mut().unwrap().previous = (phase, iteration);
+        let a = self.animations.get_mut(&id).unwrap();
+        a.css.as_mut().unwrap().previous = (phase, iteration);
+        if transition && phase == Phase::After && a.handled {
+            self.ended_transitions.push(id);
+        }
     }
 
     // CSS animation or transition `id`'s phase and iteration now — idle, `canceling` it. A transition with its play task

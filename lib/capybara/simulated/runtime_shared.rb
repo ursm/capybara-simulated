@@ -44,6 +44,9 @@ module Capybara
         s.valid_encoding? ? s : s.scrub
       end
 
+      # …of a script's bytes `s`, "UTF-8 decode"d (Encoding): its byte-order mark, if any, dropped.
+      def self.utf8_decode(s) = utf8_text(s).delete_prefix("\uFEFF")
+
       class ModuleLinkFailed < StandardError; end
       # A module's parse error (HTML "module script"'s), or its graph's link error to rethrow, of V8's message for a failure
       # of the module at `url` (`SyntaxError: Unexpected token ';' at http://…/m.js:1`): `[name, message, filename, lineno]` —
@@ -88,14 +91,14 @@ module Capybara
       end
 
       # A module script's record (HTML "create a … module script"), of what came in for a module of the module type `type`
-      # (module_map.rs `ModuleType`) — `source`, UTF-8 decoded (its BOM, if any, dropped: HTML "fetch a single module
+      # (module_map.rs `ModuleType`) — `source`, UTF-8 decoded (HTML "fetch a single module
       # script"), under its base URL `base` — in `ctx`'s realm: a JavaScript one's source
       # compiled (by `compile`, the host's own path to the compile), its record carrying the referring script of the fetch
       # options `plan` and its base URL (module_map.rs `referring_number`) its `import()`s name; a JSON one's value — its source as the realm's own
       # %JSON.parse% makes it, a parse error a SyntaxError — a text one's text, a CSS one's constructed sheet
       # (bridge.entry.js `cssModuleSheet`) a synthetic module's default export. Raises RustyRacer::ParseError for none.
       def self.module_record_of(ctx, source, base, type, plan, &compile)
-        source = utf8_text(source.to_s).delete_prefix("\uFEFF")
+        source = utf8_decode(source.to_s)
         case type.to_i
         when 1 then ctx.synthetic_module(json: source, filename: base)
         when 2 then ctx.synthetic_module(call: ['@steps.cssModuleSheet', source, base], filename: base)
@@ -127,6 +130,13 @@ module Capybara
         key = [content_type, type, integrity]
         facts.fetch(key) { facts[key] = Native.module_response(source, content_type, type, integrity) }
       end
+      # The fetch options `plan` a module's descendants are fetched with, its response of the referrer policy `policy` (none
+      # for nil or '': HTML "fetch a single module script", "if referrerPolicy is not the empty string, set options's
+      # referrer policy to referrerPolicy").
+      def self.descendant_plan(plan, policy)
+        policy.to_s.empty? ? plan.to_i : Native.subresource_plan_under(plan.to_i, policy)
+      end
+
       # What is worked out of a module's source by its identity — its requests (`module_requests`), whether it answers a
       # request (`module_response?`) — where the source is one a memo keeps, which the memo froze (Browser#asset_kept):
       # those of the latest sources asked about, as many as TEXT_FACTS_KEPT and TEXT_FACTS_BYTES, the oldest let go of

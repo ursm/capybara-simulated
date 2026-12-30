@@ -144,6 +144,32 @@ RSpec.describe 'Popover and dialog steps' do
     expect(s.evaluate_script('document.activeElement.id')).to eq('trigger')
   end
 
+  # …and Tab goes on into the popover from a trigger that showing it left no stop — inert, disabled, hidden — where the focus
+  # it lost was (Chrome 159, Firefox 162), and Shift+Tab before the trigger (Firefox; Chrome to the popover's last, but from
+  # a trigger of `tabindex=-1`).
+  {
+    'inert'    => 'trigger.inert = true',
+    'disabled' => 'trigger.disabled = true',
+    'hidden'   => 'trigger.style.display = "none"',
+    'no stop'  => 'trigger.tabIndex = -1'
+  }.each do |state, left|
+    it "goes on into the popover from a trigger its click left #{state}" do
+      s = session_with(<<~HTML)
+        <button id=before>before</button><button id=trigger popovertarget=p>trigger</button><button id=after>after</button>
+        <div popover id=p><button id=inside>inside</button></div>
+        <script>trigger.addEventListener('click', () => setTimeout(() => { #{left}; }))</script>
+      HTML
+      order = lambda {|*keys|
+        s.visit '/'
+        s.find(:css, '#trigger').click
+        s.assert_selector(:css, '#p')
+        keys.map {|key| s.send_keys(key); s.evaluate_script('document.activeElement.id') }
+      }
+      expect(order.(:tab, :tab)).to eq(%w[inside after])
+      expect(order.(%i[shift tab])).to eq(%w[before])
+    end
+  end
+
   # HTML's "allow focus steps" of the dialog and popover focusing steps, in a cross-origin frame with no transient
   # activation: Chrome 159 and Firefox 162 (2026-12-28) let it focus, where the text's default allowlist of
   # "focus-without-user-activation" is 'self'; one its container's `allow` denies it to moves no focus (Chrome, the text;

@@ -189,7 +189,7 @@ module Capybara
         # read the realm, collect what the last one left, or write what the document that loads into it is told anew.
         QUIET_STEPS = %w[
           clockTell collectDiscarded documentInit forgetOrigins frameNavigationLeft navigationAwaited realmIdentify
-          setBrowsingContextGroup setTraceActive timersActive timersIdle
+          setBrowsingContextGroup setClockEpoch setTraceActive timersActive timersIdle
         ].to_set.freeze
         def untouched? = @untouched
         def untouched! = @untouched = true
@@ -1002,6 +1002,7 @@ module Capybara
         V8Runtime.engine_call(@ctx, 'clockTell', @window_clock.id)
         tell_group(@ctx, page_group.first)
         relieve_heap_pressure(session_reset: false)
+        begin_about_blank_time(@ctx) unless @page_document
         adopt_page_client(@ctx)
         true
       rescue StandardError => e
@@ -1195,10 +1196,19 @@ module Capybara
         # (…the keyboard's held modifiers and keys down forgotten with the page they were pressed on — a session's input
         # state begins anew with each top-level document, as `reset!` begins one: keys.rs `RELEASE`)
         V8Runtime.engine_call(c, 'keyRelease')
-        V8Runtime.engine_call(c, 'makeInitialAboutBlank') unless @page_document
+        unless @page_document
+          V8Runtime.engine_call(c, 'makeInitialAboutBlank')
+          begin_about_blank_time(c)
+        end
         adopt_page_client(c)
         c.untouched! unless @page_document
         @page_document = false
+      end
+      # The time origin of the session's initial about:blank, now — as the host takes one of a document it loads
+      # (Browser#boot_response_into_ctx): none until something read its clock, `document.timeline` told the time
+      # of the whole session.
+      private def begin_about_blank_time(c)
+        V8Runtime.engine_call(c, 'setClockEpoch', Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond))
       end
       private def adopt_page_client(c)
         adopt_client_id(c, @page_client_id || @browser.mint_resulting_client_id, realm_id: 0)
@@ -1778,9 +1788,7 @@ module Capybara
             answer = @browser.module_fetch_take(r)
             next answer unless answer.is_a?(Hash)
 
-            # (…its response's referrer policy its fetch options' from here on: HTML "fetch a single module script", "if
-            # referrerPolicy is not the empty string, set options's referrer policy to referrerPolicy")
-            plan = answer[:policy] ? Native.subresource_plan_under(r['plan'].to_i, answer[:policy]) : r['plan'].to_i
+            plan = RuntimeShared.descendant_plan(r['plan'], answer[:policy])
             [*module_record(realm, answer[:source], answer[:base], r['type'], plan), plan]
           }
         })

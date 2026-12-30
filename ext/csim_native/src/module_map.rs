@@ -499,13 +499,17 @@ pub(crate) fn referring_number_for_ruby(plan: u32, base: String) -> i64 {
 }
 // The referring script the classic script `el` of realm `cid` from `url` (None: an inline one), about to run, is compiled
 // with for the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
-// `crossorigin`'s credentials mode, its `referrerpolicy`, its nonce, its parser metadata) and its base URL — its URL, an
-// inline one's its document's as it runs (script.rs `scriptEnter`).
+// `crossorigin`'s credentials mode, its `referrerpolicy`, its nonce, its parser metadata) and its base URL — its response's
+// (`script_bases`, else the URL it was fetched from), an inline one's its document's as it runs (script.rs `scriptEnter`).
 pub(crate) fn classic_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate::dom::NodeId, url: Option<&str>) -> ReferringScript {
     let doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let Options { plan, nonce } = Options::of_element(arena, el, doc);
-    let Some(base) = url.map(str::to_owned).or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return ReferringScript::default() };
+    let base = match url {
+        Some(url) => Some(arena.script_bases.remove(&el).unwrap_or_else(|| url.to_owned())),
+        None => doc.map(|doc| arena.document_base_url(doc)),
+    };
+    let Some(base) = base else { return ReferringScript::default() };
     ReferringScript { number: referring_number(plan, &base), nonce }
 }
 // …and the classic script from `base` the worker `cid` imports (worker_import.rs): the default script fetch options.

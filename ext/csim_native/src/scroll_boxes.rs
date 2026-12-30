@@ -158,7 +158,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // scrolled, and the observations a scroll owes noted (walk_ops.rs `note_scrolled`). Whether it moved. The realm laid out
 // first, by the caller.
 pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
-    let moved = move_offset(scope, cid, id, to, true);
+    let moved = move_offset(scope, cid, id, to);
     // (…by something other than anchoring: the anchor it kept is selected again, scroll_anchoring.rs — and where its load
     // scrolled the viewport to, it is no more: document_scroll.rs)
     if moved {
@@ -182,14 +182,14 @@ pub(crate) fn relative_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
     moved
 }
 // …and the move a SCROLL ANCHORING adjustment makes (scroll_anchoring.rs `adjust`), after a layout moved the anchor: a
-// scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2) — but no `scrollend`, as no scrolling the
-// page or the user began ends in it, and its anchor kept.
+// scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2) and its `scrollend` (Chrome 159, Firefox
+// 162), but its anchor kept.
 pub(crate) fn anchoring_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [f64; 2]) {
-    move_offset(scope, cid, id, to.map(Some), false);
+    move_offset(scope, cid, id, to.map(Some));
 }
 // (…to the fraction it is given: `scrollTop` is an `unrestricted double` to CSSOM View, and Firefox 162 keeps 10.4, where
 // Chrome 159 scrolls to whole pixels)
-fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], ends: bool) -> bool {
+fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
     // (…a document in a `display: none` frame has no scrolling box: Chrome, Firefox)
     if !crate::rendered::frames_rendered(scope, cid, false) {
         return false;
@@ -219,10 +219,7 @@ fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Opti
         }
     }
     let target = if viewport { doc } else { id };
-    arena.queue_scroll_event(doc, target, false);
-    if ends {
-        arena.queue_scroll_event(doc, target, true);
-    }
+    arena.queue_scroll_events(doc, target);
     crate::timers::wake(scope);
     crate::walk_ops::note_scrolled(scope, cid);
     true
@@ -244,7 +241,7 @@ fn scroll_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [O
 // driver's move whatever element is the document's scrolling element: one there is none of (a quirks page whose body
 // scrolls itself) scrolls all the same (Chrome: `scrollY` 500 after `scrollTo(0, 500)`).
 pub(crate) fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
-    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if crate::walk_ops::lay_out_for(scope, cid, id).is_err() {
         return;
     }
     let arena = crate::dom::realm(scope, cid);
@@ -283,7 +280,7 @@ pub(crate) fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
     let arena = crate::dom::realm(scope, cid);
     let still = arena.get(id).is_none_or(|node| node.scroll[axis] == 0.0) && (arena.option_reveals.is_empty() || !arena.is_list_box(id)) && !arena.caret_reveals.iter().any(|r| r.may_scroll(id));
-    if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_for(scope, cid, id).is_err() {
         return 0.0;
     }
     let arena = crate::dom::realm(scope, cid);

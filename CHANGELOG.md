@@ -107,6 +107,14 @@
 - `getComputedStyle` has the `width` and `height` an `<rt>` or an `<rb>` declares, and the insets of a relatively positioned inline
   element in pixels where they are percentages.
 - The rules a constructed style sheet had are out of it (`parentStyleSheet` null) as soon as `replaceSync()` returns.
+- `getTiming().easing` of a CSS transition is its `transition-timing-function`, `ease` by default, and its keyframes are `linear`:
+  they were the other way round.
+- A transition whose element is removed, hidden or changed as it ends — in its `transitionend` listener, a `finish` one, a reaction
+  of `finished` or an animation frame callback of that frame — fires `cancel` at its `Animation`.
+- A transition that takes the place of a canceled one has its `transitionrun` and `transitionstart` after the `cancel`, however soon
+  it is over itself.
+- `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
+- `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
 
 ### Canvas
 
@@ -152,6 +160,11 @@
 - Setting the selection to what it is fires no `selectionchange`.
 - The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
 - Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
+- Tab goes on into the popover a click showed where the click left its button inert, disabled, hidden or with `tabindex="-1"`.
+- **A scroll container that snaps as it is laid out fires `scroll` and `scrollend`** — as the page loads, as its slides are inserted or
+  shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
+  Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
+  Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
 
 ### Navigation
 
@@ -211,6 +224,9 @@
 
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
   sheet asks for.
+- **A script, a module or a style sheet a service worker answers with a response it was redirected to loads**
+  (`respondWith(fetch(…))` of a URL that redirects); it fired `error`.
+- A worker whose `data:` URL is none fires `error`, and a module worker of an empty `blob:` no longer does.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
   `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
   had come in the Resource Timing timeline.
@@ -226,6 +242,13 @@
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 - A worker's message comes after what the page was to run before it — its timers, a message of its own — however long the page's
   scripts ran meanwhile: a page busy for 80 ms after setting a zero timer, or one of 100 ms, took a message sent at 30 or 150 first.
+- **A redirected script's `import('./x.js')` resolves against where the redirect led**, which is the import's `Referer` too, and one of a
+  script of another origin, loaded without CORS, resolves no relative URL. They went by the script's `src`.
+- **A worker's script served with no `Content-Type`, or with one that is not JavaScript's, is refused**, a classic worker's and a
+  `SharedWorker`'s too: the worker fires `error` and does not run, as the specification says and Firefox does, where Chrome runs a
+  classic one: serve it as `text/javascript`. A module worker's of a `blob:` or `data:` URL is held to its type too.
+- A worker's scripts are UTF-8 whatever their charset or byte-order mark says; and the modules a worker's module imports are requested under
+  its `Referrer-Policy`.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 - So has a style sheet's import, a CSS image, and an image a service worker was asked for.
 - **A `<video poster>` loads as an image does**, and the document an SVG `<use>` references beside the page: the page's timers run while

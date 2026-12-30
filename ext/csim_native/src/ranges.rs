@@ -655,6 +655,13 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
 fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
     let cid = realm_id(scope);
+    // (…a read of each node it selects, in contents nobody sees too: Chrome 159; Firefox 162 of what is where it starts alone)
+    if !crate::dom::realm(scope, cid).waiting_scrollers.is_empty() {
+        for part in selected(crate::dom::realm(scope, cid), s, e) {
+            let (Selected::Element(read) | Selected::Text(read, ..)) = part;
+            crate::walk_ops::settle_waiting(scope, cid, Some(read));
+        }
+    }
     let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, s, e).concat()).unwrap_or_default();
     let rects = if args.get(1).boolean_value(scope) { bounding_rect(&rects).to_vec() } else { rects };
     rv.set(crate::dom::f64_array(scope, &rects).into());

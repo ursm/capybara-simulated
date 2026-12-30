@@ -418,12 +418,19 @@ pub(crate) fn next(engine: &mut StyleEngine, arena: &RealmArena, doc: NodeId, cu
         popovers.sort_by(|&a, &b| tree_order(arena, a, b));
     }
     let owned = triggered.iter().flat_map(|(&trigger, popovers)| popovers.iter().map(move |&p| (p, trigger))).collect();
+    // (…on from a popover's trigger, into the popover, though the trigger be no stop — one that showing it left inert, one of
+    // `tabindex=-1`: Chrome, Firefox)
+    let into_popover = !reverse && matches!(current, Some(StartingPoint::Node(cur)) if triggered.contains_key(&cur));
     let root = Navigator { engine, arena, now, radio_stops: HashMap::new(), triggered, owned }.scope(None, &children);
     match current {
         Some(StartingPoint::Node(cur)) => {
             let mut chain = Vec::new();
             return match root.locate(cur, &mut chain) {
-                Some(k) => step_out(&chain, k, reverse),
+                Some(k) => {
+                    let at = chain.last()?.item(k);
+                    let popover = at.sub.as_ref().filter(|_| into_popover).and_then(|popovers| popovers.edge(false));
+                    popover.or_else(|| step_out(&chain, k, reverse))
+                },
                 None => step_from_position(arena, &root, |s| tree_order(arena, cur, s), reverse),
             };
         },

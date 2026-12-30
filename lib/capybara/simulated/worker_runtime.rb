@@ -46,8 +46,9 @@ module Capybara
       # what its evaluation throws fails the job its caller runs. Any other worker's may, and what its evaluation throws —
       # now, or as an awaited module settles — is reported in the worker's global as a classic script's exception is (HTML
       # "run a module script").
-      def eval_module_graph(src, url, fetch_import)
-        module_steps(fetch_import, url.to_s => [src, url.to_s, 'text/javascript'])
+      # (…`policy` the referrer policy its response set, '' for none, what it imports is fetched under)
+      def eval_module_graph(src, url, policy, fetch_import)
+        module_steps(fetch_import, url.to_s => [src, url.to_s, 'text/javascript', policy])
         root = linked_graph(call('moduleWorkerGraph', url.to_s), url)
         raise 'Top-level await is disallowed in a service worker' if root.graph_async?
 
@@ -59,8 +60,8 @@ module Capybara
       # window's (workers.js `beginModuleWorker`) — and run once every module is in, the messages its owner posted
       # meanwhile delivered after (HTML "run a worker": its port message queue enabled once its script has run). What
       # fails it — none of its modules to be had, its error to rethrow, its link's — goes to `failed`.
-      def begin_module_graph(src, url, fetch_import, failed)
-        module_steps(fetch_import, url.to_s => [src, url.to_s, 'text/javascript'])
+      def begin_module_graph(src, url, policy, fetch_import, failed)
+        module_steps(fetch_import, url.to_s => [src, url.to_s, 'text/javascript', policy])
         @ctx.attach('@moduleWorkerRun', lambda do |result|
           linked_graph(result, url).evaluate(report: '@steps.reportError')
           nil
@@ -108,10 +109,11 @@ module Capybara
       private
 
       # The host steps of the worker's module map (subresource-host.js `H_MODULE_START` / `H_MODULE_TAKE`): a module's
-      # fetch made at once by `fetch_import` (of its URL, its module type and its referrer, the base URL of the script that
-      # imports it: `[source, response URL, content type, its server's ms]`; raising for none) — `seeded` the ones already in
+      # fetch made at once by `fetch_import` (of its URL, its module type, its referrer, the base URL of the script that
+      # imports it, and the referrer policy of its fetch options, '' for its client's: `[source, response URL, content type,
+      # its response's referrer policy, its server's ms]`; raising for none) — `seeded` the ones already in
       # hand — and what came in made a record of the worker's (`@modules`), held to its module type's MIME
-      # type: `[record, requests, base URL]`, its parse error `[name, message, filename, lineno]`, nil for none.
+      # type: `[record, requests, base URL, script id, plan]`, its parse error `[name, message, filename, lineno]`, nil for none.
       def module_steps(fetch_import, seeded = {})
         @modules ||= {records: {}, links: {}}
         @module_seq ||= 0
@@ -119,18 +121,20 @@ module Capybara
         @ctx.attach('@moduleFetchStart', ->(r) {
           id, url = r['id'].to_i, r['url'].to_s
           @fetched[id] = seeded.delete(url) || begin
-            fetch_import.call(url, r['type'].to_i, r['referrer'])
+            _, _, policy = Native.subresource_plan_fields(r['plan'].to_i)
+            fetch_import.call(url, r['type'].to_i, r['referrer'], policy)
           rescue StandardError
             nil
           end
-          # (…how long its server took: `fetch_import`'s fourth, the sleeps it counted — what the module lands after)
-          @fetched[id] && @fetched[id][3].to_f
+          # (…how long its server took: `fetch_import`'s fifth, the sleeps it counted — what the module lands after)
+          @fetched[id] && @fetched[id][4].to_f
         })
         @ctx.attach('@moduleFetchTake', ->(r) {
-          source, base, content_type = @fetched.delete(r['id'].to_i)
+          source, base, content_type, policy = @fetched.delete(r['id'].to_i)
           next nil unless source && RuntimeShared.module_response?(source, content_type.to_s, r['type'].to_i, r['integrity'].to_s)
 
-          module_record(source, base.to_s, r['type'], r['plan'])
+          plan = RuntimeShared.descendant_plan(r['plan'], policy)
+          [*module_record(source, base.to_s, r['type'], plan), plan]
         })
       end
       def module_record(source, base, type, plan)

@@ -1596,13 +1596,14 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
                 let bytes = if judged_by_bytes { resp.body(scope).into_owned() } else { Vec::new() };
                 let v = classic_verdict(scope, cid, &r, &resp.facts(), SRC_NETWORK, &bytes);
                 let content_type = resp.header("content-type").unwrap_or("").to_owned();
+                let from = resp.url().to_owned();
                 let body = match resp.into_body() {
                     Body::Bytes(bytes) => (true, Some(bytes), None),
                     Body::Text(text) => (false, None, Some(text)),
                 };
-                classic_answer(scope, cid, &r, (v, content_type, None), body)
+                classic_answer(scope, cid, &r, (v, content_type, None, from), body)
             }
-            None => classic_answer(scope, cid, &r, (0, String::new(), None), (false, None, None)),
+            None => classic_answer(scope, cid, &r, (0, String::new(), None, String::new()), (false, None, None)),
         };
         return Ok(ClassicFetch { request: r, parser, leg: Leg::Answered(landed, wait) });
     }
@@ -1700,13 +1701,14 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
             let sw_bytes = sw_obj.and_then(|o| member(scope, o, "bytes")).and_then(|b| view_bytes(scope, b));
             if let (Some(answer), true) = (sw.clone(), blocked) {
                 // (…an answer that is no ok one is still a response, whose status its entry reports; a network error has none)
-                return Ok(classic_answer(scope, cid, &r, (0, String::new(), Some(Answered::Worker(answer))), (false, None, None)));
+                return Ok(classic_answer(scope, cid, &r, (0, String::new(), Some(Answered::Worker(answer)), String::new()), (false, None, None)));
             }
             if let (Some(answer), Some(bytes)) = (sw, sw_bytes) {
                 let facts = facts_of(scope, sw_obj, J_CLASSIC_SCRIPT, SRC_SW_SYNC);
                 let v = classic_verdict(scope, cid, &r, &facts, SRC_SW_SYNC, &bytes);
                 let content_type = header_of(scope, sw_obj, "content-type");
-                return Ok(classic_answer(scope, cid, &r, (v, content_type, Some(Answered::Worker(answer))), (true, Some(bytes), None)));
+                let from = url_of(scope, sw_obj);
+                return Ok(classic_answer(scope, cid, &r, (v, content_type, Some(Answered::Worker(answer)), from), (true, Some(bytes), None)));
             }
             // (…let through to the network: a parser-blocking one's dated as its slot would have been, its server's sleeps
             // counted as the request is made and only what is left of them past its date run on the event loop — its
@@ -1745,12 +1747,13 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
     let bytes = if judged_by_bytes { kept.clone().unwrap_or_else(|| body.map_or_else(Vec::new, |b| b.to_rust_string_lossy(scope).into_bytes())) } else { Vec::new() };
     let v = classic_verdict(scope, cid, &r, &facts, source | no_body, &bytes);
     let content_type = header_of(scope, meta, "content-type");
+    let from = url_of(scope, meta);
     let answered = match (source, meta) {
         (SRC_ASSET, None) => Answered::Text(body.map(|b| v8::Global::new(scope, b))),
         (_, meta) => Answered::Network(meta.map(|m| v8::Global::new(scope, v8::Local::<v8::Value>::from(m)))),
     };
     let host_text = body.map(|b| v8::Global::new(scope, b));
-    Ok(classic_answer(scope, cid, &r, (v, content_type, Some(answered)), (false, kept, host_text)))
+    Ok(classic_answer(scope, cid, &r, (v, content_type, Some(answered), from), (false, kept, host_text)))
 }
 // Whether a Content Security Policy asks for the hash of a response to `r`, a script's request (csp.rs `hashes`).
 fn reports_hash(scope: &mut v8::PinScope<'_, '_>, r: &Request) -> bool {
@@ -1785,15 +1788,15 @@ fn decode_classic(bytes: &[u8], content_type: &str, charset: &str) -> String {
     let e = encoding_rs::Encoding::for_label(encoding.as_bytes()).unwrap_or(encoding_rs::UTF_8);
     e.decode(bytes).0.into_owned()
 }
-// What a classic script's fetch answered: its verdict, its Content-Type and what answered it, for its entry — none of a
-// preload's — and its body: `served` bytes (a preload's, a worker's), else the host's text, with the bytes it kept where
-// they are not its text's UTF-8.
+// What a classic script's fetch answered: its verdict, its Content-Type, what answered it, for its entry — none of a
+// preload's — and its response's URL, '' where that is its request's; and its body: `served` bytes (a preload's, a
+// worker's), else the host's text, with the bytes it kept where they are not its text's UTF-8.
 #[allow(clippy::type_complexity)]
 fn classic_answer(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
     r: &Request,
-    (v, content_type, answered): (u32, String, Option<Answered>),
+    (v, content_type, answered, from): (u32, String, Option<Answered>, String),
     (served, raw, host_text): (bool, Option<Vec<u8>>, Option<v8::Global<v8::Value>>),
 ) -> Landed {
     use crate::subresource_judge::{V_CROSS_ORIGIN, V_OK};
@@ -1815,7 +1818,19 @@ fn classic_answer(
         }
     };
     if ok {
-        crate::script::note_muted(realm(scope, cid), &r.url, v & V_CROSS_ORIGIN != 0);
+        let muted = v & V_CROSS_ORIGIN != 0;
+        let arena = realm(scope, cid);
+        crate::script::note_muted(arena, &r.url, muted);
+        // (…its base URL its response's; a muted one's about:blank, which shows the page nothing of where it came from:
+        // HTML "creating a classic script")
+        let base = if muted { "about:blank".to_owned() } else { from };
+        if let Some(el) = r.el {
+            if base.is_empty() || base == r.url {
+                arena.script_bases.remove(&el);
+            } else {
+                arena.script_bases.insert(el, base);
+            }
+        }
     }
     // (Once per element: a script appended while the parser is still running is fetched by both.)
     let (Some(answered), Some(el)) = (answered, r.el) else { return (ok, body, None) };
@@ -1828,7 +1843,11 @@ fn classic_answer(
     }
     (ok, body, Some(entry_desc(scope, r, answered)))
 }
-// …a response object's header `name`, '' for none.
+// …a response object's URL, '' for none.
+fn url_of(scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Object>>) -> String {
+    obj.and_then(|o| member(scope, o, "url")).map_or_else(String::new, |u| u.to_rust_string_lossy(scope))
+}
+// …and its header `name`, '' for none.
 fn header_of(scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Object>>, name: &str) -> String {
     let headers = obj.and_then(|o| member(scope, o, "headers")).and_then(|h| v8::Local::<v8::Object>::try_from(h).ok());
     headers.and_then(|h| crate::fetch_rules::response_header(scope, h, name)).unwrap_or_default()
