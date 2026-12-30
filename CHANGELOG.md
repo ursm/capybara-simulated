@@ -71,6 +71,8 @@
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
+- A float in the middle of a word takes the word down with it, to the next line or below the float in its way, where the line it
+  narrows no longer holds the word.
 
 ### Styles
 

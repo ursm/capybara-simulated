@@ -3542,14 +3542,39 @@ fn lay_lines<'a>(
             }
         }};
     }
+    // …and the floats that did not fit beside what their line holds, which go down under it once it closes (§9.5.1
+    // rules 5 and 6), by record index and box — every float after one of them too, as none may be placed higher.
+    let mut floats_under_line: Vec<(usize, &FloatBox)> = Vec::new();
     // What follows the word ending run `$ri`, or the atomic it is, with no break opportunity between (`glued_width`) — past
-    // the space `gap` a run that does not wrap ends in: what has to fit beside it.
+    // the space `gap` a run that does not wrap ends in: what has to fit beside it, the line being taken up to `$used` with it.
     macro_rules! glued {
-        ($ri:expr, $after:expr, $gap:expr) => { glued!($ri, $after, $gap, false) };
-        ($ri:expr, $after:expr, $gap:expr, $emergency:expr) => {{
+        ($ri:expr, $after:expr, $gap:expr, $used:expr) => { glued!($ri, $after, $gap, $used, false) };
+        ($ri:expr, $after:expr, $gap:expr, $used:expr, $emergency:expr) => {{
+            // (…a float among it placed as the flow will place it, on floats of its own: RUN_FLOAT)
+            let mut waiting = inline_floats.get(next_float..).filter(|_| floats_under_line.is_empty()).unwrap_or_default().iter();
+            let mut beside: Option<Vec<FloatItem>> = None;
+            let mut narrows = |on: f64| {
+                let Some(f) = waiting.next() else { return 0.0 };
+                let items = beside.get_or_insert_with(|| floats.borrow().clone());
+                let band = |items: &[FloatItem]| line_band(items, top + total, line_tall(), cl, cr);
+                if exceeds(units_up($used + on) + outer_units(f.w, f.ml, f.mr), band_w!(total)) {
+                    waiting = [].iter();
+                    return 0.0;
+                }
+                let (l, r) = band(items);
+                place_float(items, f, top + total, cl, cr);
+                let (left, right) = band(items);
+                (r - l) - (right - left)
+            };
             let wraps_at = |d: usize| -> Option<bool> { Some(if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }) };
-            glued_width(&now[$ri + 1..], &now_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after: $after, gap: $gap, emergency: $emergency, reorders: bidi.is_some() })?
+            glued_width(&now[$ri + 1..], &now_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after: $after, gap: $gap, emergency: $emergency, reorders: bidi.is_some(), narrows: &mut narrows })?
         }};
+    }
+    // (…asked again of a fresh line, which a float among it may go beside where the last had no room for it)
+    macro_rules! float_waits {
+        () => {
+            next_float < inline_floats.len()
+        };
     }
     let mut pending_space: Option<PendingSpace> = None;
     // …and how many of a reordering line's items were down before it.
@@ -3697,9 +3722,6 @@ fn lay_lines<'a>(
     // space, the box is with what the next one starts with (Firefox).
     let mut on_first: Vec<usize> = Vec::new();
     let mut after_space: Vec<(usize, f64)> = Vec::new();
-    // …and the floats that did not fit beside what their line holds, which go down under it once it closes (§9.5.1
-    // rules 5 and 6), by record index and box — every float after one of them too, as none may be placed higher.
-    let mut floats_under_line: Vec<(usize, &FloatBox)> = Vec::new();
     // Close the current line: `$wrap` says a soft wrap closed it (its hanging white space is not part of the
     // line's extent; a hard break keeps preserved spaces before it), and `$forced` that a `<br>` or a preserved
     // newline did. The line's atomics move by the alignment: `right` takes the free width, `center` half —
@@ -4459,7 +4481,7 @@ fn lay_lines<'a>(
                 if empty && (last_oof > frags[own].run || flushes && awaits_content(&open, &runs[ri + 1..], &run_texts[ri + 1..])) {
                     let ow = unplaced(&open);
                     let (end, space) = before_space!(0.0);
-                    unit_fits = !no_room!(end + ow + glued!(ri - 1, After::Nothing, Some(space)), band_w!(total), ri, 0);
+                    unit_fits = !no_room!(end + ow + glued!(ri - 1, After::Nothing, Some(space), end + ow), band_w!(total), ri, 0);
                     if !unit_fits {
                         place_pending_space!();
                         take_break!();
@@ -4744,6 +4766,14 @@ fn lay_lines<'a>(
                         let mut unit = 0.0f64;
                         // …and what of it is the run's own leading space, which a break before it takes away.
                         let mut lead = 0.0f64;
+                        // (…and what goes on beside it: past a space it ends in too, which is no opportunity)
+                        let (mut goes_on, mut tail) = (false, 0.0);
+                        macro_rules! glued_on {
+                            ($used:expr) => {{
+                                let ends_white = text.last().is_some_and(|&u| is_ws_u16(u));
+                                glued!(ri, after.text(text, within, false), ends_white.then_some(if preserve { 0.0 } else { space_w }), $used)
+                            }};
+                        }
                         if has_body {
                             let mut k = 0usize;
                             let mut first = true;
@@ -4782,10 +4812,10 @@ fn lay_lines<'a>(
                                 }
                                 first = false;
                             }
-                            // (…and what goes on beside it: past a space it ends in too, which is no opportunity)
                             if k == text.len() {
-                                let ends_white = text.last().is_some_and(|&u| is_ws_u16(u));
-                                unit += glued!(ri, after.text(text, within, false), ends_white.then_some(if preserve { 0.0 } else { space_w }));
+                                goes_on = true;
+                                tail = glued_on!(line_x + pending_w + ow + unit);
+                                unit += tail;
                             }
                         } else if breaks {
                             // A run of nothing but a collapsible space goes with what is glued to it, and asks for nothing
@@ -4793,7 +4823,7 @@ fn lay_lines<'a>(
                             if !asked {
                                 let (end, space) = before_space!(space_w);
                                 pending_w = end - line_x;
-                                unit = glued!(ri, After::Nothing, Some(space));
+                                unit = glued!(ri, After::Nothing, Some(space), end + ow);
                             }
                             unit_fits = true;
                         }
@@ -4810,6 +4840,10 @@ fn lay_lines<'a>(
                                 continue;
                             }
                             unit -= lead;
+                            if goes_on && float_waits!() {
+                                unit -= tail;
+                                unit += glued_on!(line_x + unplaced(&open) + unit);
+                            }
                         }
                         // …and a line still too narrow for the whole unit DROPS below the float instead (asked
                         // of the whole run plus the pending open edges, and not of its first word — a `nowrap`
@@ -5162,7 +5196,7 @@ fn lay_lines<'a>(
                         let glued_tail = if units.ends_at(text[i - 1].into()) {
                             0.0
                         } else if i == text.len() && !no_wrap && wrap_mode != 0 {
-                            glued!(ri, after.text(&text[..i], within, !no_wrap), None, !break_all)
+                            glued!(ri, after.text(&text[..i], within, !no_wrap), None, line_x + unplaced(&open) + width, !break_all)
                         } else if break_all {
                             space_after
                         } else {
@@ -5257,10 +5291,11 @@ fn lay_lines<'a>(
                                         continue;
                                     }
                                     let ow_now = unplaced(&open);
-                                    let glued = match u + ulen == text.len() {
+                                    let ends_glued = u + ulen == text.len() && !units.ends_at(text[text.len() - 1].into()) && !(break_all || per_char);
+                                    let mut glued = match u + ulen == text.len() {
+                                        true if ends_glued => glued!(ri, after.text(text, within, !no_wrap), None, line_x + ow_now + cw),
                                         _ if units.ends_at(text[u + ulen - 1].into()) => 0.0,
-                                        true if break_all || per_char => glued_tail,
-                                        true => glued!(ri, after.text(text, within, !no_wrap), None),
+                                        true => glued_tail,
                                         // (…which takes no mark along that no line starts with)
                                         false if u + ulen == i && (break_all || !per_char && !(u > start && glues_after(text, u, units.strictness))) => space_after,
                                         false => 0.0,
@@ -5285,7 +5320,7 @@ fn lay_lines<'a>(
                                     let broke = if shy_unit {
                                         let hy = soft_hyphen_width(run)?;
                                         if i == text.len() && pend == i && next_glues(&now[ri + 1..], &now_texts[ri + 1..], SOFT_HYPHEN) {
-                                            held = Some(glued!(ri, after.text(&[SOFT_HYPHEN], within, !no_wrap), None));
+                                            held = Some(glued!(ri, after.text(&[SOFT_HYPHEN], within, !no_wrap), None, line_x + ow_now + cw));
                                         }
                                         let next_w = if pend < i {
                                             let npend = piece_end(text, pend, i, break_all, units.strictness);
@@ -5302,7 +5337,7 @@ fn lay_lines<'a>(
                                         } else if let Some(held) = held {
                                             held
                                         } else if i == text.len() {
-                                            glued!(ri, After::Nothing, None)
+                                            glued!(ri, After::Nothing, None, line_x + ow_now + cw)
                                         } else {
                                             0.0
                                         };
@@ -5331,6 +5366,9 @@ fn lay_lines<'a>(
                                         if broke {
                                             take_break!();
                                             go_on_restyled!('text, u);
+                                            if ends_glued && float_waits!() {
+                                                glued = glued!(ri, after.text(text, within, !no_wrap), None, line_x + unplaced(&open) + cw);
+                                            }
                                         }
                                         broke
                                     };
@@ -5416,11 +5454,19 @@ fn lay_lines<'a>(
                             let may_break = space_breaks || opens;
                             // (…asked of the whole unit, where the word goes on in the runs after it)
                             let decides = !no_wrap && if may_end!() { may_break } else { !floats.borrow().is_empty() };
-                            let width_glued = width + if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, after.text(&text[..i], within, !no_wrap), None) } else { space_after };
+                            macro_rules! tail {
+                                ($ow:expr) => {
+                                    if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, after.text(&text[..i], within, !no_wrap), None, line_x + $ow + width) } else { space_after }
+                                };
+                            }
+                            let mut width_glued = width + tail!(ow);
                             if !no_wrap && (may_end!()) && may_break && no_room!(line_x + ow + width_glued, band_w!(total), ri, start) {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 go_on_restyled!('text, start);
                                 broke = true;
+                                if float_waits!() {
+                                    width_glued = width + tail!(unplaced(&open));
+                                }
                             }
                             // An empty line whose first word won't fit the band drops below the float squeezing
                             // it (§9.5, "if a shortened line box is too small…"), growing the block by the gap. A
@@ -5499,14 +5545,14 @@ fn lay_lines<'a>(
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
                 // — has to fit beside it, and goes with it where it does not (…none after a ruby whose base ends in a space).
                 let beside = !spaced && (may_break_here && (may_end!()) || !space_is_hard && outer_wraps);
-                let mut glued = if beside { glued!(ri, ends_in, None) } else { 0.0 };
+                let mut glued = if beside { glued!(ri, ends_in, None, line_x + ow + width) } else { 0.0 };
                 if may_break_here && (may_end!()) && no_room!(line_x + ow + width + glued, band_w!(total), ri, 0) {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                     // (…on a line of the block's own style, after a styled first one: both as they are there)
-                    if !std::ptr::eq(run, &now[ri]) {
+                    if !std::ptr::eq(run, &now[ri]) || float_waits!() {
                         run = &now[ri];
-                        glued = if beside { glued!(ri, ends_in, None) } else { 0.0 };
+                        glued = if beside { glued!(ri, ends_in, None, line_x + unplaced(&open) + width) } else { 0.0 };
                     }
                 }
                 if space_on_line && !broke {
@@ -5958,6 +6004,9 @@ struct Glue<'a> {
     emergency: bool,
     // (…and whether the line reorders, where an rtl box's opening edges are its right ones: `InlineBox::oriented`)
     reorders: bool,
+    // (…and by how much the next float narrows the line that much further on, which takes what comes after it down with the
+    // word where it leaves that no room: none where the float goes under the line. Chrome and Firefox)
+    narrows: &'a mut dyn FnMut(f64) -> f64,
 }
 // Whether the text that goes on in the runs after the character `last` starts with what glues to it (`line_break_glues`), by
 // the strictness of that text, as `After::breaks_before` has it.
@@ -5983,6 +6032,8 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
     // and how deep the last content's nearest common ancestor with the next is — no deeper than any box closed since)
     let mut opened: Vec<u8> = Vec::new();
     let Glue { mut after, mut gap, .. } = glue;
+    // (…what the floats since the last content take of the line)
+    let mut floated = 0.0;
     let (mut base, mut depth, mut boundary) = (glue.depth, glue.depth, glue.depth);
     // (…and the opening edges since the last content, which go with what they open to the next line)
     let mut lead = 0.0;
@@ -6011,7 +6062,8 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                 depth = depth.saturating_sub(1);
                 boundary = boundary.min(depth);
             }
-            RUN_OOF | RUN_FLOAT => {}
+            RUN_OOF => {}
+            RUN_FLOAT => floated += (glue.narrows)(width + floated),
             // (…a `<wbr>` an opportunity where its own `white-space` wraps, and nothing where it does not)
             RUN_WBR if ws_modes(run.ws_mode)?.0 => {}
             RUN_WBR => break,
@@ -6022,7 +6074,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                 if gap.is_none() && base_text.map_or(wraps, |text| after.breaks_before(text, Within::Nowhere, Strictness::Normal, wraps)) {
                     return Some(furthest.max(width - hang - lead));
                 }
-                width += gap.take().unwrap_or(0.0) + run.metric;
+                width += gap.take().unwrap_or(0.0) + std::mem::take(&mut floated) + run.metric;
                 furthest = furthest.max(width);
                 gap = spaced.then_some(0.0);
                 let ends_in = base_text.map_or(After::Atomic, |text| After::Nothing.text(text, Within::Nowhere, false));
@@ -6050,14 +6102,14 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     lead = 0.0;
                     let end = if break_nl { text.iter().position(|&u| u == 0x0A).unwrap_or(text.len()) } else { text.len() };
                     if preserve {
-                        width += gap.take().unwrap_or(0.0) + measure_at(run, &text[..end], 0.0)?;
+                        width += gap.take().unwrap_or(0.0) + std::mem::take(&mut floated) + measure_at(run, &text[..end], 0.0)?;
                         gap = text[..end].last().is_some_and(|&u| is_ws_u16(u)).then_some(0.0);
                     } else {
                         let space_w = measure_word(run, &[0x20])?;
                         let mut at = 0;
                         for piece in text[..end].chunk_by(|&a, &b| is_ws_u16(a) == is_ws_u16(b)) {
                             if !is_ws_u16(piece[0]) {
-                                width += gap.take().unwrap_or(0.0) + measure_word(run, piece)?;
+                                width += gap.take().unwrap_or(0.0) + std::mem::take(&mut floated) + measure_word(run, piece)?;
                             } else if break_nl || !break_removed(text, at) {
                                 gap = Some(space_w);
                             }
@@ -6098,7 +6150,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     }
                     false => 0.0,
                 };
-                width += gap.take().unwrap_or(0.0) + measure_word(run, &text[..end])? + past + space_at(end)?;
+                width += gap.take().unwrap_or(0.0) + std::mem::take(&mut floated) + measure_word(run, &text[..end])? + past + space_at(end)?;
                 hang = match text[end - 1] == IDEOGRAPHIC_SPACE && !breaks_spaces(run.ws_mode) {
                     true if text[..end].iter().all(|&u| u == IDEOGRAPHIC_SPACE) => hang + ideographic_spaces(run, &text[..end])?,
                     true => ideographic_spaces(run, &text[..end])?,
