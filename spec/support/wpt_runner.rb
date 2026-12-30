@@ -2263,7 +2263,8 @@ module WptRunner
   # in-scope failure); a WICG-tagged entry with an ordinary filename can't. So judge by
   # the test's own `<link rel=help>`: when none of its help links reference WICG anymore,
   # the proposal has likely moved to a standards body — surface it for re-audit (the
-  # self-healing analogue). Returns rel => [help hrefs] for each drifted entry.
+  # self-healing analogue). A test with no such link (an `.any.js`) goes by the `spec:` of its
+  # directory's META.yml (`directory_specs`). Returns rel => [hrefs] for each drifted entry.
   def wicg_drift
     out_of_scope.each_with_object({}) do |(rel, entries), drift|
       next unless Array(entries).any? {|e| e.is_a?(Hash) && e['reason'].to_s.include?(WICG_REASON_TAG) }
@@ -2272,9 +2273,21 @@ module WptRunner
       helps = File.read(path).scan(/<link\b[^>]*>/i)
                   .select {|tag| tag.match?(/\brel\s*=\s*["']?[^"'>]*\bhelp\b/i) }
                   .filter_map {|tag| tag[/\bhref\s*=\s*["']([^"']+)["']/i, 1] }
-      next if helps.empty?                          # no help link to judge by — leave it
+      helps = directory_specs(File.dirname(rel)) if helps.empty?
+      next if helps.empty?                          # nothing to judge by — leave it
       next if helps.any? {|h| h.match?(/wicg/i) }   # still references WICG → still pre-standard
       drift[rel] = helps
+    end
+  end
+
+  # The spec the META.yml of a directory, or the nearest above it, names: [href], or none — a suite's own (`IndexedDB/`)
+  # not asked, which is of the whole of it and says nothing of a proposal tested among the rest.
+  def directory_specs(dir)
+    @directory_specs ||= {}
+    @directory_specs[dir] ||= if dir.include?('/')
+      Array(load_yaml_map(File.join(ROOT, dir, 'META.yml'))['spec'] || directory_specs(File.dirname(dir)))
+    else
+      []
     end
   end
 

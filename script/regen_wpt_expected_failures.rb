@@ -79,9 +79,21 @@ STORAGE_BUCKETS = "#{WptRunner::WICG_REASON_TAG} Storage Buckets (wicg.github.io
 # The reason carries WptRunner::WICG_REASON_TAG (the SAME constant the wpt_spec drift
 # check scans for, so the writer and reader can't drift) — that check re-surfaces the
 # entry when the test's <link rel=help> stops referencing WICG, i.e. it standardized,
-# the signal a missing `.tentative` suffix can't give. (An `.any.js` has no <link>, so nothing re-surfaces it: a
-# re-audit is manual, as for PROPOSAL_OUT below.) Map: rel => reason.
+# the signal a missing `.tentative` suffix can't give. (An `.any.js` has no <link>: it goes by the spec the META.yml of
+# its directory names, or, where that is the whole suite's, a re-audit is manual, as for PROPOSAL_OUT below.) Map: rel,
+# or a directory's with its `/`, => reason.
 WICG_OUT = {
+  # (…two that were `.tentative` until upstream took the label off what is "defined in a specification in incubation",
+  # web-platform-tests/wpt#62873: no more ratified for it)
+  'WebCryptoAPI/modern-algos/' =>
+    "#{WptRunner::WICG_REASON_TAG} Modern Algorithms in the Web Cryptography API (wicg.github.io/webcrypto-modern-algos, a " \
+    'WICG draft): ML-KEM, ML-DSA, SLH-DSA, SHA-3, Argon2, ChaCha20-Poly1305 and the like, key encapsulation, `getPublicKey()` and ' \
+    '`SubtleCrypto.supports()`. Chrome 159 ships a part of it, Firefox 162 none but the names of its key formats and usages, which ' \
+    'the driver has too (measured 2026-12-30). Re-audit when a second engine ships it.',
+  'WebCryptoAPI/secure-curves/' =>
+    "#{WptRunner::WICG_REASON_TAG} what is left of Secure Curves in the Web Cryptography API (wicg.github.io/webcrypto-secure-curves, a " \
+    'WICG draft) once Ed25519 and X25519 went into Web Cryptography Level 2, which the driver has: Ed448 and X448, which neither ' \
+    'Chrome 159 nor Firefox 162 ships (measured 2026-12-30). Re-audit when an engine does.',
   'IndexedDB/storage-buckets.https.any.js'                           => STORAGE_BUCKETS,
   'service-workers/cache-storage/cache-storage-buckets.https.any.js' => STORAGE_BUCKETS
 }.freeze
@@ -107,6 +119,10 @@ VIEW_TRANSITIONS_CHROME = lambda {|what|
     'ship, the types, the classes and the cross-document transitions; re-audit when a second engine ships it.'
 }
 ELEMENT_TRANSITIONS = VIEW_TRANSITIONS_CHROME.call('the element-scoped transitions (`Element.startViewTransition()`)')
+GRID_LANES =
+  "Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor's Draft whose syntax is still moving (the " \
+  '`display: grid-lanes` form replaced `grid-template-*: masonry` in 2025). Out of scope per CLAUDE.md rule 1 ' \
+  '("Unratified specs default OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
 PROPOSAL_OUT = {
   'reporting/crashReport-test.html' =>
     'Unratified: `window.crashReport`, the Crash Reporting proposal\'s (wicg.github.io/crash-reporting), which only ' \
@@ -122,10 +138,8 @@ PROPOSAL_OUT = {
     'Unratified: CSP Embedded Enforcement (w3c.github.io/webappsec-cspee, a Working Draft untouched since 2018 that only ' \
     'Chromium ships — Firefox and Safari never implemented `<iframe csp>` / `Sec-Required-CSP`). Out of scope per ' \
     'CLAUDE.md rule 1 ("Unratified specs default OUT"); re-audit if a second engine ships it.',
-  'css/css-grid/grid-lanes/' =>
-    "Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor's Draft whose syntax is still moving (the " \
-    '`display: grid-lanes` form replaced `grid-template-*: masonry` in 2025). Out of scope per CLAUDE.md rule 1 ' \
-    '("Unratified specs default OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.',
+  'css/css-grid/grid-lanes/' => GRID_LANES,
+  'css/css-break/grid/grid-lanes/' => GRID_LANES,
   'css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html' => ELEMENT_TRANSITIONS,
   'css/css-view-transitions/scoped/' => ELEMENT_TRANSITIONS,
   'css/css-view-transitions/nested/' => VIEW_TRANSITIONS_CHROME.call('the nested groups (`view-transition-group`, `::view-transition-group-children()`)'),
@@ -135,9 +149,13 @@ PROPOSAL_OUT = {
     'from 2019 that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"); ' \
     're-audit if a second engine ships it.'
 }.freeze
-# …and the reason of the entry naming `rel` or a directory holding it, if one does.
+# The reason of the entry of either that names `rel` or a directory holding it, if one does.
 def proposal_reason(rel)
-  PROPOSAL_OUT[rel] || PROPOSAL_OUT.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
+  [WICG_OUT, PROPOSAL_OUT].each do |reasons|
+    reason = reasons[rel] || reasons.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
+    return reason if reason
+  end
+  nil
 end
 
 # What the user has ruled out of scope: a feature that no engine ships, or one alone, a test of which says nothing of what a
@@ -159,9 +177,10 @@ WORKLETS_REASON =
   'Two engines do not ship it: `CSS.layoutWorklet` (CSS Layout API 1) and `CSS.animationWorklet` (CSS Animation Worklet 1) ' \
   'are there in neither Chrome 159 nor Firefox 162, `CSS.paintWorklet` (CSS Painting API 1) in Chrome alone (measured ' \
   '2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit when a second engine ships it.'
-# (…two of them ask of a worklet, whichever, by the paint worklet)
+# (…three of them ask of a worklet, whichever, by the paint worklet)
 WORKLETS = %r{
   /worklet-(?:animation|layout|paint)(?:-import-data)?\.https\.html\z |
+  /worklet-import-nested-cross-origin-blocked\.https\.sub\.html\z |
   \A(?:
     fetch/metadata/paint-worklet |
     resource-timing/worklet-rt-entries |
@@ -173,7 +192,7 @@ ICONS_REASON =
   'representing the page in the user interface", and names no time to fetch it; the driver has no such interface. ' \
   'Chrome 159 and Firefox 162 both fetch it after `load`, for their tabs (measured 2026-12-30). Ruled out of scope by the ' \
   'user (CLAUDE.md rule 1, 2026-12-30). That no request is made: spec/link_manifest_spec.rb.'
-ICONS = %r{\A(?:content-security-policy/img-src/icon-blocked|fetch/metadata/generated/element-link-icon)\.}
+ICONS = %r{\A(?:(?:content-security-policy/img-src/icon-blocked|fetch/metadata/generated/element-link-icon)\.|preload/link-url-encoding\.html .*\bfavicon\b)}
 COLOUR_ALPHA_REASON =
   'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14) is in neither Chrome 159 nor Firefox 162 ' \
   '(`"alpha" in input` is false in both, and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured ' \
@@ -189,6 +208,68 @@ COLOUR_ALPHA = %r{
   ) |
   \Ahtml/dom/idlharness\.https\.html\ HTMLInputElement\ interface:\ .*\balpha\b
 }x
+# The features of the newer drafts that neither engine has (`CSS.supports` false, the member or the interface missing), ruled
+# out together (2026-12-30) until one ships them: each by its spec (and the id there), and what the two answered. What the
+# driver has of one stays, and is tested. Matched with a file's name and its subtest's, a space between — no
+# file's error or timeout, which may come of something else.
+NEITHER_SHIPS = {
+  %r{\Acss/css-anchor-position/position-anchor-match-parent[.-]} =>
+    ['`position-anchor: match-parent` (css-anchor-position-1 #position-anchor)', 'both have `CSS.supports("position-anchor", "match-parent")` false'],
+  %r{\Acss/(?:css-masking/(?:clip-path/clip-path-halfBorderBox-|parsing/clip-path-half-border-box-)|css-shapes/.*/?shape-outside-half-border-box-)} =>
+    ['the `half-border-box` of `<shape-box>` (css-shapes-1 #shapes-from-box-values)',
+     'both have `CSS.supports("clip-path", "circle() half-border-box")` false, and that of `shape-outside`'],
+  %r{\Acss/css-flexbox/parsing/flex-basis-(?:fit-content|stretch)-function\.html } =>
+    ['`fit-content()` and `stretch()` as a `flex-basis` (css-sizing-4 #sizing-values)',
+     'both have `CSS.supports("flex-basis", "fit-content(10px)")` and `"stretch(10px)"` false, for `width` too (the keywords they have)'],
+  %r{\Acss/css-properties-values-api/at-property-shorthand\.html } =>
+    ['the statement form of `@property`, `@property --p <length>: 3px;` (css-properties-values-api-1 #shorthand)',
+     'both drop the rule'],
+  %r{\Acss/filter-effects/(?:filter-function/|parsing/filter-function-valid\.html )} =>
+    ['the `filter()` image function (filter-effects-1 #funcdef-filter)', 'both have `CSS.supports("background-image", "filter(url(a.png), blur(3px))")` false'],
+  %r{\Acss/css-multicol/parsing/column-span-valid\.html .*"auto"} =>
+    ['`column-span: auto` (css-multicol-2 #column-span)', 'both have `CSS.supports("column-span", "auto")` false (`none` and `all` they have)'],
+  %r{\Acss/css-conditional/container-queries/idlharness\.html .*(?:ContainerQueryList|matchContainer)} =>
+    ['`Element.matchContainer()` and `ContainerQueryList` (css-conditional-5 #the-matchContainer-method)', 'both have neither'],
+  %r{
+    \Ahtml/(?:rendering/widgets|semantics/forms/the-input-element|semantics/selectors/pseudo-classes)/(?:input-type-|input-)checkbox-switch[.-] |
+    \Ahtml/dom/reflection-forms\.html\ input\.switch: |
+    \Ahtml/dom/idlharness\.https\.html\ HTMLInputElement\ interface:\ .*\bswitch\b
+  }x =>
+    ['the `switch` checkbox (HTML #attr-input-switch)', 'both have `"switch" in input` false, and draw a checkbox'],
+  %r{\Ahtml/semantics/embedded-content/media-elements/interfaces/HTMLElement/HTMLMediaElement/removeTextTrack\.html } =>
+    ['`HTMLMediaElement.removeTextTrack()` (whatwg/html#12735, open: not in HTML yet)', 'both lack the method (`addTextTrack()` they have)'],
+  %r{\Ahtml/canvas/element/manual/.* (?:link-parameters on |.*\bparam\(\))} =>
+    ['`link-parameters` and `param()` (css-link-params-1)',
+     'both have `CSS.supports("link-parameters", "param(--a, red)")` false, and draw as if a fragment had no `param()`'],
+  %r{
+    \Acustom-elements/registries/scoped-custom-element-registry-(?:
+      serialization\.html\ (?!A\ literal\ attribute) |
+      xml-serialization(?:-in-xhtml\.xhtml|\.html)\  |
+      customelementregistry-attribute-keep-null.*\ (?:htmlCustomElementRegistry\ |.*\bnon-empty\ |Changing\ the\ attribute\ after\ parsing\ )
+    )
+  }x =>
+    ['the serialization of an element\'s registry as a `customelementregistry` attribute, and its `htmlCustomElementRegistry` (HTML #attr-customelementregistry)',
+     'both write a null-registry `<x-q>` as `<x-q></x-q>` and lack the IDL attribute (what a parser makes of the content attribute they have)'],
+  %r{\Ahtml/canvas/element/.*(?:toneMapping: \{mode: 'extended'\}|toneMapping=extended|\bThe extended tone mapping mode\b)} =>
+    ['the `extended` tone mapping of a canvas (HTML #dom-canvastonemapping-mode)',
+     'Chrome answers `getContextAttributes().toneMapping.mode` with `standard` where asked for `extended`, Firefox has no `toneMapping`'],
+  %r{\Acss/css-pseudo/first-(?:line-animate\.html |(?:line|letter)-allowed-properties\.html animation\w+ )} =>
+    ['animations of `::first-line`, and the `animation-*` properties on it and on `::first-letter` (css-pseudo-4 #first-line-pseudo)',
+     'both have an `animation-name` of `none` there and animate nothing; Firefox\'s `animate()` refuses both pseudo-elements, Chrome\'s ' \
+     'takes `::first-letter`\'s alone, which stays in scope'],
+  %r{\Ahr-time/(?:audioworklet|cross-origin-isolated-audioworklet)} =>
+    ['`WorkletPerformance`, the `performance` of an `AudioWorkletGlobalScope` (hr-time-3 #sec-workletperformance)',
+     '`typeof performance` is `undefined` in both\'s audio worklets'],
+  %r{\Ahtml/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-(?!updates\.html An unchecked option )} =>
+    ['the `<selectedcontent>` of a `<select multiple>` (HTML, "clone a select\'s options into its descendant selectedcontent elements")', 'both leave it empty'],
+  %r{\Awebsockets/constructor/(?:option-bag|target-address-space)\.any\.js } =>
+    ['the options bag of the `WebSocket` constructor, `protocols` and `targetAddressSpace` (whatwg/websockets#76, open: not in the standard yet)',
+     'both take `{}` for a subprotocol and throw a SyntaxError, reading no member of it; Chrome has `protocols` alone behind a flag, off by default',
+     '2026-12-31']
+}.transform_values {|what, answers, measured = '2026-12-30'|
+  "No engine ships it: #{what} is in neither Chrome 159 nor Firefox 162 (#{answers}; measured #{measured}). Ruled out of scope " \
+    'by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+}.freeze
 def ruled_out_reason(rel, name = '')
   if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
     MASK_BORDER_REASON
@@ -198,10 +279,12 @@ def ruled_out_reason(rel, name = '')
     ELEMENT_TRANSITION_MEMBERS_REASON
   elsif rel.match?(WORKLETS)
     WORKLETS_REASON
-  elsif rel.match?(ICONS)
+  elsif "#{rel} #{name}".match?(ICONS)
     ICONS_REASON
   elsif "#{rel} #{name}".match?(COLOUR_ALPHA)
     COLOUR_ALPHA_REASON
+  elsif !name.empty? && !name.start_with?('[harness]')
+    NEITHER_SHIPS.find {|asks, _| "#{rel} #{name}".match?(asks) }&.last
   end
 end
 
@@ -371,7 +454,7 @@ def record_harness_error(rel, out_existing, in_map, out_map)
   reason = if kept && !kept.empty? then kept.shift.to_s
            elsif tentative_path?(rel) then TENTATIVE_REASON
            elsif print_path?(rel) then PRINT_REASON
-           else WICG_OUT[rel] || proposal_reason(rel) || ruled_out_reason(rel)
+           else proposal_reason(rel) || ruled_out_reason(rel)
            end
   if reason
     out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason }]
@@ -409,8 +492,6 @@ files.each do |rel|
         out_list << { 'name' => name, 'reason' => TENTATIVE_REASON }
       elsif print_path?(rel)
         out_list << { 'name' => name, 'reason' => PRINT_REASON }
-      elsif WICG_OUT.key?(rel)
-        out_list << { 'name' => name, 'reason' => WICG_OUT[rel] }
       elsif (reason = proposal_reason(rel))
         out_list << { 'name' => name, 'reason' => reason }
       elsif (reason = ruled_out_reason(rel, name))

@@ -44,13 +44,6 @@
   Legacy Simplified Chinese (GBK/gb18030). Out of scope — see above.
 "encoding/legacy-mb-tchinese/": >-
   Legacy Traditional Chinese (Big5). Out of scope — see above.
-"encoding/single-byte-decoder.window.js": >-
-  Single-byte decoders ARE modeled (the TextDecoder variant passes). The remaining
-  variants need byte-level XHR responseText + iframe
-  document.characterSet/inputEncoding decoding (single-byte-raw.py /
-  text-plain-charset.py CGI) — an unmodeled byte-transport layer, deferred to a
-  comprehensive document-charset effort. ~336 transport-dependent cases, NOT the
-  decoder tables (those work).
 "encoding/iso-2022-jp-decoder.any.js": >-
   ISO-2022-JP stateful decoder. Out of scope — needs the WHATWG decoder state
   machine; 21/34 subtests probe error-recovery byte accounting Ruby Encoding can't
