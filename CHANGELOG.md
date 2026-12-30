@@ -209,6 +209,8 @@
 
 ### Network
 
+- A page's `fetch()` may be a long poll (`rack.hijack`), as an `XMLHttpRequest` may; the app was offered nothing to take. A long poll is
+  closed as its page is left or its frame removed. A `rack.hijack` response header is called with the connection, whose body was empty.
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
   sheet asks for.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and

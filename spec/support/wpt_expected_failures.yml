@@ -384,24 +384,6 @@ content-security-policy/reporting/report-frame-ancestors-no-referer.window.js:
 - Cross-origin frame-ancestors violation report to embedder origin has no Referer
   header or referrer field
 - Same-origin frame-ancestors violation report has no Referer header or referrer field
-content-security-policy/reporting/report-frame-ancestors-no-reporting-observer.html:
-- Enforced cross-origin frame-ancestors violation report is hidden from ReportingObserver
-- Report-only cross-origin frame-ancestors violation report is hidden from ReportingObserver
-- "[harness] TIMEOUT"
-content-security-policy/reporting/report-frame-ancestors-no-resource-timing.html:
-- Cross-origin redirect to frame-ancestors with relative report-uri does not leak
-  via Resource Timing
-- Enforced cross-origin frame-ancestors violation report does not generate a Resource
-  Timing entry
-- Report-only cross-origin frame-ancestors violation report does not generate a Resource
-  Timing entry
-- "[harness] TIMEOUT"
-content-security-policy/reporting/report-frame-ancestors-no-service-worker.https.html:
-- Enforced cross-origin frame-ancestors violation report bypasses embedding document
-  service worker
-- Report-only cross-origin frame-ancestors violation report bypasses embedding document
-  service worker
-- "[harness] TIMEOUT"
 content-security-policy/reporting/report-multiple-violations-02.html:
 - Test number of sent reports.
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:

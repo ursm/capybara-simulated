@@ -188,5 +188,105 @@ RSpec.describe 'a hijacked XHR' do
   ensure
     held&.pop(timeout: 0)&.close
   end
-end
 
+  # Rack's partial hijack: a `rack.hijack` header that is called with the connection once the head is out.
+  it 'has the body an app writes by a rack.hijack header' do
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] if env['PATH_INFO'] == '/'
+
+      [201, {'content-type' => 'text/plain', 'x-a' => '1', 'rack.hijack' => ->(io) { io.write 'later'; io.close }}, []]
+    })
+    session.visit '/'
+    %w[fetch xhr].each do |kind|
+      got = session.evaluate_async_script(<<~JS, kind)
+        const [kind, done] = arguments;
+        if (kind === 'fetch') fetch('/a').then(async (r) => done([r.status, r.headers.get('x-a'), await r.text()]));
+        else {
+          const x = new XMLHttpRequest(); x.open('GET', '/a');
+          x.onload = () => done([x.status, x.getResponseHeader('x-a'), x.responseText]); x.send();
+        }
+      JS
+      expect(got).to eq([201, '1', 'later'])
+    end
+  end
+
+  it 'fails, and its test is told, where what the rack.hijack header names raises' do
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><script>fetch("/a").then((r) => r.text()).catch((e) => { document.title = e.name; });</script>']] if env['PATH_INFO'] == '/'
+
+      [200, {'content-length' => '9', 'rack.hijack' => ->(_) { raise 'boom' }}, []]
+    })
+    raising, Capybara.raise_server_errors = Capybara.raise_server_errors, false
+    session.visit '/'
+    expect(session.has_title?('TypeError', wait: 10)).to be true
+    expect(session.driver.take_app_errors.values.map(&:message)).to eq ['boom']
+  ensure
+    Capybara.raise_server_errors = raising
+  end
+
+  it 'is answered a 500 where the app took the connection and raised' do
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><script>fetch("/a").then((r) => { document.title = r.status; });</script>']] if env['PATH_INFO'] == '/'
+
+      env['rack.hijack'].call
+      raise 'boom'
+    })
+    raising, Capybara.raise_server_errors = Capybara.raise_server_errors, false
+    session.visit '/'
+    expect(session.has_title?('500', wait: 10)).to be true
+  ensure
+    Capybara.raise_server_errors = raising
+  end
+
+  # A `fetch()` is offered the connection as an XHR is; one aborted, or whose document goes — the page left, its frame removed —
+  # is let go of, its connection closed on the app.
+  describe 'held open' do
+    let(:held) { Queue.new }
+    let(:session) {
+      scripts = {
+        '/fetch'   => 'fetch("/held").then((r) => r.text()).then((t) => { document.title = t; });',
+        '/aborted' => 'const c = new AbortController(); fetch("/held", {signal: c.signal}).catch((e) => { document.title = e.name; }); setTimeout(() => c.abort(), 50);',
+        '/xhr'     => 'const x = new XMLHttpRequest(); x.open("GET", "/held"); x.send();',
+        '/framed'  => 'document.body.append(Object.assign(document.createElement("iframe"), {src: "/xhr"}));',
+        '/other'   => ''
+      }
+      simulated_session(lambda {|env|
+        if env['PATH_INFO'] == '/held'
+          held << env['rack.hijack'].call
+          next [-1, {}, []]
+        end
+        [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body><script>#{scripts.fetch(env['PATH_INFO'])}</script>"]]
+      })
+    }
+
+    def expect_closed(io) = expect { io.write 'x' }.to raise_error(Errno::EPIPE)
+
+    it 'answers a fetch() once the app does' do
+      session.visit '/fetch'
+      held.pop.tap do |io|
+        io.write "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nnews"
+        io.close
+      end
+      expect(session.has_title?('news', wait: 10)).to be true
+    end
+
+    it 'is closed as the fetch() is aborted' do
+      session.visit '/aborted'
+      expect(session.has_title?('AbortError', wait: 10)).to be true
+      expect_closed held.pop
+    end
+
+    it 'is closed as its page is left' do
+      %w[/xhr /fetch].each {|path| session.visit path }
+      session.visit '/other'
+      2.times { expect_closed held.pop }
+    end
+
+    it 'is closed as its frame is removed' do
+      session.visit '/framed'
+      io = held.pop
+      session.execute_script 'document.querySelector("iframe").remove()'
+      expect_closed io
+    end
+  end
+end

@@ -418,7 +418,9 @@ module WptRunner
         if late || taken != @reports_taken
           taken = @reports_taken
           slept = 0
+          @reports_read = true
           status, headers, body = run_py_handler(pyfile, req, env) {|s| slept = s } || [500, {}, []]
+          @reports_read = false
           break io.write(http_response(status, headers, body.join)) if late || slept < timeout
         end
         sleep 0.002
@@ -426,6 +428,7 @@ module WptRunner
     rescue SystemCallError, IOError
       nil # (…the page gone, and its request with it)
     ensure
+      @reports_read = false
       io.close
     end
     [200, {}, []]
@@ -1714,9 +1717,10 @@ module WptRunner
           advance      = true
           wait_started = nil
           hold_last    = nil
-        elsif s.driver.worker_drive_under_way? || s.driver.browser.image_fetches_pending?
+        elsif s.driver.worker_drive_under_way? || s.driver.browser.image_fetches_pending? || @reports_read
           # Async-only frame with worker cross-thread work in flight (an SW
-          # round-trip, a worker mid-boot / mid-message — in ANY window; the
+          # round-trip, a worker mid-boot / mid-message, the report handler a
+          # held request asks (`report_handler`) — in ANY window; the
           # driver aggregate matches the merged `async` above): the page is
           # WAITING on another thread's wall time, not on virtual time. (Not
           # where every worker is parked on its empty inbox: a `respondWith`

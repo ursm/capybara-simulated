@@ -5127,22 +5127,22 @@ module Capybara
       # backpressure beyond the existing sync `rackFetch` cost.
       #
       # The contract is generic: any middleware that follows the
-      # Rack hijack protocol works, not just `message_bus`. JS-side
-      # XHR's async path routes every request here; sync XHRs
+      # Rack hijack protocol works, not just `message_bus`. A page's
+      # `fetch()` and async XHRs route every request here (long-poll.js); sync XHRs
       # (`xhr.open(_, _, false)`, deprecated) stay on `rackFetch`
       # because the hijack contract can't satisfy a synchronous XHR
       # response anyway.
       # Returns a response hash or nil for a network error (immediate — middleware didn't
       # hijack) or a `{'handle' => N}` token (deferred — middleware
       # hijacked the connection and a background thread is reading
-      # the pipe). The JS-side XHR checks the return shape to pick
+      # the pipe). The JS side checks the return shape to pick
       # between inline processing and waiting for
       # `deliverHijackedFetches`.
-      # (…`request` an XHR's, described by name as a realm's every request to the host is: `rack_fetch_request`)
+      # (…`request` described by name as a realm's every request to the host is: `rack_fetch_request`)
       def rack_fetch_async(request, body)
         request = request.to_h
         # `rack_fetch` already handles redirects, cookie merge, the asset cache shortcut and download detection — an async
-        # XHR stays on that single source of truth, its Rack call offered `rack.hijack` as a server (Puma) offers every
+        # request stays on that single source of truth, its Rack call offered `rack.hijack` as a server (Puma) offers every
         # request: middleware that takes it holds the connection open until something publishes through it (a long poll),
         # and one that does not answers as it would anyway.
         # (…the pipe read from the moment the middleware takes it, so a write larger than the pipe holds never blocks it)
@@ -5150,13 +5150,17 @@ module Capybara
         hijacked = false
         env_extras = {
           'rack.hijack?' => true,
+          HIJACK_UNDONE  => -> {
+            hijacked = false
+            rack_fetch_async_abort(id)
+          },
           'rack.hijack'  => lambda {
             read_io, write_io = IO.pipe
             hijacked = true
-            @hijack_fetch_threads[id] = Thread.new do
+            @hijack_fetch_threads[id] = Thread.new {
               Thread.current.report_on_exception = false
               run_hijacked_pipe_read(id, read_io, @hijack_fetch_queue, request['method'].to_s.casecmp?('HEAD'))
-            end
+            }.tap {|reader| reader[:csim_long_poll_pipe] = read_io }
             write_io
           }
         }
@@ -5172,6 +5176,10 @@ module Capybara
           answered, redirected = Thread.current[:csim_fetch_target] || [resolve_against_current(request['url'].to_s).to_s, false]
           @hijack_fetch_contexts[id] = {url: answered, redirected: redirected, cookie_context: Thread.current[:csim_fetch_cookie_context], realm: request['clientRealm'].to_i}
           {'handle' => id}
+        rescue Exception # rubocop:disable Lint/RescueException
+          # (…raised by an app that had taken the connection: nobody is to answer it)
+          rack_fetch_async_abort(id)
+          raise
         ensure
           Thread.current[:csim_fetch_target]         = nil
           Thread.current[:csim_fetch_cookie_context] = nil
@@ -5179,8 +5187,11 @@ module Capybara
       end
 
       def rack_fetch_async_abort(id)
-        thread = @hijack_fetch_threads.delete(id.to_i)
-        thread&.kill
+        # (…its pipe closed here, so the app's next write fails: a reader stopped before it began closes nothing)
+        if (reader = @hijack_fetch_threads.delete(id.to_i))
+          reader.kill.join(1)
+          reader[:csim_long_poll_pipe].close
+        end
         @hijack_fetch_contexts.delete(id.to_i)
         nil
       end
@@ -5218,9 +5229,17 @@ module Capybara
         raw.size
       end
 
+      # …the long polls of the window's document, as it goes: let go of, each connection closed on the app — but those of the
+      # windows a navigation of the page leaves.
+      private def drop_document_long_polls
+        return if @hijack_fetch_contexts.empty?
+
+        kept = @runtime.window_realm_trees
+        @hijack_fetch_contexts.reject {|_, context| kept.include?(context[:realm]) }.each_key {|id| rack_fetch_async_abort(id) }
+      end
+
       def reset_hijacked_fetches
-        @hijack_fetch_threads.each_value(&:kill)
-        @hijack_fetch_threads.clear
+        @hijack_fetch_threads.keys.each {|id| rack_fetch_async_abort(id) }
         @hijack_fetch_queue.clear
         @hijack_fetch_contexts.clear
       end
@@ -13095,6 +13114,7 @@ module Capybara
             terminate_document_workers
             sw_unload_document_clients
             drop_document_websockets
+            drop_document_long_polls
           }
         )
         # (…the page's next document a fetch group of its own: its keepalive quota anew)
@@ -13689,7 +13709,7 @@ module Capybara
       # refused comes to it as well, for a 404, and what it raises of that is no error of the test's: it goes up to what asked, a
       # network error)
       def app_call(env, deferring: false, own_host: true)
-        return rack_response(in_app_call { @app.call(env) }) unless deferring
+        return hijacked_by_header(env, rack_response(in_app_call { @app.call(env) })) unless deferring
 
         in_app_call {
           Thread.handle_interrupt(EventSourceCancelled => :never) {
@@ -13707,7 +13727,34 @@ module Capybara
         # (…as the stack a browser run has: Capybara::Server::Middleware records it, and Puma answers every client a 500 of
         # its message and backtrace, no Content-Type — Puma 8 under Capybara, measured)
         @driver&.app_raised(e)
+        env[HIJACK_UNDONE]&.call
         puma_error_response(e)
+      end
+      # What a request offered `rack.hijack` has called where the app took it and then raised: the 500 is its answer.
+      HIJACK_UNDONE = 'csim.hijack_undone'
+      # …an answer whose `rack.hijack` header takes the connection once the head has gone out on it (Rack SPEC "partial hijack"),
+      # where the request offered it: the head written, the rest the app's to write, now or later, the body ignored. (…but a
+      # redirect's, which is followed whatever is written after it)
+      private def hijacked_by_header(env, response)
+        status, headers, body = response
+        take = env['rack.hijack?'] && headers.respond_to?(:to_h) && headers.to_h['rack.hijack']
+        return response if !take.respond_to?(:call) || [301, 302, 303, 307, 308].include?(status.to_i)
+
+        body.close if body.respond_to?(:close)
+        fields = headers.to_h.except('rack.hijack').flat_map {|name, value| Array(value).flat_map {|v| v.to_s.split("\n") }.map {|v| "#{name}: #{v}\r\n" } }
+        io     = env['rack.hijack'].call
+        io.write "HTTP/1.1 #{status.to_i} \r\n#{fields.join}\r\n"
+        # (…on a thread of its own, as a server's is: it may write for as long as it likes)
+        Thread.new do
+          take.call io
+        rescue SystemCallError, IOError
+          # (…the page gone, and its connection with it)
+          io.close
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          @driver&.app_raised(e) if app_exception?(e)
+          io.close
+        end
+        [-1, {}, []]
       end
       # …what the app answered, where Puma can write it: one whose headers or body it cannot iterate — no Rack response at
       # all, an app's `nil`, a branch's stray value — is the 500 of the error writing it raises, which Puma answers every
