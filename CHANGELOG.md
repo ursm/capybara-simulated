@@ -141,6 +141,7 @@
   observer is told, until what blocks it is in — with `blocking=render` and `<link rel=expect>` too.
 - **`first-paint` and `first-contentful-paint` are there** for a page that asks for them (`performance.getEntriesByType('paint')`, a
   `PerformanceObserver`).
+- An `<iframe>` moved from a frame into the page, and navigated by the frame's own script, holds the `load` of the page it is in.
 
 ### Network
 
