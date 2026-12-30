@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require 'digest'
 require_relative 'support/session_teardown'
+require_relative 'support/page_timers'
 
 # A response whose app sleeps as it sends the body — a chat's answer written as it is thought of: `fetch()` settles as the
 # head comes, and each part of the body is read as the app sent it. (Chrome 159 and Firefox 162, 2026-12-30)
@@ -26,12 +27,13 @@ RSpec.describe 'a fetch of a body its server takes its time over' do
     }).tap {|s| s.visit '/' }
   }
 
-  # What `steps` tells of with `tell(what)`, each with the time of the page's clock it came at after the fetch began, in
+  # What `steps` tells of with `tell(what)`, each with the time it came at by the page's timers after the fetch began, in
   # tenths of a second. (…its real wait more than the second the app sleeps)
   def told(steps)
     Capybara.using_wait_time(10) { session.evaluate_async_script(<<~JS) }
-      const done = arguments[0], began = performance.now(), rows = [];
-      const tell = (what) => rows.push([Math.round((performance.now() - began) / 100), what]);
+      #{PageTimers::TIMED}
+      const done = arguments[0], now = timed(100), rows = [];
+      const tell = (what) => rows.push([now() / 100, what]);
       const read = async (reader) => {
         for (;;) {
           const {value, done} = await reader.read();

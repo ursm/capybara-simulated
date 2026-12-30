@@ -4,6 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/every_host_local'
+require_relative 'support/page_timers'
 
 # The app's `sleep` on the driver's thread, in the middle of a request the driver made of it, as a server takes its time: the
 # page's event loop runs on meanwhile (Driver::SleepHook), as a browser's does as a response is awaited. A navigation that begins
@@ -298,8 +299,7 @@ end
 
 RSpec.describe 'an app that sleeps as it answers a frame' do
   # The page's clock runs on as the frame's server takes its time, whatever planned the navigation: a timer's as a script's.
-  # Chrome 159, Firefox 162 (2026-12-28): the frame at 400 ms, the timer beside it at 200. (…given what a loaded machine's
-  # scripts and threads add to a clock that runs by the time the server really takes)
+  # Chrome 159, Firefox 162 (2026-12-28): the frame at 400 ms, the timer beside it at 200.
   it "takes its time where a timer of the page's navigated the frame" do
     page    = <<~HTML
       <!DOCTYPE html><meta charset="utf-8"><iframe id="frame" name="target" src="/form"></iframe><a id="link" href="/slow" target="target">go</a>
@@ -312,19 +312,20 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
     times   = ['frame.contentWindow.location = "/slow"', 'frame.contentDocument.forms[0].submit()', 'link.click()', 'frame.src = "/slow"'].map {|navigate|
       session.visit '/'
       session.evaluate_async_script(<<~JS)
-        const done = arguments[0], start = performance.now(), times = [];
-        const at = () => times.push(performance.now() - start);
+        #{PageTimers::TIMED}
+        const done = arguments[0], now = timed(50), times = [];
+        const at = () => times.push(now());
         frame.onload = () => { at(); done(times); };
         setTimeout(at, 200);
         setTimeout(() => { #{navigate} }, 100);
       JS
     }
-    expect(times).to all(match([be_within(90).of(200), be_between(390, 550)]))
+    expect(times).to all(eq([200, 400]))
   end
 
   # (…and another frame's navigation beside it is no later for that)
   {
-    "a timer's after it" => ["setTimeout(() => { two.contentWindow.location = '/fast'; }, 150)", ['two', 200]],
+    "a timer's after it" => ["setTimeout(() => { two.contentWindow.location = '/fast'; }, 150)", ['two', 150]],
     'the same task'      => ["setTimeout(() => { two.contentWindow.location = '/fast'; }, 100)", ['two', 100]]
   }.each do |name, (navigate, two)|
     it "takes its time where another frame is navigated meanwhile: #{name}" do
@@ -335,17 +336,16 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
       })
       session.visit '/'
       times = session.evaluate_async_script(<<~JS).to_h {|frame, at| [frame, at] }
-        const done = arguments[0], start = performance.now(), times = [];
-        const at = (name) => times.push([name, performance.now() - start]);
+        #{PageTimers::TIMED}
+        const done = arguments[0], now = timed(50), times = [];
+        const at = (name) => times.push([name, now()]);
         for (const frame of [one, two]) frame.onload = () => at(frame.id);
         setTimeout(at, 200, 'timer');
         setTimeout(() => { one.contentWindow.location = '/slow'; }, 100);
         #{navigate};
         setTimeout(() => done(times), 800);
       JS
-      expect(times['timer']).to be_within(90).of(200)
-      expect(times['one']).to be_between(390, 550)
-      expect(times[two[0]]).to be_between(two[1] - 50, 380)
+      expect(times).to eq('timer' => 200, 'one' => 400, two[0] => two[1])
     end
   end
 
@@ -399,16 +399,15 @@ RSpec.describe 'an app that sleeps as it answers a frame' do
       })
       session.visit '/'
       times = session.evaluate_async_script(<<~JS)
-        const done = arguments[0], start = performance.now(), times = [];
-        for (const frame of [one, two, three]) frame.onload = () => times.push([frame.id, performance.now() - start]);
+        #{PageTimers::TIMED}
+        const done = arguments[0], now = timed(50), times = [];
+        for (const frame of [one, two, three]) frame.onload = () => times.push([frame.id, now()]);
         const at = (ms, run) => setTimeout(run, ms), go = (frame, url) => { frame.contentWindow.location = url; };
         #{script};
         setTimeout(() => done(times), 800);
       JS
       expect(asked).to eq(requests)
-      # (…the driver's own time over the navigations its clock's too)
-      expect(times.map(&:first)).to eq(loads.map {|frame, _| frame.to_s })
-      expect(times.map(&:last)).to match(loads.map {|_, ms| be_between(ms - 5, ms + 90) })
+      expect(times).to eq(loads.map {|frame, ms| [frame.to_s, ms] })
     end
   end
 
