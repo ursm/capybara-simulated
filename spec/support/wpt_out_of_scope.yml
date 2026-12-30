@@ -163109,21 +163109,6 @@ css/css-transforms/transform-singular-001.html:
     zero, so css-transforms says the element and its content do not get displayed
     — and the reference is an EMPTY document. Both sides being white is the assertion,
     not a painter that drew neither.'
-css/css-transitions/AnimationEffect-getComputedTiming.tentative.html:
-- name: easing of a new transition
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: non-default easing of a new transition
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-transitions/CSSTransition-currentTime.tentative.html:
-- name: Transition reversing behavior respects currentTime and uses the transition's
-    current position.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-transitions/CSSTransition-not-canceling.tentative.html:
 - name: 'Setting "display: none" with "display" set to transition using "display 100s
     allow-discrete" does not cancel running transitions'
@@ -163132,31 +163117,6 @@ css/css-transitions/CSSTransition-not-canceling.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: 'Setting "display: none" with "display" set to transition using "display 100s,
     all allow-discrete 100s" does not cancel running transitions'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-transitions/KeyframeEffect-getKeyframes.tentative.html:
-- name: KeyframeEffect.getKeyframes() returns expected frames for a custom property
-    transition
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for a simple transition
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for a transition after
-    resetting the effect target
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns expected frames for a transition with
-    a CSS variable endpoint
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: KeyframeEffect.getKeyframes() returns frames unaffected by a non-default easing
-    function
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

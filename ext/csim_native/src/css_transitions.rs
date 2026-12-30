@@ -14,7 +14,7 @@ use style::servo_arc::Arc;
 
 use crate::animations::{
     AnimationId, Animations, CompositeOperation, ComputedFrame, ComputedKeyframes, EffectTiming, FillMode, Keyframe,
-    PlayState, Target,
+    Phase, PlayState, Target,
 };
 use crate::css::CssKind;
 
@@ -106,7 +106,7 @@ impl Animations {
             else {
                 continue;
             };
-            let over = a.css.as_ref().unwrap().last_phase() == crate::animations::Phase::After;
+            let over = a.css.as_ref().unwrap().last_phase() == Phase::After;
             if a.handled || !over || self.play_state(id) != PlayState::Finished {
                 continue;
             }
@@ -249,9 +249,9 @@ impl Animations {
     }
 
     // A transition of `change`'s property from `from` to `to`, started by the style change `generation`: its effect
-    // fills backwards through its delay and eases by the timing function between the two (css-transitions-2 §4), and is
-    // played. A `reversal` — what it reverses from and its shortening factor — shortens its duration and a negative
-    // delay by the factor.
+    // fills backwards through its delay and eases by the timing function (css-transitions-2 §4), its keyframes linear between
+    // the two values (Chrome, Firefox), and is played. A `reversal` — what it reverses from and its shortening factor —
+    // shortens its duration and a negative delay by the factor.
     #[allow(clippy::too_many_arguments)]
     fn start_transition(
         &mut self,
@@ -265,31 +265,36 @@ impl Animations {
     ) {
         let (reversing_adjusted_start, factor) = reversal.unwrap_or_else(|| (from.clone(), 1.0));
         let delay = if change.delay < 0.0 { change.delay * factor } else { change.delay };
-        let timing =
-            EffectTiming { duration: change.duration * factor, delay, fill: FillMode::Backwards, ..EffectTiming::default() };
+        let timing = EffectTiming {
+            duration: change.duration * factor,
+            delay,
+            fill: FillMode::Backwards,
+            easing: change.easing.clone(),
+            ..EffectTiming::default()
+        };
         let effect = self.new_effect(timing);
         let block = |value: &AnimationValue| {
             let mut block = PropertyDeclarationBlock::new();
             block.push(value.uncompute(), style::properties::Importance::Normal);
             Arc::new(lock.wrap(block))
         };
-        let frame = |keyframe: usize, offset: f64, easing: Option<ComputedTimingFunction>, value: &AnimationValue| ComputedFrame {
+        let frame = |keyframe: usize, offset: f64, value: &AnimationValue| ComputedFrame {
             keyframe,
             offset,
-            easing,
+            easing: None,
             composite: CompositeOperation::Replace,
             value: value.clone(),
         };
         let e = self.effects.get_mut(&effect).unwrap();
         e.keyframes = vec![
-            Keyframe { offset: 0.0, easing: Some(change.easing.clone()), composite: None, block: block(&from), written: None },
+            Keyframe { offset: 0.0, easing: None, composite: None, block: block(&from), written: None },
             Keyframe { offset: 1.0, easing: None, composite: None, block: block(&to), written: None },
         ];
         // (Its keyframes are values already: nothing computes them again.)
         e.computed = Some(ComputedKeyframes {
             properties: vec![(
                 change.property.clone(),
-                vec![frame(0, 0.0, Some(change.easing.clone()), &from), frame(1, 1.0, None, &to)],
+                vec![frame(0, 0.0, &from), frame(1, 1.0, &to)],
                 None,
             )],
         });
@@ -310,15 +315,12 @@ impl Animations {
     // The output of a transition's timing function where it stands now: how far along its run it has come.
     fn transition_output(&self, id: AnimationId) -> f64 {
         let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 0.0 };
-        // (…one still running at its end — a script finished it, no update has seen it end: `transition_state` — all the
-        // way through, though an effect that fills no forwards has no progress there: reversed, it takes as long as it
-        // ran, not none of it)
-        let timing = self.computed_timing_of(effect);
-        let ended = timing.as_ref().is_some_and(|t| t.phase == crate::animations::Phase::After);
-        let progress = timing.and_then(|t| t.progress).unwrap_or(if ended { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
-        match effect.keyframes.first().and_then(|k| k.easing.as_ref()) {
-            Some(easing) => easing.calculate_output(progress, BeforeFlag::Unset, 1e-7),
-            None => progress,
+        // (…one still running at its end — `transition_state` — all the way through, though an effect that fills no forwards
+        // has no progress there: reversed, it takes as long as it ran, not none of it)
+        match self.computed_timing_of(effect) {
+            Some(t) if t.phase == Phase::After => effect.timing.easing.calculate_output(1.0, BeforeFlag::Unset, 1e-7),
+            Some(t) => t.progress.unwrap_or(0.0),
+            None => 0.0,
         }
     }
 }

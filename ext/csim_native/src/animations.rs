@@ -216,8 +216,7 @@ impl EffectTiming {
         } else {
             BeforeFlag::Unset
         };
-        let epsilon = if self.duration > 0.0 { 1.0 / (200.0 * self.duration) } else { 1e-7 };
-        out.progress = Some(self.easing.calculate_output(directed, before_flag, epsilon));
+        out.progress = Some(self.easing.calculate_output(directed, before_flag, 1e-7));
         out
     }
 }

@@ -107,6 +107,8 @@
 - `getComputedStyle` has the `width` and `height` an `<rt>` or an `<rb>` declares, and the insets of a relatively positioned inline
   element in pixels where they are percentages.
 - The rules a constructed style sheet had are out of it (`parentStyleSheet` null) as soon as `replaceSync()` returns.
+- `getTiming().easing` of a CSS transition is its `transition-timing-function`, `ease` by default, and its keyframes are `linear`:
+  they were the other way round.
 
 ### Canvas
 
