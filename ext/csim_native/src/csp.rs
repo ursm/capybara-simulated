@@ -1221,9 +1221,18 @@ impl RealmArena {
             arena.csp.inline_blocked(Some(id), InlineType::Script, nonce.as_deref(), parser_inserted, &text)
         })
     }
-    // The event handler content attribute of `id` set to `value`: HTML's attribute change steps, step 4.
-    pub(crate) fn csp_handler_blocked(&mut self, id: NodeId, value: &str) -> bool {
-        self.in_csp_realm_of(id, |arena| arena.csp.inline_blocked(Some(id), InlineType::ScriptAttribute, None, false, value))
+    // The event handler content attribute of `id` set to `value`: HTML's attribute change steps, step 4. (…`live`
+    // whether its node document has a browsing context: one that has none — a template's contents', a DOMParser's — runs
+    // no handler, and what it blocks is no violation: Chrome and Firefox)
+    pub(crate) fn csp_handler_blocked(&mut self, id: NodeId, value: &str, live: bool) -> bool {
+        self.in_csp_realm_of(id, |arena| {
+            let found = arena.csp.pending.len();
+            let blocked = arena.csp.inline_blocked(Some(id), InlineType::ScriptAttribute, None, false, value);
+            if !live {
+                arena.csp.pending.truncate(found);
+            }
+            blocked
+        })
     }
     // The `<style>` `id`'s block's check, its text its child text: HTML "update a style block", step 4.
     pub(crate) fn csp_style_block_blocked(&mut self, id: NodeId) -> bool {
@@ -1396,10 +1405,11 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Finding>, by_
                 continue;
             }
         };
-        // (…an element's the line its text began on, where the parser made it and no script is running)
+        // (…an element's the line its text began on, where the parser made it and no script is running, at its first column —
+        // the engines have the text's first character's there, or this)
         let source = here.clone().or_else(|| {
-            let line = *crate::dom::realm(scope, cid).script_lines.get(&violation.element?)?;
-            Some((document.clone(), line, 0))
+            let line = *crate::dom::realm(scope, cid).text_lines.get(&violation.element?)?;
+            Some((document.clone(), line, 1))
         });
         let r = Report { document: document.clone(), referrer: referrer.clone(), source, status, violation };
         let (blocked, v) = (r.blocked(), &r.violation);

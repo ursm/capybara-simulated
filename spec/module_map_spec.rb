@@ -668,6 +668,23 @@ RSpec.describe 'the module map' do
     end
   end
 
+  # HTML "fetch a single module script": a fetch that failed leaves nothing in the module map (whatwg/html#10327).
+  it 'asks again for a module whose fetch failed' do
+    session = session_of(<<~HTML, '/t.txt' => 'export {};')
+      <script>
+        (async () => {
+          for (const url of ['/t.txt', '/t.txt', '/none.js', '/none.js']) await import(url).catch((e) => L.push(e.name));
+          L.push(JSON.stringify(await (await fetch('/counts')).json()));
+          done();
+        })();
+      </script>
+    HTML
+    session.visit '/'
+    expect(session).to have_title('done', wait: 10)
+    expect(session.evaluate_script('L.slice(0, 4)')).to eq(['TypeError'] * 4)
+    expect(counts.values_at('/t.txt', '/none.js')).to eq([2, 2])
+  end
+
   describe 'an import map' do
     it 'changes no specifier already resolved' do
       files = {'/a1.js' => "export default 'a1';", '/a2.js' => "export default 'a2';", '/b.js' => "export default 'b';"}

@@ -2340,8 +2340,7 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
 // an inset the page DECLARED is reported as itself, resolved against that block (Chrome: `left: 0; right: 0; width:
 // 40px; margin: auto` answers `left: 0px` though the box sits 180px in), and only an `auto` one is derived from the
 // box — an absolutely positioned box's distance to its containing block's padding edge past its margin, a relatively
-// positioned (or sticky) box's SHIFT. None for a static box or one with no box; and an axis of an INLINE box whose
-// inset is a percentage reports none at all, its computed value standing, as a browser does.
+// positioned (or sticky) box's SHIFT. None for a static box or one with no box.
 pub(crate) fn used_insets(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
     use style::computed_values::position::T as Position;
     let style = box_style(arena, id)?;
@@ -2384,15 +2383,6 @@ pub(crate) fn used_insets(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
         };
         let dy = top.unwrap_or_else(|| -bottom.unwrap_or(0.0));
         used = [Some(dy), Some(-dx), Some(-dy), Some(dx)];
-        for (axis, [start, end]) in [(0, [&pos.top, &pos.bottom]), (1, [&pos.left, &pos.right])] {
-            if inline_percentage_axis(arena, id, &style, start, end) {
-                let sides = if axis == 0 { [0, 2] } else { [3, 1] };
-                for k in sides {
-                    used[k] = None;
-                    declared[k] = None;
-                }
-            }
-        }
     }
     let mut out = [f64::NAN; 8];
     for k in 0..4 {
@@ -2434,7 +2424,11 @@ fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::compu
         }
         // (…the root's, the initial containing block: Chrome resolves `top: 10%` on a relative `<html>` to 76.8px)
         _ if Some(id) == arena.layout_root => Some([0.0, 0.0, vw, vh]),
-        _ => content_rect(arena, box_parent_or_inline(arena, id)?),
+        // (…the nearest block container's, an inline box round it none of those)
+        _ => {
+            let inline = |b: &NodeId| box_style(arena, *b).is_some_and(|s| inline_by_display(arena, *b, &s));
+            content_rect(arena, std::iter::successors(box_parent(arena, id), |&b| box_parent(arena, b)).find(|b| !inline(b))?)
+        }
     }
 }
 // A box's padding box and content box, `[x, y, w, h]` — an inline box's from where its first fragment starts to where
@@ -2480,26 +2474,6 @@ fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
     // (…and the initial containing block's, the root's own)
     arena.layout_root.is_some_and(|root| root == id && crate::walk::principal_rtl(arena, root))
 }
-// Is this axis of an INLINE box's insets — its start side's where that is given, else its end side's — a percentage?
-fn inline_percentage_axis(
-    arena: &RealmArena,
-    id: NodeId,
-    style: &ComputedValues,
-    start: &style::values::computed::position::Inset,
-    end: &style::values::computed::position::Inset,
-) -> bool {
-    let tag = arena.get(id).map_or("", |n| n.rendering_tag());
-    let d = style.get_box().walk_display(tag);
-    if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
-        return false;
-    }
-    let side = match crate::walk::inset_lp(start) {
-        Ok(Some(lp)) => Some(lp),
-        _ => crate::walk::inset_lp(end).ok().flatten(),
-    };
-    side.is_some_and(|lp| lp.has_percentage())
-}
-
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     use crate::dom::register;
     register(scope, ns, "renderedBox", rendered_box_op);

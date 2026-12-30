@@ -47,4 +47,34 @@ RSpec.describe 'Range fragments' do
     JS
     expect(got).to eq([['p http://www.w3.org/1999/xhtml'], 'SyntaxError', ['svg http://www.w3.org/1999/xhtml']])
   end
+
+  it 'gives a contextual fragment scripts that are "force async"' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const made = (markup) => document.createRange().createContextualFragment(markup).firstChild.async;
+        document.body.innerHTML = '<script><\\/script>';
+        return [made('<script><\\/script>'), made('<script async><\\/script>'), document.body.firstChild.async];
+      })()
+    JS
+    expect(got).to eq([true, true, false])
+  end
+
+  # …and those in its templates run too, as they do in Chrome and Firefox, though DOM Parsing asks the fragment's alone.
+  it 'runs a script of a contextual fragment\'s template once that is in' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        window.ran = [];
+        const markup = '<template><script>ran.push(1)<\\/script><template><script>ran.push(2)<\\/script></template></template>';
+        const outer = document.createRange().createContextualFragment(markup).firstChild;
+        const inner = outer.content.querySelector('template');
+        document.body.append(outer.content, inner.content);
+        return ran;
+      })()
+    JS
+    expect(got).to eq([1, 2])
+  end
 end

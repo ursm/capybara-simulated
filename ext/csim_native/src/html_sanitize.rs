@@ -7,9 +7,8 @@
 use crate::html_parse::*;
 use crate::sanitizer::{Action, Rules};
 
-// The document's handle, or a fragment's root's; and a fragment's form element pointer.
+// The document's handle, or a fragment's root's.
 const ROOT: usize = 0;
-const CONTEXT_FORM: i32 = 2;
 
 enum Child {
     Node(usize),
@@ -399,8 +398,8 @@ impl Tree<'_> {
         // (…last, a form foster parenting may have put its control before made by then)
         for (element, form) in std::mem::take(&mut self.forms) {
             let built = |h: usize| self.node(h).is_some_and(|n| n.built);
-            if built(element) && (form == CONTEXT_FORM || built(form.max(0) as usize)) {
-                out.extend([OP_FORM, element as i32, form].map(Operand::Int));
+            if built(element) && built(form.max(0) as usize) {
+                out.extend([OP_FORM, element as i32, form, element as i32, element as i32].map(Operand::Int));
             }
         }
         out

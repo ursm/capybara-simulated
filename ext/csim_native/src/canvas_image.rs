@@ -526,8 +526,8 @@ fn hand_back<'s>(scope: &mut v8::PinScope<'s, '_>, steps: &Steps, p: Pixels<'s>,
 
 // __dom.imageBitmapOfSource(steps, kind, source, contextState) -> a bitmap of an image, a video, a canvas or an ImageBitmap
 // (`judge`): its verdict where that is not good — bad as much as failing — else its pixels, a canvas's its bitmap's snapshot,
-// transparent black where nothing was drawn. A flip is of the image as stored: "output must be flipped vertically,
-// disregarding any image orientation metadata of the source (such as EXIF metadata)".
+// transparent black where nothing was drawn. A flip is of the image turned as its EXIF orientation says, as Chrome and
+// Firefox have it, where HTML has it "disregarding any image orientation metadata of the source (such as EXIF metadata)".
 fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(steps) = Steps::of(&crate::dom::f64_arg(args.get(0))) else { return rv.set_uint32(BAD) };
     if let Some(refusal) = steps.refusal() {
@@ -557,15 +557,10 @@ fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     if bytes_span(pixels).is_none() {
         return rv.set_uint32(BAD);
     }
-    let orientation = if kind == IMAGE && steps.flip { src.node.map_or(0, |id| dom(scope).arena.image_orientation(id)) } else { 0 };
     let p = if space != encoded {
         let mut px = bytes_read(pixels, None).unwrap_or_default().into_owned();
         convert_buffer(space, encoded, &mut px);
         Pixels { source: Source::Owned(px), size: judged.size, wide, display_p3, tainted: judged.tainted }
-    } else if orientation > 1 {
-        let px = bytes_read(pixels, None).unwrap_or_default();
-        let Some((px, size)) = crate::image_decode::unoriented(&px, judged.size, orientation) else { return rv.set_uint32(BAD) };
-        Pixels { source: Source::Owned(px), size, wide: null, display_p3, tainted: judged.tainted }
     } else {
         Pixels { source: Source::View(pixels), size: judged.size, wide, display_p3, tainted: judged.tainted }
     };
@@ -585,15 +580,11 @@ fn image_bitmap_of_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     if b.rgba.is_empty() {
         return rv.set_uint32(UNDECODABLE);
     }
-    let size = [b.width, b.height];
-    let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
-    let p = if steps.flip && b.orientation > 1 {
-        let Some((px, size)) = crate::image_decode::unoriented(&b.rgba, size, b.orientation) else { return rv.set_uint32(BAD) };
-        Pixels { source: Source::Owned(px), size, wide: null, display_p3: b.display_p3, tainted: false }
-    } else {
-        let wide = b.rgba_p3.map_or(null, |p| crate::dom::u8_clamped_array(scope, p));
-        Pixels { source: Source::Owned(b.rgba), size, wide, display_p3: b.display_p3, tainted: false }
+    let wide = match b.rgba_p3 {
+        Some(p) => crate::dom::u8_clamped_array(scope, p),
+        None => v8::null(scope).into(),
     };
+    let p = Pixels { source: Source::Owned(b.rgba), size: [b.width, b.height], wide, display_p3: b.display_p3, tainted: false };
     hand_back(scope, &steps, p, &mut rv);
 }
 

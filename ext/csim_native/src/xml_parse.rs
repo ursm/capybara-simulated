@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use crate::dom::{nid_arg, NodeData, NodeKind};
 use crate::html_parse::{
-    Build, Operand, OP_APPEND, OP_APPEND_TEXT, OP_CDATA, OP_COMMENT, OP_DOCTYPE, OP_MALFORMED, OP_PI, OP_POP, OP_SCRIPT_END, OP_SCRIPT_LINE, OP_XML_ELEMENT,
+    Build, Operand, OP_APPEND, OP_APPEND_TEXT, OP_CDATA, OP_COMMENT, OP_DOCTYPE, OP_MALFORMED, OP_PI, OP_POP, OP_SCRIPT_END, OP_TEXT_LINE, OP_XML_ELEMENT,
 };
 use crate::xml_dtd::{doctype, is_reserved_target, xml_declaration, Entities, Reference};
 
@@ -411,17 +411,18 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, entities: Entities, 
             let (parent, handle) = (p.parent(), p.steps.handle());
             let ns = ns.map_or_else(String::new, |ns| String::from_utf16_lossy(&ns));
             let script = local == units("script") && matches!(&*ns, XHTML_NS | SVG_NS);
-            let contents = if ns == XHTML_NS && local == units("template") { p.steps.handle() } else { 0 };
+            let ns_html = ns == XHTML_NS;
+            let contents = if ns_html && local == units("template") { p.steps.handle() } else { 0 };
             p.steps.int(&[OP_XML_ELEMENT, handle]);
             p.steps.ops.extend([Operand::Str(ns), string(prefix.as_deref().unwrap_or(&[])), string(&local), Operand::Int(attrs.len() as i32)]);
             for ((an, av), (ans, al)) in attrs.iter().zip(&names) {
                 p.steps.ops.extend([string(an), string(ans), string(al), string(av)]);
             }
             p.steps.int(&[contents, OP_APPEND, parent, handle]);
-            if script {
+            if script || (ns_html && local == units("style")) {
                 let (line, from) = p.line;
                 p.line = (line + s[from..i].iter().filter(|&&c| c == u16::from(b'\n')).count(), i);
-                p.steps.int(&[OP_SCRIPT_LINE, handle, p.line.0 as i32]);
+                p.steps.int(&[OP_TEXT_LINE, handle, p.line.0 as i32]);
             }
             let element = Open { handle, into: if contents != 0 { contents } else { handle }, name, script };
             if self_close {

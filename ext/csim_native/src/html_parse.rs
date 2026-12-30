@@ -39,11 +39,11 @@ pub(crate) const OP_ADD_ATTRS: i32 = 11; // handle, attribute count, [prefix, ns
 pub(crate) const OP_REMOVE: i32 = 12; // handle
 pub(crate) const OP_REPARENT: i32 = 13; // node, new parent
 pub(crate) const OP_POP: i32 = 14; // handle
-pub(crate) const OP_FORM: i32 = 15; // element, form
+pub(crate) const OP_FORM: i32 = 15; // element, form, the node it goes in or beside, the one it goes in where that has no parent
 pub(crate) const OP_SELECTED_CONTENT: i32 = 16; // option
 pub(crate) const OP_SCRIPT_STARTED: i32 = 17; // script
 pub(crate) const OP_SHADOW_ROOT: i32 = 18; // host, template, root, parent
-pub(crate) const OP_SCRIPT_LINE: i32 = 19; // script, the line its start tag ends on
+pub(crate) const OP_TEXT_LINE: i32 = 19; // script or style, the line its start tag ends on
 // …handle, namespace, prefix, local name, attribute count, [qualified name, namespace, local name, value]…, contents handle
 pub(crate) const OP_XML_ELEMENT: i32 = 20;
 pub(crate) const OP_CDATA: i32 = 21; // handle, text
@@ -118,11 +118,11 @@ pub(crate) struct Sink {
     // Whether the parse's document allows declarative shadow roots (HTML's "allow declarative shadow roots"): a
     // navigated-to document's parse and `setHTMLUnsafe`'s, not `innerHTML`'s or DOMParser's.
     declarative: bool,
-    // A page's parse (`htmlParse`)'s count of the lines of its document, for the scripts and event handlers it makes (`OP_SCRIPT_LINE`, `OP_HANDLER_LINE`) —
-    // none for a fragment's or a scriptless document's, whose scripts no line is asked of: the line of its input the
-    // tokenizer is at, as the tree builder last told it (`set_current_line`); how many of those the text `document.write`
-    // put in had, which are no lines of the document (Chrome, Firefox); and whether the input it takes now is such text
-    // (`Parse::run`), whose scripts are counted from their own first line.
+    // A page's parse (`htmlParse`)'s count of the lines of its document, for the scripts, the styles and the event handlers it
+    // makes (`OP_TEXT_LINE`, `OP_HANDLER_LINE`) — none for a fragment's or a scriptless document's, whose scripts no line is
+    // asked of: the line of its input the tokenizer is at, as the tree builder last told it (`set_current_line`); how many of
+    // those the text `document.write` put in had, which are no lines of the document (Chrome, Firefox); and whether the input
+    // it takes now is such text (`Parse::run`), whose scripts are counted from their own first line.
     lines: Option<DocumentLines>,
     // The first element popped off the stack of open elements, and the last created, by the token processed now
     // (`TreeConstruction`).
@@ -284,16 +284,17 @@ impl TreeSink for Sink {
         self.attrs(&attrs);
         self.int(contents as i32);
         // (…a script's the line of its document its text begins on, which its errors are counted from: its start tag's
-        // last)
+        // last — and a style's, where its Content Security Policy's violation is)
         let script = &*name.local == "script" && (name.ns == html5ever::ns!(html) || name.ns == html5ever::ns!(svg));
+        let style = &*name.local == "style" && name.ns == html5ever::ns!(html);
         if script && flags.had_duplicate_attributes {
             self.push([Operand::Int(OP_DUPLICATE_ATTRIBUTES), Operand::Int(handle as i32)]);
         }
         let handler = |a: &Attribute| a.name.ns == html5ever::ns!() && a.name.local.starts_with("on");
-        if let Some(lines) = self.lines.as_ref().filter(|l| (script || attrs.iter().any(handler)) && !l.in_written.get()) {
+        if let Some(lines) = self.lines.as_ref().filter(|l| (script || style || attrs.iter().any(handler)) && !l.in_written.get()) {
             let line = |before: u64| Operand::Int(i32::try_from(lines.at.get().saturating_sub(lines.written.get() + before)).unwrap_or(i32::MAX));
-            if script {
-                self.push([Operand::Int(OP_SCRIPT_LINE), Operand::Int(handle as i32), line(0)]);
+            if script || style {
+                self.push([Operand::Int(OP_TEXT_LINE), Operand::Int(handle as i32), line(0)]);
             }
             // (…an event handler's the one its value begins on: as many before the tag's last as there are in the values
             // from it on — the tokenizer tells of no other line, so one broken between those attributes is not counted)
@@ -369,8 +370,12 @@ impl TreeSink for Sink {
         self.int(*target as i32);
         self.attrs(&attrs);
     }
-    fn associate_with_form(&self, target: &u32, form: &u32, _nodes: (&u32, Option<&u32>)) {
-        self.push([Operand::Int(OP_FORM), Operand::Int(*target as i32), Operand::Int(*form as i32)]);
+    // (…in no fragment's parse, whose controls Chrome and Firefox leave to their ancestors)
+    fn associate_with_form(&self, target: &u32, form: &u32, (place, other): (&u32, Option<&u32>)) {
+        if self.nodes.borrow()[1].name.is_none() {
+            let nodes = [target, form, place, other.unwrap_or(place)].map(|n| Operand::Int(*n as i32));
+            self.push([Operand::Int(OP_FORM)].into_iter().chain(nodes));
+        }
     }
     fn remove_from_parent(&self, target: &u32) {
         self.push([Operand::Int(OP_REMOVE), Operand::Int(*target as i32)]);
@@ -948,7 +953,7 @@ pub(crate) fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
         OP_MALFORMED => i + 1,
         OP_XML_ELEMENT => i + 7 + 4 * count(i + 5)?,
         OP_ADD_ATTRS => i + 3 + 4 * count(i + 2)?,
-        OP_SHADOW_ROOT => i + 5,
+        OP_SHADOW_ROOT | OP_FORM => i + 5,
         OP_DOCTYPE | OP_PI | OP_APPEND_BASED | OP_APPEND_BASED_TEXT | OP_HANDLER_LINE => i + 4,
         OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED | OP_SCRIPT_END | OP_DUPLICATE_ATTRIBUTES => i + 2,
         _ => i + 3,
@@ -1350,8 +1355,8 @@ pub(crate) fn attribute_namespace(code: i32) -> &'static str {
 }
 
 // The form-associated elements the parser associates with its form element pointer (HTML "create an element for the
-// token" step 12) — no `<img>`, no custom element.
-const FORM_ASSOCIATED: [&str; 7] = ["button", "fieldset", "input", "object", "output", "select", "textarea"];
+// token" step 12), and an `<img>`, as Chrome and Firefox do — no custom element.
+const FORM_ASSOCIATED: [&str; 8] = ["button", "fieldset", "img", "input", "object", "output", "select", "textarea"];
 
 // What the bindings run for an element the build made, after it: its attributes' steps (`names`), and — `BUILT_*` —
 // a select's options set up, its insertion steps, — a `<details>` its name group has another open one of before it —
@@ -1550,8 +1555,9 @@ impl<'s> Build<'s> {
             Some(is) => page_string(scope, is, &self.standins)?.into(),
             None => v8::null(scope).into(),
         };
+        let prefix = token.prefix.as_deref().and_then(|p| page_string(scope, p, &self.standins)).map_or_else(|| v8::null(scope).into(), Into::into);
         let recv = v8::undefined(scope).into();
-        let made = hook.call(scope, recv, &[name.into(), doc, is])?;
+        let made = hook.call(scope, recv, &[name.into(), doc, is, prefix])?;
         let made = v8::Local::<v8::Array>::try_from(made).ok()?;
         let element = made.get_index(scope, 0)?;
         let custom = made.get_index(scope, 1).is_some_and(|c| c.is_true());
@@ -1578,23 +1584,29 @@ impl<'s> Build<'s> {
         let root = hook.call(scope, recv, &[host, template])?;
         crate::node_handle::nid_of(scope, root)
     }
-    // …and the token's attributes appended to what its constructor made — attributes it set kept, the first of a name
-    // taken — each an attributeChanged reaction of a custom one, run as it is made (the page's hook).
+    // …and the token's attributes appended to what its constructor made, each as a script's write is — its mutation record
+    // queued, its attributeChanged reaction run as the element is made (the page's hook), a value the constructor of a
+    // customized built-in set replaced (Chrome, Firefox) — but to what a constructor that failed left, as to any element.
     fn constructed(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, token: ElementToken, custom: bool) {
-        if token.prefix.is_some() {
-            if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
-                n.prefix = token.prefix;
-            }
-        }
-        let existing = crate::dom::realm(scope, self.cid).get(id).map_or_else(Vec::new, |n| n.attributes.clone());
-        self.attributes(scope, id, token.attrs, existing);
         if !custom {
-            return;
+            return self.attributes(scope, id, token.attrs, Vec::new());
         }
         let element = crate::dom::node_value(scope, Some(id));
-        let Some(hook) = crate::dom::host_step(scope, "parsedElementReactions") else { return };
+        let Some(hook) = crate::dom::host_step(scope, "appendParsedAttributes") else { return };
+        let mut list: Vec<v8::Local<'_, v8::Value>> = Vec::new();
+        for (name, value, ns) in &token.attrs {
+            let (url, prefix, local) = match ns {
+                Some((url, local)) => (Some(url.as_str()), name.split_once(':').map(|(prefix, _)| prefix), local.as_str()),
+                None => (None, None, name.as_str()),
+            };
+            for part in [url, prefix, Some(local), Some(value.as_str())] {
+                let part = part.and_then(|p| page_string(scope, p, &self.standins));
+                list.push(part.map_or_else(|| v8::null(scope).into(), Into::into));
+            }
+        }
+        let list = v8::Array::new_with_elements(scope, &list).into();
         let recv = v8::undefined(scope).into();
-        hook.call(scope, recv, &[element]);
+        hook.call(scope, recv, &[element, list]);
     }
     // An HTML element's `is` attribute its `is` value — fixed as "create an element" makes it.
     pub(crate) fn is_value(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId) {
@@ -2045,20 +2057,24 @@ impl<'s> Build<'s> {
                     }
                 }
                 OP_FORM => {
-                    let (el, form) = (self.node(int(ops.next())?)?, int(ops.next())?);
+                    let el = self.node(int(ops.next())?)?;
+                    let [form, place, other] = [int(ops.next())?, int(ops.next())?, int(ops.next())?].map(|n| self.nodes.get(n as usize).copied().flatten());
                     let arena = crate::dom::realm(scope, self.cid);
-                    let associated = arena.get(el).is_some_and(|n| n.ns == web_atoms::ns!(html) && FORM_ASSOCIATED.contains(&&*n.local_name) && n.plain_attr("form").is_none());
+                    // (…"the intended parent is in the same tree as the element pointed to by the form element pointer", which a
+                    // script may have parted)
+                    let parent = place.filter(|&p| arena.parent_of(p).is_some()).or(other);
+                    let form = form.filter(|&f| parent.is_some_and(|p| arena.root_of(p) == arena.root_of(f)));
+                    let associated = form.is_some() && arena.get(el).is_some_and(|n| n.ns == web_atoms::ns!(html) && FORM_ASSOCIATED.contains(&&*n.local_name) && (n.plain_attr("form").is_none() || n.is_html_named("img")));
                     if associated {
-                        let form = self.nodes.get(form as usize).copied().flatten();
                         crate::dom::realm(scope, self.cid).set_parser_form_owner(el, form);
                     }
                 }
                 OP_SELECTED_CONTENT => {
                     int(ops.next())?;
                 }
-                OP_SCRIPT_LINE => {
+                OP_TEXT_LINE => {
                     let (id, line) = (self.node(int(ops.next())?)?, int(ops.next())?);
-                    crate::dom::realm(scope, self.cid).script_lines.insert(id, line as u32);
+                    crate::dom::realm(scope, self.cid).text_lines.insert(id, line as u32);
                 }
                 OP_HANDLER_LINE => {
                     let (id, line, name) = (self.node(int(ops.next())?)?, int(ops.next())?, string(ops.next())?);
@@ -2073,12 +2089,13 @@ impl<'s> Build<'s> {
                 OP_MALFORMED => self.paused = Some(Pause::Malformed),
                 OP_SCRIPT_STARTED | OP_DUPLICATE_ATTRIBUTES => {
                     let id = self.node(int(ops.next())?)?;
-                    let flags = match op {
-                        OP_SCRIPT_STARTED => crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC,
-                        _ => crate::script::SCRIPT_DUPLICATE_ATTRIBUTES,
-                    };
                     if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
-                        n.script_flags |= flags;
+                        n.script_flags |= match op {
+                            // (…told twice of a fragment's: as it is made, and as the text ends before its end tag)
+                            OP_SCRIPT_STARTED if n.script_flags & crate::script::SCRIPT_ALREADY_STARTED != 0 => crate::script::SCRIPT_UNCLOSED,
+                            OP_SCRIPT_STARTED => crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC,
+                            _ => crate::script::SCRIPT_DUPLICATE_ATTRIBUTES,
+                        };
                     }
                 }
                 // (…a document's doctype and mode — none in a fragment parse — and no declarative shadow root)
@@ -2147,7 +2164,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             || QualName::new(None, html5ever::ns!(html), html5ever::local_name!("body")),
             |(_, n)| QualName::new(None, Namespace::from(&*n.ns), LocalName::from(&*n.local_name)),
         );
-        let form = element.and_then(|(c, _)| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true));
+        let form = element.and_then(|(c, _)| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true)).map(|_| 2);
         let mode = context_doc.map_or(0, |d| arena.document_states.mode(d));
         // (…its scripting flag the context's node document's: off for one with no browsing context — a DOMParser's, a
         // `createHTMLDocument` one's — or one sandboxed against scripts, a `<noscript>`'s content then markup: HTML "parse
@@ -2155,12 +2172,12 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let scripting = context_doc.is_some_and(|d| arena.scripting_enabled(d));
         let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
         let declarative = args.get(4).boolean_value(scope);
-        let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form.is_some().then_some(2), opts);
+        let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form, opts);
         let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
         let tokenizer = Tokenizer::new(TreeConstruction(builder), TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
         // (…re-rooted in this scope, as the build's other handles are)
         let doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d));
-        let mut build = Build::new(cid, doc, vec![None, None, form]);
+        let mut build = Build::new(cid, doc, vec![None, None, None]);
         build.contents_script = crate::script::SCRIPT_ALREADY_STARTED;
         let registry = args.get(5).uint32_value(scope).unwrap_or(0);
         let registry_object = v8::Local::<v8::Object>::try_from(args.get(6)).ok().map(|r| v8::Local::new(scope, r));

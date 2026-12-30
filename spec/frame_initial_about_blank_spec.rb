@@ -235,4 +235,24 @@ RSpec.describe "a frame's initial about:blank document" do
     poll_until { session.evaluate_script('log.length') >= 2 }
     expect(session.evaluate_script('log')).to eq(['about:blank true', 'cload true null'])
   end
+
+  # The Window that is kept keeps its History and its CustomElementRegistry: HTML has each be the Document's ("return this's
+  # associated Document's history object"), another's with the document that takes the initial about:blank's place, and
+  # Chrome 159 and Firefox 162 both keep the two (measured 2026-12-30).
+  it 'leaves its history and its custom element registry to the document of its origin after it' do
+    app = lambda {|env|
+      next html.('<body>child') if env['PATH_INFO'] == '/child'
+
+      html.(<<~HTML)
+        <body><iframe id="f" src="/child"></iframe>
+        <script>
+          var w = f.contentWindow, kept = [w.history, w.customElements], seen;
+          f.onload = () => { seen = [w.location.pathname, w.history === kept[0], w.customElements === kept[1]]; };
+        </script>
+      HTML
+    }
+    session = simulated_session(app)
+    session.visit '/'
+    expect(poll_until { session.evaluate_script('seen') }).to eq(['/child', true, true])
+  end
 end

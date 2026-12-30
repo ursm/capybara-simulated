@@ -13,6 +13,7 @@ RSpec.describe 'XMLHttpRequest response type' do
   def session
     s = simulated_session(->(env) {
       next [200, {'content-type' => 'text/plain'}, ['{"a":1}']] if env['PATH_INFO'] == '/d'
+      next [200, {'content-type' => 'text/plain; charset=utf-8'}, ['a']] if env['PATH_INFO'] == '/typed'
 
       [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']]
     })
@@ -47,5 +48,27 @@ RSpec.describe 'XMLHttpRequest response type' do
       x.send();
     JS
     expect(poll_until { s.evaluate_script('R.length === 3 && R') }).to eq([nil, 'json', {'a' => 1}])
+  end
+
+  # XHR §3.6.9 makes a blob response's `type` the final MIME type. Chrome 159 and Firefox 162 both leave the parameters of
+  # the response's own out; of an override's Firefox keeps them, as the text says, and Chrome doesn't.
+  it 'gives a blob the MIME type an override gives, whole, and the essence of the response\'s own' do
+    s = session
+    s.execute_script(<<~JS)
+      window.R = [];
+      for (const type of [null, 'Text/HTML; charset=gbk;x="a b"', 'bogus;charset=gbk']) {
+        const x = new XMLHttpRequest();
+        x.open('GET', '/typed');
+        if (type) x.overrideMimeType(type);
+        x.onload = () => { R.push(x.response.type); };
+        x.responseType = 'blob';
+        x.send();
+      }
+    JS
+    expect(poll_until { s.evaluate_script('R.length === 3 && R.sort()') }).to eq([
+      'application/octet-stream',
+      'text/html;charset=gbk;x="a b"',
+      'text/plain'
+    ])
   end
 end

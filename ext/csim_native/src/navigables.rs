@@ -75,7 +75,8 @@ pub(crate) struct Navigables {
     system_focus_lost: bool,
     // The realm of the script the isolate runs now, which its callbacks are called in: HTML's entry realm — the realm of
     // the most recently entered realm execution context ("prepare to run script"): a script the host evaluates in a
-    // realm's document, an event listener another realm's dispatch calls (events.js `invokeEntries`) — none between them.
+    // realm's document, an event listener another realm's dispatch calls (events.js `invokeEntries`), any other callback of a
+    // page of several (script.rs `invoked`) — none between them.
     entry: Option<i32>,
     // The page's session history (`history`: its number in session_history.rs `HISTORIES`, the host's to say, 0 none).
     pub(crate) history: u64,
@@ -156,6 +157,10 @@ impl Navigables {
     fn mint(&mut self) -> u32 {
         self.made += 1;
         self.made
+    }
+    // Realm `realm`'s script about to run, the entry realm from now on (`entry`) — the one before, to be entered again after it.
+    pub(crate) fn enter(&mut self, realm: Option<i32>) -> Option<i32> {
+        std::mem::replace(&mut self.entry, realm)
     }
     // Whether realm `cid` is a frame's whose NAVIGABLE is gone — its container left its document, the context discarded
     // (`discarded`), its container kept — not one a navigation of the frame replaced, whose navigable (and the
@@ -2558,14 +2563,13 @@ fn window_realm_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn enter_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).filter(|&r| r >= 0);
     let cid = realm_id(scope);
-    let nav = &mut crate::dom::realm(scope, cid).navigables;
-    let before = std::mem::replace(&mut nav.entry, realm);
+    let before = crate::dom::realm(scope, cid).navigables.enter(realm);
     rv.set_int32(before.unwrap_or(-1));
 }
 fn exit_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let before = args.get(0).int32_value(scope).filter(|&r| r >= 0);
     let cid = realm_id(scope);
-    crate::dom::realm(scope, cid).navigables.entry = before;
+    crate::dom::realm(scope, cid).navigables.enter(before);
 }
 // The entry realm — that of HTML's entry settings object: the one entered by name, else that of V8's entered — or, as a
 // microtask runs, its — context, the host having entered the context of the script it runs and of the task it dispatches, a

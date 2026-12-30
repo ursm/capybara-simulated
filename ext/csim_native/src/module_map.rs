@@ -285,9 +285,11 @@ struct Graph {
     // What failed it first, in the order its modules came in (HTML "fetch the descendants of and link": the first parse,
     // resolution or type error its loading met its error to rethrow; a fetch that failed while none had, the graph null).
     failed: Option<Outcome>,
-    // The entries its document's Content Security Policy refused it (`ensure_fetch`): null for this graph alone, what the
-    // map has at one, or comes to have, being what another script may import there — by its nonce.
-    blocked: HashSet<Key>,
+    // The entries that are null for this graph alone, whatever the map has at one, or comes to have: those its document's
+    // Content Security Policy refused it (`ensure_fetch`), which another script may import there by its nonce; and those
+    // whose fetch it waited on failed (`land`), which another's may have fetched again since — a script's `error` handler
+    // that inserts it once more, before this graph has gone on (whatwg/html#10327).
+    refused: HashSet<Key>,
     // Whether it waited on a fetch — one it began, or one under way it came to — rather than come to every module of
     // it in the map: an `import()`'s then completes on the fetch's task, else at once (`moduleGraphFetched`).
     fetched: bool,
@@ -562,7 +564,7 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Ve
     map.next_graph += 1;
     let id = map.next_graph;
     let visited = waiting.iter().map(|(k, _)| k.clone()).collect();
-    map.graphs.push(Graph { id, root, waiting, visited, single: false, failed: None, blocked: HashSet::new(), fetched: false, outside: false });
+    map.graphs.push(Graph { id, root, waiting, visited, single: false, failed: None, refused: HashSet::new(), fetched: false, outside: false });
     Some(id)
 }
 // …an external one's: its entry's, as the map has it or as its fetch begins (`integrity` the element's, none of one with
@@ -738,7 +740,7 @@ fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> 
     }
     let mut queue = Queue::default();
     let waiting = std::mem::take(&mut graph.waiting);
-    queue.add(&map.entries, waiting);
+    queue.add(&map.entries, &graph.refused, waiting);
     let mut next = None;
     while let Some((at, key, reached)) = queue.pop() {
         if !sync && at > now + 1e-6 {
@@ -746,11 +748,11 @@ fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> 
             queue.put_back(at, key, reached);
             break;
         }
-        if let Some(Entry::Fetching(fetch)) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
+        let Some(map) = map_of(scope, cid) else { return Ok(None) };
+        let Some(graph) = map.graphs.iter_mut().find(|g| g.id == gid) else { return Ok(None) };
+        if let Some(Entry::Fetching(fetch)) = map.entries.get(&key).filter(|_| !graph.refused.contains(&key)) {
             let fetch = fetch.clone();
-            if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
-                graph.fetched = true;
-            }
+            graph.fetched = true;
             land(scope, cid, &key, fetch)?;
             // (…one landing later than it was due: waited for again)
             if let Some(&Entry::Fetching(Fetch { due, .. })) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
@@ -762,7 +764,7 @@ fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> 
         let Some(map) = map_of(scope, cid) else { return Ok(None) };
         let Some(graph) = map.graphs.iter_mut().find(|g| g.id == gid) else { return Ok(None) };
         let reached = std::mem::take(&mut graph.waiting);
-        queue.add(&map.entries, reached);
+        queue.add(&map.entries, &graph.refused, reached);
         // (…a failure met: its loading rejected at once — onComplete run, none of its other descendants requested)
         if graph.failed.is_some() {
             next = None;
@@ -791,10 +793,10 @@ impl Ord for At {
     }
 }
 impl Queue {
-    fn add(&mut self, entries: &HashMap<Key, Entry>, waiting: Vec<(Key, f64)>) {
+    fn add(&mut self, entries: &HashMap<Key, Entry>, refused: &HashSet<Key>, waiting: Vec<(Key, f64)>) {
         for (key, reached) in waiting {
             let at = match entries.get(&key) {
-                Some(&Entry::Fetching(Fetch { due, .. })) => due,
+                Some(&Entry::Fetching(Fetch { due, .. })) if !refused.contains(&key) => due,
                 _ => reached,
             };
             self.put_back(at, key, reached);
@@ -839,6 +841,11 @@ fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> 
         }
     };
     if let Some(map) = map_of(scope, cid) {
+        if script.is_none() {
+            for graph in map.graphs.iter_mut().filter(|g| g.waiting.iter().any(|(waited, _)| waited == key)) {
+                graph.refused.insert(key.clone());
+            }
+        }
         map.entries.insert(key.clone(), script.map_or(Entry::Failed, |script| Entry::Ready(script, due)));
     }
     Ok(())
@@ -919,7 +926,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched |= !had;
             if !allowed {
-                graph.blocked.insert(child);
+                graph.refused.insert(child);
             }
         }
     }
@@ -929,7 +936,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
 // refused.
 fn script_in<'m>(map: &'m mut ModuleMap, gi: usize, key: Option<&Key>) -> Option<(&'m mut Script, f64)> {
     match key {
-        Some(key) if map.graphs[gi].blocked.contains(key) => None,
+        Some(key) if map.graphs[gi].refused.contains(key) => None,
         Some(key) => match map.entries.get_mut(key) {
             Some(Entry::Ready(script, at)) => Some((script, *at)),
             _ => None,
@@ -970,7 +977,7 @@ pub(crate) fn due_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32) -> Op
     let mut next: Option<f64> = None;
     for (key, _) in &graph.waiting {
         let at = match map.entries.get(key) {
-            Some(&Entry::Fetching(Fetch { due, .. })) => due,
+            Some(&Entry::Fetching(Fetch { due, .. })) if !graph.refused.contains(key) => due,
             _ => now,
         };
         next = Some(next.map_or(at, |n: f64| n.min(at)));
@@ -1034,7 +1041,7 @@ pub(crate) fn preload_begin(
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
         graph.single = true;
         if !allowed {
-            graph.blocked.insert(key);
+            graph.refused.insert(key);
         }
     }
     Ok(Some(gid))
@@ -1046,7 +1053,7 @@ pub(crate) fn preload_loaded(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u3
     let loaded = map_of(scope, cid).and_then(|map| {
         let graph = map.graphs.iter().find(|g| g.id == gid)?;
         let Root::Entry(key) = &graph.root else { return None };
-        Some(graph.waiting.is_empty() && !graph.blocked.contains(key) && matches!(map.entries.get(key), Some(Entry::Ready(..))))
+        Some(graph.waiting.is_empty() && !graph.refused.contains(key) && matches!(map.entries.get(key), Some(Entry::Ready(..))))
     });
     drop_graph(scope, cid, gid, false);
     loaded == Some(true)
@@ -1224,7 +1231,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched = !had;
             if !allowed {
-                graph.blocked.insert(key);
+                graph.refused.insert(key);
             }
         }
         rv.set_uint32(gid);

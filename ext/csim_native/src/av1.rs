@@ -38,7 +38,7 @@ pub(crate) fn avif(bytes: &[u8]) -> Option<Bitmap> {
         }
     }
     let natural = crate::dom::NaturalSize::sized(f64::from(color.width), f64::from(color.height));
-    Some(Bitmap { width: color.width, height: color.height, natural, rgba, rgba_p3: None, display_p3: color.display_p3, orientation: 1, vector: None })
+    Some(Bitmap { width: color.width, height: color.height, natural, rgba, rgba_p3: None, display_p3: color.display_p3, vector: None })
 }
 
 pub(crate) struct Frame {

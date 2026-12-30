@@ -491,4 +491,18 @@ RSpec.describe 'WebIDL reflection behaviour' do
       JS
     end
   end
+
+  # HTML: "Each of the union of preload destinations and module preload destinations is a keyword for this attribute", a
+  # worker's and a worklet's among the latter, which Chrome 159 and Firefox 162 both read as '' (measured 2026-12-30).
+  # (Of `json` and `text` they part, Firefox with HTML.)
+  it "reads a link's `as` that names a worker's or a worklet's destination as none" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const link = document.createElement('link');
+        const read = (as) => { link.setAttribute('as', as); return link.as; };
+        return ['Script', 'json', 'worker', 'sharedworker', 'serviceworker', 'audioworklet', 'paintworklet', 'document'].map(read);
+      })()
+    JS
+    expect(got).to eq(['script', 'json', '', '', '', '', '', ''])
+  end
 end

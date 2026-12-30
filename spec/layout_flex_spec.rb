@@ -652,4 +652,90 @@ RSpec.describe 'flex sizing' do
       row.(vertical.('flex: 1 1 max-content; min-width: 90px; padding: 0 12px') + beside) => [[0, 0, 114, 20]]
     )
   end
+
+  # css-flexbox §9.2 step 3: "The hypothetical main size is the item's flex base size clamped according to its used min and
+  # max main sizes" — the base size what the content asks for, its own `max-width` left out; and no size is less than the
+  # item's edges, whatever `box-sizing` counts in it. Chrome's and Firefox's figures.
+  it 'clamps no flex base size by the maximum, and lets none under the edges' do
+    boxes, = measure(<<~HTML, %w[#a #b #c])
+      <style>.r { display: flex; width: 100px } .r div { height: 10px } i { display: block; height: 10px }</style>
+      <div class=r><div id=a style="flex: 0 1 auto; max-width: 80px; min-width: 0"><i style="width: 150px"></i></div>
+        <div id=b style="flex: 0 1 auto; min-width: 0"><i style="width: 60px"></i></div></div>
+      <div class=r><div id=c style="flex: 0 0 10px; box-sizing: border-box; padding: 0 20px; max-width: 5px"></div></div>
+    HTML
+    expect(boxes.map {|b| b[2].round(1) }).to eq([71.4, 28.6, 40])
+  end
+
+  # …down a column as across a row, and a table no shorter than its rows for a `max-height`. Chrome's and Firefox's figures.
+  it "clamps no column item's flex base size by its maximum, and lets none under the edges" do
+    sizes = lambda {|item|
+      boxes, = measure(<<~HTML, %w[#a #b])
+        <style>.c { display: flex; flex-direction: column; width: 100px; height: 100px } i { display: block; height: 250px }</style>
+        <div class=c><div id=a style="min-height: 0; #{item}"><i></i></div><div id=b style="min-height: 0"><i></i></div></div>
+      HTML
+      boxes.map {|b| b[3].round(1) }
+    }
+    expect(sizes.('max-height: 80px')).to eq([50, 50])
+    expect(sizes.('max-height: 80px; flex: 0 1 content')).to eq([50, 50])
+    expect(sizes.('max-height: 40%')).to eq([40, 60])
+    expect(sizes.('max-height: 80px; padding: 10px 0')).to eq([60, 40])
+    expect(sizes.('flex: 1 1 0; padding: 30px 0; box-sizing: border-box')).to eq([60, 40])
+    expect(sizes.('max-height: 80px; writing-mode: vertical-lr')).to eq([50, 50])
+
+    boxes, = measure(<<~HTML, %w[#t])
+      <div style="display: flex; flex-direction: column; width: 100px; height: 300px">
+        <table id=t cellspacing=0 cellpadding=0 style="max-height: 50px"><tr><td style="height: 60px"></table></div>
+    HTML
+    expect(boxes[0][3]).to eq(60)
+  end
+
+  # The bounds set aside for the base size are the item's still: what its `max-height` leaves the lines of a vertical box in
+  # it, the height its content comes to for a keyword, a table's captions beside its `min-height`. Chrome's and Firefox's
+  # figures, but for the keyword (Chrome's, and css-sizing-3's: Firefox lets the maximum win) and the caption (Firefox's:
+  # Chrome has the captions in the `min-height`).
+  it "goes by a column item's bounds in all but its flex base size" do
+    boxes, = measure(<<~HTML, %w[#a #b #t #s #k])
+      <style>.c { display: flex; flex-direction: column; width: 200px } i { display: block }</style>
+      <div class=c style="height: 600px"><div id=a style="max-height: 80px">
+        <div style="writing-mode: vertical-rl; max-height: 50%"><i style="height: 200px"></i></div></div></div>
+      <div class=c><div id=b style="min-height: min-content; max-height: 25px"><i style="height: 60px"></i></div></div>
+      <div class=c style="min-height: 350px"><table id=t cellspacing=0 cellpadding=0 style="min-height: 150px">
+        <caption><i style="height: 18px"></i></caption><tr><td><i style="height: 20px"></i></table><div id=s style="flex: 1 1 0"></div></div>
+      <div class=c><table id=k cellspacing=0 cellpadding=0 style="min-height: min-content">
+        <caption><i style="height: 18px"></i></caption><tr><td><i style="height: 20px"></i></table></div>
+    HTML
+    expect(boxes.map {|b| b[3] }).to eq([40, 60, 168, 182, 38])
+
+    # (…a height it comes to being no `max-height` of its own; and a table's declared height, past its `max-height`, its
+    # captions with it)
+    boxes, = measure(<<~HTML, %w[#a #b #t])
+      <style>.c { display: flex; flex-direction: column; width: 120px } .o { writing-mode: vertical-rl; max-height: 50% } i { display: block }</style>
+      <div class=c style="flex-wrap: wrap"><div style="max-height: max-content"><div id=a class=o><i style="height: 200px"></i></div></div></div>
+      <div class=c style="max-height: 110px"><div style="max-height: min-content; min-height: 0"><div id=b class=o><i style="height: 200px"></i></div></div></div>
+      <div class=c style="height: 100px"><table id=t cellspacing=0 cellpadding=0 style="height: 90px; max-height: 75px">
+        <caption style="height: 30px"></caption><tr><td><i style="height: 60px"></i></table></div>
+    HTML
+    expect(boxes.map {|b| b[3] }).to eq([200, 200, 90])
+  end
+
+  # §9.2 step 3 B: the flex base size of an item with a preferred aspect ratio and a definite height is its ratio's, whatever
+  # keyword its width is, and with bounds as without them. Chrome's and Firefox's figures.
+  it "makes a row item's flex base size of its ratio under a keyword width and a bound" do
+    widths = lambda {|bound|
+      boxes, = measure(<<~HTML, %w[#a])
+        <div style="display: flex; width: 200px"><div id=a style="height: 30px; aspect-ratio: 1/2; width: min-content; min-width: 0; #{bound}">
+          <b style="display: inline-block; width: 60px; height: 5px"></b><b style="display: inline-block; width: 50px; height: 5px"></b></div></div>
+      HTML
+      boxes[0][2]
+    }
+    expect(['max-width: 300px', 'min-width: 40px', 'max-width: 20px'].map(&widths)).to eq([15, 40, 15])
+    # (…a vertical one's `min-width: min-content` too, of its block size; but a table is as wide as its columns)
+    expect(widths.('writing-mode: vertical-rl; min-width: min-content')).to eq(15)
+    boxes, = measure(<<~HTML, %w[#t #s])
+      <div style="display: flex; width: 100px">
+        <table id=t cellspacing=0 cellpadding=0 style="flex: none; height: 30px; aspect-ratio: 1/2; min-width: 5px"><tr><td>
+          <i style="display: block; width: 60px; height: 5px"></i></table><div id=s style="flex: 1"></div></div>
+    HTML
+    expect(boxes.map {|b| b[2] }).to eq([60, 40])
+  end
 end

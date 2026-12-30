@@ -56,6 +56,45 @@ RSpec.describe 'DOMParser bindings' do
     ])
   end
 
+  # Chrome 159 and Firefox 162 keep each declaration that says what is so, and write no prefix that means another namespace
+  # by then, nor one twice (the names of those they make up are Chrome's); DOM Parsing drops the first declaration of each child here, and writes `x:t` and `q:name`.
+  it 'keeps a namespace declaration that agrees with its element' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const parse = xml => new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+        const write = node => new XMLSerializer().serializeToString(node);
+        const rebound = parse('<a xmlns:p="u1" xmlns:q="u1"><b xmlns:q="u2"/></a>');
+        rebound.firstChild.setAttributeNS('u1', 'name', 'v');
+        const disagreeing = parse('<a xmlns="u"/>');
+        const child = disagreeing.appendChild(disagreeing.ownerDocument.createElementNS('u', 'b'));
+        child.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns', 'other');
+        const taken = parse('<p:a xmlns:p="A"/>');
+        const other = taken.appendChild(taken.ownerDocument.createElementNS('B', 'p:b'));
+        other.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:p', 'A');
+        const numbered = parse('<a xmlns:ns1="A"/>');
+        numbered.setAttributeNS('B', 'x', '1');
+        return [
+          '<a><b xmlns=""/></a>',
+          '<a xmlns="u"><b xmlns="u"><c xmlns="u"/></b></a>',
+          '<x:a xmlns:x="u"><x:b xmlns:x="u"/></x:a>',
+          '<a xmlns:x="u"><t xmlns="u"/></a>',
+          '<a xmlns:x="u"><t/></a>'
+        ].map(xml => write(parse(xml))).concat([rebound, disagreeing, taken, numbered].map(write));
+      })()
+    JS
+    expect(got).to eq([
+      '<a><b xmlns=""/></a>',
+      '<a xmlns="u"><b xmlns="u"><c xmlns="u"/></b></a>',
+      '<x:a xmlns:x="u"><x:b xmlns:x="u"/></x:a>',
+      '<a xmlns:x="u"><t xmlns="u"/></a>',
+      '<a xmlns:x="u"><t/></a>',
+      '<a xmlns:p="u1" xmlns:q="u1"><b xmlns:q="u2" p:name="v"/></a>',
+      '<a xmlns="u"><b/></a>',
+      '<p:a xmlns:p="A"><ns1:b xmlns:ns1="B" xmlns:p="A"/></p:a>',
+      '<a xmlns:ns1="A" xmlns:ns2="B" ns2:x="1"/>'
+    ])
+  end
+
   # HTML makes the Document it parses XML into a plain one; Chrome 159 and Firefox 162 an XMLDocument, as
   # `createDocument()`'s and an XHR's are (whatwg/html#11372) — one of a parse error, and a clone, too.
   it 'makes an XML document an XMLDocument' do

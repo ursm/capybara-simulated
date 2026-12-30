@@ -127,4 +127,10 @@ RSpec.describe 'document.all' do
     JS
     expect(got).to eq([[1, true], 0, nil])
   end
+
+  it "is the one collection of a name, the window's and the document's too" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><form name=n></form><form name=n></form>']] })
+    s.visit '/'
+    expect(s.evaluate_script('[window.n === window.n, document.n === document.n, window.n === document.n, document.n.length]')).to eq([true, true, false, 2])
+  end
 end

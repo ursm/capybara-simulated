@@ -160,4 +160,19 @@ RSpec.describe 'Encoding API surface' do
     isolated.reset!
     expect(isolated.evaluate_script('[crossOriginIsolated, typeof SharedArrayBuffer]')).to eq([false, 'undefined'])
   end
+
+  # Encoding, since whatwg/encoding#369: a decode that throws leaves the decoder as new, one that streams too. Chrome 159 and
+  # Firefox 162 keep its state (Firefox no more since bug 2094779).
+  it 'starts a decoder anew once a decode of it has thrown' do
+    got = session.evaluate_script(<<~JS)
+      [['utf-8', [0xE2, 0xFF], [0xEF, 0xBB, 0xBF, 0x41]], ['utf-16le', [0x41, 0x00, 0x00, 0xDC], [0xFF, 0xFE, 0x42, 0x00]]].map(([label, bad, good]) => {
+        const decoder = new TextDecoder(label, {fatal: true});
+        const thrown = [0, 1].map(() => {
+          try { return decoder.decode(new Uint8Array(bad), {stream: true}); } catch (e) { return e.name; }
+        });
+        return [...thrown, decoder.decode(new Uint8Array(good))];
+      })
+    JS
+    expect(got).to eq([%w[TypeError TypeError A], %w[TypeError TypeError B]])
+  end
 end

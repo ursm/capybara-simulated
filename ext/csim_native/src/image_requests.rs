@@ -2,14 +2,14 @@
 // `<input type=image>`'s, a `<video>`'s for its poster frame — and "update the image data", the engine's: its current request
 // and its pending one, each its current URL, its state (unavailable, completely available or broken: nothing here is partially
 // available, a resource being decoded whole as it lands) and its image data — the decoded image's size, whether it taints a
-// canvas it is drawn into, the EXIF turn the decode applied, its natural size and its bitmap, which a canvas draws and the
-// painter paints — and the pixel density of its source; which instance of the algorithm was begun last, which alone takes effect
-// at the stable state it awaits; the document's list of available images, which a source in it takes at once; the requests lazy
-// loading puts off until they near the viewport; and the element task each response lands in — as far after its fetch as its
-// server took — which delays its document's load (a load gate: bridge.entry.js `loadGateTask`), fires its `load` or `error` and
-// settles the `decode()`s waiting on it (native-query-shadow.js `settleImageDecodes`). The request itself — a preload's, a
-// controlling service worker's, the network's — is subresource_obtain.rs `obtain_image`'s. Kept per element in the arena
-// (`RealmArena::images`), from its first update.
+// canvas it is drawn into, its natural size and its bitmap, which a canvas draws and the painter paints — and the pixel density
+// of its source; which instance of the algorithm was begun last, which alone takes effect at the stable state it awaits; the
+// document's list of available images, which a source in it takes at once; the requests lazy loading puts off until they near
+// the viewport; and the element task each response lands in — as far after its fetch as its server took — which delays its
+// document's load (a load gate: bridge.entry.js `loadGateTask`), fires its `load` or `error` and settles the `decode()`s
+// waiting on it (native-query-shadow.js `settleImageDecodes`). The request itself — a preload's, a controlling service
+// worker's, the network's — is subresource_obtain.rs `obtain_image`'s. Kept per element in the arena (`RealmArena::images`),
+// from its first update.
 
 use std::sync::Arc;
 
@@ -80,14 +80,13 @@ enum Landed {
     Broken,
 }
 
-// An image's data: its decoded size, the EXIF turn the decode applied, whether it taints a canvas it is drawn into, its
+// An image's data: its decoded size, whether it taints a canvas it is drawn into, its
 // natural size, until when the HTTP cache keeps its response fresh (seconds since the epoch, 0 for one it doesn't), and its
 // decoded pixels — none for one with no pixels, nor for an SVG image until a canvas reads them (`source_pixels`), which is
 // drawn from its document.
 #[derive(Clone)]
 pub(crate) struct Data {
     size: [u32; 2],
-    orientation: u8,
     tainted: bool,
     natural: Option<NaturalSize>,
     fresh_until: f64,
@@ -122,7 +121,6 @@ impl Data {
         crate::image_decode::Bitmap {
             rgba,
             display_p3: self.bitmap.as_ref().is_some_and(|b| b.display_p3),
-            orientation: self.orientation,
             natural: self.natural.unwrap_or_else(|| NaturalSize::sized(f64::from(width), f64::from(height))),
             vector: self.vector.clone(),
             ..crate::image_decode::Bitmap::undrawable(width, height)
@@ -519,10 +517,6 @@ impl RealmArena {
     pub(crate) fn poster_size(&self, id: NodeId) -> Option<[f64; 2]> {
         let data = self.image(id)?.current.data.as_ref()?;
         (data.has_pixels() && !data.size.contains(&0)).then(|| data.size.map(f64::from))
-    }
-    // The EXIF turn its decode applied, which `imageOrientation: "flipY"` undoes (0 for no image).
-    pub(crate) fn image_orientation(&self, id: NodeId) -> u8 {
-        self.image(id).and_then(|r| r.current.data.as_ref()).map_or(0, |d| d.orientation)
     }
     // Its NATURAL size: its size over its source's pixel density.
     pub(crate) fn image_natural_size(&self, id: NodeId) -> [u32; 2] {
@@ -1452,7 +1446,7 @@ fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tai
         let p3 = b.rgba_p3.map(|p| crate::dom::u8_clamped_array(scope, p));
         Pixels::of(scope, srgb).map(|srgb| Bitmap { srgb, p3: p3.and_then(|p| Pixels::of(scope, p)), display_p3: b.display_p3 })
     };
-    Data { size: [b.width, b.height], orientation: b.orientation, tainted, natural: Some(b.natural), fresh_until: 0.0, bitmap, vector: b.vector }
+    Data { size: [b.width, b.height], tainted, natural: Some(b.natural), fresh_until: 0.0, bitmap, vector: b.vector }
 }
 // The image an `<object>` or an `<embed>` shows (plugins.rs) become `image`, none for none: no request of the element's, but
 // kept as one's data, which the painter draws.
@@ -1466,9 +1460,9 @@ pub(crate) fn show_plugin_image(scope: &mut v8::PinScope<'_, '_>, id: NodeId, im
     (request.current.state, request.current.data) = (State::Complete, Some(data));
 }
 // What the host decoder's record `r` (a host load's) came to: `{width, height, pixels[, pixelsP3, colorSpace], natural,
-// orientation, tainted}` for an image, `{svg, …}` for an SVG one, its document, `{noPixels, …}` for one with none — no area (an SVG whose width or height is 0), or
-// data corrupt past the header that gave its size — and null, `{broken}` (no image in what was fetched) or `{unsupported}`
-// (a scheme the host fetches nothing of: Chrome's `error`) for none.
+// tainted}` for an image, `{svg, …}` for an SVG one, its document, `{noPixels, …}` for one with none — no area (an SVG whose
+// width or height is 0), or data corrupt past the header that gave its size — and null, `{broken}` (no image in what was
+// fetched) or `{unsupported}` (a scheme the host fetches nothing of: Chrome's `error`) for none.
 fn landed_of(scope: &mut v8::PinScope<'_, '_>, r: Option<v8::Local<'_, v8::Object>>) -> Landed {
     use crate::dom::member;
     fn field<'s>(scope: &mut v8::PinScope<'s, '_>, r: Option<v8::Local<'_, v8::Object>>, k: &str) -> Option<v8::Local<'s, v8::Value>> {
@@ -1496,7 +1490,7 @@ fn landed_of(scope: &mut v8::PinScope<'_, '_>, r: Option<v8::Local<'_, v8::Objec
         let vector = svg.zip(natural).map(|(source, natural)| Vector::of(source, natural));
         let size = [number(scope, "width"), number(scope, "height")];
         let fresh_until = field(scope, r, "freshUntil").and_then(|v| v.number_value(scope)).unwrap_or(0.0);
-        Landed::Image(Data { size, orientation: number(scope, "orientation") as u8, tainted: flag(scope, "tainted"), natural, fresh_until, bitmap, vector })
+        Landed::Image(Data { size, tainted: flag(scope, "tainted"), natural, fresh_until, bitmap, vector })
     } else {
         Landed::Broken
     }
@@ -1688,8 +1682,8 @@ fn natural_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 }
 // __dom.imageSize(img, vertical) -> the `width` / `height` member of an `<img>`, an `<input type=image>` (HTML §4.8.4.4; 0 for
 // an input of another type, which has no image): an image being rendered its content box's, else the attribute's where it
-// has one, else the image's. Chrome: `<img width=100 style="width:30px; padding:5px">` reads 30, the same one under `display:
-// none` 100. (…not rendered, its bitmap's: Chrome and Firefox read a `2x` image's 100 there, its `naturalWidth` 50)
+// has one that parses, else the image's. Chrome: `<img width=100 style="width:30px; padding:5px">` reads 30, the same one under
+// `display: none` 100. (…not rendered, its bitmap's: Chrome and Firefox read a `2x` image's 100 there, its `naturalWidth` 50)
 fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(0);
     let Some(id) = element(scope, args.get(0)) else { return };
@@ -1710,11 +1704,9 @@ fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         }
     }
     let arena = &crate::dom::dom(scope).arena;
+    let natural = arena.image(id).and_then(|r| r.current.data.as_ref()).map_or(0.0, |data| f64::from(data.size[axis]));
     let attribute = arena.get(id).and_then(|n| n.plain_attr(["width", "height"][axis]));
-    rv.set_double(match attribute {
-        Some(written) => crate::reflect::reflected(Some(written), crate::reflect::UNSIGNED, 0.0, 0.0, 0.0),
-        None => arena.image(id).and_then(|r| r.current.data.as_ref()).map_or(0.0, |data| f64::from(data.size[axis])),
-    });
+    rv.set_double(crate::reflect::reflected(attribute, crate::reflect::UNSIGNED, natural, 0.0, 0.0));
 }
 // __dom.imageDecodes(img) -> what HTML's `decode()` finds as its checks come: false, to reject, where the document is not
 // fully active, or the current request is broken, or none was ever made (Chrome and Firefox: an `Image` with no source,

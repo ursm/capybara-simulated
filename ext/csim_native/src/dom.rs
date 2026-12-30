@@ -1037,6 +1037,50 @@ pub(crate) fn view_word(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::
     }
 }
 
+// The forms the HTML parser's form element pointer gave controls (`RealmArena::parser_form_owners`), and each one's
+// controls.
+#[derive(Default)]
+struct ParserFormOwners {
+    forms: rustc_hash::FxHashMap<NodeId, NodeId>,
+    controls: rustc_hash::FxHashMap<NodeId, rustc_hash::FxHashSet<NodeId>>,
+}
+
+impl ParserFormOwners {
+    fn is_empty(&self) -> bool {
+        self.forms.is_empty()
+    }
+    fn get(&self, control: NodeId) -> Option<NodeId> {
+        self.forms.get(&control).copied()
+    }
+    fn of(&self, form: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.controls.get(&form).into_iter().flatten().copied()
+    }
+    // …each answering the form `control` had.
+    fn insert(&mut self, control: NodeId, form: NodeId) -> Option<NodeId> {
+        let had = self.remove(control);
+        self.forms.insert(control, form);
+        self.controls.entry(form).or_default().insert(control);
+        had
+    }
+    fn remove(&mut self, control: NodeId) -> Option<NodeId> {
+        let form = self.forms.remove(&control)?;
+        if let Some(controls) = self.controls.get_mut(&form) {
+            controls.remove(&control);
+            if controls.is_empty() {
+                self.controls.remove(&form);
+            }
+        }
+        Some(form)
+    }
+    fn retain(&mut self, live: impl Fn(&NodeId) -> bool) {
+        self.forms.retain(|control, _| live(control));
+        self.controls.retain(|_, controls| {
+            controls.retain(|control| live(control));
+            !controls.is_empty()
+        });
+    }
+}
+
 // The isolate's node arena: every realm's nodes, in one slot space, so a node keeps its id whichever realm's tree it is
 // in. The selector matcher reads it through NodeRef with direct slot indexing (no per-node-access map lookup).
 // Element-tree navigation lives here: every navigation and deref goes through `get` (gen-checked), so a stale edge
@@ -1067,9 +1111,9 @@ pub(crate) struct RealmArena {
     pub(crate) has_shadow_hosts: bool,
     // Whether the options selected now are by the user's gesture (list_box.rs `picked_by_user`).
     pub(crate) user_picks: bool,
-    // The form the HTML parser's form element pointer gave a control it inserted (`<table><form>…<input>`: the form
-    // is no ancestor of it), until a script moves it — the few controls whose form owner the tree can't tell.
-    parser_form_owners: rustc_hash::FxHashMap<NodeId, NodeId>,
+    // The form the HTML parser's form element pointer gave a control or an `<img>` it made, no ancestor of it perhaps
+    // (`<table><form>…<input>`), until a script parts them or writes its `form` attribute (HTML's parser inserted flag).
+    parser_form_owners: ParserFormOwners,
     // A custom element's custom states (`ElementInternals.states`, `:state()`), for the few elements that have any.
     custom_states: rustc_hash::FxHashMap<NodeId, Vec<String>>,
     // What a file input shows of the files chosen for it (paint/widgets.rs), for those that have any.
@@ -1187,9 +1231,9 @@ pub(crate) struct RealmArena {
     pub(crate) routed_submissions: crate::navigation_plan::RoutedSubmissions,
     // Each document's mode, readiness and flags (document_state.rs).
     pub(crate) document_states: crate::document_state::DocumentStates,
-    // The line of its document each script the parser made begins on (html_parse.rs `OP_SCRIPT_LINE`), until it runs
-    // (script.rs `scriptEnter`).
-    pub(crate) script_lines: rustc_hash::FxHashMap<NodeId, u32>,
+    // The line of its document the text of each script and style the parser made begins on (html_parse.rs `OP_TEXT_LINE`),
+    // a script's until it runs (script.rs `scriptEnter`).
+    pub(crate) text_lines: rustc_hash::FxHashMap<NodeId, u32>,
     // Each script element's script text, where a policy of the isolate's has come to require Trusted Types — none kept
     // before one does (trusted_types.rs).
     pub(crate) script_texts: Option<rustc_hash::FxHashMap<NodeId, Vec<u16>>>,
@@ -1682,6 +1726,9 @@ pub(crate) struct RealmState {
     pub(crate) firsts_apart: bool,
     // The selects the last flush found of another appearance than the one they are rendered in (pickers.rs).
     pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
+    // The selected option last found in each select (validity.rs `disabling_runs_selectedness`), to be asked whether it still
+    // is one.
+    pub(crate) last_selected: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
     pub(crate) anchors: crate::anchors::Anchors,
     // …and what its containers of scroll states are shown in (scroll_state.rs).
@@ -1782,7 +1829,7 @@ impl RealmArena {
         let (mut stack, mut owned, mut hosts) = (vec![id], Vec::new(), false);
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
-            if !self.parser_form_owners.is_empty() && self.parser_form_owners.contains_key(&n) {
+            if !self.parser_form_owners.is_empty() && self.parser_form_owners.get(n).is_some() {
                 owned.push(n);
             }
             if node.realm != cur {
@@ -1803,7 +1850,7 @@ impl RealmArena {
         }
         self.state.shadow_hosts |= hosts;
         for control in owned {
-            let form = self.parser_form_owners.get(&control).copied();
+            let form = self.parser_form_owners.get(control);
             if form.and_then(|f| self.get(f)).is_none_or(|f| f.realm != cur) {
                 self.set_parser_form_owner(control, None);
             }
@@ -1963,7 +2010,7 @@ impl RealmArena {
         // (…and what the arena kept of them by their ids)
         let live = |slots: &[Slot], id: &NodeId| slots.get(id.idx as usize).is_some_and(|s| s.generation == id.generation && s.data.is_some());
         let slots = &self.slots;
-        self.parser_form_owners.retain(|id, _| live(slots, id));
+        self.parser_form_owners.retain(|id| live(slots, id));
         self.form_past_names.retain(|form, past| {
             past.retain(|(_, el)| live(slots, el));
             live(slots, form) && !past.is_empty()
@@ -1974,7 +2021,7 @@ impl RealmArena {
         self.part_styles.get_mut().retain(|(id, _), _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
-        self.script_lines.retain(|id, _| live(slots, id));
+        self.text_lines.retain(|id, _| live(slots, id));
         if let Some(texts) = &mut self.script_texts {
             texts.retain(|id, _| live(slots, id));
         }
@@ -2157,6 +2204,10 @@ impl RealmArena {
     }
     // …the write of the attribute `name`: no layout walk's to read where an `<svg>` only draws by it.
     fn get_mut_attribute(&mut self, id: NodeId, name: &str) -> Option<&mut NodeData> {
+        // (…a control's `form` written resets its form owner, the parser's gone)
+        if name == "form" && self.parser_form_owners.get(id).is_some() && !self.get(id).is_some_and(|n| n.is_html_named("img")) {
+            self.set_parser_form_owner(id, None);
+        }
         if !attribute_reads_state(name) {
             self.get_mut_styled(id)
         } else if crate::svg_geometry::only_drawn(self, id, Some(name)) {
@@ -2316,8 +2367,8 @@ impl RealmArena {
         if !self.nonces.is_empty() {
             self.nonces.remove(&id);
         }
-        if !self.script_lines.is_empty() {
-            self.script_lines.remove(&id);
+        if !self.text_lines.is_empty() {
+            self.text_lines.remove(&id);
         }
         if let Some(texts) = &mut self.script_texts {
             texts.remove(&id);
@@ -2392,7 +2443,7 @@ impl RealmArena {
             self.free.push(id.idx);
         }
         if !self.parser_form_owners.is_empty() {
-            self.parser_form_owners.remove(&id);
+            self.parser_form_owners.remove(id);
         }
         if !self.svg_timelines.is_empty() {
             self.svg_timelines.remove(&id);
@@ -2422,6 +2473,9 @@ impl RealmArena {
         }
         if !self.content_images.get_mut().is_empty() {
             self.content_images.get_mut().remove(&id);
+        }
+        if !self.last_selected.get_mut().is_empty() {
+            self.last_selected.get_mut().remove(&id);
         }
         if !self.first_letters.get_mut().is_empty() {
             self.first_letters.get_mut().remove(&id);
@@ -2873,7 +2927,7 @@ impl RealmArena {
     pub(crate) fn set_parser_form_owner(&mut self, id: NodeId, form: Option<NodeId>) {
         let had = match form {
             Some(f) => self.parser_form_owners.insert(id, f),
-            None => self.parser_form_owners.remove(&id),
+            None => self.parser_form_owners.remove(id),
         };
         // (…a write that changes nothing — a script's insertion of a control the parser gave none — moves no memo)
         if had != form {
@@ -2882,7 +2936,11 @@ impl RealmArena {
         }
     }
     pub(crate) fn parser_form_owner(&self, id: NodeId) -> Option<NodeId> {
-        self.parser_form_owners.get(&id).copied()
+        self.parser_form_owners.get(id)
+    }
+    // …and the controls it gave `form`.
+    pub(crate) fn parser_form_controls(&self, form: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.parser_form_owners.of(form)
     }
 
     // `id`'s custom states become `states`.
@@ -3248,25 +3306,31 @@ impl RealmArena {
         }
         self.relink(parent, at.saturating_sub(1), (at + put).max(1));
     }
-    // HTML's removing steps of a form-associated element — `root` or one in its subtree, taken out of its tree: a form the
-    // parser's form element pointer gave it that is no longer in its tree is its form owner no more ("reset the form
-    // owner", which unsets its parser inserted flag: from now on its owner derives from its ancestors and its `form`
-    // attribute alone). Its insertion steps leave such an owner be — the flag is set — so the fragment a markup setter
-    // parsed keeps the owners its parse gave. (No walk where the parser gave none: on any page but a mis-nested form's.)
+    // HTML's removing and moving steps of the form-associated elements that `root`, taken out of its tree or moved, parts
+    // from the form the parser's form element pointer gave them — one of the two in its subtree, the other left behind:
+    // that form is their owner no more ("reset the form owner", which unsets the parser inserted flag: from now on the
+    // owner derives from the ancestors and the `form` attribute alone).
     pub(crate) fn parser_form_owners_removed(&mut self, root: NodeId) {
         if self.parser_form_owners.is_empty() {
             return;
         }
-        let mut stack = vec![root];
+        let (mut stack, mut parted, mut forms) = (vec![root], Vec::new(), Vec::new());
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
             stack.extend(node.children.iter().copied());
             stack.extend(node.shadow_root);
-            if let Some(&form) = self.parser_form_owners.get(&n) {
-                if self.root_of(form) != self.root_of(n) {
-                    self.set_parser_form_owner(n, None);
+            if let Some(form) = self.parser_form_owners.get(n) {
+                if !self.shadow_including_ancestor(root, form) {
+                    parted.push(n);
                 }
+            } else if node.is_html_named("form") {
+                forms.push(n);
             }
+        }
+        let owned = forms.into_iter().flat_map(|form| self.parser_form_owners.of(form));
+        parted.extend(owned.filter(|&control| !self.shadow_including_ancestor(root, control)));
+        for control in parted {
+            self.set_parser_form_owner(control, None);
         }
     }
     // A child `parent` had moved elsewhere: its style block updated (sheet_owners.rs), its text entry cursor clamped to

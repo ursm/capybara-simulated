@@ -318,14 +318,11 @@ pub(crate) fn diagonal(vp: [f64; 2]) -> f64 {
 pub(crate) fn attr_length(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, name: &str, basis: f64) -> Option<f64> {
     Lengths::new(arena, s).attr(n, name, basis)
 }
-// The numbers of a list attribute (`viewBox`, `points`), commas or white space between.
+// The numbers of a list attribute (`viewBox`, `points`), commas or white space between, up to what is none of
+// its grammar (`Scanner::listed`).
 pub(crate) fn numbers(s: &str) -> Vec<f64> {
-    let mut out = Vec::new();
     let mut scan = Scanner { s: s.as_bytes(), i: 0 };
-    while let Some(v) = scan.number() {
-        out.push(v);
-    }
-    out
+    std::iter::from_fn(|| scan.listed()).collect()
 }
 
 // Whether an element's `viewBox` is of no width or no height, which "disables rendering of the element" (SVG 2 §8.6).
@@ -409,14 +406,9 @@ pub(crate) fn number_list(s: &str) -> Option<Vec<f64>> {
     let mut out = Vec::new();
     while scan.i < s.len() {
         let from = scan.i;
-        out.push(scan.number().filter(|v| (*v as f32).is_finite())?);
+        out.push(scan.listed().filter(|v| (*v as f32).is_finite())?);
         let mut after_points = s.as_bytes()[from..scan.i].split(|&b| b == b'.').skip(1);
         if after_points.any(|digits| !digits.first().is_some_and(u8::is_ascii_digit)) {
-            return None;
-        }
-        // (…one comma at most, and none before the first)
-        let commas = s.as_bytes()[from..scan.i].iter().filter(|&&b| b == b',').count();
-        if commas > usize::from(from > 0) {
             return None;
         }
     }
@@ -2145,6 +2137,13 @@ impl Scanner<'_> {
             self.i += 1;
         }
     }
+    // The next number of a list, one comma at most between two and none before the first.
+    fn listed(&mut self) -> Option<f64> {
+        let from = self.i;
+        let number = self.number()?;
+        let commas = self.s[from..self.i].iter().filter(|&&b| b == b',').count();
+        (commas <= usize::from(from > 0)).then_some(number)
+    }
     fn number(&mut self) -> Option<f64> {
         self.skip();
         let start = self.i;
@@ -2501,6 +2500,9 @@ mod tests {
         let a = path_bbox("M0 5 A5 5 0 0 1 10 5").unwrap();
         assert!((a[1] - 0.0).abs() < 1e-9 && (a[3] - 5.0).abs() < 1e-9, "{a:?}");
         assert_eq!(numbers("0,0 10 -5e1"), vec![0.0, 0.0, 10.0, -50.0]);
+        // (…one comma between two at most: Chrome 159, Firefox 162)
+        assert_eq!(numbers("0 , 0,,10,10"), vec![0.0, 0.0]);
+        assert_eq!(numbers(" ,1 2"), Vec::<f64>::new());
     }
 
     #[test]

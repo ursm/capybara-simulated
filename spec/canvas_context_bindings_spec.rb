@@ -730,4 +730,19 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
     JS
     expect(got).to eq(['InvalidStateError', 'RangeError', 'InvalidStateError', [1, 2, 3, 255], [188, 0, 0, 255], [128, 0, 0, 255]])
   end
+
+  # (…with whatever a getter of theirs does to the canvas: Chrome and Firefox)
+  it 'converts the options of getContext before it looks for a context' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const canvas = document.createElement('canvas'), first = canvas.getContext('2d');
+        let read = 0;
+        const again = canvas.getContext('2d', {get alpha() { read++; return true; }});
+        const other = document.createElement('canvas');
+        const none = other.getContext('2d', {get alpha() { other.getContext('bitmaprenderer'); return true; }});
+        return [again === first, read, none];
+      })()
+    JS
+    expect(got).to eq([true, 1, nil])
+  end
 end

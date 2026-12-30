@@ -133,4 +133,17 @@ RSpec.describe 'Document encoding' do
     JS
     expect(got).to eq(['あ', '"あ"'])
   end
+
+  it 'reads a JSON document in UTF-8, whatever its Content-Type says' do
+    s = simulated_session(app('/' => ['application/json; charset=windows-1252', "{\"a\": \"\xC3\xA9\"}"]))
+    s.visit '/'
+    expect(s.evaluate_script('[document.characterSet, document.body.textContent.includes("\u00e9")]')).to eq(['UTF-8', true])
+  end
+
+  # (…where HTML has a `bidi-override` for them: §15.3.5)
+  it 'gives the blocks of an ISO-8859-8 document no other unicode-bidi' do
+    s = simulated_session(app('/' => ['text/html; charset=iso-8859-8', '<!DOCTYPE html><p id=p>x</p><textarea id=t></textarea>']))
+    s.visit '/'
+    expect(s.evaluate_script('[p, t].map((e) => getComputedStyle(e).unicodeBidi)')).to eq(%w[isolate normal])
+  end
 end

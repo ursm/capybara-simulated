@@ -162,4 +162,30 @@ RSpec.describe 'Form submission states' do
     expect(received.map {|r| r.first(2) }).to eq([%w[POST /gc]])
     expect(s).to have_current_path('/gc', wait: 1)
   end
+
+  # HTML's list of the fields that block an implicit submission has the date and time ones, which are none to Chrome and
+  # Firefox: neither submits as Enter is pressed in one.
+  it 'counts a date among no fields that block an implicit submission' do
+    received = []
+    s = simulated_session(app(received, '<form action=/e><input id=t name=t><input type=date name=d></form>'))
+    s.visit '/'
+    s.find('#t').send_keys :enter
+    expect(s).to have_current_path('/e?t=&d=')
+  end
+
+  # HTML: a control the parser gave a form keeps it until it leaves that form's tree, or a move parts them.
+  it "keeps the form owner the parser gave until the two are parted" do
+    s = simulated_session(app([], '<div id=w><table id=t><form id=f><tr><td><input id=i></table></form></div><form id=g></form>'))
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const owner = () => i.form && i.form.id;
+        const seen = [owner()];
+        g.append(w); seen.push(owner());
+        g.append(i); seen.push(owner());
+        return seen;
+      })()
+    JS
+    expect(got).to eq(%w[f f g])
+  end
 end

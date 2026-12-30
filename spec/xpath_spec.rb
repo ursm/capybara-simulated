@@ -254,4 +254,15 @@ RSpec.describe 'XPath' do
     }.resume
     expect(got).to eq([1, 'SyntaxError', -1])
   end
+
+  it "finds the first element alone of each of id()'s" do
+    s = session_with('<i id=a class=1></i><i id=a class=2></i><i id=b class=3></i>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const r = document.evaluate('id("b a")', document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        return Array.from({length: r.snapshotLength}, (_, i) => r.snapshotItem(i).className);
+      })()
+    JS
+    expect(got).to eq(%w[1 3])
+  end
 end

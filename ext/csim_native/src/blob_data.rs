@@ -266,7 +266,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // __dom.blobMake(parts, native) -> a blob's bytes, its parts' (§3.1 "process blob parts") in order: a string's UTF-8
 // (blob_rules.rs `blob_text`, its line endings the native ones where `native`), another blob's bytes object's as they
-// are, a buffer's or a view's — none of a detached one's. One blob's bytes alone are that blob's, its buffer shared.
+// are, a buffer's or a view's — none of a detached one's. One blob's bytes alone are that blob's, its buffer shared. A
+// RangeError for more than a buffer holds, asked before a part is copied.
 fn make_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(parts) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
     let native = args.get(1).is_true();
@@ -274,6 +275,19 @@ fn make_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         if let Some(part) = parts.get_index(scope, 0).filter(|p| handle(scope, *p).is_some()) {
             return rv.set(part);
         }
+    }
+    // (…a string's UTF-8 no shorter than its UTF-16 is in units)
+    let least = (0..parts.length()).filter_map(|i| {
+        let part = parts.get_index(scope, i)?;
+        let text = v8::Local::<v8::String>::try_from(part).map(|text| text.length());
+        text.or_else(|_| v8::Local::<v8::ArrayBufferView>::try_from(part).map(|view| view.byte_length()))
+            .or_else(|_| v8::Local::<v8::ArrayBuffer>::try_from(part).map(|buffer| buffer.byte_length()))
+            .ok()
+            .or_else(|| handle(scope, part).map(|h| h.len))
+    });
+    let least = least.fold(0, usize::saturating_add);
+    if exceeds_buffer(scope, least) {
+        return;
     }
     let mut bytes = Vec::new();
     for i in 0..parts.length() {
@@ -291,8 +305,21 @@ fn make_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
             let store = buffer.get_backing_store();
             bytes.extend(store.iter().take(buffer.byte_length()).map(std::cell::Cell::get));
         }
+        if exceeds_buffer(scope, bytes.len()) {
+            return;
+        }
     }
     rv.set(owning(scope, bytes));
+}
+// Whether `len` bytes are more than one buffer holds, the RangeError an ArrayBuffer of that size is refused with thrown.
+fn exceeds_buffer(scope: &mut v8::PinScope<'_, '_>, len: usize) -> bool {
+    let exceeds = i32::try_from(len).is_err();
+    if exceeds {
+        let message = v8::String::new(scope, "Array buffer allocation failed").unwrap();
+        let error = v8::Exception::range_error(scope, message);
+        scope.throw_exception(error);
+    }
+    exceeds
 }
 
 // __dom.blobSlice(bytes, start, len) -> the run `start..start + len` of a blob's bytes (blob_rules.rs `slice_range`'s,

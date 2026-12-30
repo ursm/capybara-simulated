@@ -294,9 +294,22 @@ impl Curve {
 
 // The usages a key may have, as a set.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(crate) struct Usages(u8);
-// …each, in the order a key's `usages` lists them (KeyUsage's).
-const USAGE_NAMES: [&str; 8] = ["encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey"];
+pub(crate) struct Usages(u16);
+// …each, in the order a key's `usages` lists them (KeyUsage's) — the last four, a key encapsulation's, no algorithm's here.
+const USAGE_NAMES: [&str; 12] = [
+    "encrypt",
+    "decrypt",
+    "sign",
+    "verify",
+    "deriveKey",
+    "deriveBits",
+    "wrapKey",
+    "unwrapKey",
+    "encapsulateKey",
+    "encapsulateBits",
+    "decapsulateKey",
+    "decapsulateBits",
+];
 impl Usages {
     const NONE: Usages = Usages(0);
     const ENCRYPT: Usages = Usages(1);
@@ -585,9 +598,22 @@ pub(crate) fn digest(p: &Params, data: &[u8]) -> Outcome<Vec<u8>> {
     }
 }
 
+// The format a key of the algorithm is imported from or exported in: `raw-secret` for a secret key's and `raw-public` for a
+// key pair's are `raw` — the one name either has in Web Cryptography, the new ones the WICG's Modern Algorithms draft's,
+// which Chrome 159 and Firefox 162 both take of every algorithm.
+fn key_format(format: &str, alg: Alg) -> &str {
+    let secret = matches!(alg, Alg::Hmac | Alg::Hkdf | Alg::Pbkdf2) || alg.is_aes();
+    match format {
+        "raw-secret" if secret => "raw",
+        "raw-public" if !secret => "raw",
+        other => other,
+    }
+}
+
 // importKey's steps after the format's check of its data: the algorithm's import, then the key no secret or private one
 // without a usage.
 pub(crate) fn import_key(format: &str, data: KeyData, p: &Params, extractable: bool, usages: Usages) -> Outcome<Key> {
+    let format = key_format(format, p.alg);
     let mut key = match p.alg {
         Alg::Hmac => hmac_import(format, data, p, extractable, usages)?,
         a if a.is_aes() => aes_import(a, format, data, extractable, usages)?,
@@ -614,6 +640,7 @@ pub(crate) fn export_key(format: &str, key: &Key) -> Outcome<Exported> {
     if !key.extractable {
         return fail("InvalidAccessError", "the key is not extractable");
     }
+    let format = key_format(format, key.alg);
     match key.alg {
         Alg::Hmac => hmac_export(format, key),
         a if a.is_aes() => aes_export(format, key),

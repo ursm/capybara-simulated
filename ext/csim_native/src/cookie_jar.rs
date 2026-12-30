@@ -188,11 +188,11 @@ struct Parsed {
     value: String,
     expires: Option<f64>,
     max_age: Option<f64>,
-    // (…the last Domain and Path attributes', and whether there was any)
+    // (…the last Domain attribute's, and whether there was any)
     domain: Option<String>,
     has_domain: bool,
+    // (…the last Path attribute's — None for one that is no path, which leaves the default path)
     path: Option<String>,
-    has_path: bool,
     secure: bool,
     http_only: bool,
     same_site: SameSite,
@@ -217,7 +217,6 @@ fn parse(line: &str, now: f64) -> Option<Parsed> {
         domain: None,
         has_domain: false,
         path: None,
-        has_path: false,
         secure: false,
         http_only: false,
         same_site: SameSite::Unset,
@@ -246,10 +245,7 @@ fn parse(line: &str, now: f64) -> Option<Parsed> {
                     parsed.domain = Some(value.strip_prefix('.').unwrap_or(&value).to_ascii_lowercase());
                 }
             }
-            "path" => {
-                parsed.has_path = true;
-                parsed.path = value.starts_with('/').then_some(value);
-            }
+            "path" => parsed.path = value.starts_with('/').then_some(value),
             "secure" => parsed.secure = true,
             "httponly" => parsed.http_only = true,
             // (…a value it does not know sets nothing, an earlier attribute's kept: draft-ietf-httpbis-layered-cookies
@@ -311,6 +307,7 @@ impl Jar {
             }
             None => (host.clone(), true),
         };
+        let at_root = p.path.as_deref() == Some("/");
         let path = p.path.unwrap_or_else(|| default_path(&path));
         if (p.secure && !secure_channel) || (p.http_only && !http) {
             return;
@@ -330,12 +327,13 @@ impl Jar {
             return;
         }
         // The prefixes, case-insensitively (§5.7 steps 19-22): `__Secure-` Secure; `__Host-` Secure, with no Domain
-        // attribute and a Path one of `/`; `__Http-` Secure and HttpOnly, set through HTTP; `__Host-Http-` both.
+        // attribute and a Path one of `/`, no default path of `/` in its place; `__Http-` Secure and HttpOnly, set through
+        // HTTP; `__Host-Http-` both.
         let prefixed = |prefix: &str| starts_with_ignoring_case(&p.name, prefix);
         if prefixed("__Secure-") && !p.secure {
             return;
         }
-        if prefixed("__Host-") && !(p.secure && !p.has_domain && p.has_path && path == "/") {
+        if prefixed("__Host-") && !(p.secure && !p.has_domain && at_root) {
             return;
         }
         if (prefixed("__Http-") || prefixed("__Host-Http-")) && !(p.secure && p.http_only && http) {

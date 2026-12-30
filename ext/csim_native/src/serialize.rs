@@ -202,24 +202,12 @@ pub(crate) fn html_in(arena: &RealmArena, id: NodeId, holders: &[NodeId], script
 // nearest declared prefix for a namespaced attribute — its require-well-formed checks on for the innerHTML / outerHTML
 // getters in an XML document and off for XMLSerializer.
 //
-// A few subtests in the vendored WPT file are mutually CONTRADICTORY — the
-// namespace-prefix algorithm changed across spec revisions (DOM-Parsing issues
-// #29/#44/#45/#47/#52) and the file mixes old and new expectations, so no single
-// serializer passes all of them. Where the file is self-consistent we follow what
-// Chrome / Firefox actually do (CLAUDE.md rule 1: "spec-correct means what real
-// browsers do"); where it contradicts itself we follow the revision that passes
-// the MOST subtests. The residual out-of-scope failures (wpt_out_of_scope.yml),
-// all verified directly against Chrome:
-//   - "Drop inconsistent xmlns by matching on local name" — abandoned revision;
-//     Chrome keeps the literal xmlns attrs (fails the subtest too).
-//   - "...prefix of an attribute is NOT preserved..." (issue #29) — Chrome
-//     preserves the author prefix (fails the subtest too); only the old revision
-//     generated `ns1`.
-//   - "...prefix bound to an empty namespace URI..." — Chrome KEEPS `xmlns=""`
-//     here and PASSES this subtest, but only by then FAILING the
-//     "redundant/inconsistent xmlns is dropped" subtests (it keeps every redundant
-//     xmlns). We instead drop redundant xmlns aggressively, passing those two drop
-//     subtests at the cost of this one — strictly more of the file either way.
+// Where the draft drops more than it has to, Chrome 159 and Firefox 162 agree on keeping it (measured 2026-12-30), and
+// so does this: a namespace declaration that says what an ancestor's says stays — a default one where it is the
+// element's namespace (`<a xmlns="u"><b xmlns="u"/></a>`); an element with no prefix that declares its own namespace the default
+// takes no prefix an ancestor has for it; an attribute takes no prefix that has come to mean another namespace; its own
+// prefix is kept where it is free; and a prefix made for one is none that is taken. The subtests of domparsing/XMLSerializer-serializeToString.html that hold the
+// draft's text are in wpt_out_of_scope.yml.
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
@@ -238,7 +226,11 @@ fn ns_key(ns: Option<&str>) -> String {
 fn prefixes<'m>(map: &'m PrefixMap, ns: &str) -> Option<&'m Vec<String>> {
     map.iter().find(|(n, _)| n == ns).map(|(_, p)| p)
 }
+// `prefix` bound to `ns` — and to no other any more.
 fn bind(map: &mut PrefixMap, ns: &str, prefix: String) {
+    for (_, bound) in map.iter_mut() {
+        bound.retain(|p| *p != prefix);
+    }
     match map.iter_mut().find(|(n, _)| n == ns) {
         Some((_, p)) => p.push(prefix),
         None => map.push((ns.to_string(), vec![prefix])),
@@ -306,14 +298,16 @@ impl XmlWriter<'_> {
             }
         }
     }
+    // The next `ns{n}` nothing in scope is bound to, bound to `ns`.
     fn generate_prefix(&mut self, map: &mut PrefixMap, ns: &str) -> String {
-        let generated = format!("ns{}", self.prefix_index);
-        self.prefix_index += 1;
-        match map.iter_mut().find(|(n, _)| n == ns) {
-            Some((_, p)) => *p = vec![generated.clone()],
-            None => map.push((ns.to_string(), vec![generated.clone()])),
+        loop {
+            let generated = format!("ns{}", self.prefix_index);
+            self.prefix_index += 1;
+            if !map.iter().any(|(_, bound)| bound.contains(&generated)) {
+                bind(map, ns, generated.clone());
+                return generated;
+            }
         }
-        generated
     }
 
     // The work still to do, last first — a walk with its own stack, as the HTML one: a node to write, in the namespace
@@ -400,7 +394,7 @@ impl XmlWriter<'_> {
 
     // "Record the namespace information": the element's `xmlns` / `xmlns:*` attributes folded into `map` and its
     // local prefixes; its default namespace declaration, if it has one.
-    fn record_namespaces(n: &NodeData, map: &mut PrefixMap, local: &mut Vec<(String, String)>) -> Option<String> {
+    fn record_namespaces(n: &NodeData, map: &mut PrefixMap, local: &mut Vec<String>) -> Option<String> {
         let mut default = None;
         for attr in n.attribute_list() {
             // (…a literal `xmlns` attribute in no namespace — `setAttribute('xmlns', …)`, an HTML parse — declares the
@@ -420,11 +414,10 @@ impl XmlWriter<'_> {
             if value == XML_NS {
                 continue;
             }
-            if prefixes(map, &value).is_some_and(|p| p.contains(&attr.local)) {
-                continue;
+            if !prefixes(map, &value).is_some_and(|p| p.contains(&attr.local)) {
+                bind(map, &value, attr.local.clone());
             }
-            bind(map, &value, attr.local.clone());
-            local.push((attr.local, value));
+            local.push(attr.local);
         }
         default
     }
@@ -438,7 +431,7 @@ impl XmlWriter<'_> {
             return Err("Failed to serialize XML: an element's local name contains ':'.");
         }
         let mut map = parent_map.clone();
-        let mut local_prefixes: Vec<(String, String)> = Vec::new();
+        let mut local_prefixes: Vec<String> = Vec::new();
         let local_default = Self::record_namespaces(n, &mut map, &mut local_prefixes);
         let ns: Option<&str> = (!n.ns.is_empty()).then_some(&*n.ns);
         let mut inherited: Option<String> = namespace.map(str::to_string);
@@ -446,15 +439,14 @@ impl XmlWriter<'_> {
         let qualified;
         self.push("<");
         if namespace == ns {
-            if local_default.is_some() {
-                ignore_namespace_definition = true;
-            }
+            ignore_namespace_definition = local_default.as_deref().is_some_and(|d| d != ns.unwrap_or(""));
             qualified = if ns == Some(XML_NS) { format!("xml:{local_name}") } else { local_name.to_string() };
             self.push(&qualified);
         } else {
             let key = ns_key(ns);
             let mut prefix: Option<String> = n.prefix.as_deref().map(str::to_string);
-            let mut candidate = preferred_prefix(&map, &key, prefix.as_deref());
+            let declares_itself = prefix.is_none() && ns.is_some() && local_default.as_deref() == ns;
+            let mut candidate = if declares_itself { None } else { preferred_prefix(&map, &key, prefix.as_deref()) };
             if prefix.as_deref() == Some("xmlns") {
                 candidate = Some("xmlns".to_string());
             }
@@ -465,10 +457,11 @@ impl XmlWriter<'_> {
                 }
                 self.push(&qualified);
             } else if let Some(mut p) = prefix.take() {
-                if local_prefixes.iter().any(|(l, _)| *l == p) {
+                if local_prefixes.contains(&p) {
                     p = self.generate_prefix(&mut map, &key);
+                } else {
+                    bind(&mut map, &key, p.clone());
                 }
-                bind(&mut map, &key, p.clone());
                 qualified = format!("{p}:{local_name}");
                 self.push(&qualified);
                 self.push(&format!(" xmlns:{p}=\""));
@@ -491,7 +484,7 @@ impl XmlWriter<'_> {
                 self.push(&qualified);
             }
         }
-        self.attributes(n, &mut map, &local_prefixes, ignore_namespace_definition)?;
+        self.attributes(n, &mut map, ignore_namespace_definition)?;
         let html = ns == Some(HTML_NS);
         if n.children.is_empty() && (!html || XML_VOID.contains(&local_name)) {
             self.push(if html { " />" } else { "/>" });
@@ -502,17 +495,14 @@ impl XmlWriter<'_> {
         Ok(Some((qualified, inherited, map, children)))
     }
 
-    fn attributes(&mut self, n: &NodeData, map: &mut PrefixMap, local_prefixes: &[(String, String)], ignore_namespace_definition: bool) -> Result<(), Refused> {
+    fn attributes(&mut self, n: &NodeData, map: &mut PrefixMap, ignore_namespace_definition: bool) -> Result<(), Refused> {
         for attr in n.attribute_list() {
             let mut candidate: Option<String> = None;
             if let Some(ns) = attr.ns.as_deref() {
                 candidate = preferred_prefix(map, ns, attr.prefix.as_deref());
                 if ns == XMLNS_NS {
                     let value = String::from_utf16_lossy(&attr.value);
-                    let redeclared = attr.prefix.is_some()
-                        && local_prefixes.iter().find(|(l, _)| *l == attr.local).map(|(_, v)| v.as_str()) != Some(value.as_str())
-                        && prefixes(map, &value).is_some_and(|p| p.contains(&attr.local));
-                    if value == XML_NS || (attr.prefix.is_none() && ignore_namespace_definition) || redeclared {
+                    if value == XML_NS || (attr.prefix.is_none() && ignore_namespace_definition) {
                         continue;
                     }
                     if attr.prefix.as_deref() == Some("xmlns") {

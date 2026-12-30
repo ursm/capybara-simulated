@@ -440,4 +440,16 @@ RSpec.describe "A Content Security Policy's reports" do
       session.within_frame(session.find('iframe')) { expect(session).to have_text('framed') }
     end
   end
+
+  it "tells the line of a parsed style, and nothing of a template's handlers" do
+    page = <<~HTML
+      <!DOCTYPE html>
+      <script>window.seen = []; addEventListener('securitypolicyviolation', (e) => seen.push([e.effectiveDirective, e.lineNumber, e.columnNumber]));</script>
+      <template><i onclick="1"></i></template>
+      <style>p { color: red }</style>
+    HTML
+    session = session_of('/' => [policy("style-src 'none'; script-src-attr 'none'"), page])
+    session.visit '/'
+    expect(session.evaluate_script('seen')).to eq([['style-src-elem', 4, 1]])
+  end
 end

@@ -95,4 +95,15 @@ RSpec.describe 'Blob and File bindings' do
     JS
     expect(got).to eq([true, 0, [97, 98], true])
   end
+
+  it 'refuses a Blob larger than a buffer holds' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const part = new Blob([new Uint8Array(2 ** 20)]);
+        try { return new Blob(Array(2048).fill(part)).size; } catch (e) { return e.name; }
+      })()
+    JS
+    expect(got).to eq('RangeError')
+  end
 end

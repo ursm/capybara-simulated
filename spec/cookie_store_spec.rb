@@ -747,4 +747,13 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     JS
     expect(poll_until { s.evaluate_script('window.got') }).to eq('SecurityError')
   end
+
+  # (RFC 6265bis: "The cookie's path is "/"" of a `__Host-` one, its attribute's — a default path of `/` is none)
+  it 'keeps a __Host- cookie only with a Path attribute of /' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html', 'set-cookie' => ['__Host-a=1; Secure', '__Host-b=1; Secure; Path=/', '__Host-c=1; Secure; Path=x']}, ['<p>x</p>']]
+    })
+    s.visit 'http://localhost/'
+    expect(s.evaluate_script('document.cookie')).to eq('__Host-b=1')
+  end
 end

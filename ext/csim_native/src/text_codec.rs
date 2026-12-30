@@ -220,8 +220,8 @@ fn text_decoder_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 
 // __dom.textDecoderPush(id, bytes, last, fatal) -> the text, or null where `fatal` met an error. The decoder is spent
-// after `last`; after an error mid-stream it carries on at the next call with the state it had — an ISO-2022-JP mode
-// switch holds — and without the rest of this input (WPT textdecoder-mistakes "fatal stream", both halves).
+// after `last`, and after an error, as the Encoding Standard has the next call start anew (whatwg/encoding#369): neither
+// the rest of this input, nor a mode switch, nor a BOM seen outlives it.
 fn text_decoder_push(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let key = (realm_id(scope), args.get(0).uint32_value(scope).unwrap_or(0));
     let Some(bytes) = bytes_arg(scope, args.get(1)) else { return };
@@ -229,7 +229,7 @@ fn text_decoder_push(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let fatal = args.get(3).boolean_value(scope);
     let Some(decoder) = decoders(scope).live.get_mut(&key) else { return rv.set_null() };
     let units = decode_with(decoder, &bytes, last, fatal);
-    if last {
+    if last || units.is_none() {
         decoders(scope).live.remove(&key);
     }
     match units {

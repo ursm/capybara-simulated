@@ -640,8 +640,10 @@ RSpec.describe 'native layout flex' do
            "width:70px;max-height:45px;justify-content:center\">#{item * 3}</div></div>"
     expect_layout(body)
     a, b, c = item_boxes(body)
-    expect([a, b]).to eq([[0, 0, 30, 20], [0, 20, 30, 20]])   # Chrome
-    expect(c[1]).to eq(10)                                    # Chrome
+    # (…within the 45 its `max-height` leaves of the 60 it asks for, css-flexbox §9.2 step 3: Firefox, where Chrome has it
+    # as tall as its longer line, 40)
+    expect([a, b]).to eq([[0, 2.5, 30, 20], [0, 22.5, 30, 20]])
+    expect(c[1]).to eq(12.5)
   end
   # A min-height ABOVE the max-height wins (CSS 2 §10.7): the column has room for all three, one line of 60.
   it 'lets a min-height above the max-height set the capacity a wrapping column breaks against' do
@@ -1939,6 +1941,37 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 300, 92], [0, 0, 70, 92]],
       '<div class="m" style="display:flex;flex-direction:column;align-items:start"><table class="m" style="border-spacing:0;aspect-ratio:2;height:100%"><tr><td style="padding:0"><canvas width="20" height="60" style="display:block"></canvas></table></div>' =>
         [[0, 0, 300, 60], [0, 0, 120, 60]]
+    )
+  end
+
+  # …but a table its rows make taller than its `max-height` is as wide as its ratio makes of that: with a height of its own
+  # in Chrome and Firefox, with none in Chrome (Firefox has it 70 wide).
+  it 'takes the width of a table past its `max-height` from that' do
+    table = '<table class="m" style="border-spacing:0;aspect-ratio:2;%s"><tr><td style="padding:0"><div style="width:70px;height:120px"></div></table>'
+    expect_boxes(
+      %(<div class="m" style="display:flex;flex-direction:column;align-items:start">#{format(table, 'height:140px;max-height:100px')}</div>) =>
+        [[0, 0, 300, 120], [0, 0, 200, 120]],
+      %(<div class="m" style="display:flex;flex-direction:column;align-items:start;height:200px">#{format(table, 'height:140px;max-height:100px')}</div>) =>
+        [[0, 0, 300, 200], [0, 0, 200, 120]],
+      %(<div class="m" style="display:flex;flex-direction:column;align-items:start">#{format(table, 'max-height:100px')}</div>) =>
+        [[0, 0, 300, 120], [0, 0, 200, 120]]
+    )
+  end
+
+  # …and so is one of a `flex-basis` or a percentage height, as tall as its rows make it (Chrome and Firefox); but one of
+  # `flex-basis: content` is as wide as its content, whatever height it declares (Firefox; Chrome has it 280x140), and a
+  # `min-height` is the grid's, the caption beside it (Firefox; Chrome has the two 100 tall, and 200 wide as well).
+  it 'takes the width of a table of a main size of its own from its ratio' do
+    column = '<div class="m" style="display:flex;flex-direction:column;align-items:start"><table class="m" style="border-spacing:0;%s">%s<tr><td style="padding:0"><div style="width:30px;height:60px"></div></table></div>'
+    expect_boxes(
+      format(column, 'aspect-ratio:1;flex:none;flex-basis:60px', '') =>
+        [[0, 0, 300, 60], [0, 0, 60, 60]],
+      format(column, 'aspect-ratio:1;flex:1;height:50%', '') =>
+        [[0, 0, 300, 60], [0, 0, 60, 60]],
+      format(column, 'aspect-ratio:2;flex:0 0 content;height:140px', '') =>
+        [[0, 0, 300, 60], [0, 0, 30, 60]],
+      format(column, 'aspect-ratio:2;min-height:100px', '<caption style="height:20px"></caption>') =>
+        [[0, 0, 300, 120], [0, 0, 200, 120]]
     )
   end
 

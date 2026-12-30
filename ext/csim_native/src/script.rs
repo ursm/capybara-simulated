@@ -28,6 +28,9 @@ pub(crate) const SCRIPT_PARSER_INSERTED: u8 = 1 << 4;
 pub(crate) const SCRIPT_DUPLICATE_ATTRIBUTES: u8 = 1 << 5;
 // …and that a parser or a sink of its own (`text`, `textContent`, `innerText`) gave it text (trusted_types.rs `note`).
 pub(crate) const SCRIPT_OWN_TEXT: u8 = 1 << 6;
+// …and that the end of a parser's input came in it, no end tag its own: "already started" for good, a fragment's of
+// `createContextualFragment` too, whose other scripts run once inserted.
+pub(crate) const SCRIPT_UNCLOSED: u8 = 1 << 7;
 
 // The JavaScript MIME type essences (MIME Sniffing §4.6), each matched ASCII case-insensitively.
 const JAVASCRIPT_MIME_TYPES: [&str; 16] = [
@@ -136,8 +139,8 @@ impl RealmArena {
         }
         // (…and one no parser is preparing runs no text of the parser's: the line of its document the parser made it on
         // is no line of what it runs, which is counted from its own first, as an inserted script's — Chrome)
-        if by == BY_SCRIPT && !self.script_lines.is_empty() {
-            self.script_lines.remove(&id);
+        if by == BY_SCRIPT && !self.text_lines.is_empty() {
+            self.text_lines.remove(&id);
         }
         if !self.ready_to_start(id) {
             if by == BY_PARSER {
@@ -383,17 +386,42 @@ fn watched<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, run: impl FnOnce(&mut v8::P
     }
     value
 }
-// __dom.callWatched(f, this, ...args) -> what the page's function `f` answers, called with them (`watched`).
+// …`call`, the page's callback `f` invoked: its realm the entry realm while it runs, on a page of several — Web IDL "invoke
+// a callback function" prepares to run script in it (navigables.rs `entry_realm`).
+fn invoked<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, f: v8::Local<'_, v8::Function>, call: impl FnOnce(&mut v8::PinScope<'s, 'i>) -> Option<v8::Local<'s, v8::Value>>) -> Option<v8::Local<'s, v8::Value>> {
+    if crate::dom::dom(scope).arena.navigables.linked.get() == 0 {
+        return watched(scope, call);
+    }
+    let realm = f.get_creation_context(scope).and_then(|context| {
+        let global = context.global(scope);
+        crate::dom::realm_of_global(scope, global)
+    });
+    let before = realm.map(|realm| crate::dom::dom(scope).arena.navigables.enter(Some(realm)));
+    let answer = watched(scope, call);
+    if let Some(before) = before {
+        crate::dom::dom(scope).arena.navigables.enter(before);
+    }
+    answer
+}
+// __dom.callWatched(f, this, ...args) -> what the page's function `f` answers, called with them (`invoked`).
 fn call_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
     let (this, count) = (args.get(1), (args.length() - 2).max(0));
     let answer = if count == 1 {
-        watched(scope, |scope| f.call(scope, this, &[args.get(2)]))
+        invoked(scope, f, |scope| f.call(scope, this, &[args.get(2)]))
     } else {
         let list: Vec<v8::Local<v8::Value>> = (0..count).map(|i| args.get(i + 2)).collect();
-        watched(scope, |scope| f.call(scope, this, &list))
+        invoked(scope, f, |scope| f.call(scope, this, &list))
     };
     if let Some(value) = answer {
+        rv.set(value);
+    }
+}
+// __dom.callListener(f, this, argument) -> …an event listener's, or what gets its `handleEvent`, whose realm the dispatch has
+// entered (events.js `invokeEntries`): that of the function an event handler has, which is not its listener's.
+fn call_listener_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    if let Some(value) = watched(scope, |scope| f.call(scope, args.get(1), &[args.get(2)])) {
         rv.set(value);
     }
 }
@@ -407,7 +435,7 @@ fn apply_watched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Ok(f) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
     let list = list_items(scope, args.get(2));
     let this = args.get(1);
-    if let Some(value) = watched(scope, |scope| f.call(scope, this, &list)) {
+    if let Some(value) = invoked(scope, f, |scope| f.call(scope, this, &list)) {
         rv.set(value);
     }
 }
@@ -441,7 +469,7 @@ pub(crate) fn document_line(url: &str, line: u32) -> u32 {
 // `el` whose source text is `body`, about to run — `url` the URL of the external file it came from (null: an inline one).
 // What it runs as (`label`): its URL, an inline one's `inline://<hash>` — named by its text, hashed for it alone: an
 // external one's, a bundle of megabytes, is its URL — with the line of its document its text begins on where the parser
-// made it, which its errors are counted from (`script_lines`, taken: it runs once; `exceptionSite`); the referring script
+// made it, which its errors are counted from (`text_lines`, taken: it runs once; `exceptionSite`); the referring script
 // an `import()` it makes is of (module_map.rs `classic_referring`, `ReferringScript::to_value`) where its text may make one — an external one's
 // whatever its text, unscanned; and the URL its text's `sourceMappingURL` comment names, an external one's (`mapping_url`),
 // else null.
@@ -461,7 +489,7 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         }
         None => {
             let text = crate::dom::utf16_arg(scope, body.into());
-            let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
+            let line = crate::dom::realm(scope, cid).text_lines.remove(&el).unwrap_or(0);
             let label = inline_label(crate::dom::realm(scope, cid), cid, &text, line);
             let imports = may_import(&text) || crate::dom::realm(scope, cid).csp.asks_evaluated_imports();
             let referring = if imports { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
@@ -781,6 +809,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "exceptionSite", exception_site_op);
     crate::dom::register(scope, ns, "callWatched", call_watched_op);
     crate::dom::register(scope, ns, "applyWatched", apply_watched_op);
+    crate::dom::register(scope, ns, "callListener", call_listener_op);
     crate::dom::register(scope, ns, "constructWatched", construct_watched_op);
     crate::dom::register(scope, ns, "isNativeError", is_native_error_op);
     crate::dom::register(scope, ns, "thrownText", thrown_text_op);
