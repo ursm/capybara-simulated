@@ -911,6 +911,9 @@ module Capybara
         # frame) would otherwise compile against a disposed context and be
         # dropped, leaving the disk cache permanently cold for that body.
         ScriptCache.warm_pending!
+        # …and a frame's or a window's realm still to be disposed (`retire_realm`): its last promise jobs are of the page
+        # that goes, not run in the next one's, which they would touch.
+        dispose_retired_realms(drain: true) if @retired_realms && @call_depth.to_i.zero?
         return @ctx if @ctx&.untouched? && reuse_untouched_realm
         # Drop the previous page's iframe realms (a new visit = new nested
         # browsing contexts). Explicit — under warm-compile the isolate

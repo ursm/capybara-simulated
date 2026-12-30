@@ -4080,8 +4080,7 @@ module Capybara
         @runtime.reset_page
         @runtime.call('forgetOrigins')
         # (…and the timers the last test's page had still to run gone with it: told of no more, or the next test's first
-        # visit would run the outgoing about:blank's due tasks, of which it has none — `flush_outgoing_page_init`. An
-        # animation of it still running has the host told so on: its style engine is the next document's to clear)
+        # visit would run the outgoing about:blank's due tasks, of which it has none — `flush_outgoing_page_init`)
         @runtime.call('timersIdle')
         # (…the console's lines wanted by nothing of the last test's: the trace it had is pending, its listeners gone)
         tell_console_wanted

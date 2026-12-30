@@ -474,4 +474,128 @@ RSpec.describe 'Web Animations' do
       })()
     JS
   end
+
+  # What a script holds of a document that is gone, whose timeline is inactive (web-animations-1 §4.3.1).
+  describe 'an animation of a document that is gone' do
+    let(:reads) {
+      <<~JS
+        const calling = (step) => { try { return step() ?? null; } catch (e) { return e.name; } };
+        const read = (a) => [a.playState, a.currentTime, a.playbackRate, a.pending, a.replaceState, a.overallProgress, a.timeline.currentTime];
+        const timed = (e) => [e.getTiming().duration, e.getComputedTiming().localTime, e.getComputedTiming().progress, e.composite, e.iterationComposite, e.pseudoElement];
+      JS
+    }
+
+    # …the page's, held by a window it opened: its engine went with it, so it is idle, and nothing moves it.
+    it 'is idle where its page has navigated, and leaves the next page\'s alone' do
+      style = '<style>@keyframes k { to { margin-left: 90px } } #c { animation: k 60s }</style><p id="p">p</p><p id="c">c</p>'
+      made  = 'made = p.animate({opacity: [0, 1]}, 60000)'
+      pages = {
+        '/a' => "#{style}<script>#{made}; css = c.getAnimations()[0]; open('/pop')</script>",
+        '/b' => "#{style}<script>#{made}</script>"
+      }
+      s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{pages[env['PATH_INFO']]}"]] })
+      s.visit '/a'
+      popup = s.windows.last
+      s.within_window(popup) { s.execute_script('held = [opener.made, opener.css]') }
+      s.visit '/b'
+      idle  = ['idle', nil, 1, false, 'active', nil, nil]
+      timed = ['auto', nil, nil, 'replace', 'replace', nil]
+      steps = s.within_window(popup) {
+        s.evaluate_script(<<~JS)
+          (function () {
+            #{reads}
+            return held.map((a) => {
+              const e = a.effect, before = [read(a), timed(e), e.getKeyframes().length];
+              const steps = [
+                () => a.play(), () => a.pause(), () => a.reverse(), () => a.finish(), () => a.updatePlaybackRate(2), () => a.persist(), () => a.commitStyles(),
+                () => { a.currentTime = 5; }, () => { a.startTime = 5; }, () => e.updateTiming({duration: 5}), () => e.setKeyframes({color: ['red', 'blue']}),
+                () => { e.target = e.target; }, () => new KeyframeEffect(e).getKeyframes().length, () => a.cancel()
+              ].map(calling);
+              return [before, steps, read(a)];
+            });
+          })()
+        JS
+      }
+      expect(steps).to eq([[[idle, timed, 0], [nil] * 6 + ['InvalidStateError'] + [nil] * 5 + [0, nil], idle]] * 2)
+      expect(s.evaluate_script('[made.playState, made.effect.getTiming().duration, document.getAnimations().length]')).to eq(['running', 60_000, 2])
+    end
+
+    # …and a frame's, held by its parent: what Chrome 159 and Firefox 162 both answer, and Chrome alone of the timeline,
+    # inactive as the text has it, where Firefox's stands still at its last time — so of a script's animation, which runs
+    # with no current time.
+    %w[removed navigated].each do |gone|
+      it "has no current time where its frame was #{gone}, and is canceled where style made it" do
+        s = page(<<~HTML)
+          <iframe id="f" srcdoc="<!DOCTYPE html><style>@keyframes k { to { margin-left: 90px } } #c { animation: k 60s } #t { transition: opacity 60s }</style><p id=p>p<p id=c>c<p id=t>t"></iframe>
+        HTML
+        s.within_frame('f') { s.find('#t') }
+        s.execute_script(<<~JS)
+          w = f.contentWindow;
+          d = f.contentDocument;
+          const t = d.getElementById('t');
+          w.getComputedStyle(t).opacity;
+          t.style.opacity = 0;
+          held = [d.getElementById('p').animate({opacity: [0, 1]}, 60000), d.getElementById('c').getAnimations()[0], t.getAnimations()[0]];
+          before = held.map((a) => a.playState);
+        JS
+        if gone == 'removed'
+          s.execute_script('f.remove()')
+        else
+          s.execute_script('f.srcdoc = "<!DOCTYPE html><p id=n>n<script>made = n.animate({opacity: [0, 1]}, 60000)</" + "script>"')
+          s.within_frame('f') { s.find('#n') }
+        end
+        expect(s.evaluate_script('before')).to eq(%w[running running running])
+        listed = s.evaluate_script('held.map((a) => d.getAnimations().includes(a))')
+        states = s.evaluate_script(<<~JS)
+          (function () {
+            #{reads}
+            return held.map((a) => [read(a), a.effect.getTiming().duration, a.effect.getComputedTiming().progress, calling(() => a.commitStyles()), calling(() => a.reverse()), (a.play(), a.playState), (a.cancel(), a.playState)]);
+          })()
+        JS
+        expect(listed).to eq([true, false, false])
+        rest = [60_000, nil, 'InvalidStateError', 'InvalidStateError', 'running', 'idle']
+        expect(states).to eq(%w[running idle idle].map {|state| [[state, nil, 1, false, 'active', nil, nil], *rest] })
+        expect(s.evaluate_script('[f.contentWindow.made.playState, f.contentDocument.getAnimations().length]')).to eq(['running', 1]) if gone == 'navigated'
+      end
+    end
+
+    # …and that of the initial about:blank of a frame, or a pop-up, whose Window is kept for its page: Chrome 159's and
+    # Firefox 162's answers.
+    {
+      'frame'  => '<iframe id="f" src="/child"></iframe><script>w = f.contentWindow',
+      'pop-up' => '<script>w = open("/child")'
+    }.each do |kind, opening|
+      it "leaves the animations of the page of a kept #{kind} alone" do
+        child = <<~HTML
+          <style>@keyframes k { to { margin-left: 90px } } #c { animation: k 1s } #i { animation: k 1s infinite }</style><p id="c">c</p><p id="i">i</p>
+          <script>
+            told = [];
+            for (const type of ['animationstart', 'animationend', 'animationcancel']) document.addEventListener(type, (e) => told.push(type + ' ' + e.target.id));
+          </script>
+        HTML
+        held = <<~HTML
+          #{opening};
+            w.kept = 1;
+            events = [];
+            held = [1, 2, 3].map(() => w.document.body.animate({opacity: [0, 1]}, 60000));
+            held[0].finished.catch((e) => events.push(e.name));
+            held[0].oncancel = () => events.push('cancel');
+          </script>
+        HTML
+        s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\"><body>#{env['PATH_INFO'] == '/child' ? child : held}"]] })
+        s.visit '/'
+        inside = ->(&block) { kind == 'frame' ? s.within_frame('f', &block) : s.within_window(s.windows.last, &block) }
+        inside.() { s.find('#i') }
+        listed = 'document.getAnimations().map((a) => [a.animationName, a.effect.target.id, a.playState])'
+        expect(inside.() { s.evaluate_script("[window.kept, #{listed}]") }).to eq([1, [['k', 'c', 'running'], ['k', 'i', 'running']]])
+        expect(s.evaluate_script('held.map((a) => [a.playState, a.currentTime, a.pending])')).to eq([['running', 0, true]] * 3)
+        expect(s.evaluate_script('(() => { try { held[0].commitStyles(); } catch (e) { return e.name; } })()')).to eq('InvalidStateError')
+        s.execute_script('held.forEach((a) => a.cancel())')
+        expect(inside.() { s.evaluate_script(listed) }).to eq([['k', 'c', 'running'], ['k', 'i', 'running']])
+        inside.() { s.evaluate_async_script('setTimeout(arguments[0], 1500)') }
+        expect(inside.() { s.evaluate_script('told') }).to eq(['animationstart c', 'animationstart i', 'animationend c'])
+        expect(s.evaluate_script('[held[0].playState, events]')).to eq(['idle', ['AbortError']])
+      end
+    end
+  end
 end

@@ -38,8 +38,8 @@ use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
     CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, Importance, LonghandId,
-    OwnedPropertyDeclarationId, PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
-    ShorthandId, SourcePropertyDeclaration, StyleBuilder,
+    OwnedPropertyDeclarationId, PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId,
+    PropertyDeclarationIdSet, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
 };
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
@@ -986,10 +986,14 @@ impl StyleEngine {
         self.rules_changed |= self.html_sheet.set(html_document, &mut self.stylist, &self.lock.read());
     }
 
-    // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
-    pub(crate) fn reset(&mut self) {
+    // The realm's nodes were freed for a new page: nothing the engine held of them means anything now — but the animations
+    // a script of the realm's window may hold, where that is kept for the page (`Animations::succeeded`).
+    pub(crate) fn reset(&mut self, window_kept: bool) {
         self.doc = None;
-        self.web_animations = waapi::Animations::default();
+        let animations = std::mem::take(&mut self.web_animations);
+        if window_kept {
+            self.web_animations = animations.succeeded();
+        }
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
@@ -3259,7 +3263,7 @@ impl StyleEngine {
                     (Some(before), Some(after)) if is_rendered(arena, &self.lazy_styles, &target) => {
                         transition_changes(before, after, &running)
                     },
-                    _ => (Vec::new(), Vec::new()),
+                    _ => Default::default(),
                 };
                 self.web_animations.update_css_transitions(&target, &listed, changes, &self.lock);
             }
@@ -4451,18 +4455,17 @@ fn transition_changes(
     before: &ComputedValues,
     after: &ComputedValues,
     transitioning: &[OwnedPropertyDeclarationId],
-) -> (Vec<OwnedPropertyDeclarationId>, Vec<TransitionChange>) {
+) -> (PropertyDeclarationIdSet, Vec<TransitionChange>) {
     let ui = after.get_ui();
     let mut items: Vec<_> = after.transition_properties().collect();
     items.reverse();
-    let mut listed: Vec<OwnedPropertyDeclarationId> = Vec::new();
+    let mut listed = PropertyDeclarationIdSet::default();
     let mut changes: Vec<TransitionChange> = Vec::new();
     for item in items {
         let property = item.property.as_borrowed().to_physical(after.writing_mode);
-        if listed.iter().any(|p| p.as_borrowed() == property) {
+        if !listed.insert(property) {
             continue;
         }
-        listed.push(property.to_owned());
         if AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property)
         {
             continue;

@@ -11,7 +11,7 @@ use crate::animations::{
     PlayState, PlaybackDirection, ReplaceState, Signal, Target,
 };
 use crate::css_animations::Overrides;
-use crate::dom::{dom, nid_arg, realm_id, register, style_op, RealmArena};
+use crate::dom::{dom, nid_arg, realm_id, realm_succeeded, register, style_op, RealmArena};
 use crate::style::StyleEngine;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -40,8 +40,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.timelineNow() -> the calling realm's document timeline's time (`RealmArena::timeline_time`): the one its engine
-// runs every animation on.
+// runs every animation on — null for an inactive one's, its document fully active no more (§4.3.1).
 fn timeline_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    if realm_succeeded(scope) || !dom(scope).arena.navigables.fully_active(cid) {
+        return rv.set_null();
+    }
     rv.set_double(crate::dom::realm_clock(scope));
 }
 
@@ -98,11 +102,14 @@ pub(crate) fn next_frame_delay(scope: &mut v8::PinScope<'_, '_>) -> Option<f64> 
 }
 
 // The realm's style engine, for an op to work on, and its arena (none: the page is not styled by the engine, and the
-// op does nothing).
+// op does nothing — nor for a page that is gone, whose realm's engine is the next page's: `realm_succeeded`).
 fn with_engine(
     scope: &mut v8::PinScope<'_, '_>,
     op: impl FnOnce(&mut v8::PinScope<'_, '_>, &mut StyleEngine, &RealmArena),
 ) {
+    if realm_succeeded(scope) {
+        return;
+    }
     let cid = realm_id(scope);
     style_op(scope, cid, |scope| {
         let d = dom(scope);
@@ -547,7 +554,7 @@ fn anim_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 
 // What `commitStyles()` refuses (§4.4.19): a target that cannot have a style attribute — a pseudo-element, an element
 // of a namespace that defines none (CSS Style Attributes: HTML, SVG, MathML) — and one not rendered once the pending
-// style changes are applied.
+// style changes are applied, as none is of a document that is gone.
 const COMMIT_NO_STYLE_ATTRIBUTE: u32 = 1;
 const COMMIT_NOT_RENDERED: u32 = 2;
 // __dom.animCommitValues(animation, laidOut) -> [property, value, …]: what `commitStyles()` writes (§4.4.19) into its
@@ -560,22 +567,28 @@ fn anim_commit_values(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
     let laid_out = args.get(1).is_true();
     let cid = realm_id(scope);
-    let mut target = None;
+    let (mut gone, mut target) = (true, None);
     with_engine(scope, |_, engine, arena| {
         let model = &engine.web_animations;
-        let Some(effect) = model.animations.get(&id).and_then(|a| a.effect).and_then(|e| model.effects.get(&e)) else { return };
+        let Some(animation) = model.animations.get(&id) else { return };
+        let effect = animation.effect.and_then(|e| model.effects.get(&e));
+        gone = animation.outlived && effect.is_some();
+        let Some(effect) = effect else { return };
         target = effect.target.as_ref().map(|t| {
             let styled = effect.pseudo_element.is_none() && arena.get(t.node).is_some_and(|n| n.is_html() || n.ns == web_atoms::ns!(svg) || n.ns == web_atoms::ns!(mathml));
             (t.node, styled)
         });
     });
+    if gone {
+        return rv.set_uint32(COMMIT_NOT_RENDERED);
+    }
     let Some((node, styled)) = target else { return rv.set(v8::Array::new(scope, 0).into()) };
     if !styled {
         return rv.set_uint32(COMMIT_NO_STYLE_ATTRIBUTE);
     }
     // (…rendered as its own realm's layout says: an effect may target another document's element)
     let realm = dom(scope).arena.get(node).map_or(cid, |n| n.realm);
-    if crate::rendered::rendered_in(scope, realm, node, true, false) != Some(true) {
+    if !dom(scope).arena.navigables.fully_active(realm) || crate::rendered::rendered_in(scope, realm, node, true, false) != Some(true) {
         return rv.set_uint32(COMMIT_NOT_RENDERED);
     }
     with_engine(scope, |scope, engine, arena| {

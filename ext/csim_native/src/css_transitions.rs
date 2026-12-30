@@ -6,7 +6,7 @@
 // Gecko's `nsTransitionManager` and `CSSTransition` do.
 
 use style::properties::animated_properties::AnimationValue;
-use style::properties::{OwnedPropertyDeclarationId, PropertyDeclarationBlock};
+use style::properties::{OwnedPropertyDeclarationId, PropertyDeclarationBlock, PropertyDeclarationIdSet};
 use style::shared_lock::SharedRwLock;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::BeforeFlag;
@@ -131,20 +131,23 @@ impl Animations {
     pub(crate) fn update_css_transitions(
         &mut self,
         owner: &Target,
-        listed: &[OwnedPropertyDeclarationId],
+        listed: &PropertyDeclarationIdSet,
         changes: Vec<TransitionChange>,
         lock: &SharedRwLock,
     ) {
+        if self.is_inactive() {
+            return;
+        }
         self.style_changes += 1;
         let generation = self.style_changes;
         for id in self.css_transitions_of(owner) {
             let property = &self.css_transition(id).unwrap().property;
-            if !listed.contains(property) {
+            if !listed.contains(property.as_borrowed()) {
                 self.end_css_transition(id);
             }
         }
         let unlisted: Vec<OwnedPropertyDeclarationId> =
-            self.completed_of(owner).map(|c| c.property.clone()).filter(|p| !listed.contains(p)).collect();
+            self.completed_of(owner).map(|c| c.property.clone()).filter(|p| !listed.contains(p.as_borrowed())).collect();
         for property in unlisted {
             self.forget_completed(owner, &property);
         }

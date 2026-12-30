@@ -92,6 +92,10 @@
 - A container query on an `attr()` whose attributes hold each other no longer ends the process.
 - **The CSS Custom Highlight API**: `CSS.highlights` and `Highlight`, with `highlightsFromPoint()`; `::highlight()` in
   `getComputedStyle`; and what it paints — a background, a colour, a decoration, a shadow — in a screenshot.
+- An `Animation` of a page that has gone, held by a window it opened, no longer acts on an animation of the next page, and
+  reads as one that is idle; an animation of the initial `about:blank` of a frame or a pop-up no longer takes the events of
+  its page's animations; one of a frame that was removed or navigated no longer runs on: a CSS animation or
+  transition is canceled, a script's has no current time, and `commitStyles()` throws an `InvalidStateError`.
 
 ### Canvas
 
