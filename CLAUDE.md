@@ -73,8 +73,9 @@ driver bug) only when one of these holds:
    for want of the feature, is in scope as any other, unless the user has ruled
    that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
    `VideoTrack(List)` and text tracks out of a media file (2026-12-27); layout and
-   animation worklets (2026-12-30), none of which either ships; and paint
-   worklets (2026-12-30), Chrome's alone.
+   animation worklets (2026-12-30), none of which either ships; paint
+   worklets (2026-12-30), Chrome's alone; and a colour input's `alpha` (2026-12-30), until one of them ships it: a page
+   would submit another value here than in either.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
@@ -785,6 +786,14 @@ Firefox 162, but for those that give a date:
   (`paint_timing_spec.rb`; 2026-12-30).
 - A disabled `<textarea>` or list box that scrolls takes no focus, where HTML has "the scrollable regions of elements that are being
   rendered and are not inert" focusable (`focus_spec.rb`; 2026-12-30).
+- In the Clipboard API (`clipboard_bindings_spec.rb`; 2026-12-30): `write()` of more than one item is a NotAllowedError, where the text
+  writes the first; so is a Blob of another type than the one it is given for, where the text writes it by its own; a PNG that does not
+  decode is a DataError, the text's a NotAllowedError; and the Blob `getType()` gives for a `web ` format keeps that prefix in its type.
+- The `offsetParent` of a fixed box slotted into a shadow tree that holds its fixed containing block is the next positioned box out, or
+  the body, where CSSOM View has null (`offsets_spec.rb`; 2026-12-30).
+- The `offsetX` and `offsetY` of a mouse event, a click too, are whole numbers, a pointer event's not, and stay the offset once it has
+  been dispatched, where CSSOM View has a double, and `pageX` after that; and the `movementX` and `movementY` given to `new MouseEvent()`
+  are cut to whole numbers, Pointer Lock's doubles (`pointer_gesture_spec.rb`; 2026-12-30).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
