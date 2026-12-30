@@ -475,6 +475,28 @@ RSpec.describe 'Web Animations' do
     JS
   end
 
+  # `getAnimations()` goes by the playback rate there is: one that `updatePlaybackRate()` gives counts once it is applied: as the
+  # animation is next ready, or at once where it is finished (Web Animations). Chrome 159 and Firefox 162.
+  it 'lists an animation by its playback rate, not by one that is pending' do
+    s = page('<div id="a">x</div>')
+    listed = s.evaluate_async_script(<<~JS)
+      (async (done) => {
+        const listed = [];
+        for (const [at, rate] of [[0, 0], [0, -1], [200000, -1]]) {
+          const animation = a.animate({opacity: [0, 1]}, {duration: 100000, delay: 1000});
+          animation.currentTime = at;
+          await animation.ready;
+          const before = a.getAnimations().length;
+          animation.updatePlaybackRate(rate);
+          listed.push([before, a.getAnimations().length]);
+          animation.cancel();
+        }
+        done(listed);
+      })(arguments[0]);
+    JS
+    expect(listed).to eq([[1, 1], [1, 1], [0, 1]])
+  end
+
   # What a script holds of a document that is gone, whose timeline is inactive (web-animations-1 §4.3.1).
   describe 'an animation of a document that is gone' do
     let(:reads) {
@@ -557,6 +579,31 @@ RSpec.describe 'Web Animations' do
         expect(states).to eq(%w[running idle idle].map {|state| [[state, nil, 1, false, 'active', nil, nil], *rest] })
         expect(s.evaluate_script('[f.contentWindow.made.playState, f.contentDocument.getAnimations().length]')).to eq(['running', 1]) if gone == 'navigated'
       end
+    end
+
+    # …one of a playback rate of 0 listed while it is active, as before, and one of an element taken out before the frame was
+    # over as it was: Chrome 159, Firefox 162.
+    it 'is listed by the phase it stands still in, and is over where its element was taken out first' do
+      s = page('<iframe id="f" srcdoc="<!DOCTYPE html><style>@keyframes k { to { margin-left: 90px } } #c { animation: k 60s }</style><p id=p>p<p id=c>c"></iframe>')
+      s.within_frame('f') { s.find('#c') }
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const d = f.contentDocument, p = d.getElementById('p'), c = d.getElementById('c'), css = c.getAnimations()[0];
+          for (const [id, options] of Object.entries({active: 60000, before: {duration: 60000, delay: 1000}, after: 50, filling: {duration: 50, fill: 'both'}})) {
+            const a = p.animate({opacity: [0, 1]}, options);
+            a.id = id;
+            a.currentTime = 50;
+            a.playbackRate = 0;
+          }
+          const listed = () => p.getAnimations().map((a) => a.id);
+          c.remove();
+          const before = [listed(), css.playState];
+          f.remove();
+          d.body.append(c);
+          return [before, [listed(), css.playState], c.getAnimations().length];
+        })()
+      JS
+      expect(got).to eq([[%w[active filling], 'idle'], [%w[active filling], 'idle'], 0])
     end
 
     # …and that of the initial about:blank of a frame, or a pop-up, whose Window is kept for its page: Chrome 159's and

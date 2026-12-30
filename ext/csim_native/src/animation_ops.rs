@@ -798,14 +798,14 @@ fn anim_strayed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
     });
 }
 
-// __dom.animList(nid, subtree) -> [animation, …]: what `element.getAnimations({subtree})` (an element) or a document's
+// __dom.animList(nid, pseudo | null, subtree) -> [animation, …]: what `element.getAnimations({pseudoElement, subtree})` (an element) or a document's
 // or shadow root's `getAnimations()` (subtree) reports — the relevant animations, in composite order.
 fn anim_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, |scope, engine, arena| {
-        let Some(node) = nid_arg(scope, &args, 0) else { return rv.set(v8::Array::new(scope, 0).into()) };
+        let Some(target) = target_arg(scope, &args, 0, 1) else { return rv.set(v8::Array::new(scope, 0).into()) };
         at_time(engine, arena);
-        let subtree = args.get(1).boolean_value(scope);
-        let ids = engine.relevant_animations(arena, node, subtree);
+        let subtree = args.get(2).boolean_value(scope);
+        let ids = engine.relevant_animations(arena, &target, subtree);
         let items: Vec<v8::Local<v8::Value>> = ids.iter().map(|&id| v8::Number::new(scope, id as f64).into()).collect();
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     });
@@ -919,13 +919,13 @@ fn anim_reconcile(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 }
 
 // The order the rendering update dispatches its animation events in (web-animations §4.2 "update animations and send
-// events", step 5): each `(scheduled, animation, class, playback)` — its scheduled event time, its animation, that
-// animation's class (0 a CSS transition, 1 a CSS animation, 2 any other) and whether it is a playback event — stably
+// events", step 5): each `(scheduled, animation, class, step)` — its scheduled event time, its animation, that
+// animation's class (0 a CSS transition, 1 a CSS animation, 2 any other) and where it stands among the animation's own (`event_step`) — stably
 // sorted by the time, to the microsecond (float noise in a time computed two ways must not split events due together),
 // then those due together by class and the animations' composite order (`rank`: one the engine no longer has — a
-// completed transition nothing holds — ahead of the ranked ones of its class), and an animation's playback event before
-// its CSS one; otherwise as queued. Answers the events' indices.
-pub(crate) fn event_order(events: &[(f64, AnimationId, u8, bool)], rank: &rustc_hash::FxHashMap<AnimationId, usize>) -> Vec<usize> {
+// completed transition nothing holds — ahead of the ranked ones of its class), and an animation's by that step; otherwise as
+// queued. Answers the events' indices.
+pub(crate) fn event_order(events: &[(f64, AnimationId, u8, u8)], rank: &rustc_hash::FxHashMap<AnimationId, usize>) -> Vec<usize> {
     // (…a -0 rounded to the microsecond the 0 it ties with)
     let at = |t: f64| if t.is_finite() { (t * 1000.0).round() + 0.0 } else { t };
     let mut order: Vec<usize> = (0..events.len()).collect();
@@ -935,9 +935,19 @@ pub(crate) fn event_order(events: &[(f64, AnimationId, u8, bool)], rank: &rustc_
             .total_cmp(&at(b.0))
             .then(a.2.cmp(&b.2))
             .then(rank.get(&a.1).map_or(-1, |&r| r as i64).cmp(&rank.get(&b.1).map_or(-1, |&r| r as i64)))
-            .then(b.3.cmp(&a.3))
+            .then(a.3.cmp(&b.3))
     });
     order
+}
+// …of the events of one animation due together, its playback event ahead of its CSS ones, which go as queued — but a `cancel`
+// of one that was over, `ended` as its last CSS event says, after them (Chrome 159, Firefox 162: `animationend` then `cancel`,
+// where its `finished` promise's reaction removes its element).
+pub(crate) fn event_step(kind: &str, playback: bool, ended: impl FnOnce() -> bool) -> u8 {
+    match (playback, kind) {
+        (false, _) => 1,
+        (true, "cancel") if ended() => 2,
+        (true, _) => 0,
+    }
 }
 
 // __dom.keyframeProperty(member) -> the CSS name of the property a keyframe member is a keyframe property of, or null
@@ -955,22 +965,23 @@ fn keyframe_property_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 }
 #[cfg(test)]
 mod tests {
-    use super::event_order;
+    use super::{event_order, event_step};
 
     // By time to the microsecond, then class, composite order (unranked first) and playback before CSS; stable.
     #[test]
     fn events_dispatch_in_the_order_the_update_owes() {
         let rank = [(7, 0), (8, 1)].into_iter().collect();
         let events = [
-            (10.0002, 8, 1, false),
-            (10.0001, 7, 1, false),
-            (10.0, 9, 2, true),
-            (10.0, 5, 0, false),
-            (f64::NEG_INFINITY, 9, 2, true),
-            (10.0, 7, 1, true),
+            (10.0002, 8, 1, event_step("animationend", false, || false)),
+            (10.0001, 7, 1, event_step("animationend", false, || false)),
+            (10.0, 9, 2, event_step("finish", true, || false)),
+            (10.0, 5, 0, event_step("transitionend", false, || false)),
+            (f64::NEG_INFINITY, 9, 2, event_step("finish", true, || false)),
+            (10.0, 7, 1, event_step("cancel", true, || false)),
+            (10.0, 7, 1, event_step("cancel", true, || true)),
         ];
-        assert_eq!(event_order(&events, &rank), vec![4, 3, 5, 1, 0, 2]);
+        assert_eq!(event_order(&events, &rank), vec![4, 3, 5, 1, 6, 0, 2]);
         // (…a time just under 0 ties with 0: then its class decides)
-        assert_eq!(event_order(&[(-0.0001, 1, 1, false), (0.0001, 2, 0, false)], &rank), vec![1, 0]);
+        assert_eq!(event_order(&[(-0.0001, 1, 1, 1), (0.0001, 2, 0, 1)], &rank), vec![1, 0]);
     }
 }

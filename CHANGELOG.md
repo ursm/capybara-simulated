@@ -80,6 +80,9 @@
 
 ### Styles
 
+- An element taken out of the page and put elsewhere begins its CSS animations again and ends its transitions, as in a browser;
+  they went on. `moveBefore()` keeps them.
+- `getAnimations({pseudoElement: '::before'})`.
 - **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
   (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.
 - A `@container` condition with a feature no browser knows holds for nothing, `not (…)` of one too.

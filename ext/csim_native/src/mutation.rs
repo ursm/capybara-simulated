@@ -326,7 +326,7 @@ pub(crate) fn adopt(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, 
 }
 
 // A removed subtree's removing steps: its frames' browsing contexts discarded (the bindings'), then the engine's — its
-// boxes no longer where anchors placed them (`anchors::removed`), a popover hidden, a dialog modal no more, focus and hover
+// boxes no longer where anchors placed them (`anchors::removed`), its CSS animations over (`StyleEngine::removed`), a popover hidden, a dialog modal no more, focus and hover
 // gone with it (dialogs.rs `removing_steps`), in the realm whose tree it left — whose change of an element's state moves
 // the settle generation (`note_state_changed`).
 fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Array>, node: NodeId, parent: NodeId) -> Option<()> {
@@ -338,9 +338,12 @@ fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Arr
         step(scope, steps, STEP_DISCARD_FRAMES, &[list])?;
     }
     if let Some(cid) = cid {
-        let arena = realm(scope, cid);
+        let (arena, engine) = crate::dom::arena_and_engine(scope, cid);
         crate::anchors::removed(arena, node);
         arena.unblock_rendering_in(cid, node);
+        if let Some(engine) = engine {
+            engine.removed(arena, node, arena.timeline_time(cid));
+        }
         if arena.removing_steps(node, Some(parent)) {
             arena.note_state_changed();
         }
