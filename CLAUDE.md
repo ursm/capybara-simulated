@@ -75,7 +75,10 @@ driver bug) only when one of these holds:
    `VideoTrack(List)` and text tracks out of a media file (2026-12-27); layout and
    animation worklets (2026-12-30), none of which either ships; paint
    worklets (2026-12-30), Chrome's alone; and a colour input's `alpha` (2026-12-30), until one of them ships it: a page
-   would submit another value here than in either.
+   would submit another value here than in either; and, until one ships it, each new feature the tests of 2026-12-29 brought that neither
+   has (2026-12-30; `NEITHER_SHIPS` in `script/regen_wpt_expected_failures.rb` names them, with what each engine answered): the `switch`
+   checkbox, the `filter()` image function, the statement form of `@property`, `matchContainer()`, `extended` canvas tone mapping,
+   `link-parameters`, `half-border-box`, the options bag of the `WebSocket` constructor and the like. One either engine has is in scope.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
@@ -441,7 +444,7 @@ Firefox 162, but for those that give a date:
   out of it; an inline command draws the selection in to the text it styled, and a
   style put on a paragraph keeps the `<br>` that ends it; `insertLineBreak` over an
   image drops the elements round it; a command's state asks no `<br>` beside text;
-  `fontSize` puts a `<font>` on text a style, or the default, makes that size already, and
+  `fontSize` puts a `<font>` on text a style, the page's own too, makes that size already, and
   leaves one of that size as it is; the lines after a block in an inserted fragment are in
   no copy of the block they came into; an image goes outside every inline element it is at
   the edge of, a link too; and a space beside an inserted image, rule or fragment is a
@@ -794,6 +797,27 @@ Firefox 162, but for those that give a date:
 - The `offsetX` and `offsetY` of a mouse event, a click too, are whole numbers, a pointer event's not, and stay the offset once it has
   been dispatched, where CSSOM View has a double, and `pageX` after that; and the `movementX` and `movementY` given to `new MouseEvent()`
   are cut to whole numbers, Pointer Lock's doubles (`pointer_gesture_spec.rb`; 2026-12-30).
+- `XMLSerializer` keeps an `xmlns` that repeats the parent's, and writes no prefix an element has given to another namespace, where DOM
+  Parsing leaves the one out and takes the other from its map (`dom_parser_spec.rb`; 2026-12-30).
+- The type of an XMLHttpRequest's `blob` response leaves out the parameters of the response's own Content-Type, where XHR has the final
+  MIME type whole (`xhr_response_type_spec.rb`), and `Response.blob()`'s has the values of its parameters in lower case, Fetch's as they
+  came (`fetch_response_spec.rb`; 2026-12-30).
+- `createImageBitmap()`'s `flipY` turns an image already turned by its EXIF data, which HTML disregards (`canvas_image_spec.rb`;
+  2026-12-30).
+- A date or a time field does not block implicit submission, HTML's list of the fields that do having them
+  (`form_submission_states_spec.rb`; 2026-12-30).
+- A control keeps the form the parser gave it until the two are parted, by `moveBefore()` too, and a fragment's parse gives none, where
+  HTML asks whether the two are "no longer in the same tree" (`form_data_spec.rb`, `form_submission_states_spec.rb`; 2026-12-30).
+- `createContextualFragment()` makes the scripts in its templates run too, DOM Parsing's the fragment's own alone
+  (`range_fragment_spec.rb`; 2026-12-30).
+- `history` and `customElements` are the same objects once a frame's initial `about:blank` has gone, where HTML has the new document's
+  (`frame_initial_about_blank_spec.rb`; 2026-12-30).
+- `link.as` reads `''` for `worker`, `sharedworker`, `serviceworker`, `audioworklet` and `paintworklet`, HTML's keywords for it
+  (`idl_reflection_spec.rb`; 2026-12-30).
+- An ISO-8859-8 document has no `unicode-bidi` of its own, where HTML's §15.3.5 gives it one (`document_encoding_spec.rb`; 2026-12-30).
+- Setting an option's `selected` to what it already is leaves the option clean and its select as it was, and so does taking the
+  `selected` attribute from one that is not selected, where HTML makes the option dirty and resets the select (whatwg/html#9682;
+  `select_ask_for_reset_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
@@ -804,7 +828,10 @@ removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 `commandfor` button in a form, untyped or a reset one, has no target popover
 (whatwg/html#12184, crbug.com/530875852, bugzil.la/2051243); and
 `position-try-fallbacks` tactics go by the containing block's writing mode, not the box's own
-(csswg-drafts#12869, #13076, bugzil.la/1995256; 2026-12-26).
+(csswg-drafts#12869, #13076, bugzil.la/1995256; 2026-12-26); and
+the reactions of form-associated custom elements to `moveBefore()` come in HTML's order (whatwg/html#13242, crbug.com/584647624,
+bugzil.la/2091800; `custom_element_parser_spec.rb`; 2026-12-30); and a `TextDecoder` starts afresh after a `decode()` that threw
+(whatwg/encoding#369, bugzil.la/2094779; `encoding_api_surface_spec.rb`; 2026-12-30).
 By the second, determinism: no page the HTTP cache has from before a session's
 `reset!` answers a navigation after it, where both show it again
 (`navigation_http_cache_spec.rb`; 2026-12-26).

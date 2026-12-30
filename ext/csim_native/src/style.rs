@@ -1485,6 +1485,10 @@ impl StyleEngine {
     // §3.5). What a `revert` rolls back to is what the rules of the origins below say, a `revert-layer` or a `revert-rule` those
     // below it — of the rules the cascade took: an `@appearance-base` one where the appearance is base, no `@starting-style` one.
     pub(crate) fn declaring_level(&self, style: &ComputedValues, longhands: &[LonghandId]) -> Option<CascadeLevel> {
+        self.winning_declaration(style, longhands, |level, _| level)
+    }
+    // …and what `read` makes of that declaration and its level.
+    fn winning_declaration<R>(&self, style: &ComputedValues, longhands: &[LonghandId], read: impl Fn(CascadeLevel, &PropertyDeclaration) -> R) -> Option<R> {
         use style::properties::CSSWideKeyword;
         let guard = self.lock.read();
         let base = style.flags.contains(ComputedValueFlags::IS_IN_APPEARANCE_BASE_SUBTREE);
@@ -1504,10 +1508,21 @@ impl StyleEngine {
                 Some(CSSWideKeyword::Revert) => origin = Some(level.origin()),
                 Some(CSSWideKeyword::RevertLayer) => layer = Some(priority),
                 Some(CSSWideKeyword::RevertRule) => {}
-                _ => return Some(level),
+                _ => return Some(read(level, says)),
             }
         }
         None
+    }
+    // Whether element `id` is of the font size a page has where nothing says another: no declaration of it or of an element round
+    // it but `medium`, in whatever sheet, attribute or style.
+    pub(crate) fn has_default_font_size(&self, arena: &RealmArena, id: NodeId) -> bool {
+        use style::values::specified::font::{FontSize, FontSizeKeyword};
+        let default = |says: &PropertyDeclaration| match says {
+            PropertyDeclaration::FontSize(FontSize::Keyword(info)) => info.kw == FontSizeKeyword::Medium,
+            _ => says.get_css_wide_keyword().is_some(),
+        };
+        std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n))
+            .all(|n| primary_style(arena, n).and_then(|style| self.winning_declaration(&style, &[LonghandId::FontSize], |_, says| default(says))).unwrap_or(true))
     }
     // …as the sheets define them now: where that is another set, every element that has a generated box — a marker, or a
     // `content` that may write a counter — is laid out again, its style the one it was.

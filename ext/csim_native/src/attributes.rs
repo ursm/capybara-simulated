@@ -313,7 +313,7 @@ const STEP_CANVAS: u32 = 1 << 5; // a canvas's `width` / `height`: its bitmap re
 const STEP_DETAILS: u32 = 1 << 7; // a details element's `open` came or went: its toggle, its group closed
 const STEP_DETAILS_NAME: u32 = 1 << 8; // …its `name`
 const STEP_SELECTED: u32 = 1 << 9; // an option's `selected`
-const STEP_MULTIPLE: u32 = 1 << 10; // a select's `multiple` removed
+const STEP_SELECTEDNESS: u32 = 1 << 10; // a select's `multiple` removed or its `size` another number, an option's or an optgroup's `disabled` where none is selected
 const STEP_FRAME_MARGINS: u32 = 1 << 11; // a frame's `marginwidth` / `marginheight`
 const STEP_FRAME_SRC: u32 = 1 << 12; // a frame's `src` / `srcdoc`
 const STEP_MEDIA_SRC: u32 = 1 << 13; // a `src` set, or a `<track>`'s set or removed
@@ -638,7 +638,9 @@ fn change(
     }
     // (…an option's `selected` added or removed — HTML's attribute change steps: added, its default applied
     // (`STATE_SELECTED_INIT`); and where its selectedness is not dirty (no script's nor user's pick set it), its
-    // selectedness the attribute's presence, the select's selectedness algorithm the bindings' to run after)
+    // selectedness the attribute's presence, the select's selectedness algorithm the bindings' to run after where that
+    // changed it: Chrome and Firefox leave a select with none selected as `selected` is taken from an unselected option, where
+    // HTML resets it all the same)
     if steps & STEP_SELECTED != 0 {
         if let Some(had) = arena.get(id).map(|n| n.state) {
             let mut bits = had | if value.is_some() { STATE_SELECTED_INIT } else { 0 };
@@ -647,6 +649,9 @@ fn change(
             }
             if bits != had {
                 arena.set_state(id, bits);
+            }
+            if had & STATE_SELECTED_INIT != 0 && (bits ^ had) & STATE_SELECTED == 0 {
+                steps &= !STEP_SELECTED;
             }
         }
     }
@@ -751,7 +756,13 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     steps |= flag(html && tag == "details" && local == "open" && came_or_went, STEP_DETAILS);
     steps |= flag(html && tag == "details" && local == "name", STEP_DETAILS_NAME);
     steps |= flag(tag == "option" && local == "selected", STEP_SELECTED);
-    steps |= flag(tag == "select" && local == "multiple" && !set, STEP_MULTIPLE);
+    let display_size = |v: Option<&[u16]>| v.and_then(|v| crate::validity::parse_positive(&String::from_utf16_lossy(v)));
+    let selectedness = match tag {
+        "select" => local == "size" && display_size(old) != display_size(value) || local == "multiple" && !set,
+        "option" | "optgroup" => html && local == "disabled" && came_or_went && arena.disabling_runs_selectedness(id),
+        _ => false,
+    };
+    steps |= flag(html && selectedness, STEP_SELECTEDNESS);
     steps |= flag(frame && matches!(local, "marginwidth" | "marginheight"), STEP_FRAME_MARGINS);
     // (…an `<iframe>`'s `srcdoc` set, even to the same value, or removed, and a `src` where no `srcdoc` takes precedence)
     let iframe = html && tag == "iframe";

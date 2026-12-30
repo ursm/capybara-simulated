@@ -230,9 +230,10 @@ impl Reader<'_> {
         }
     }
 
-    // Does the box owe no used value of `longhand`? A non-replaced INLINE box has no used width or height — they do
-    // not apply to it — and a `display: contents` element no box at all: both report the computed value, as a browser
-    // does (`display: inline; width: 10em` is `160px`). An inline box's margins and padding do apply, and are used.
+    // Does the box owe no used value of `longhand`? A non-replaced INLINE box has no used width or height, nor a ruby's
+    // base or annotation — they do not apply to it — and a `display: contents` element no box at all: both report the computed
+    // value, as a browser does (`display: inline; width: 10em` is `160px`). An inline box's margins and padding do apply, and
+    // are used.
     fn skips_used(&self, longhand: LonghandId) -> bool {
         use LonghandId::*;
         if !matches!(longhand, Width | Height | InlineSize | BlockSize) {
@@ -240,7 +241,8 @@ impl Reader<'_> {
         }
         let Some(b) = self.boxed else { return true };
         let Some(style) = box_style(self.arena, b) else { return true };
-        is_boxless(self.arena, b, &style) || inline_by_display(self.arena, b, &style)
+        let ruby_part = style.get_box().clone_display().outside() == style::values::specified::box_::DisplayOutside::InternalRuby;
+        ruby_part || is_boxless(self.arena, b, &style) || inline_by_display(self.arena, b, &style)
     }
 
     // Whether the box has a used size at all: a rendered one does, which owes a used value where a property applies.

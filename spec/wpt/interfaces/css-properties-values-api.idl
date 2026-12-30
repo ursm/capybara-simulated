@@ -6,10 +6,12 @@
 dictionary PropertyDefinition {
   required DOMString name;
            DOMString syntax       = "*";
-  required boolean   inherits;
+           boolean   inherits     = true;
            DOMString initialValue;
+
 };
 
+[Exposed=Window]
 partial namespace CSS {
   undefined registerProperty(PropertyDefinition definition);
 };

@@ -355,8 +355,8 @@ pub(crate) fn split_text(
 
 // __dom.normalize(node, steps) -> [changes…]: DOM `normalize()` (§4.4) of `node` (the object), the engine's whole — for
 // each exclusive Text node among its descendants, in tree order: one with no data removed; any other given the data of
-// the exclusive Text nodes that follow it (its characterData record), the live ranges in them moved into it, and those
-// removed (each its childList record). With the changes it made, for the bindings to finish (mutation.rs
+// each exclusive Text node that follows it in turn (its characterData record, for one with any), the live ranges in that
+// one moved into it, and that one removed (its childList record). With the changes it made, for the bindings to finish (mutation.rs
 // `changes_value`).
 fn normalize_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
@@ -387,32 +387,24 @@ fn normalize_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             changes.push(change);
             continue;
         }
-        let mut following = Vec::new();
-        let mut at = arena.sibling(node, 1);
-        while let Some(n) = at.filter(|&n| exclusive(arena, n)) {
-            following.push((n, arena.child_index(n) as u32, arena.get(n).map_or(0, |d| d.data.len() as u32)));
-            at = arena.sibling(n, 1);
-        }
-        if following.is_empty() {
-            continue;
-        }
-        let data: Vec<u16> = following.iter().flat_map(|&(n, ..)| arena.get(n).map_or_else(Vec::new, |d| d.data.clone())).collect();
-        let object = crate::dom::node_value(scope, Some(node));
-        if crate::dom::factory_threw(scope) {
-            return;
-        }
-        let Some(joined) = v8::String::new_from_two_byte(scope, &data, v8::NewStringType::Normal) else { return };
-        if replace_data(scope, caller, node, object, length, 0, joined).is_err() {
-            return;
-        }
-        let Ok(node_obj) = v8::Local::<v8::Object>::try_from(object) else { return };
-        let mut offset = length as u32;
-        for &(n, index, len) in &following {
-            crate::ranges::merge(scope, node, node_obj, n, parent, index, offset);
-            offset += len;
-        }
-        for &(n, ..) in &following {
-            let Some(change) = crate::mutation::remove(scope, cid, caller, n, steps) else { return };
+        let mut length = length;
+        while let Some(next) = realm(scope, cid).sibling(node, 1).filter(|&n| exclusive(realm(scope, cid), n)) {
+            let arena = realm(scope, cid);
+            let (index, data) = (arena.child_index(next) as u32, arena.get(next).map_or_else(Vec::new, |d| d.data.clone()));
+            let object = crate::dom::node_value(scope, Some(node));
+            if crate::dom::factory_threw(scope) {
+                return;
+            }
+            let Ok(node_obj) = v8::Local::<v8::Object>::try_from(object) else { return };
+            if !data.is_empty() {
+                let Some(more) = v8::String::new_from_two_byte(scope, &data, v8::NewStringType::Normal) else { return };
+                if replace_data(scope, caller, node, object, length, 0, more).is_err() {
+                    return;
+                }
+            }
+            crate::ranges::merge(scope, node, node_obj, next, parent, index, length as u32);
+            length += data.len();
+            let Some(change) = crate::mutation::remove(scope, cid, caller, next, steps) else { return };
             changes.push(change);
         }
     }

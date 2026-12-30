@@ -110,11 +110,9 @@ RSpec.describe 'FormData "formdata" event, USV conversion, _charset_' do
   # (`<table><form>…<input>`, foster-parented out of the form) — a detached form's its own subtree's, none in a
   # `<datalist>`, and a disabled one only as the submitter (HTML "construct the entry list").
   it 'takes the controls whose form owner the form is' do
-    session.execute_script(<<~JS)
-      document.body.insertAdjacentHTML('beforeend',
-        '<table><form id=t><tr><td><input name=fostered value=1></td></tr></form></table>');
-    JS
-    got = session.evaluate_script(<<~JS)
+    page = '<!DOCTYPE html><meta charset="utf-8"><table><form id=t><tr><td><input name=fostered value=1></td></tr></form></table>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|ss| ss.visit '/' }
+    got = s.evaluate_script(<<~JS)
       (() => {
         const detached = document.createElement('form');
         detached.innerHTML = '<input name=a value=1><datalist><input name=b value=2></datalist>' +
@@ -124,6 +122,26 @@ RSpec.describe 'FormData "formdata" event, USV conversion, _charset_' do
       })()
     JS
     expect(got).to eq(['fostered=1', 'a=1&s=go'])
+  end
+
+  # …which is a document parse's alone: a fragment's gives its controls none, in Chrome 159 and Firefox 162 (HTML's parser
+  # associates those of either).
+  it 'leaves the controls of a fragment to the form they are in' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const markup = '<table><form id=t><tr><td><input id=i></td></tr></form></table>';
+        const owner = (root) => root.querySelector('input').form?.id;
+        const host = document.createElement('div'), template = document.createElement('template');
+        host.innerHTML = template.innerHTML = markup;
+        return [
+          owner(host),
+          owner(template.content),
+          owner(document.createRange().createContextualFragment(markup)),
+          owner(new DOMParser().parseFromString(markup, 'text/html'))
+        ];
+      })()
+    JS
+    expect(got).to eq([nil, nil, nil, 't'])
   end
 
   # The form the document parser's form element pointer gave a control (`<table><form>…<input>`: the form no ancestor of
@@ -152,12 +170,9 @@ RSpec.describe 'FormData "formdata" event, USV conversion, _charset_' do
     expect(got).to eq([[true, true, true, true], nil, nil, nil, nil])
   end
 
-  # A move (`moveBefore`) runs HTML's moving steps: "If movedNode is a form-associated element with a non-null form owner
-  # and movedNode and its form owner are no longer in the same tree, then reset the form owner of movedNode." So a
-  # parser-given owner is kept by a move within its form's tree — the control alone, or inside a moved wrapper — and lost
-  # by one into a shadow tree, which a move back out does not restore. Chrome 155 and Firefox reset it on every move,
-  # same tree or not ([nil, nil, nil, "g"]); the spec says otherwise, and the spec wins.
-  it "resets a parser-given form owner as a move takes the control out of its form's tree" do
+  # HTML's moving steps reset a form owner where "movedNode and its form owner are no longer in the same tree"; Chrome 159
+  # and Firefox 162 lose a parser-given one by every move that parts the two, within a tree too, and so does an insertion.
+  it 'resets a parser-given form owner as a move takes the control out of its form' do
     page = '<!DOCTYPE html><meta charset="utf-8"><body><table><form id=f><tr><td><input id=a><input id=b>' \
            '<div id=w><input id=i></div><input id=j></td></tr></form></table><div id=host></div><form id=g></form>'
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|ss| ss.visit '/' }
@@ -173,7 +188,7 @@ RSpec.describe 'FormData "formdata" event, USV conversion, _charset_' do
         return [a, b, i, j].map((c) => c.form && c.form.id);
       })()
     JS
-    expect(got).to eq(['f', nil, 'f', 'g'])
+    expect(got).to eq([nil, nil, nil, 'g'])
   end
 
   it 'gives a hidden _charset_ control the UTF-8 encoding name' do

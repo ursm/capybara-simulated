@@ -155,4 +155,38 @@ RSpec.describe 'Selection bindings' do
     session.find(:css, '#i').send_keys(:home)
     expect(session.evaluate_script('globalThis.__seen')).to eq(1)
   end
+
+  # (…what the members make of the range it has already: Chrome and Firefox)
+  it 'fires no selectionchange as it is set to where it is' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><p id=p>a<b>b</b></p>']] })
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], s = getSelection();
+      let count = 0;
+      document.addEventListener('selectionchange', () => { count++; });
+      const told = async (change) => { const before = count; change(); await new Promise((r) => setTimeout(r, 0)); return count - before; };
+      (async () => {
+        const all = [];
+        for (const change of [
+          () => s.setBaseAndExtent(p, 0, p, 1), () => s.setBaseAndExtent(p, 0, p, 1), () => s.setBaseAndExtent(p, 1, p, 0),
+          () => s.selectAllChildren(p), () => s.selectAllChildren(p), () => s.collapseToEnd(), () => s.collapseToEnd()
+        ]) all.push(await told(change));
+        done(all);
+      })();
+    JS
+    expect(got).to eq([1, 0, 1, 1, 0, 1, 0])
+  end
+
+  it "contains no child of a host's that no slot takes" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><div id=w><div id=h><i id=a slot=s>a</i><i id=b>b</i></div></div>']] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        h.attachShadow({mode: 'open'}).innerHTML = '<slot name=s></slot>';
+        getSelection().selectAllChildren(w);
+        return [h, a, a.firstChild, b, b.firstChild].map((n) => getSelection().containsNode(n));
+      })()
+    JS
+    expect(got).to eq([true, true, true, false, false])
+  end
 end

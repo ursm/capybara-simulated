@@ -19,6 +19,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "updateSelectedContent", update_selected_content);
     crate::dom::register(scope, ns, "takeSelectedContentUpdates", take_selected_content_updates);
     crate::dom::register(scope, ns, "selectRun", select_run);
+    crate::dom::register(scope, ns, "selectChanged", select_changed);
     crate::dom::register(scope, ns, "selectFinalize", select_finalize);
     crate::dom::register(scope, ns, "selectConnected", select_connected);
     crate::dom::register(scope, ns, "selectedContentConnected", selected_content_connected);
@@ -140,6 +141,22 @@ fn select_run(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let just = nid_arg(scope, &args, 1);
     let defer = args.get(2).is_true();
     let reconciled = select.and_then(|s| run(realm(scope, cid), s, just, defer));
+    answer(scope, cid, reconciled.as_slice(), &mut rv);
+}
+
+// __dom.selectChanged(element) -> the same (`run`) of the select an attribute of `element` — the select itself, or an option
+// or an optgroup in it — bears on, its display size or an option's disabledness another now: a drop-down box with no option
+// selected has its first one not disabled, and one no longer `multiple` keeps the first of those selected. An empty list for
+// an element in no select.
+fn select_changed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let element = nid_arg(scope, &args, 0);
+    let arena = realm(scope, cid);
+    let select = element.and_then(|e| arena.element_ancestor(e, &web_atoms::ns!(html), "select", true));
+    let reconciled = select.and_then(|s| {
+        let first = arena.first_selected_option(s);
+        run(arena, s, first, false)
+    });
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 

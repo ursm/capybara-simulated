@@ -764,10 +764,12 @@ def handle(handler_path, method, url, headers, doc_root, body):
     if response.writer.used:
         raw = bytes(response.writer.body)
         if (response.writer.status is None and not response.writer.headers
-                and raw[:5] == b'HTTP/'):
+                and (raw[:5] == b'HTTP/' or not raw)):
             # A handler that wrote a COMPLETE raw HTTP response via writer.write
             # (echo-method.py) — status line + headers + blank line + body, bypassing
-            # wptserve's framing. Parse it the way serve_asis parses a `.asis` file.
+            # wptserve's framing. Parse it the way serve_asis parses a `.asis` file. One that wrote
+            # nothing at all closed the connection with no response, a network error as well
+            # (serve-custom-response.py's `network-error`).
             status, status_reason, hdrs, out_body = _parse_raw_http(raw)
         else:
             status = response.writer.status if response.writer.status is not None else _status_code(response.status)

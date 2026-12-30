@@ -58,7 +58,7 @@ struct XhrState {
     timing_start: f64,
     aborted: bool,
     response_type: usize,
-    override_mime: Option<(String, Option<String>)>,
+    override_mime: Option<crate::mime::MimeType>,
     status: u32,
     status_text: Vec<u16>,
     response_url: Vec<u16>,
@@ -496,7 +496,7 @@ fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
 }
 
-// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label, document, ascii]`: XHR "get a final MIME type" and "get a final
+// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label, document, ascii, blobType]`: XHR "get a final MIME type" and "get a final
 // encoding", as the body is first read (from LOADING, when overrideMimeType() can no longer change them) — the override's type
 // over the one the response's `Content-Type` gives (Fetch "extract a MIME type"), `text/xml` where it gives none (an
 // empty one, `bogus`, `application`), so it parses as XML (responsexml-media-type); whether that is an XML MIME type;
@@ -504,20 +504,22 @@ fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // encoding — whether it reads ASCII as ASCII (`ascii`: UTF-16 doesn't); and whether it has a document response ("set a document response"): where its response type is `document`, of
 // an HTML or XML MIME type, or the default one, of an XML one alone (any other — text/plain — a null document:
 // responsexml-invalid-type; an HTML response under '' leaves responseXML null — a Turbo / AJAX HTML fetch pays no parse it
-// won't read).
+// won't read);
+// and a blob response's type: the override whole, its parameters with it (the text, and Firefox 162: Chrome 159 leaves them
+// out), but the response's essence alone, as both have it.
 fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let content_type = args.get(1).to_rust_string_lossy(scope);
     let Some(s) = state(scope, args.get(0)) else { return };
     let response = crate::mime::extract(&content_type);
     let s = s.borrow();
-    let (overridden, override_charset) = match &s.override_mime {
-        Some((essence, charset)) => (Some(essence.clone()), charset.clone()),
-        None => (None, None),
-    };
-    let mime = overridden.or_else(|| response.as_ref().map(|r| r.essence.clone())).unwrap_or_else(|| "text/xml".into());
-    let is_xml = crate::mime::is_xml(&mime);
+    let charset = |m: Option<&crate::mime::MimeType>| m.and_then(|m| m.parameters.iter().find(|(n, _)| n == "charset").map(|(_, v)| v.clone()));
+    let override_charset = charset(s.override_mime.as_ref());
+    let given = s.override_mime.as_ref().or(response.as_ref());
+    let essence = given.map_or("text/xml", |m| m.essence.as_str());
+    let blob_type = s.override_mime.as_ref().map_or_else(|| essence.to_owned(), crate::mime::serialize);
+    let is_xml = crate::mime::is_xml(essence);
     let document = match RESPONSE_TYPES[s.response_type] {
-        "document" => is_xml || mime == "text/html",
+        "document" => is_xml || essence == "text/html",
         "" => is_xml,
         _ => false,
     };
@@ -525,15 +527,15 @@ fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     // so an XML response's own declaration decides: Chrome reads `charset=""` and `charset=bogus` so)
     let label = override_charset
         .filter(|c| !c.is_empty())
-        .or_else(|| response.as_ref().and_then(|r| r.parameters.iter().find(|(n, _)| n == "charset").map(|(_, v)| v.clone())))
+        .or_else(|| charset(response.as_ref()))
         .filter(|l| encoding_rs::Encoding::for_label(l.as_bytes()).is_some());
     let ascii = label.as_ref().and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes())).is_none_or(|e| e.is_ascii_compatible());
-    let mime_value = v8::String::new(scope, &mime).map_or_else(|| v8::undefined(scope).into(), Into::into);
+    let [essence, blob_type] = [essence, &blob_type].map(|t| v8::String::new(scope, t).map_or_else(|| v8::undefined(scope).into(), Into::into));
     let label_value: v8::Local<'_, v8::Value> = match label.and_then(|l| v8::String::new(scope, &l)) {
         Some(l) => l.into(),
         None => v8::null(scope).into(),
     };
-    let items = [mime_value, v8::Boolean::new(scope, is_xml).into(), label_value, v8::Boolean::new(scope, document).into(), v8::Boolean::new(scope, ascii).into()];
+    let items = [essence, v8::Boolean::new(scope, is_xml).into(), label_value, v8::Boolean::new(scope, document).into(), v8::Boolean::new(scope, ascii).into(), blob_type];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -771,8 +773,8 @@ fn set_response_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 }
 
 // __dom.xhrOverrideMimeType(state, mime) -> whether the override MIME type was set (XHR `overrideMimeType()`): `mime`
-// parsed — application/octet-stream for one that does not parse, a `charset` of it dropped with it — its essence the
-// final MIME type's and its charset, given, the final encoding's (`final_op`); not once the response is LOADING or DONE
+// parsed — application/octet-stream for one that does not parse, a `charset` of it dropped with it — the final MIME
+// type and its charset, given, the final encoding's (`final_op`); not once the response is LOADING or DONE
 // (InvalidStateError). It survives open().
 fn override_mime_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let mime = args.get(1).to_rust_string_lossy(scope);
@@ -784,15 +786,9 @@ fn override_mime_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     s.override_mime = Some(override_mime(&mime));
     rv.set_bool(true);
 }
-// …`mime` parsed so: `(essence, charset)`.
-fn override_mime(mime: &str) -> (String, Option<String>) {
-    match crate::mime::parse(mime) {
-        Some(m) => {
-            let charset = m.parameters.into_iter().find(|(n, _)| n == "charset").map(|(_, v)| v);
-            (m.essence, charset)
-        }
-        None => ("application/octet-stream".to_owned(), None),
-    }
+// …`mime` parsed so.
+fn override_mime(mime: &str) -> crate::mime::MimeType {
+    crate::mime::parse(mime).unwrap_or_else(|| crate::mime::MimeType { essence: "application/octet-stream".to_owned(), parameters: Vec::new() })
 }
 
 #[cfg(test)]
@@ -838,12 +834,13 @@ mod tests {
         assert_eq!(steps(&mut s, id), vec![ev(EV_READYSTATECHANGE, false, 0), ev(EV_ABORT, false, 0)]);
     }
 
-    // overrideMimeType's argument parsed: its essence and charset, application/octet-stream with none for one that does
+    // overrideMimeType's argument parsed: application/octet-stream with no parameter for one that does
     // not parse (a `charset` on it dropped).
     #[test]
     fn an_override_mime_type_is_parsed_and_falls_back_to_octet_stream() {
-        assert_eq!(override_mime("Text/HTML;Charset=\"Shift_JIS\""), ("text/html".to_owned(), Some("Shift_JIS".to_owned())));
-        assert_eq!(override_mime("text/plain"), ("text/plain".to_owned(), None));
-        assert_eq!(override_mime("bogus;charset=utf-8"), ("application/octet-stream".to_owned(), None));
+        let parsed = |mime| crate::mime::serialize(&override_mime(mime));
+        assert_eq!(parsed("Text/HTML;Charset=\"Shift_JIS\""), "text/html;charset=Shift_JIS");
+        assert_eq!(parsed("text/plain"), "text/plain");
+        assert_eq!(parsed("bogus;charset=utf-8"), "application/octet-stream");
     }
 }

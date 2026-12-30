@@ -541,7 +541,7 @@ impl RealmArena {
     }
 
     // A `<select>`'s valueMissing: nothing selected — or, for a drop-down box,
-    // only its placeholder label option (an empty-valued first option, a child of the select).
+    // only its placeholder label option (an empty-valued first option, in no optgroup).
     fn select_suffers_value_missing(&self, id: NodeId) -> bool {
         let options = self.list_of_options(id);
         let selected: Vec<NodeId> = options.iter().copied().filter(|&o| self.is_selected(o)).collect();
@@ -551,7 +551,7 @@ impl RealmArena {
         let placeholder = options
             .first()
             .copied()
-            .filter(|&o| self.parent_of(o) == Some(id) && self.option_value(o).is_empty());
+            .filter(|&o| self.option_value(o).is_empty() && self.element_ancestor(o, &web_atoms::ns!(html), "optgroup", false).is_none_or(|g| !self.shadow_including_ancestor(id, g)));
         selected.is_empty() || (selected.len() == 1 && Some(selected[0]) == placeholder)
     }
     // The select's list of options: its option descendants in tree order past transparent wrappers, an optgroup's
@@ -564,6 +564,14 @@ impl RealmArena {
             false
         });
         out
+    }
+    pub(crate) fn first_selected_option(&self, select: NodeId) -> Option<NodeId> {
+        let mut first = None;
+        self.find_option(select, false, &mut |o| {
+            first = self.is_selected(o).then_some(o);
+            first.is_some()
+        });
+        first
     }
     // …its options in order until `found` says one is the one wanted: whether one was.
     fn find_option(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId) -> bool) -> bool {
@@ -724,6 +732,26 @@ impl RealmArena {
             }
         }
         (0..options.len()).filter(|&i| state[i] != before[i]).map(|i| (options[i], state[i])).collect()
+    }
+    // …and whether `item`'s — an option's, an optgroup's — being disabled or no longer can change what it leaves: where it
+    // is in a drop-down box with no option selected. (…a selected one is most often the one found last: `last_selected`,
+    // so that a page which enables a select's options one after another doesn't look through them for each: rule 3)
+    pub(crate) fn disabling_runs_selectedness(&self, item: NodeId) -> bool {
+        let Some(select) = self.element_ancestor(item, &web_atoms::ns!(html), "select", false) else { return false };
+        if self.is_list_box(select) {
+            return false;
+        }
+        let listed = |option: NodeId| {
+            let parent = self.parent_of(option);
+            parent == Some(select) || parent.is_some_and(|p| self.parent_of(p) == Some(select) && self.get(p).is_some_and(|n| n.is_html_named("optgroup")))
+        };
+        let mut found = self.last_selected.borrow_mut();
+        if found.get(&select).is_some_and(|&option| self.is_selected(option) && listed(option)) {
+            return false;
+        }
+        let Some(option) = self.first_selected_option(select) else { return true };
+        found.insert(select, option);
+        false
     }
     // …and whether `option`'s insertion into `select`'s list of options can change what it leaves (HTML's option
     // insertion steps run it): not where the option is not selected and the select is a list box, or has a selected
@@ -1882,6 +1910,29 @@ mod form_tests {
         let dirty = html(&mut arena, None, "option", &["selected"]);
         arena.get_mut_quietly(dirty).unwrap().state = STATE_SELECTED_DIRTY;
         assert_eq!(arena.option_initialised(dirty), STATE_SELECTED_DIRTY | STATE_SELECTED_INIT);
+    }
+
+    // The options of two selects disabled in turn: each select's selected one is known from the first time it was found.
+    #[test]
+    fn the_selected_option_last_found_in_each_select() {
+        let mut arena = RealmArena::default();
+        let selects: Vec<[NodeId; 3]> = (0..2)
+            .map(|_| {
+                let select = html(&mut arena, None, "select", &[]);
+                let other = html(&mut arena, Some(select), "option", &[]);
+                let selected = html(&mut arena, Some(select), "option", &["selected"]);
+                arena.set_state(selected, STATE_SELECTED);
+                [select, other, selected]
+            })
+            .collect();
+        for &[_, other, _] in &selects {
+            assert!(!arena.disabling_runs_selectedness(other));
+        }
+        for [select, other, selected] in selects {
+            assert_eq!(arena.last_selected.borrow().get(&select), Some(&selected));
+            arena.set_state(selected, 0);
+            assert!(arena.disabling_runs_selectedness(other));
+        }
     }
 
     #[test]

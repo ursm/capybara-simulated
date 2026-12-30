@@ -26,14 +26,20 @@ impl Terms<'_> {
     }
     // Whether `node` has the `value` a command is to give it: its effective value that — a font size only what a `<font>` says,
     // or, with styles asked for (`css`), an inline element's style: not what the style of its block or the page makes of it
-    // (`fontSize` 5 puts a `<font>` in an `<h2>`, as large already: Chrome, Firefox; the draft leaves it).
+    // (`fontSize` 5 puts a `<font>` in an `<h2>`, as large already, and 3 under a `font-size: 16px`: Chrome, Firefox; the draft
+    // leaves it). But text nothing gives a size is of size 3: the draft, and Chrome — Firefox puts a `<font>` on it too.
     fn has_value(&mut self, node: NodeId, style: Style, value: Option<&str>, css: bool) -> bool {
-        if style == Style::Size && value.is_some() {
-            return self.nearest_specified(node, style).is_some_and(|(says, said)| {
-                (self.font_size(says).is_some() || css && self.is_inline(says)) && self.loosely_equivalent(style, Some(&said), value)
-            });
+        if style != Style::Size || value.is_none() {
+            return self.effectively_has(node, style, value);
         }
-        self.effectively_has(node, style, value)
+        let said = self.nearest_specified(node, style).is_some_and(|(says, said)| {
+            (self.font_size(says).is_some() || css && self.is_inline(says)) && self.loosely_equivalent(style, Some(&said), value)
+        });
+        said || self.effectively_has(node, style, value) && self.has_default_font_size(node)
+    }
+    fn has_default_font_size(&self, node: NodeId) -> bool {
+        let element = Some(node).filter(|&n| self.arena.is_element(n)).or_else(|| self.arena.parent_of(node));
+        element.is_some_and(|element| self.engine.has_default_font_size(self.arena, element))
     }
     fn effectively_has(&mut self, node: NodeId, style: Style, value: Option<&str>) -> bool {
         let effective = self.effective_value(node, style);

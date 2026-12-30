@@ -87,4 +87,10 @@ RSpec.describe 'ruby' do
     expect([line, second]).to eq([[[0, 27], [20, 53]], [[0, 27], [60, 93]]])
     expect([letter, rest]).to eq([[[0, 13], [30, 53]], [[0, 27], [20, 93]]])
   end
+
+  it 'computes the size a base and an annotation declare, which size neither' do
+    session = visit('<ruby><rb id=b style="width: 50px; height: 20%">x</rb><rt id=t style="width: 3em; font-size: 10px">y</rt></ruby>')
+    got = session.evaluate_script('[getComputedStyle(t).width, getComputedStyle(t).height]')
+    expect(got).to eq(%w[30px auto])
+  end
 end

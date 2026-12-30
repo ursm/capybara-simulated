@@ -1,9 +1,9 @@
 // A document's bytes, decoded as HTML's "encoding sniffing algorithm" decides (HTML §13.2.3.2): a BOM, else the
-// transport layer's charset (the Content-Type), else what the document declares — an HTML document a `<meta charset>`
-// in its first 1024 bytes ("prescan a byte stream to determine its encoding"), an XML one its XML declaration's
-// `encoding` — else, for an HTML document in a frame, its PARENT's encoding, else the default: windows-1252 for an HTML
-// document, UTF-8 for an XML one. Decoded by encoding_rs, every encoding the Encoding Standard has, as the document's
-// realm loads it (`loadDocument`), where its parent is at hand.
+// transport layer's charset (the Content-Type) — but a JSON document is UTF-8 whatever that says (RFC 8259 §8.1) — else what
+// the document declares — an HTML document a `<meta charset>` in its first 1024 bytes ("prescan a byte stream to determine its
+// encoding"), an XML one its XML declaration's `encoding` — else, for an HTML document in a frame, its PARENT's encoding, else
+// the default: windows-1252 for an HTML document, UTF-8 for an XML one. Decoded by encoding_rs, every encoding the Encoding
+// Standard has, as the document's realm loads it (`loadDocument`), where its parent is at hand.
 
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252, X_USER_DEFINED};
 
@@ -53,6 +53,9 @@ fn sniff(bytes: &[u8], content_type: &str, reading: Reading) -> &'static Encodin
     // (…a BOM decides it, whatever else is declared — `decode` takes it off, and follows it)
     if let Some((encoding, _)) = Encoding::for_bom(bytes) {
         return encoding;
+    }
+    if matches!(reading, Reading::Navigation(_)) && crate::mime::is_json(&crate::mime::essence_of(content_type)) {
+        return UTF_8;
     }
     if let Some(encoding) = charset_of_content_type(content_type) {
         return encoding;

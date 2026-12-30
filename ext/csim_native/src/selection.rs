@@ -175,6 +175,8 @@ const EMPTY: u32 = 2;
 const DOCTYPE: u32 = 3;
 const OFFSET: u32 = 4;
 const NOT_FOUND: u32 = 5;
+// (…a change to where the selection was already: a new range, but no `selectionchange` — Chrome and Firefox)
+const UNMOVED: u32 = 6;
 
 // A point: its node's object, the node, the offset.
 type Point<'s> = (v8::Local<'s, v8::Object>, NodeId, u32);
@@ -384,11 +386,14 @@ fn in_document(arena: &RealmArena, sel: &SelectionHandle, nid: NodeId) -> bool {
 // `fresh`, a range the bindings made for the change, from `start` to `end` (collapsed at `start` without one) — the
 // selection's now, selected in `direction`.
 fn select_new(scope: &mut v8::PinScope<'_, '_>, sel: &SelectionHandle, fresh: v8::Local<'_, v8::Object>, start: Point<'_>, end: Option<Point<'_>>, direction: u8) -> u32 {
+    let to = [(start.1, start.2), end.map_or((start.1, start.2), |e| (e.1, e.2))];
+    let held = sel.range(scope).and_then(|range| points(scope, range.into()));
+    let unmoved = held == Some(to) && (sel.direction.get() == BACKWARD) == (direction == BACKWARD);
     if !set_points(scope, fresh.into(), start, end) {
         return IGNORED;
     }
     sel.select(scope, Some(fresh), direction);
-    CHANGED
+    if unmoved { UNMOVED } else { CHANGED }
 }
 // …from one point to another, whichever comes first, in their direction — collapsed at `to` where they are in
 // different trees (setBaseAndExtent: at its anchor, `from`; extend: at its new focus, `to`).
@@ -520,14 +525,19 @@ fn selection_remove_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 
 // __dom.selectionContains(selection, nid, allowPartialContainment) -> whether the range holds all of the node — starts
 // at or before its first boundary point, (node, 0), and ends at or after its last, (node, length) — or, allowing partial
-// containment, any of it; false where the node is in another tree than the range.
+// containment, any of it; false where the node is in another tree than the range, or in a child of a shadow host that no
+// slot takes or of a slot that has another assigned, which no selection shows (Chrome and Firefox).
 fn selection_contains(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(nid)) = (handle(scope, args.get(0)), nid_arg(scope, &args, 1)) else { return };
     let partial = args.get(2).boolean_value(scope);
     let cid = realm_id(scope);
     let Some(s) = selected(scope, cid, sel).filter(|s| s.counted) else { return rv.set_bool(false) };
     let arena = realm(scope, cid);
-    if arena.root_of(nid) != arena.root_of(s.start.0) {
+    let unslotted = |id: NodeId| {
+        let parent = arena.parent_of(id).and_then(|p| arena.get(p));
+        parent.is_some_and(|p| p.shadow_root.is_some() && crate::event_path::assigned_slot(arena, id).is_none() || !p.assigned.is_empty())
+    };
+    if arena.root_of(nid) != arena.root_of(s.start.0) || std::iter::successors(Some(nid), |&id| arena.parent_of(id)).any(unslotted) {
         return rv.set_bool(false);
     }
     let length = node_length(arena, nid);

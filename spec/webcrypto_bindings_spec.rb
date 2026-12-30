@@ -202,4 +202,23 @@ RSpec.describe 'Web Crypto bindings' do
       ['DataError'] * 5
     ])
   end
+
+  # (…the names of a WICG draft both engines know: `raw-secret` of a secret key, `raw-public` of a public one)
+  it 'takes the names of a raw key for its kind' do
+    got = run(<<~JS)
+      const s = crypto.subtle, t = (p) => p.then((x) => x.byteLength ?? x.type, (e) => e.name);
+      const aes = await s.importKey('raw-secret', new Uint8Array(16), 'AES-GCM', true, ['encrypt']);
+      const ec = await s.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign']);
+      const exported = await s.exportKey('raw-public', ec.publicKey);
+      return [
+        await t(s.exportKey('raw-secret', aes)),
+        await t(s.exportKey('raw-public', aes)),
+        exported.byteLength,
+        await t(s.importKey('raw-public', exported, {name: 'ECDSA', namedCurve: 'P-256'}, true, ['verify'])),
+        await t(s.exportKey('raw-secret', ec.publicKey)),
+        await t(s.importKey('raw-secret', new Uint8Array(16), 'HKDF', false, ['deriveBits']))
+      ];
+    JS
+    expect(got).to eq([16, 'NotSupportedError', 65, 'public', 'NotSupportedError', 'secret'])
+  end
 end

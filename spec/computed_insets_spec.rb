@@ -123,14 +123,17 @@ RSpec.describe 'the resolved value of an inset' do
       .to eq(['30px', '0px', '-30px', '0px'])
   end
 
-  # A non-atomic INLINE box resolves a LENGTH inset but not a percentage one — and the axes decide
-  # separately, so `top: 10%; left: 5px` answers a percentage down and a used offset across.
-  it 'resolves a length but not a percentage on an inline box' do
+  # A non-atomic INLINE box resolves its insets as a block does, a percentage of its containing block's size — which is
+  # the block container's round it, whatever inline boxes are between.
+  it 'resolves a length and a percentage on an inline box' do
     inline = '<p style="width:200px;height:100px">aaa <span id="t">bbb</span></p>'
     expect(insets('#t { position: relative; top: 10%; left: 5px }', inline))
-      .to eq(['10%', '-5px', 'auto', '5px'])
+      .to eq(['10px', '-5px', '-10px', '5px'])
     expect(insets('#t { position: relative; top: 7px; left: 5px }', inline))
       .to eq(['7px', '-5px', '-7px', '5px'])
+    nested = '<p style="width:200px;height:100px">a <i style="padding:3px">b <span id="t">c</span></i></p>'
+    expect(insets('#t { position: relative; top: 10%; right: 10% }', nested))
+      .to eq(['10px', '20px', '-10px', '-20px'])
   end
 
   # A percentage padding on the PARENT resolves against the parent's own containing block, not its

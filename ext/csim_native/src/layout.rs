@@ -475,6 +475,9 @@ pub(crate) struct Input {
     // initial containing block's where that is not definite (CSS Writing Modes 4 §7.3.1) — written into the record so a
     // kept measure is keyed on it. NaN on every other box, and on a root not yet resolved.
     pub(crate) orth_room: f64,
+    // The room an orthogonal flow root in this box has along its height (`block_room`) by the bounds it declares, where this
+    // record has others (`with_height_bounds`), infinite for none. NaN on every other.
+    pub(crate) bounded_room: f64,
     // The horizontal EDGES with NO percentage basis — padding + border (`decl_edges_x`) and the margins
     // (`decl_margin_x`, `auto` counted as 0) as an INTRINSIC measure reads them, a percentage resolving to
     // nothing. The record's own `pl`/`pr`/`ml`/`mr` are cbW-resolved, which is the right
@@ -779,7 +782,7 @@ impl InlineBox {
 pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, bounded_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -893,6 +896,7 @@ impl Input {
             && wm.bit_eq(&o.wm)
             && central_lines.bit_eq(&o.central_lines)
             && orth_room.bit_eq(&o.orth_room)
+            && bounded_room.bit_eq(&o.bounded_room)
             && decl_edges_x.bit_eq(&o.decl_edges_x)
             && decl_edges_y.bit_eq(&o.decl_edges_y)
             && decl_margin_x.bit_eq(&o.decl_margin_x)
@@ -1166,6 +1170,23 @@ impl Input {
         n.height = n.declared_height(h);
         n.item_auto_height = false;
         n
+    }
+    // Whether it has a `min-height` or a `max-height`.
+    fn height_bounded(&self) -> bool {
+        self.min_h > 0.0 || !is_auto(self.max_h) || self.height_bound_kw != [0; 2]
+    }
+    // This record with `min_h` and `max_h` for its bounds, which leave the orthogonal flow roots in it the room its own do —
+    // and with neither (…an `auto` minimum left as it is).
+    fn with_height_bounds(self, min_h: f64, max_h: f64) -> Input {
+        let bounded_room = match self.block_room(f64::NAN) {
+            _ if self.orthogonal => self.bounded_room,
+            room if room.is_nan() => f64::INFINITY,
+            room => room,
+        };
+        Input { min_h, max_h, height_bound_kw: [0; 2], bounded_room, ..self }
+    }
+    fn without_height_bounds(self) -> Input {
+        self.with_height_bounds(if is_auto(self.min_h) { self.min_h } else { 0.0 }, f64::NAN)
     }
     // The border-box height this record comes to where it is laid out at `h`.
     fn height_at(&self, h: f64) -> f64 {
@@ -1541,8 +1562,14 @@ impl Input {
     // (`orthogonal_room`). A percentage is not fixed (Chrome and Firefox). (KNOWN GAP: "the nearest ancestor scrollport's
     // inner size" is not among them.)
     fn block_room(&self, h: f64) -> f64 {
+        if h.is_finite() {
+            return h;
+        }
+        if !self.bounded_room.is_nan() {
+            return if self.bounded_room.is_finite() { self.bounded_room } else { f64::NAN };
+        }
         let fixed = |v: f64, k: usize| (v.is_finite() && !self.pct_size(4 + k) && !self.content_height_bound(k)).then(|| (self.border_height(v) - self.edges_y()).max(0.0));
-        let Some(most) = fixed(self.max_h, 1).filter(|_| !h.is_finite()) else { return h };
+        let Some(most) = fixed(self.max_h, 1) else { return h };
         let icb = ICB.with(Cell::get)[usize::from(!crate::writing_modes::is_vertical(self.wm))];
         most.max(fixed(self.min_h, 0).unwrap_or(0.0)).min(icb)
     }
@@ -9665,15 +9692,16 @@ fn flex_row_sizes(
         let edges = k.edges_x();
         let extra = if k.border_box { 0.0 } else { edges };
         let basis = k.flex_basis_at(content_w);
+        // (…no less than its edges, whatever `box-sizing` counts in it)
         base[p] = if !is_auto(basis) {
-            basis + extra
+            (basis + extra).max(edges)
         } else if matches!(k.flex_basis_kw, 2 | 3 | 4) {
             content_based[p] = true;
             let kw = k.flex_basis_kw - 1;
             let (min, max) = undeclared_widths(c, kw, inputs, runs, run_texts, grids, children)?;
             keyword_width(kw, min, max, content_w - Input::m(k.ml) - Input::m(k.mr), edges - k.decl_edges_x)
         } else if k.flex_basis_kw != 1 && !is_auto(k.width) {
-            k.width + extra
+            (k.width + extra).max(edges)
         } else if k.replaced {
             content_based[p] = true;
             replaced_own_width(&k, Some((content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0)))?
@@ -9683,14 +9711,21 @@ fn flex_row_sizes(
             // padding resolves against nothing in an intrinsic measure but against this container's content width
             // in the item's box. `flex-basis: content` looks PAST a declared width, which only `undeclared_widths` does
             // (`intrinsic_widths` would pin the base to it).
-            // (…through its preferred aspect ratio where its height is definite, §9.2 step 3 B)
-            if let Some(w) = ratio_width(&k).filter(|_| k.flex_basis_kw == 1) {
+            // (…its min and max set aside, which clamp its hypothetical size alone; and through its preferred aspect ratio
+            // where its height is definite, §9.2 step 3 B — but a table's, no narrower than its columns)
+            let bounded = !is_auto(k.max_w) || k.min_w > 0.0 || k.bound_kw != [0; 2];
+            let ratio = ratio_width(&k).filter(|_| k.flex_basis_kw == 1 || (bounded && k.display != DISPLAY_TABLE));
+            if let Some(w) = ratio {
                 content_based[p] = false;
                 w
             } else if k.flex_basis_kw == 1 {
                 undeclared_widths(c, 0, inputs, runs, run_texts, grids, children)?.1 + edges - k.decl_edges_x
             } else {
-                let (min, max) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
+                let (min, max) = if bounded {
+                    undeclared_widths(c, k.width_kw, inputs, runs, run_texts, grids, children)?
+                } else {
+                    intrinsic_widths(c, inputs, runs, run_texts, grids, children)?
+                };
                 let pct = edges - k.decl_edges_x;
                 if k.width_kw == 3 { keyword_width(3, min, max, (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0), pct) } else { max + pct }
             }
@@ -9699,8 +9734,12 @@ fn flex_row_sizes(
     // The automatic minimum (`min-width: auto`), measured at most once per item and only where the clamp can
     // ask for it. A content-based item's base is its own maximum, so its floor is asked only once its line SHRINKS; every
     // other auto-minimum item's floor is asked by its hypothetical size.
+    // (…a vertical item's `min-width: min-content`, a keyword of its block size, being what its ratio makes that)
     let floor_of = |p: usize, inputs: &[Cell<Input>]| -> Option<f64> {
         let (c, k) = (kids[p], inputs[kids[p]].get().outer());
+        if let Some(w) = ratio_width(&k).filter(|_| k.bound_kw[0] != 0) {
+            return Some(w);
+        }
         Some(if k.scrolls_x { k.edges_x() } else { automatic_min_width(c, &k, inputs, runs, run_texts, grids, children)? })
     };
     for &p in flow {
@@ -9721,7 +9760,7 @@ fn flex_row_sizes(
         if !is_auto(k.min_w) && k.min_w >= 0.0 {
             out = out.max(k.min_w + extra);
         }
-        out
+        out.max(k.edges_x())
     };
     // Lines are broken on the HYPOTHETICAL outer sizes (each base clamped). A content-based
     // item's hypothetical size is at least its base, so no unmeasured floor is consulted here.
@@ -9783,7 +9822,7 @@ fn flex_row_sizes(
 enum Relaid {
     // …at its auto height: that is what it came to, its contents standing as laid out otherwise;
     AtAuto,
-    // …at its flex base size, its own — a table's, its caption on top;
+    // …at its flex base size, its own — a table's within its bounds, its caption on top;
     AtBase { h: f64, own: bool },
     // …at the size it flexed to, its wrapper's, which may be its content's (`Input::height_is_own`);
     Flexed { h: f64, own: bool },
@@ -9792,14 +9831,15 @@ enum Relaid {
 }
 // An item's auto-height measure: the width it was asked at and its height there, whether that is no answer to a DEFINITE
 // question of the same height — its own min/max clamp moved it (`Box::clamped_h`), or a percentage height in it read the
-// indefinite basis as nothing (`INDEF_PCT_H_READS`: a flexed item's size is definite, §9.8) — and whether its contents
-// stand as that measure lays them out.
+// indefinite basis as nothing (`INDEF_PCT_H_READS`: a flexed item's size is definite, §9.8) — whether its contents
+// stand as that measure lays them out, and what of a table's height is its captions', which its min and max leave out.
 #[derive(Clone, Copy)]
 struct Measure {
     w: f64,
     h: f64,
     stale: bool,
     stands: bool,
+    captions: f64,
 }
 
 // A flex COLUMN's main size: its content height where that is `definite` — a declared or imposed one, not that of a column
@@ -9897,8 +9937,8 @@ fn flex_column_sizes(
     }
     // The width a replaced item or one of a preferred aspect ratio has whatever height it declares: the one it is stretched
     // to or declares, else the one its content gives it…
-    let own_width = |p: usize, width: &Vec<f64>| -> Option<f64> {
-        let (c, k) = (kids[p], item(p));
+    let own_width = |p: usize, k: Input, width: &Vec<f64>| -> Option<f64> {
+        let c = kids[p];
         if k.flex_stretch && !multiline || !k.replaced && !is_auto(k.width) {
             return Some(width[p]);
         }
@@ -9911,36 +9951,50 @@ fn flex_column_sizes(
         held.hold(c, inputs[c].get().with_outer_height(MEASURE_AUTO_HEIGHT));
         Some(used_width(&own, shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?))
     };
-    // …and its height at that, by its ratio (§9.2 step 3 B).
-    let own_height = |p: usize, width: &Vec<f64>| -> Option<f64> {
-        let own = item(p).with_imposed_height(MEASURE_AUTO_HEIGHT);
-        let w = own_width(p, width)?;
+    // …and its height at that, by its ratio (§9.2 step 3 B) — each as the record `k` has it, the item's or one with its bounds
+    // set aside.
+    let own_height = |p: usize, k: Input, width: &Vec<f64>| -> Option<f64> {
+        let own = k.with_imposed_height(MEASURE_AUTO_HEIGHT);
+        let w = own_width(p, k, width)?;
         if own.replaced { Some(replaced_height(&own, w)) } else { own.ratio_height(w) }
     };
+    // Whether the column may flex its items, so that what their base sizes are past their bounds tells (…where it has no room
+    // to share, an item is as tall as those leave its content, which it is laid out at once as).
+    let flexes = height_definite || !is_auto(floor) || !is_auto(cap);
     // The content height of item `p` at its current width, measured at most once (its auto height, the
-    // declared one set aside — MEASURE_AUTO_HEIGHT), memoised in `measured`.
+    // declared one set aside — MEASURE_AUTO_HEIGHT — and its bounds, which clamp its hypothetical size alone, §9.2 step 3),
+    // memoised in `measured`.
     let mut measured: Vec<Option<Measure>> = vec![None; cnt];
     let measure_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, boxes: &mut [Box]| -> Option<f64> {
         if measured[p].is_none() {
             let c = kids[p];
             let k = item(p);
-            let w = if k.aspect > 0.0 && (!k.flex_stretch || multiline) { own_width(p, width)? } else { width[p] };
+            let w = if k.aspect > 0.0 && (!k.flex_stretch || multiline) { own_width(p, k, width)? } else { width[p] };
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
+            let mut held = Held::new(inputs);
+            if flexes && k.height_bounded() && !(k.aspect > 0.0) {
+                held.hold(c, inputs[c].get().through_outer(Input::without_height_bounds));
+            }
             let (_, stands) = measure_box(c, w, MEASURE_AUTO_HEIGHT, inputs, runs, run_texts, grids, children, boxes, failed);
             // (…except a table's, whose cells' percentages are of the rows it came to by itself)
             let read_indefinite = INDEF_PCT_H_READS.with(|n| n.get()) != reads && k.display != DISPLAY_TABLE;
-            measured[p] = Some(Measure { w, h: boxes[c].h, stale: boxes[c].clamped_h || read_indefinite, stands });
+            let captions = if k.display == DISPLAY_TABLE { table_captions(c, inputs, children).map(|cap| caption_height(cap, inputs, boxes)).sum() } else { 0.0 };
+            measured[p] = Some(Measure { w, h: boxes[c].h, stale: boxes[c].clamped_h || read_indefinite, stands, captions });
         }
         measured[p].map(|m| m.h)
     };
-    // The min-content and max-content INLINE sizes of an item whose lines run down the column, whatever height it declares —
+    // The min-content and max-content INLINE sizes of an item whose lines run down the column, whatever its height and bounds —
     // or the ones its ratio makes of the width it is stretched to, which one of a multi-line column has only with its line.
     let inline_sizes = |p: usize, width: &Vec<f64>| -> Widths {
         let (c, n) = (kids[p], inputs[kids[p]].get());
         let across = if n.aspect > 0.0 && item(p).flex_stretch && !multiline { n.with_imposed_height(width[p]) } else { n };
         let mut held = Held::new(inputs);
-        held.hold(c, Input { width: f64::NAN, decl_w: f64::NAN, width_kw: 0, ..across });
-        let (min, max) = frame_widths(c, inputs, runs, run_texts, grids, children)?;
+        // (…a least size it declares its automatic minimum's end all the same: one a ratio makes is no wider for its content)
+        let floored = is_auto(across.min_w);
+        let asked = Input { min_w: if floored { f64::NAN } else { 0.0 }, ..across.undeclared(0) };
+        held.hold(c, asked);
+        let key = IwMemo::key(&asked).wrapping_add(10 + floored as u64);
+        let (min, max) = remembered_widths(c, key, || intrinsic_widths_of(c, inputs, runs, run_texts, grids, children))?;
         Some((min + n.pct_edges_x(), max + n.pct_edges_x()))
     };
     // …and the keyword its flex basis takes of those, coded as `width_kw` and 0 for `content`.
@@ -9977,17 +10031,18 @@ fn flex_column_sizes(
         // (…an item whose lines run down the column has room there, whatever the column has: Chrome and Firefox)
         // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3 — and
         // `auto` in an inline size, which is of its content only to become definite)
+        // (…no less than its edges, whatever `box-sizing` counts in it)
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
-            basis + extra
-        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
-            // (…its min and max set aside, which clamp its hypothetical size alone, §9.2 step 3)
+            (basis + extra).max(k.least_height())
+        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() && !(k.replaced && is_auto(k.height) && k.height_bounded()) {
+            // (…its min and max set aside)
             if is_auto(k.height) { decl_h[p] } else { k.border_height(k.height).max(k.least_height()) }
         } else if inputs[kids[p]].get().orthogonal && !k.replaced && basis_keyword(p) != 3 {
             // (…§9.2 step 3 E: "treating a value of content as max-content", whatever room the column has)
             let (min, max) = inline_sizes(p, &width)?;
             if basis_keyword(p) == 1 { min } else { max }
         } else if k.replaced || k.aspect > 0.0 {
-            own_height(p, &width)?
+            own_height(p, if k.replaced { k.without_height_bounds() } else { k }, &width)?
         } else {
             base_measured[p] = true;
             measure_of(p, &width, &mut measured, boxes)?
@@ -9995,7 +10050,10 @@ fn flex_column_sizes(
     }
     // The height an item declares, as its automatic minimum is no more than that — but that of a ratio's `min-height:
     // min-content`, whose height is the one the ratio makes (Chrome and the text; Firefox caps it where the height is a length).
-    let caps_min = |p: usize| if matches!(item(p).height_bound_kw[0], 1..=3) { f64::NAN } else { decl_h[p] };
+    // (…nor that of a table, no shorter than its rows whatever it declares)
+    let table = |p: usize| item(p).display == DISPLAY_TABLE && !inputs[kids[p]].get().orthogonal;
+    let caps_min = |p: usize| if table(p) || matches!(item(p).height_bound_kw[0], 1..=3) { f64::NAN } else { decl_h[p] };
+    let has_floor = |p: usize| table(p) || item(p).has_automatic_min_h();
     // The automatic minimum: the item's min-content height (zero when it scrolls down), memoised in `auto_min`.
     let mut auto_min: Vec<Option<f64>> = vec![None; cnt];
     let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> Option<f64> {
@@ -10016,7 +10074,7 @@ fn flex_column_sizes(
                     // (…at the container's width where it is to be stretched to its line's, whatever that comes to)
                     replaced_height(&k.with_imposed_height(MEASURE_AUTO_HEIGHT), width[p])
                 } else {
-                    own_height(p, width)?
+                    own_height(p, k, width)?
                 };
                 // (…of a declared height, a compressible one's percentage against zero)
                 let declared = if k.compressible[1] && !is_auto(decl_h[p]) { compressed_height(&k, decl_h[p] - k.edges_y()) + k.edges_y() } else { caps_min(p) };
@@ -10031,7 +10089,12 @@ fn flex_column_sizes(
     // declared height binds on any line. Only a declared-height item at or above its declaration is measured
     // lazily, where a line SHRINKS it, so a column of fixed-height rows costs one layout per item.
     for &p in flow {
-        if item(p).has_automatic_min_h() {
+        // (…and by a bound that is its content's height, whatever its base is)
+        let k = item(p);
+        if [k.min_h, k.max_h].into_iter().enumerate().any(|(side, v)| is_auto(v) && k.content_height_bound(side)) {
+            measure_of(p, &width, &mut measured, boxes)?;
+        }
+        if has_floor(p) {
             let known = if base_measured[p] { measured[p].map(|m| m.h) } else { Some(caps_min(p)).filter(|&h| !is_auto(h)) };
             if known.map_or(true, |kn| base[p] < kn) {
                 auto_min_of(p, &width, &mut measured, &mut auto_min, boxes)?;
@@ -10041,20 +10104,33 @@ fn flex_column_sizes(
     let clamp_with = |floors: &Vec<Option<f64>>, measured: &Vec<Option<Measure>>, p: usize, size: f64| -> f64 {
         let k = item(p);
         let mut out = size;
-        if k.has_automatic_min_h() {
+        let mut rows = 0.0;
+        if has_floor(p) {
             let known = if base_measured[p] { measured[p].map(|m| m.h) } else { Some(caps_min(p)).filter(|&h| !is_auto(h)) };
             if known.map_or(true, |kn| size < kn) {
                 out = out.max(floors[p].unwrap_or(0.0));
             }
+            if table(p) {
+                rows = known.or(floors[p]).unwrap_or(0.0);
+            }
         }
+        // (…a content keyword's the height it was measured at, but the one its lines' lengths have made of it already; and a
+        // table's `min-height` its grid's alone, its captions beside it: Firefox, and what the table is laid out at)
         let extra = if k.border_box { 0.0 } else { k.sized_edges_y() };
-        if !is_auto(k.max_h) && k.max_h >= 0.0 {
-            out = out.min(k.max_h + extra);
+        let bound = |side: usize, v: f64, beside: f64| match measured[p] {
+            Some(m) if is_auto(v) && k.content_height_bound(side) => m.h,
+            _ => v + extra + beside,
+        };
+        let least = bound(0, k.min_h, measured[p].map_or(0.0, |m| m.captions.max(0.0)));
+        let most = bound(1, k.max_h, 0.0);
+        if most >= 0.0 {
+            out = out.min(most);
         }
-        if !is_auto(k.min_h) && k.min_h >= 0.0 {
-            out = out.max(k.min_h + extra);
+        if least >= 0.0 {
+            out = out.max(least);
         }
-        out
+        // (…and a table no shorter than its rows, whatever its `max-height`)
+        out.max(k.least_height()).max(rows)
     };
     // A base-measured item's hypothetical size is at least its base, a declared one's is its declaration:
     // no unmeasured floor is consulted by the line breaker.
@@ -10117,7 +10193,7 @@ fn flex_column_sizes(
         let mut floors = auto_min.clone();
         if shrinks {
             for &p in line {
-                if item(p).has_automatic_min_h() && floors[p].is_none() {
+                if has_floor(p) && floors[p].is_none() {
                     floors[p] = Some(auto_min_of(p, width, measured, auto_min, boxes)?);
                 }
             }
@@ -10136,23 +10212,36 @@ fn flex_column_sizes(
     };
     // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to (Chrome and
     // Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of itself at the
-    // height that makes, or a table of no height of its own at the one its caption and rows do: that width, and whether the
-    // height makes it.
+    // height that makes, or a table at the one its caption and rows do, where that is no size it has of its own (`sized`) and
+    // no more than its `max-height` (Chrome: past that it has the width of it) — that width, and whether the height makes it.
     let of_ratio = |p: usize| {
         let k = item(p);
         is_auto(k.width) && (k.aspect > 0.0 || (k.replaced && k.ratio))
+    };
+    // Whether an item has a main size of its own: a height it declares — a length only where its flex basis is `auto` — or a
+    // flex basis past 0 (Firefox; Chrome has a table of any the width of its ratio).
+    let sized = |p: usize| {
+        let k = item(p);
+        let basis = k.flex_basis_at(percentage_h);
+        let basis_auto = k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() && is_auto(basis);
+        k.height_kw != 0 || k.pct_h_decl || (basis_auto && !is_auto(k.height)) || (k.flex_basis_kw == 0 && basis > 0.0)
     };
     let reshaped = |p: usize, h: f64, width: &Vec<f64>, measured: &[Option<Measure>]| -> Option<Option<(f64, bool)>> {
         let (c, k) = (kids[p], item(p));
         if !of_ratio(p) || h == decl_h[p] {
             return Some(None);
         }
-        let as_is = k.display == DISPLAY_TABLE && k.height_kw == 0 && !k.pct_h_decl && measured[p].is_some_and(|m| m.h == h);
-        if as_is || own_height(p, width)? == h {
-            return Some(Some((ratio_floor(c, own_width(p, width)?, inputs, runs, run_texts, grids, children), false)));
+        let table = measured[p].filter(|_| k.display == DISPLAY_TABLE);
+        let as_is = table.is_some_and(|m| m.h == h && !(h > k.border_height(k.max_h)) && !sized(p));
+        // (…a table's captions beside the grid the ratio is of, and beside that of its `min-height` — but in the height of one
+        // that declares a percentage: Chrome and Firefox)
+        let captions = table.filter(|_| !k.pct_h_decl).map_or(0.0, |m| m.captions.max(0.0));
+        if as_is || own_height(p, k, width)? + captions == h {
+            return Some(Some((ratio_floor(c, own_width(p, k, width)?, inputs, runs, run_texts, grids, children), false)));
         }
+        let beside = if h == k.border_height(k.min_h) + captions { captions } else { 0.0 };
         let mut held = Held::new(inputs);
-        held.hold(c, inputs[c].get().with_outer_height(h));
+        held.hold(c, inputs[c].get().with_outer_height(h - beside));
         // (…a keyword bound being of the widths that height gives it)
         resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         Some(Some((ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children), true)))
@@ -10225,7 +10314,7 @@ fn flex_column_sizes(
             // caption not in them)
             let relaid = if !imposed {
                 (!measured[p].is_some_and(|m| m.stands)).then_some(Relaid::AtAuto)
-            } else if !base_measured[p] && h == base[p] {
+            } else if !base_measured[p] && h == base[p] && !(k.display == DISPLAY_TABLE && h > k.border_height(k.max_h)) {
                 // (…a height it declares is none for a `stretch` in it where the column has none: Chrome's and Firefox's)
                 Some(Relaid::AtBase { h, own: !definite })
             } else if base_measured[p] && !definite && k.display != DISPLAY_TABLE {
@@ -10376,7 +10465,7 @@ fn measure_flex(
                     let k = inputs[kids[p]].get();
                     let h = k.declared_height(h);
                     let mut held = Held::new(inputs);
-                    held.hold(kids[p], Input { min_h: h, max_h: h, ..k });
+                    held.hold(kids[p], k.with_height_bounds(h, h));
                     lay(MEASURE_AUTO_HEIGHT, boxes);
                 }
             }
@@ -10917,10 +11006,22 @@ fn merged_columns(i: usize, rows: &[usize], c_count: usize, decls: Option<&Table
     }
     merged
 }
+// The captions of table `i` — the children of it in the flow that are no part of its grid — and the height one takes of the
+// table's wrapper: its margin box's.
+fn table_captions<'a>(i: usize, inputs: &'a [Cell<Input>], children: &'a [Vec<usize>]) -> impl Iterator<Item = usize> + 'a {
+    children[i].iter().copied().filter(|&ch| {
+        let k = inputs[ch].get();
+        k.out_of_flow == 0 && !matches!(k.display, DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_ROW | DISPLAY_TABLE_COLUMN)
+    })
+}
+fn caption_height(cap: usize, inputs: &[Cell<Input>], boxes: &[Box]) -> f64 {
+    let k = inputs[cap].get();
+    Input::m(k.mt) + boxes[cap].h + Input::m(k.mb)
+}
 fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: Option<&TableColumnDecls>) -> Option<TableGrid> {
     let mut rows: Vec<usize> = Vec::new();
     let mut row_group: Vec<Option<usize>> = Vec::new();
-    let mut captions = Vec::new();
+    let captions = table_captions(i, inputs, children).collect();
     let (mut collapsed_rows, mut collapsed_columns) = (Vec::new(), Vec::new());
     let collapse = |tracks: &mut Vec<bool>, range: std::ops::Range<usize>| {
         tracks.resize(tracks.len().max(range.end), false);
@@ -10960,7 +11061,7 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
                     collapse(&mut collapsed_columns, k.cell_col..k.cell_col + k.cell_colspan);
                 }
             }
-            _ => captions.push(ch),
+            _ => {}
         }
     }
     let mut c_count = decls.map_or(0, |d| d.count);
@@ -11644,9 +11745,7 @@ fn measure_table(
     // height the rows do not get.
     let (mut caption_top_h, mut caption_bottom_h) = (0.0f64, 0.0f64);
     for &cap in captions {
-        let k = inputs[cap].get();
-        let outer = Input::m(k.mt) + boxes[cap].h + Input::m(k.mb);
-        *(if k.caption_side == 1 { &mut caption_bottom_h } else { &mut caption_top_h }) += outer;
+        *(if inputs[cap].get().caption_side == 1 { &mut caption_bottom_h } else { &mut caption_top_h }) += caption_height(cap, inputs, boxes);
     }
     let caption_h = caption_top_h + caption_bottom_h;
 
@@ -12187,7 +12286,8 @@ fn within_bounds(i: usize, n: &Input, (min, max): (f64, f64), inputs: &[Cell<Inp
         most
     } else {
         let floor = table_least(i, n, inputs, runs, run_texts, grids, children)?;
-        most.map(|m| m.max(floor))
+        // (…nor less than its edges, whatever `box-sizing` counts in it)
+        most.map(|m| m.max(floor).max(n.decl_edges_x))
     };
     Some((clamp_min_max(min, least[0], most[0]), clamp_min_max(max, least[1], most[1])))
 }
@@ -12234,7 +12334,14 @@ fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[R
     }
     // (…its own widths asked only of a content keyword: `stretch` is of the room alone, and asking costs a pass of the
     // subtree of its own)
-    let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, 0, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
+    // (…and both the one its ratio makes of its height, where it does: `within_bounds`)
+    let own = if !(n.content_bound(0) || n.content_bound(1)) {
+        Some((f64::NAN, f64::NAN))
+    } else if let Some(w) = ratio_width(&n).filter(|_| !n.replaced) {
+        Some((w - n.pct_edges_x(), w - n.pct_edges_x()))
+    } else {
+        own_widths(c, 0, inputs, runs, run_texts, grids, children)
+    };
     let Some((min, max)) = own else { return failed.set(true) };
     // (…an orthogonal flow root's inline sizes of the inline space it has, its margins along that axis the parent's
     // vertical ones, CSS Writing Modes 4 §7.3.1)
@@ -13373,8 +13480,9 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
         } else if !w_decl && h_decl {
             width = (height - ry).max(0.0) * ratio + rx;
             // (…a control being no replaced element, it is no narrower than its content: the automatic minimum, CSS Sizing 4
-            // §4.3 — Chrome's and Firefox's `height: 50px; aspect-ratio: 1` drop-down is as wide as its options)
-            if n.form_control && is_auto(n.min_w) && !n.scroll_container() {
+            // §4.3 — Chrome's and Firefox's `height: 50px; aspect-ratio: 1` drop-down is as wide as its options — but for an
+            // image button, which is one)
+            if n.form_control && n.control_baseline != 0 && is_auto(n.min_w) && !n.scroll_container() {
                 width = width.max(own_w() + extra_w);
             }
         }
@@ -14441,6 +14549,7 @@ mod tests {
             subgrid_tracks: 0,
             central_lines: false,
             orth_room: f64::NAN,
+            bounded_room: f64::NAN,
             decl_edges_x: 0.0,
             decl_edges_y: 0.0,
             decl_margin_x: 0.0,

@@ -457,4 +457,11 @@ RSpec.describe 'SVG DOM values' do
       return [width instanceof theirs.SVGAnimatedLength, width === r.width, width.baseVal.value, m.orientAngle.baseVal instanceof theirs.SVGAngle];
     JS
   end
+
+  it 'draws nothing of points that begin with a comma' do
+    session.execute_script(<<~JS)
+      document.body.innerHTML = '<svg><polygon id=pg points=",0,0 10,0 10,10"/><polyline id=pl points=" 0,0 10,0 10,10"/></svg>';
+    JS
+    expect(session.evaluate_script('[pg, pl].map((e) => e.getBBox().width)')).to eq([0, 10])
+  end
 end

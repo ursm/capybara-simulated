@@ -1617,13 +1617,13 @@ impl<'a> Eval<'a> {
         })
     }
 
-    // Every element of the context's tree whose ID is one of `ids`, in document order — a duplicate ID's every element.
+    // The element of each of `ids`, in tree order: the first with it, as XPath 1.0 §4.1 "selects elements by their unique ID".
     fn elements_by_id(&self, ids: Vec<Str>) -> Vec<XNode> {
         let mut out = Vec::new();
         if ids.is_empty() {
             return out;
         }
-        let wanted: HashSet<String> = ids.iter().map(|t| String::from_utf16_lossy(t)).collect();
+        let mut wanted: HashSet<String> = ids.iter().map(|t| String::from_utf16_lossy(t)).collect();
         // (…from the root itself, which is an element in a detached tree)
         let mut stack = match self.root {
             XNode::Node(root) => vec![root],
@@ -1633,7 +1633,7 @@ impl<'a> Eval<'a> {
             let Some(n) = self.data(c) else { continue };
             match n.kind {
                 NodeKind::Element => {
-                    if n.plain_attr("id").is_some_and(|v| wanted.contains(v)) {
+                    if n.plain_attr("id").is_some_and(|v| wanted.remove(v)) {
                         out.push(XNode::Node(c));
                     }
                 }

@@ -1015,9 +1015,13 @@ for (const spec of Object.keys(UNADOPTED_SPECS)) {
 // own — the standard's text, word for word, with where it is.
 const STANDARD_TEXT_MOVED = {
   // https://w3c.github.io/webcrypto/#dfn-KeyFormat, https://w3c.github.io/webcrypto/#dfn-KeyUsage
+  // (…and what Chrome 159 and Firefox 162 both know of the proposal's beside the standard's own: three formats — webcrypto.rs
+  // `key_format`, `raw-seed` one of no standard algorithm, a NotSupportedError — and the usages of a key encapsulation, so that
+  // a key of a standard algorithm asked for one is a SyntaxError, not a TypeError)
   'webcrypto-standard': `
-    enum KeyFormat { "raw", "spki", "pkcs8", "jwk" };
-    enum KeyUsage { "encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey" };`
+    enum KeyFormat { "raw", "spki", "pkcs8", "jwk", "raw-secret", "raw-public", "raw-seed" };
+    enum KeyUsage { "encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey",
+                    "encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits" };`
 };
 // (…a definition @webref/idl gives again, in any spec, is an error: the entry goes)
 for (const [spec, text] of Object.entries(STANDARD_TEXT_MOVED)) {
@@ -1293,14 +1297,10 @@ const REFLECT_ENUMS = {
   'HTMLInputElement.formEnctype': FORM_ENCTYPE,
   'HTMLInputElement.formMethod': { keywords: ['get', 'post'], missing: '', invalid: 'get' },
   'HTMLInputElement.colorSpace': { keywords: ['limited-srgb', 'display-p3'], missing: 'limited-srgb', invalid: 'limited-srgb' },
-  // (…the preload destinations and the module preload destinations — HTML: "Each of the union of preload destinations
-  // and module preload destinations is a keyword for this attribute"; ext/csim_native/src/script.rs `as_keyword`)
-  'HTMLLinkElement.as': {
-    keywords: [
-      'fetch', 'font', 'image', 'script', 'style', 'track', 'json', 'text', 'audioworklet', 'paintworklet', 'serviceworker',
-      'sharedworker', 'worker'
-    ]
-  },
+  // (…the preload destinations and the module preload destinations but a worker's or a worklet's — HTML: "Each of the union
+  // of preload destinations and module preload destinations is a keyword for this attribute"; Chrome 159 and Firefox 162
+  // both read those as '')
+  'HTMLLinkElement.as': { keywords: ['fetch', 'font', 'image', 'script', 'style', 'track', 'json', 'text'] },
   'HTMLTemplateElement.shadowRootMode': { keywords: ['open', 'closed'] },
   'HTMLTemplateElement.shadowRootSlotAssignment': { keywords: ['named', 'manual'], missing: 'named', invalid: 'named' },
   'HTMLTrackElement.kind': {

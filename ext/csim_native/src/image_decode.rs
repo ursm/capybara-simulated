@@ -37,8 +37,6 @@ pub(crate) struct Bitmap {
     pub(crate) rgba_p3: Option<Vec<u8>>,
     // Whether `rgba` holds Display P3 values (a P3-profiled image, kept as it is).
     pub(crate) display_p3: bool,
-    // The EXIF orientation it was turned by (1: none), which createImageBitmap's `imageOrientation: "flipY"` undoes.
-    pub(crate) orientation: u8,
     pub(crate) vector: Option<Arc<Vector>>,
 }
 
@@ -46,7 +44,7 @@ impl Bitmap {
     // A raster image of `width` × `height` with nothing to draw.
     pub(crate) fn undrawable(width: u32, height: u32) -> Bitmap {
         let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-        Bitmap { width, height, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1, vector: None }
+        Bitmap { width, height, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, vector: None }
     }
     // …an SVG image as its URL has it shown (svg_view.rs).
     pub(crate) fn viewed(self, url: &str) -> Bitmap {
@@ -104,7 +102,7 @@ fn raster(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     };
     img.apply_orientation(orientation);
     let b = managed(img.width(), img.height(), img.into_rgba8().into_raw(), icc.as_deref(), false);
-    Ok(Bitmap { orientation: orientation.to_exif(), ..b })
+    Ok(b)
 }
 
 // The rows a damaged PNG has — one cut short, or whose data fails its checksum, which Chrome and Firefox draw all the
@@ -187,7 +185,7 @@ fn turned(b: Bitmap, orientation: Orientation) -> Bitmap {
     };
     let (width, height, rgba) = turn(b.rgba);
     let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-    Bitmap { width, height, natural, rgba, rgba_p3: b.rgba_p3.map(|p3| turn(p3).2), display_p3: b.display_p3, orientation: orientation.to_exif(), vector: None }
+    Bitmap { width, height, natural, rgba, rgba_p3: b.rgba_p3.map(|p3| turn(p3).2), display_p3: b.display_p3, vector: None }
 }
 
 // `pixels` (4 channels: RGBA, or CMYK where `inks`) as the bitmap its profile says they are: no profile, or sRGB's,
@@ -195,7 +193,7 @@ fn turned(b: Bitmap, orientation: Orientation) -> Bitmap {
 // by its primaries, not by its name (a v4 profile writes its name as UTF-16).
 fn managed(width: u32, height: u32, pixels: Vec<u8>, icc: Option<&[u8]>, inks: bool) -> Bitmap {
     let natural = NaturalSize::sized(f64::from(width), f64::from(height));
-    let plain = |rgba: Vec<u8>, display_p3: bool| Bitmap { width, height, natural, rgba, rgba_p3: None, display_p3, orientation: 1, vector: None };
+    let plain = |rgba: Vec<u8>, display_p3: bool| Bitmap { width, height, natural, rgba, rgba_p3: None, display_p3, vector: None };
     let Some(profile) = icc.and_then(|icc| ColorProfile::new_from_slice(icc).ok()) else { return plain(pixels, false) };
     let cmyk = profile.color_space == DataColorSpace::Cmyk;
     if cmyk != inks || !(cmyk || profile.color_space == DataColorSpace::Rgb) {
@@ -217,7 +215,7 @@ fn managed(width: u32, height: u32, pixels: Vec<u8>, icc: Option<&[u8]>, inks: b
         Some(out)
     };
     match into(&ColorProfile::new_srgb()) {
-        Some(rgba) => Bitmap { width, height, natural, rgba_p3: into(&ColorProfile::new_display_p3()), rgba, display_p3: false, orientation: 1, vector: None },
+        Some(rgba) => Bitmap { width, height, natural, rgba_p3: into(&ColorProfile::new_display_p3()), rgba, display_p3: false, vector: None },
         // (…a profile we cannot transform by: the values as they are, CMYK by its naive complement)
         None if cmyk => plain(naive_cmyk(&pixels), false),
         None => plain(pixels, false),
@@ -353,7 +351,7 @@ impl Bitmap {
                 rgba.extend([own(r), own(g), own(b), a.round() as u8]);
             }
         }
-        Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, orientation: 1, vector: None }
+        Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, vector: None }
     }
     // Its natural size as four numbers — width, height, view box width and height — NaN for one it has not.
     fn natural_numbers(&self) -> [f64; 4] {
@@ -363,30 +361,11 @@ impl Bitmap {
     }
 }
 
-// A decoded image (RGBA) as it was before the EXIF `orientation` turned it (createImageBitmap's `imageOrientation:
-// "flipY"`, which disregards it): its pixels and size — the inverse turn, which is the same one but for the two quarter
-// turns (6 and 8, each the other's).
-pub(crate) fn unoriented(pixels: &[u8], [w, h]: [u32; 2], exif: u8) -> Option<(Vec<u8>, [u32; 2])> {
-    let inverse = match exif {
-        6 => 8,
-        8 => 6,
-        n => n,
-    };
-    let orientation = Orientation::from_exif(inverse)?;
-    let need = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-    let img = image::RgbaImage::from_raw(w, h, pixels.get(..need)?.to_vec())?;
-    let mut img = DynamicImage::ImageRgba8(img);
-    img.apply_orientation(orientation);
-    let size = [img.width(), img.height()];
-    Some((img.into_rgba8().into_raw(), size))
-}
-
 // Capybara::Simulated::Native.decode_image(bytes, max_w, max_h) -> `{'width', 'height', 'natural', 'colorSpace',
-// 'orientation', 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural', 'orientation',
-// 'svg'}` for an SVG image, its document in place of its pixels, `{…, 'noPixels' => true}` for one with none, or nil for no
-// image. `max_w` / `max_h` 0 for no limit.
-// The decode runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight —
-// and a decoder that panics on a corrupt file has decoded no image.
+// 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural', 'svg'}` for an SVG image, its
+// document in place of its pixels, `{…, 'noPixels' => true}` for one with none, or nil for no image. `max_w` / `max_h` 0 for no
+// limit. The decode runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight — and
+// a decoder that panics on a corrupt file has decoded no image.
 pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w: u32, max_h: u32) -> Result<magnus::Value, magnus::Error> {
     use magnus::IntoValue;
     // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.
@@ -398,7 +377,6 @@ pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w
     hash.aset("width", b.width)?;
     hash.aset("height", b.height)?;
     hash.aset("natural", ruby.ary_from_vec(b.natural_numbers().to_vec()))?;
-    hash.aset("orientation", b.orientation)?;
     if let Some(vector) = b.vector {
         hash.aset("svg", vector.source.as_str())?;
     } else if b.rgba.is_empty() {

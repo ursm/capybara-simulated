@@ -1108,6 +1108,13 @@ impl DocumentMemos {
             d.memo.insert(key, answer.into());
         }
     }
+    // #forget(document, key) — document `document`'s memo keeps nothing for request `key` any more.
+    fn forget(&self, document: u64, key: RString) {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        if let Some(d) = self.lock().document(document) {
+            d.memo.remove(&key);
+        }
+    }
     // DocumentMemos.key(dest, mode, credentials, url) -> the key of a request of `url` a memo keeps its answer by: its
     // destination — a preload of one `as` is no other's response, HTML's map of preloaded resources — and a CORS
     // request's mode and credentials mode, which its response was checked by (none for a no-cors one, `mode` nil).
@@ -1148,6 +1155,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     memos.define_method("start", method!(DocumentMemos::start, 0))?;
     memos.define_method("[]", method!(DocumentMemos::get, 2))?;
     memos.define_method("keep", method!(DocumentMemos::keep, 3))?;
+    memos.define_method("forget", method!(DocumentMemos::forget, 2))?;
     memos.define_method("flight", method!(DocumentMemos::flight, 2))?;
     memos.define_method("fly", method!(DocumentMemos::fly, 3))?;
     memos.define_method("landed", method!(DocumentMemos::landed, 3))?;

@@ -530,17 +530,21 @@ impl RealmArena {
         }
         None
     }
-    // A control's form owner (form-helpers.js `formForControl`): the form its `form` attribute names in its tree
-    // when it is connected (none for an empty or unmatched one, or a non-form), else its nearest ancestor form, else
-    // the form the parser gave it while it still shares that form's tree.
+    // A control's form owner (form-helpers.js `formForControl`), or an `<img>`'s, which has no `form` attribute: the form
+    // its `form` attribute names in its tree when it is connected (none for an empty or unmatched one, or a non-form), else
+    // the form the parser gave it — whatever forms a script put it in since, until that one leaves it
+    // (`parser_form_owners_removed`) — else its nearest ancestor form.
     pub(crate) fn form_owner(&self, id: NodeId) -> Option<NodeId> {
         let n = self.get(id)?;
-        if let Some(form_id) = n.plain_attr("form").filter(|_| self.is_connected(id)) {
+        if let Some(form_id) = n.plain_attr("form").filter(|_| self.is_connected(id) && !n.is_html_named("img")) {
             if form_id.is_empty() {
                 return None;
             }
             let hit = self.element_by_id(self.root_of(id), &n.plain_attr_units("form")?)?;
             return self.get(hit).is_some_and(|f| f.is_html_named("form")).then_some(hit);
+        }
+        if let Some(form) = self.parser_form_owner(id) {
+            return Some(form);
         }
         let mut cur = self.parent_of(id);
         while let Some(c) = cur {
@@ -553,8 +557,7 @@ impl RealmArena {
             }
             cur = self.parent_of(c);
         }
-        let hint = self.parser_form_owner(id)?;
-        (self.get(hint).is_some() && self.root_of(hint) == self.root_of(id)).then_some(hint)
+        None
     }
     // What an element's `form` IDL attribute answers: its form owner — but a label's its labeled control's, where that
     // is a form-associated element (no meter nor progress bar is), and a legend's its parent's, where that is a
@@ -578,10 +581,15 @@ impl RealmArena {
         let list = self.element_by_id(self.root_of(input), &n.plain_attr_units("list")?)?;
         self.get(list).filter(|l| l.is_html_named("datalist")).map(|_| list)
     }
-    // The tree a form's controls are in: its root's when it is connected, else its own subtree (form-associated ones
-    // share its tree).
-    pub(crate) fn form_tree(&self, form: NodeId) -> NodeId {
-        if self.is_connected(form) { self.root_of(form) } else { form }
+    // The tree a form's controls are in: its root's when it is connected; else, where no `form` attribute names it, its own
+    // subtree, or the nearest one round it that holds the controls the parser gave it too.
+    fn form_tree(&self, form: NodeId) -> NodeId {
+        if self.is_connected(form) {
+            return self.root_of(form);
+        }
+        self.parser_form_controls(form).fold(form, |tree, control| {
+            std::iter::successors(Some(tree), |&n| self.parent_of(n)).find(|&n| self.shadow_including_ancestor(n, control)).unwrap_or(tree)
+        })
     }
     // A form's default button: the first submit button in tree order whose form owner is the form, not a
     // `<select>`'s — what implicit submission submits with, and the submit button `:default` matches.
@@ -604,14 +612,11 @@ impl RealmArena {
         listed
     }
     // Whether `el` is one of a form's named elements (HTML §4.10.3 "supported property names"): a listed element but an
-    // image button whose form owner it is, or an HTML img inside it.
+    // image button, or an HTML img, whose form owner it is.
     pub(crate) fn is_form_named_candidate(&self, form: NodeId, el: NodeId) -> bool {
         let Some(n) = self.get(el).filter(|n| n.kind == NodeKind::Element) else { return false };
-        if n.is_html_named("img") {
-            return el != form && self.shadow_including_ancestor(form, el) && self.root_of(el) == self.root_of(form);
-        }
         let image = n.is_html_named("input") && n.input_type() == "image";
-        is_listed(n) && !image && self.form_owner(el) == Some(form)
+        (n.is_html_named("img") || is_listed(n) && !image) && self.form_owner(el) == Some(form)
     }
     // …and those of them whose id or name is `name` (exactly, as UTF-16), in tree order — kept until the arena next
     // changes.
@@ -1156,15 +1161,12 @@ impl RealmArena {
         out
     }
     // Whether an element is a field that blocks implicit submission (HTML §4.10.21.2) of its form: an input in the
-    // Text, Search, Telephone, URL, Email, Password, Date, Month, Week, Time, Local Date and Time or Number state.
+    // Text, Search, Telephone, URL, Email, Password or Number state — HTML's list has the date and time states too, which
+    // block nothing in Chrome 159 and Firefox 162, and a form of one such field alone submits nothing on its Enter.
     fn blocks_implicit_submission(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(|n| {
             n.is_html_named("input")
-                && matches!(
-                    n.input_type(),
-                    "text" | "search" | "tel" | "url" | "email" | "password" | "date" | "month" | "week" | "time"
-                        | "datetime-local" | "number"
-                )
+                && matches!(n.input_type(), "text" | "search" | "tel" | "url" | "email" | "password" | "number")
         })
     }
     // The form the user's Enter in `control` implicitly submits (HTML §4.10.21.2): its form owner, where the form has a
@@ -1423,6 +1425,33 @@ fn radio_name(n: &NodeData) -> Option<Vec<u16>> {
 #[cfg(test)]
 mod tests {
     use super::is_valid_floating_point;
+    use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
+
+    // The tree a detached form's controls are looked for in: its own alone among many (rule 3), or what holds those the
+    // parser gave it, wherever in it they are.
+    #[test]
+    fn the_tree_of_a_detached_form() {
+        let mut arena = RealmArena::default();
+        let html = |arena: &mut RealmArena, parent: Option<NodeId>, name: &str| {
+            let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
+            n.local_name = name.into();
+            n.ns = web_atoms::ns!(html);
+            arena.create(n, parent)
+        };
+        let root = html(&mut arena, None, "div");
+        let form = html(&mut arena, Some(root), "form");
+        let own = html(&mut arena, Some(form), "input");
+        assert_eq!((arena.form_tree(form), arena.form_listed(form)), (form, vec![own]));
+        let table = html(&mut arena, Some(root), "table");
+        let split = html(&mut arena, Some(table), "form");
+        let row = html(&mut arena, Some(table), "tr");
+        let given = html(&mut arena, Some(row), "input");
+        arena.set_parser_form_owner(given, Some(split));
+        assert_eq!((arena.form_tree(split), arena.form_listed(split)), (table, vec![given]));
+        let far = html(&mut arena, Some(root), "input");
+        arena.set_parser_form_owner(far, Some(split));
+        assert_eq!((arena.form_tree(split), arena.form_listed(split)), (root, vec![given, far]));
+    }
 
     #[test]
     fn valid_floating_point_numbers() {

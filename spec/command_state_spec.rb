@@ -93,13 +93,25 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     expect(session.evaluate_script("['1.', '1e1'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq([[true, '<font size="1">bold</font>']] * 2)
   end
 
-  # (…where the draft leaves text its element, or none, has made that size: Chrome 159, Firefox 162)
+  # (…where the draft leaves text its element, or the page, has made that size: Chrome 159, Firefox 162)
   it 'says a size the text has by no `<font>` in one, once' do
     session.visit('/')
-    session.execute_script("inside(t('b'))")
+    session.execute_script("document.body.style.fontSize = '100%'; inside(t('b'))")
     expect(session.evaluate_script("['3', '+0', '-0'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq(
       [[true, '<font size="3">bold</font>']] * 3
     )
+  end
+
+  # …but leaves text nothing gives a size, which is of size 3, as Chrome 159 does (measured 2026-12-30: Firefox 162 puts a
+  # `<font>` on it), whatever a `medium` says it is.
+  it 'leaves text of the default size as it is' do
+    session.visit('/')
+    session.execute_script("inside(t('b'))")
+    expect(session.evaluate_script("['3', '6', '3'].map((v) => [document.execCommand('fontSize', false, v), t('b').innerHTML])")).to eq(
+      [[true, 'bold'], [true, '<font size="6">bold</font>'], [true, 'bold']]
+    )
+    session.execute_script("document.body.style.fontSize = 'medium'")
+    expect(session.evaluate_script("[document.execCommand('fontSize', false, '3'), t('b').innerHTML]")).to eq([true, 'bold'])
   end
 
   # Chrome and Firefox keep `[foo]` selected through a list command (the draft's "restore the values").

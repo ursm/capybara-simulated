@@ -256,4 +256,16 @@ RSpec.describe 'Fetch Response semantics' do
     JS
     expect(got).to eq([%w[rejected rejected], []])
   end
+
+  # Fetch: "return a Blob whose contents are bytes and whose type attribute is the result of get the MIME type with this", a
+  # parameter's value as it is written; Chrome 159 and Firefox 162 both have it in lower case (measured 2026-12-30).
+  it "gives a response's blob its MIME type in lower case, its parameters' values too" do
+    session = simulated_session(app)
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const type = async (value) => (await new Response('x', {headers: {'content-type': value}}).blob()).type;
+      Promise.all([type('TEXT/plain;Charset=UTF-8'), type('text/plain;x="A B"')]).then(arguments[0]);
+    JS
+    expect(got).to eq(['text/plain;charset=utf-8', 'text/plain;x="a b"'])
+  end
 end

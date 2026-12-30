@@ -245,4 +245,33 @@ RSpec.describe 'the event path through shadow trees' do
     JS
     expect(got).to eq(%w[slot:light/inner root:light/inner host:light/host])
   end
+
+  # DOM "inner invoke": "If targetGlobal or listenerGlobal is a Window object whose associated Document is not fully active,
+  # then continue" — Chrome's; Firefox 162 asks about the listener's alone. A node adopted out of such a document is not of it.
+  it "calls no listener of a target in a removed frame's document" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        const doc = frame.contentDocument, stays = doc.createElement('i'), leaves = doc.createElement('i'), log = [];
+        for (const [name, node] of Object.entries({stays, leaves})) node.addEventListener('x', () => log.push(name));
+        document.adoptNode(leaves);
+        frame.remove();
+        for (const node of [stays, leaves]) node.dispatchEvent(new Event('x'));
+        return log;
+      })()
+    JS
+    expect(got).to eq(['leaves'])
+  end
+
+  it "tells a host's listener of a move's coalesced events at the host" do
+    session.execute_script(<<~JS)
+      document.body.innerHTML = '<div id=host style="width: 50px; height: 50px"></div>';
+      host.attachShadow({mode: 'closed'}).innerHTML = '<p style="height: 50px; margin: 0"></p>';
+      window.seen = [];
+      host.addEventListener('pointermove', (e) => seen.push([e.target === host, ...e.getCoalescedEvents().map((c) => c.target === host)]));
+    JS
+    session.find('#host').hover
+    expect(session.evaluate_script('seen').uniq).to eq([[true, true]])
+  end
 end

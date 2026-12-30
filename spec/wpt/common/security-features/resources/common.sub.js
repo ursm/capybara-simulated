@@ -104,6 +104,20 @@ function timeoutPromise(t, ms) {
 }
 
 /**
+ * Polls a "report-headers" URL until the server has received the request it
+ * reports on, rather than waiting a fixed time for that request to be made.
+ * @param {Test} t The test, used to poll with step_wait.
+ * @param {string} url The "report-headers" URL to poll.
+ * @return {Promise} A promise for the reported request, like requestViaXhr.
+ */
+async function waitForReport(t, url) {
+  let result = null;
+  await t.step_wait(async () => (result = await xhrRequest(url)) !== null,
+                    "The server never received the request.");
+  return wrapResult(result);
+}
+
+/**
  * Normalizes the target port for use in a URL. For default ports, this is the
  *     empty string (omitted port), otherwise it's a colon followed by the port
  *     number. Ports 80, 443 and an empty string are regarded as default ports.
@@ -875,6 +889,51 @@ function requestViaSVGAnchor(url, additionalAttributes) {
 }
 
 /**
+ * Creates a MathML anchor element and the corresponding MathML setup, appends
+ * the setup to {@code document.body} and performs the navigation.
+ * @param {string} url The URL to navigate to.
+ * @return {Promise} The promise for success/error events.
+ */
+function requestViaMathMLAnchor(url, additionalAttributes) {
+  const name = guid();
+
+  const iframe =
+      createElement('iframe', {'name': name, 'id': name}, document.body, false);
+
+  // Create MathML container
+  const math =
+      document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
+
+  // Create MathML anchor element
+  const mathmlAnchor =
+      document.createElementNS('http://www.w3.org/1998/Math/MathML', 'a');
+  const link_attributes =
+      Object.assign({'href': url, 'target': name}, additionalAttributes);
+  setAttributes(mathmlAnchor, link_attributes);
+
+  // Add text content
+  mathmlAnchor.textContent = 'MathML Link to resource';
+
+  math.appendChild(mathmlAnchor);
+  document.body.appendChild(math);
+
+  const promise =
+      bindEvents2(window, 'message', iframe, 'error', window, 'error')
+          .then(event => {
+            if (event.source !== iframe.contentWindow)
+              return Promise.reject(new Error('Unexpected event.source'));
+            return event.data;
+          });
+
+  // Simulate a click event on the MathML anchor
+  const event =
+      new MouseEvent('click', {view: window, bubbles: true, cancelable: true});
+  mathmlAnchor.dispatchEvent(event);
+
+  return promise;
+}
+
+/**
   @typedef SubresourceType
   @type {string}
 
@@ -923,6 +982,10 @@ const subresourceMap = {
   "link-prefetch-tag": {
     path: "/common/security-features/subresource/empty.py",
     invoker: requestViaLinkPrefetch,
+  },
+  "mathml-a-tag": {
+    path: "/common/security-features/subresource/document.py",
+    invoker: requestViaMathMLAnchor,
   },
   "object-tag": {
     path: "/common/security-features/subresource/empty.py",

@@ -198,4 +198,95 @@ RSpec.describe 'HTML parser custom-element construction' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|session| session.visit '/' }
     expect(s.evaluate_script('window.R')).to eq(['x>one', 'x>null', 'x>one', 'x>null', 'x>inner'])
   end
+
+  it 'makes a prefixed element of an XML document with its prefix' do
+    xhtml = <<~XML
+      <html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><script>
+        customElements.define('p-e', class extends HTMLElement { constructor() { super(); window.P = this; } });
+      </script></head><body><h:p-e/></body></html>
+    XML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'application/xhtml+xml'}, [xhtml]] }).tap {|session| session.visit '/' }
+    expect(s.evaluate_script('[P.prefix, P.localName, P.tagName]')).to eq(%w[h p-e h:p-e])
+  end
+
+  # HTML "create an element for the token": the token's attributes are appended to what the constructor made as a script
+  # writes them, over what a customized built-in's set of its own (Chrome, Firefox).
+  it "writes a parsed element's attributes over those its constructor set" do
+    s = session_for(<<~HTML)
+      <script>
+        window.R = [];
+        customElements.define('o-e', class extends HTMLParagraphElement {
+          static observedAttributes = ['a', 'b'];
+          constructor() { super(); this.setAttribute('a', 'own'); }
+          attributeChangedCallback(...args) { R.push(args.slice(0, 3).join()); }
+        }, {extends: 'p'});
+      </script><p is=o-e id=o a=1 b=2></p>
+    HTML
+    expect(s.evaluate_script('[o.getAttribute("a"), ...R]')).to eq(%w[1 a,own,1 b,,2])
+  end
+
+  # HTML's "disabled" of a listed element in a fieldset: none in the fieldset's first `<legend>`, which another may become.
+  it 'tells a form-associated element of the state it has once it is moved' do
+    s = session_for(<<~HTML)
+      <script>
+        window.R = [];
+        customElements.define('f-e', class extends HTMLElement {
+          static formAssociated = true;
+          formDisabledCallback(disabled) { R.push(this.id + disabled); }
+        });
+      </script>
+      <fieldset disabled id=set><legend id=first></legend><legend id=second><f-e id=e></f-e></legend></fieldset><div id=out></div>
+    HTML
+    s.execute_script('first.remove(); out.moveBefore(second, null); set.moveBefore(second, null)')
+    expect(s.evaluate_script('R')).to eq(%w[etrue efalse])
+  end
+
+  # Its form owner and its disabled state are told once each, after the move's own reaction, and only where another: HTML
+  # since whatwg/html#13242, which Chromium means to follow. Chrome 159 and Firefox 162 tell of what the move left, null and
+  # false, ahead of that reaction.
+  describe 'a form-associated element' do
+    let(:form_session) {
+      session_for(<<~HTML)
+        <script>
+          class Told extends HTMLElement {
+            static formAssociated = true;
+            told = [];
+            connectedCallback() { this.told.push('in'); }
+            formAssociatedCallback(form) { this.told.push(form && form.id); }
+            formDisabledCallback(disabled) { this.told.push(disabled); }
+          }
+          customElements.define('m-e', class extends Told { connectedMoveCallback() { this.told.push('moved'); } });
+          const told = (id) => document.getElementById(id).told.splice(0);
+        </script>
+        <form id=a><fieldset disabled id=da><p id=p><m-e id=e></m-e></p></fieldset></form>
+        <form id=b><fieldset disabled id=db></fieldset></form>
+        <form id=c></form><m-e id=n form=c></m-e><div id=out></div>
+      HTML
+    }
+
+    {
+      'into another form'                 => ['db.moveBefore(p, null)', 'e', %w[moved b]],
+      'within its fieldset'               => ['da.moveBefore(e, null)', 'e', %w[moved]],
+      'out of both'                       => ['out.moveBefore(e, null)', 'e', ['moved', nil, false]],
+      'with its form'                     => ['out.moveBefore(a, null)', 'e', %w[moved]],
+      'and not the form it names'         => ['out.moveBefore(n, null)', 'n', %w[moved]],
+      'the form it names, and not itself' => ['out.moveBefore(c, null)', 'n', []]
+    }.each do |move, (script, id, expected)|
+      it "is told of a move #{move}" do
+        form_session.execute_script("told('#{id}'); #{script}")
+        expect(form_session.evaluate_script("told('#{id}')")).to eq(expected)
+      end
+    end
+
+    it 'is connected before it is told of the fieldset it came into' do
+      got = form_session.evaluate_script(<<~JS)
+        (() => {
+          const made = document.createElement('m-e');
+          da.append(made);
+          return made.told;
+        })()
+      JS
+      expect(got).to eq(['in', 'a', true])
+    end
+  end
 end

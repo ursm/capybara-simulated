@@ -149,10 +149,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "mimeCharsetUtf8", mime_charset_utf8);
 }
 
+// The essence of a Content-Type, its parameters left out.
+pub(crate) fn essence_of(content_type: &str) -> String {
+    content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
 // An XML MIME type (MIME Sniffing §4.6): `text/xml`, `application/xml`, or any `+xml` subtype — of a type or its
 // essence, parameters and all.
 pub(crate) fn is_xml(content_type: &str) -> bool {
-    let essence = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let essence = essence_of(content_type);
     essence.ends_with("+xml") || essence == "text/xml" || essence == "application/xml"
 }
 // A JSON MIME type's essence (MIME Sniffing §4.6): `application/json`, `text/json`, or any `+json` subtype.

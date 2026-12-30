@@ -77,6 +77,9 @@
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
 - A float in the middle of a word takes the word down with it, to the next line or below the float in its way, where the line it
   narrows no longer holds the word.
+- A flex item's `max-width` limits the room it gets and not what it gives up as the row shrinks, nor does its `max-height` in a
+  column, and no item is smaller than its padding and borders. An image button (`<input type=image>`) with a height and an `aspect-ratio` is as wide as that says.
+- A flex item in a column is no taller than its content for a `max-height: min-content`, whatever height it declares.
 
 ### Styles
 
@@ -101,6 +104,9 @@
   reads as one that is idle; an animation of the initial `about:blank` of a frame or a pop-up no longer takes the events of
   its page's animations; one of a frame that was removed or navigated no longer runs on: a CSS animation or
   transition is canceled, a script's has no current time, and `commitStyles()` throws an `InvalidStateError`.
+- `getComputedStyle` has the `width` and `height` an `<rt>` or an `<rb>` declares, and the insets of a relatively positioned inline
+  element in pixels where they are percentages.
+- The rules a constructed style sheet had are out of it (`parentStyleSheet` null) as soon as `replaceSync()` returns.
 
 ### Canvas
 
@@ -140,6 +146,12 @@
 - **A box that scrolls takes the focus without a `tabindex`**: by `focus()`, by `autofocus`, as a dialog opens, and by Tab where
   nothing in it does — its keys scroll it then — but not by a click.
 - A click in a frame that is scrolled out of view brings the frame into view in the page round it.
+- Enter in a text field submits a form with a date or a time field beside it, as in Chrome and Firefox.
+- A `<select>` with nothing selected shows its first option as that is no longer `disabled`, or as the list box becomes a drop-down.
+- Setting an option's `selected` to what it is does nothing: `false` selected the first option of a `<select>` with none selected.
+- Setting the selection to what it is fires no `selectionchange`.
+- The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
+- Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
 
 ### Navigation
 
@@ -176,6 +188,15 @@
 - An import map that comes later changes nothing a module resolved already.
 - A `javascript:` link followed in the task a form with a `javascript:` action is submitted in runs its script too, and a policy is
   asked of a `javascript:` URL as its script is to run.
+- A module whose fetch failed is asked for again by the next `import()` or `<script type=module>` of it.
+- An event of a node in a document that is gone — a removed frame's — runs no listener.
+- A form control the parser gave a form stays that form's until the two are parted, and an `<img>` has one too (`form.logo`).
+- A form-associated custom element is told (`formDisabledCallback`) as a move, or another `<legend>`, takes it out of a disabled
+  `<fieldset>`; and one the parser makes has its attributes written over those its constructor set.
+- `XMLSerializer`, and the `innerHTML` of an XML document, keep an `xmlns` that says again what its parent's does, and write no
+  prefix an element has given another namespace.
+- A script of `createContextualFragment()` runs as soon as it is in, holding back none beside it.
+- A JSON page is read as UTF-8 whatever its `Content-Type` says.
 
 ### Content Security Policy
 
@@ -184,6 +205,7 @@
   worker's URL and the other injection sinks, through `trustedTypes.createPolicy` and the `default` policy; what a page breaks of
   it is reported as any violation is. An app that turns it on had its tests pass on what browsers refuse.
 - What a policy violation quotes of a script keeps a character of two halves whole.
+- The violation report of a `<style>` has its line, and a handler in a `<template>` makes none.
 
 ### Network
 
@@ -196,6 +218,7 @@
 - `window.stop()` ends a body a service worker is streaming, and a frame removed or navigated what it was fetching: a promise the page
   waited on stayed pending.
 - A response in `charset=utf-16` is read in it by an `XMLHttpRequest`, whatever is in it: ASCII text had a NUL after each letter.
+- The `type` of an `XMLHttpRequest`'s blob has the parameters of the type `overrideMimeType()` gave.
 - `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
@@ -254,6 +277,10 @@
   `https:`, but to a host of this machine, the default host `www.example.com` among them.
 - A service worker is offered an upgraded request, by its `https:` URL, and `WindowClient.navigate()` takes a frame of a
   `localhost` page to an `http:` host.
+- A `__Host-` cookie needs a `Path=/` of its own: one set with no `Path` is refused, as in a browser.
+- Web Crypto takes the key formats `raw-secret` and `raw-public`, and the usages `encapsulateKey`, `encapsulateBits`,
+  `decapsulateKey` and `decapsulateBits`.
+- `cache.addAll()` refuses two requests one response would answer by the first one's `Vary` alone.
 
 ### Images
 
@@ -268,6 +295,9 @@
 - An image a CSS rule asks for takes its server's time on the page's clock while the page's timers go on.
 - **A find waits for an image a script is loading**, whose `onload` may bring what it looks for, as long as the app takes over it:
   it gave up after 0.1 s once the page had loaded.
+- `createImageBitmap()` with `imageOrientation: 'flipY'` flips a photograph as it is shown, once turned as its EXIF data says.
+- `link.as` is `''` for a worker's or a worklet's destination, as in Chrome and Firefox.
+- A `fatal` `TextDecoder` starts anew after a decode that threw, a streaming one too.
 
 ### Installation
 
@@ -542,7 +572,7 @@ what an existing suite may have to change.
   kept as `&nbsp;`. An image is inserted outside a link it is at the edge of, and Enter in a link goes on in it.
 - **The arrows** step over an emoji sequence or a letter with its accent as one character, and with Control over images side
   by side as one word; Up or Down out of a row of flex or grid items and back returns to the item left. `fontSize` puts its
-  `<font>` on text that has the size already, an `<h2>`'s say.
+  `<font>` on text that has the size already, an `<h2>`'s say, but for the default one.
 - **Undo and redo**: Control + Z, Control + Shift + Z and Control + Y sent by `send_keys`, and `execCommand('undo')` /
   `('redo')`, step through the edits of an editing host, a text field and a `<textarea>`, with their `beforeinput` and
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,

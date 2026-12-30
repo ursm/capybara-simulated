@@ -59,15 +59,14 @@ pub(crate) fn query<E: AsRef<Entry>>(url: &str, headers: &HashMap<String, String
         .collect()
 }
 
-// Batch Cache Operations' duplicate: two entries of one key URL where either one's request satisfies the other's
-// response's `Vary` (each response's decides which headers are compared) — in either order.
+// Batch Cache Operations' duplicate: two entries of one key URL where the later one's request satisfies the `Vary` of the
+// earlier one's response.
 pub(crate) fn has_duplicate<E: AsRef<Entry>>(entries: &[E]) -> bool {
     let keys: Vec<Option<String>> = entries.iter().map(|e| key_url(&e.as_ref().url, false)).collect();
     (0..entries.len()).any(|i| {
         (i + 1..entries.len()).any(|j| {
             let (a, b) = (entries[i].as_ref(), entries[j].as_ref());
-            keys[i].is_some() && keys[i] == keys[j]
-                && ((b.vary.is_empty() || vary_matches(&b.vary, &a.headers, &b.headers)) || (a.vary.is_empty() || vary_matches(&a.vary, &b.headers, &a.headers)))
+            keys[i].is_some() && keys[i] == keys[j] && (a.vary.is_empty() || vary_matches(&a.vary, &b.headers, &a.headers))
         })
     })
 }
@@ -163,6 +162,8 @@ mod tests {
         assert!(query("http://a/y", &HashMap::new(), false, false, &list).is_empty());
         assert!(has_duplicate(&[entry("http://a/x#1", &[], ""), entry("http://a/x#2", &[], "")]));
         assert!(!has_duplicate(&[entry("http://a/x", &[("accept", "a")], "accept"), entry("http://a/x", &[("accept", "b")], "accept")]));
+        let (shape, size) = (entry("http://a/x", &[("shape", "round"), ("size", "big")], "shape"), entry("http://a/x", &[("shape", "square"), ("size", "big")], "size"));
+        assert!(!has_duplicate(&[&shape, &size]) && has_duplicate(&[&size, &shape]));
         assert!(vary_has_star("Accept, *") && !vary_has_star("Accept"));
         assert_eq!(key_refusal("https://a/", "GET"), None);
         assert_eq!(key_refusal("data:,x", "GET").as_deref(), Some("Request scheme 'data' is unsupported"));

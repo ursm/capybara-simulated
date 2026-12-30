@@ -67,10 +67,15 @@ RSpec.describe 'an edit at an element\'s edge' do
     ])
   end
 
-  it 'sizes text by a `<font>` where its element, or none, has that size already' do
+  # The execCommand draft: "If the effective command value of command is loosely equivalent to new value on node, abort this
+  # algorithm". Chrome 159 and Firefox 162 both go on for a size a style gives, the page's too (measured 2026-12-30;
+  # command_state_spec.rb has the text no style gives one).
+  it 'sizes text by a `<font>` where its element has that size already' do
     expect_edits(session, [
       ['<h2>x[ab]y</h2>', {fontSize: '5'}, '<h2>x<font size="5">[ab]</font>y</h2>'],
+      ['<small>x[ab]y</small>', {fontSize: '2'}, '<small>x<font size="2">[ab]</font>y</small>'],
       ['<p>[ab]</p>', {fontSize: '3'}, '<p><font size="3">[ab]</font></p>'],
+      ['<p><span style="font-size: 24px">x[ab]y</span></p>', {fontSize: '3'}, '<p><span style="font-size: 24px">x</span><font size="3">[ab]</font><span style="font-size: 24px">y</span></p>'],
       ['<p><font size="3">[ab]</font></p>', {fontSize: '3'}, '<p><font size="3">[ab]</font></p>']
     ])
   end

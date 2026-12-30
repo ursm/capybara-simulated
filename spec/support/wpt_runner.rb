@@ -1222,26 +1222,10 @@ module WptRunner
   VENDORED_TEST_FILES = vendored_list('test files')
   TREES               = "{#{VENDORED_TREES.join(',')}}"
 
-  # `.any.js` / `.window.js` trees safe to scan: url/ + encoding/ + the html/
-  # event-loop oracle + xhr/ + html/dom/ + html/semantics/forms/ + atob/
-  # structured-clone + the fetch/ request slice (api/data-urls/h1-parsing) +
-  # service-workers/ (swept crasher- and hang-free 2026-10-15 save cache-abort, which
-  # streams an unbounded body and is on the skip list) — each was
-  # swept per-file with a hang timeout and found crasher-free (xhr 86, html/dom+forms
-  # 26, fetch+atob+structured-clone 145: 0 hangs). The top-level dom/ tree's 34
-  # `.any.js`/`.window.js` (abort / events / nodes / traversal) were swept per-file
-  # under a hard `timeout -s KILL` and found crasher-free — the earlier
-  # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
-  # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,navigation-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,compression,storage,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer,reporting,svg,webvtt/api}'
-  # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
-  JS_TREES[1..-2].split(',').each do |tree|
-    raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
-  end
-  # (…and each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
+  # (…each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
   # dropped without a word, one inside a tree run twice)
   VENDORED_TEST_FILES.each do |rel|
-    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht|svg)\z/)
+    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht|xml|svg)\z/)
     raise "WPT_VERSION's test files name #{rel}, which a vendored tree holds" if VENDORED_TREES.any? {|v| rel.start_with?("#{v}/") }
   end
 
@@ -1254,7 +1238,7 @@ module WptRunner
   # a harness file reports its own subtests, a reftest is judged by its rendering, a
   # crashtest by getting there.
   def candidate_files
-    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
+    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,xml,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
       # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
       reference_or_manual?(rel) ||
         (rel.split('/') & %w[support resources reftest reference tools]).any? ||
@@ -1304,10 +1288,9 @@ module WptRunner
   end
 
   # `.any.js` / `.window.js` multi-global tests (run via the synthesized wrapper of each of their globals, see `app` /
-  # `any_js_wrapper` / `any_js_worker_page`) and `.worker.js` dedicated-worker tests (`worker_js_page`); scope =
-  # JS_TREES.
+  # `any_js_wrapper` / `any_js_worker_page`) and `.worker.js` dedicated-worker tests (`worker_js_page`).
   def js_files
-    @js_files ||= Dir.glob("#{JS_TREES}/**/*.{any,window,worker}.js", base: ROOT).reject {|rel|
+    @js_files ||= Dir.glob("#{TREES}/**/*.{any,window,worker}.js", base: ROOT).reject {|rel|
       (rel.split('/') & %w[support resources tools]).any? || skipped?(rel)
     }
   end
@@ -1579,6 +1562,8 @@ module WptRunner
 
   # A file's declared variant query strings: `<meta name=variant content="?…">`
   # (HTML) or `// META: variant=?…` (a JS test's). Empty → no variants.
+  # (…but the WebSocket tests' over HTTP/3, which wptserve has no server for unless it is started with `--websocket-h3`:
+  # the driver's transport is the same under every variant, so it would run the wss one's again)
   def variant_queries(rel)
     head = source_of(rel)
     return [] if head.empty?
@@ -1589,7 +1574,7 @@ module WptRunner
       # the two an attribute of no meaning: content-encoding's `<meta name="variant" , content="?pipe=gzip">`)
       head.scan(/<meta\s+name=["']?variant["']?\s+(?:,\s+)?content=(?:["']([^"']*)["']|([^\s"'>]+))/i).flatten.compact
     end
-    qs.map(&:strip).reject(&:empty?)
+    qs.map(&:strip).reject {|q| q.empty? || q == '?wpt_flags=websocket-h3' }
   rescue StandardError
     []
   end
@@ -2278,7 +2263,8 @@ module WptRunner
   # in-scope failure); a WICG-tagged entry with an ordinary filename can't. So judge by
   # the test's own `<link rel=help>`: when none of its help links reference WICG anymore,
   # the proposal has likely moved to a standards body — surface it for re-audit (the
-  # self-healing analogue). Returns rel => [help hrefs] for each drifted entry.
+  # self-healing analogue). A test with no such link (an `.any.js`) goes by the `spec:` of its
+  # directory's META.yml (`directory_specs`). Returns rel => [hrefs] for each drifted entry.
   def wicg_drift
     out_of_scope.each_with_object({}) do |(rel, entries), drift|
       next unless Array(entries).any? {|e| e.is_a?(Hash) && e['reason'].to_s.include?(WICG_REASON_TAG) }
@@ -2287,9 +2273,21 @@ module WptRunner
       helps = File.read(path).scan(/<link\b[^>]*>/i)
                   .select {|tag| tag.match?(/\brel\s*=\s*["']?[^"'>]*\bhelp\b/i) }
                   .filter_map {|tag| tag[/\bhref\s*=\s*["']([^"']+)["']/i, 1] }
-      next if helps.empty?                          # no help link to judge by — leave it
+      helps = directory_specs(File.dirname(rel)) if helps.empty?
+      next if helps.empty?                          # nothing to judge by — leave it
       next if helps.any? {|h| h.match?(/wicg/i) }   # still references WICG → still pre-standard
       drift[rel] = helps
+    end
+  end
+
+  # The spec the META.yml of a directory, or the nearest above it, names: [href], or none — a suite's own (`IndexedDB/`)
+  # not asked, which is of the whole of it and says nothing of a proposal tested among the rest.
+  def directory_specs(dir)
+    @directory_specs ||= {}
+    @directory_specs[dir] ||= if dir.include?('/')
+      Array(load_yaml_map(File.join(ROOT, dir, 'META.yml'))['spec'] || directory_specs(File.dirname(dir)))
+    else
+      []
     end
   end
 

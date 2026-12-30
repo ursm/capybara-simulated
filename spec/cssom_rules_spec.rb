@@ -396,4 +396,56 @@ RSpec.describe 'CSSOM rules' do
     JS
     expect(got).to eq([%w[0% 100% 50%], %w[100%], 3, '100%'])
   end
+
+  it 'keeps the list of a constructed sheet through one replacement after another, whichever is read' do
+    got = page('').evaluate_script(<<~JS)
+      (() => {
+        const sheet = new CSSStyleSheet();
+        const texts = (rules) => [...rules].map((rule) => rule.selectorText).join();
+        sheet.replaceSync('a {} b {}');
+        const rules = sheet.cssRules, first = rules[1];
+        sheet.replaceSync('c {}');
+        sheet.replaceSync('d {} e {}');
+        const seen = [rules.length, rules === sheet.cssRules, texts(rules), first.selectorText, first.parentStyleSheet];
+        sheet.replaceSync('f {}');
+        sheet.insertRule('g {}', 1);
+        seen.push(texts(rules));
+        sheet.replaceSync('h {} i {}');
+        sheet.deleteRule(0);
+        seen.push(texts(rules), rules[0].parentStyleSheet === sheet, rules.item(1));
+        sheet.replaceSync('');
+        return [...seen, rules.length, rules[0] === undefined];
+      })()
+    JS
+    expect(got).to eq([2, true, 'd,e', 'b', nil, 'f,g', 'i', true, nil, 0, true])
+  end
+
+  it "reads a frame's list through this window's member as the frame's own does" do
+    got = page('body { margin: 0 }').evaluate_script(<<~JS)
+      (() => {
+        const frame = document.body.appendChild(document.createElement('iframe')).contentWindow;
+        const sheet = new frame.CSSStyleSheet();
+        sheet.replaceSync('a {}');
+        const rules = sheet.cssRules;
+        sheet.replaceSync('b {} i {}');
+        const rule = CSSRuleList.prototype.item.call(rules, 0);
+        return [rule.selectorText, rule instanceof frame.CSSStyleRule, rule === rules[0], rules.length];
+      })()
+    JS
+    expect(got).to eq(['b', true, true, 2])
+  end
+
+  it 'lets go of the rules a constructed sheet had as it is replaced' do
+    got = page('').evaluate_script(<<~JS)
+      (() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('a { color: red }');
+        const rules = sheet.cssRules, [rule] = rules;
+        const before = rule.parentStyleSheet === sheet;
+        sheet.replaceSync('b { color: red } i { color: red }');
+        return [before, rule.parentStyleSheet, rules.length, rules[0].selectorText];
+      })()
+    JS
+    expect(got).to eq([true, nil, 2, 'b'])
+  end
 end

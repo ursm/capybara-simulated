@@ -262,4 +262,15 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       'TypeError', 'NotAllowedError', true, [], 'done'
     ])
   end
+
+  it "decodes a text's bytes as UTF-8, a byte order mark left out" do
+    session.execute_script(<<~JS)
+      (async () => {
+        const bytes = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF, 0x61, 0xE3, 0x81, 0x82, 0xFF])], {type: 'text/plain'});
+        await navigator.clipboard.write([new ClipboardItem({'text/plain': bytes})]);
+        window.got = await navigator.clipboard.readText();
+      })();
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq("a\u3042\uFFFD")
+  end
 end

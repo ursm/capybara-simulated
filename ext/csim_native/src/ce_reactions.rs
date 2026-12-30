@@ -1332,6 +1332,10 @@ fn set_custom_state(scope: &mut v8::PinScope<'_, '_>, id: NodeId, home: i32, bit
     let arena = realm(scope, home);
     if let Some(had) = arena.get(id).map(|n| n.state).filter(|had| had & mask != bits) {
         arena.set_state(id, (had & !mask) | bits);
+        // (…a form's and a fieldset's listed elements are others now)
+        if (had ^ bits) & STATE_FORM_ASSOCIATED != 0 {
+            arena.note_state_changed();
+        }
     }
 }
 

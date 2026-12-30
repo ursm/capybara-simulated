@@ -213,7 +213,8 @@ fn files_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 }
 
 // __dom.clipboardWrite(partition, entries): the session's clipboard holds `entries` — `[type, bytes, …]`, each's bytes a
-// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on. A DataError for an image that is none (Chrome 159
+// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on: a text type's the text they are in UTF-8, with no
+// byte order mark and U+FFFD for what is none. A DataError for an image that is none (Chrome 159
 // and Firefox 162, where §7.3.3 has a NotAllowedError "If sanitization was attempted and was not successfully completed":
 // w3c/clipboard-apis#235), the clipboard as it was.
 fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -227,7 +228,7 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             if ty == "image/png" && !matches!(crate::image_decode::decode(&bytes, None), crate::image_decode::Decoded::Bitmap(b) if !b.rgba.is_empty()) {
                 return crate::clone::throw_named(scope, "DataError", "Failed to execute 'write' on 'Clipboard': Failed to decode the image/png data.");
             }
-            entries.push((ty, bytes));
+            entries.push(if ty.starts_with("text/") { (ty, encoding_rs::UTF_8.decode_with_bom_removal(&bytes).0.into_owned().into_bytes()) } else { (ty, bytes) });
             k += 2;
         }
     }

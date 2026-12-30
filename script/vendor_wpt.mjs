@@ -6,6 +6,9 @@
 //   node script/vendor_wpt.mjs            # vendor at the pinned commit
 //   node script/vendor_wpt.mjs <tree>...  # …only these trees (each listed below)
 //   WPT_REF=<sha|branch> node script/vendor_wpt.mjs   # override the pin
+//   WPT_CLONE=<dir> node script/vendor_wpt.mjs        # the bare clone it reads (tmp/wpt.git)
+//
+// The files come out of a bare clone, which it makes, fetching the one commit into it (about 130 MB), when it is not there.
 //
 // What it vendors, all at one pinned commit:
 //   - resources/testharness.js          (upstream harness, unmodified)
@@ -23,27 +26,27 @@
 // disables DOM output and captures results into a global the Ruby runner
 // reads). The pinned SHA is written to spec/wpt/WPT_VERSION.
 //
-// `.any.js` / `.window.js` tests need a server-generated HTML wrapper; the
-// runner synthesizes the window variant itself (WptRunner#any_js_wrapper), so
-// they are real tests here and JS_TREES controls which trees are scanned for
-// them. `.worker.js` still has no wrapper and is vendored as support only.
+// `.any.js` / `.window.js` / `.worker.js` tests need a server-generated HTML wrapper; the
+// runner synthesizes it itself (WptRunner#any_js_wrapper), so they are real tests here.
 
+import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile, rm, readdir, rmdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'spec', 'wpt');
-const REPO = 'web-platform-tests/wpt';
+const REPO = 'https://github.com/web-platform-tests/wpt.git';
+const CLONE = process.env.WPT_CLONE || join(ROOT, 'tmp', 'wpt.git');
 
 // Pin. Bump deliberately; regenerate the expected-failures allowlist after
-// (`WPT_REGEN=1 bundle exec rspec spec/wpt_gate`).
-const PINNED = 'bbe4ce211741e3b36f58ccdcffd6a7c1926fde1b';   // web-platform-tests/wpt @ 2026-06-27
+// (`bundle exec ruby script/regen_wpt_expected_failures.rb`).
+const PINNED = '542a238f92a317d1c6bb0e4a172f8d75904b3435';   // web-platform-tests/wpt @ 2026-12-29
 const REF = process.env.WPT_REF || PINNED;
 
 // Written after cleanTree — see the call site. Each is a fixture a vendored in-scope test imports
-// by a fixed name that WPT does not carry in its tree (raw 404 at the pin AND at master), so it
-// can't be fetched and, having a fixed name, can't be preserved with the `csim-` prefix.
+// by a fixed name that WPT does not carry in its tree, so it can't be taken from there and, having a fixed name, can't be
+// preserved with the `csim-` prefix.
 //   - resource-timing/resources/child.js: parent_script.js does `import './child.js'`, exercising
 //     module-import Resource Timing (initiator-type/script.html "script imported from another script").
 //   - resource-timing/initiator-type/resources/empty.js: workers.html loads it as a classic AND a
@@ -55,6 +58,15 @@ const LOCAL_FIXTURES = {
   'resource-timing/initiator-type/resources/empty.js':
     '/* Nothing here */\n'
 };
+
+// The driver's own files among the vendored ones, beside the `csim-` ones: the harness's reporter, and testdriver.js as this
+// driver answers it.
+const LOCAL_FILES = [
+  'resources/testdriver-actions.js',
+  'resources/testdriver-vendor.js',
+  'resources/testdriver.js',
+  'resources/testharnessreport.js'
+];
 
 // Directories to vendor whole and scan for tests. Top-level trees plus a few
 // narrow html/ SUBTREES (the full html/ tree is thousands of mostly
@@ -158,6 +170,11 @@ const TREES = [
   'html/semantics/scripting-1/the-script-element/json-module',       // import attributes, import.meta, and the
   'html/semantics/scripting-1/the-script-element/css-module',        // JSON / CSS / text module scripts — the
   'html/semantics/scripting-1/the-script-element/text-module',       // engine's module map (module_map.rs) and
+  'html/semantics/scripting-1/the-template-element/template-for', // `<template for>`: what a stream's later templates put
+                                       // in place of its processing instructions' markers (html/dom/partial-updates
+                                       // held these while the feature was a proposal)
+  'html/semantics/selectors/pseudo-classes', // SELECTED files only (`SELECTED_FILES`): the `switch` checkbox's, which
+                                       // html/rendering/widgets held before
   'import-maps',                                                     // its import maps (import_map.rs)
   'cookies',                           // the cookie store (cookie_jar.rs): attributes, domain / path / prefix rules,
                                        // ordering, document.cookie, SameSite
@@ -221,19 +238,19 @@ const TREES = [
                                        // receive / close / close-code / protocol / binary tests. The runner
                                        // stands up an in-process RFC6455 server (wss:// routing + native
                                        // echo / pywebsocket-`_wsh.py` handlers); both the legacy `.htm`
-                                       // slice and the modern `.any.js` (via JS_TREES) are in scope.
+                                       // slice and the modern `.any.js` are in scope.
                                        // WebSocketStream (stream/) is .tentative → out.
   'webstorage',                        // localStorage / sessionStorage — the Ruby-backed, origin-shared
                                        // Web Storage areas + the cross-window `storage` event (fired at the
                                        // OTHER same-origin documents on a change). Both the storage-event
-                                       // `.html` tests and the `.window.js` API tests (via JS_TREES) are in
+                                       // `.html` tests and the `.window.js` API tests are in
                                        // scope. Storage partitioning earns out per rule 1.
   'WebCryptoAPI',                      // SubtleCrypto — digest / sign / verify / encrypt / decrypt / importKey /
                                        // exportKey / deriveBits / deriveKey / generateKey / wrapKey / unwrapKey,
                                        // the engine's (webcrypto.rs, on RustCrypto's primitives).
                                        // The crypto every auth stack (jose / OIDC / oidc-client-ts), Web Push
                                        // (Mastodon: ECDH + HKDF + AES-GCM), and Signal/E2E library rides on. All
-                                       // `.https.any.js` — run via the synthesized window wrapper (JS_TREES). Data
+                                       // `.https.any.js` — run via the synthesized window wrapper. Data
                                        // API, no layout. `.tentative` algorithms (Argon2 / cSHAKE / SHA-3 / Ed448
                                        // curve448 / AES-OCB / ML-KEM) auto-route out; getPublicKey / encap_decap /
                                        // supports are .tentative too.
@@ -336,7 +353,7 @@ const TREES = [
                                        // readers, writers, controllers, pipes, tees and queuing strategies: the
                                        // web-streams-polyfill the bindings wrap (streams.js), the body of every
                                        // fetch Response and Blob.stream(). Pure promise + microtask machinery, no
-                                       // layout; `.any.js` throughout, run via the synthesized wrapper (JS_TREES).
+                                       // layout; `.any.js` throughout, run via the synthesized wrapper.
   'web-locks',                         // Web Locks — navigator.locks: named shared / exclusive locks every realm
                                        // and worker of an origin contends for, held across their event loops
                                        // (the engine's lock managers, web_locks.rs) — the coordination tabs of
@@ -413,9 +430,14 @@ const TREES = [
 // Single test FILES the gate runs out of a directory not vendored whole — the rest of the directory is a
 // tree of its own above (editing/run, editing/other, …) or not wanted. Each is vendored as it is and scanned
 // as a test exactly as a tree's file is: the list goes to spec/wpt/WPT_VERSION beside the trees (a markup page, outside
-// every tree — WptRunner checks both). One taken off the list is not deleted: remove its file by hand.
+// every tree — WptRunner checks both).
 //   - editing/event.html: the `beforeinput` / `input` events execCommand fires, and which element they fire at.
-const TEST_FILES = ['editing/event.html'];
+//   - contenteditable/anchor-*.html: a link in an editing host, which html/semantics/forms held before.
+const TEST_FILES = [
+  'editing/event.html',
+  'contenteditable/anchor-active-contenteditable.html',
+  'contenteditable/anchor-contenteditable-navigate.html'
+];
 
 // Trees vendored HARNESS-ONLY: everything under `support/` plus the `.html` tests that actually
 // include the harness. `css/css-flexbox` is 2000 files of which ~330 are testharness tests; the
@@ -429,8 +451,9 @@ const TEST_FILES = ['editing/event.html'];
 // is still a normal entry in TREES: it is scanned for tests exactly like any other.
 const HARNESS_ONLY_TREES = ['css/css-flexbox', 'css/css-grid', 'css/css-box', 'css/css-view-transitions', 'css/css-ruby', 'css/CSS2'];
 // …of which these keep no `support/` either: css/CSS2's 1490 support files (6 MB of images and fonts in
-// thirty directories) serve its reftests alone — its 66 harness tests include nothing but /css/support/*.
-const HARNESS_ONLY_WITHOUT_SUPPORT = ['css/CSS2'];
+// thirty directories) serve its reftests alone — its harness tests include nothing but /css/support/* — and so do
+// css/css-ruby's.
+const HARNESS_ONLY_WITHOUT_SUPPORT = ['css/CSS2', 'css/css-ruby'];
 
 // Support-only trees: vendored whole so absolute-path includes (`/common/…`)
 // resolve at serve time, but the runner does NOT scan them for test files.
@@ -480,10 +503,9 @@ const SUPPORT_FILES = [
   'wasm/incrementer.wasm',            // the module wasm/webapi fetches
   'html/resources/common.js',
   'html/semantics/interfaces.js',     // the element interfaces by name: html/editing/dnd's `draggable` reflection
-  // The module script trees' handlers in their parent directory (whose classic script tests we don't vendor): a module
-  // served with a given Content-Type, and one served as JSON then as JavaScript (json-module/repeated-imports).
+  // The module script trees' handler in their parent directory (whose classic script tests we don't vendor): a module
+  // served with a given Content-Type.
   'html/semantics/scripting-1/the-script-element/serve-with-content-type.py',
-  'html/semantics/scripting-1/the-script-element/serve-json-then-js.py',
   'html/semantics/scripting-1/the-script-element/external-script-utf8.js',      // module/charset-0*: served through
   'html/semantics/scripting-1/the-script-element/external-script-windows1250.js', // serve-with-content-type.py
   // dom/nodes/insertion-removing-steps' meta-referrer test reads the Referer its fetches carried through this echo
@@ -520,19 +542,52 @@ const SUPPORT_FILES = [
   // …and the helpers tests load by absolute path from a tree we don't vendor, or not whole: without its own a test throws
   // as it starts, or reports no subtest at all.
   'compat/green-ref.html',
+  'cookiestore/resources/cookie_helper.py',
   'cors/support.js',
   'css/css-easing/testcommon.js',
+  'css/css-fonts/resources/vs/MPLUS1-Regular_without-cmap14-subset.ttf',
+  'css/css-fonts/resources/vs/NotoColorEmoji-Regular_subset.ttf',
+  'css/css-fonts/resources/vs/NotoEmoji-Regular_subset.ttf',
+  'css/css-fonts/resources/vs/NotoEmoji-Regular_without-cmap14-subset.ttf',
+  'css/css-fonts/resources/vs/NotoSansJP-Regular_with-cmap14-subset.ttf',
+  'css/css-fonts/resources/vs/NotoSansMath-Regular_without-cmap14-subset.ttf',
+  'css/css-fonts/resources/vs/STIXTwoMath-Regular_with-cmap14-subset.ttf',
+  'css/css-fonts/support/css/variation-sequences.css',
+  'css/css-images/image-orientation/support/exif-orientation-3-lr-pre-rotated.jpg',
+  'css/css-images/image-orientation/support/exif-orientation-3-lr.jpg',
+  'css/css-images/image-orientation/support/exif-orientation-7-rl.jpg',
+  'css/css-images/image-orientation/support/exif-orientation-8-llo.jpg',
   'css/css-pseudo/support/highlights.css',
   'css/css-scroll-snap/support/common.js',
   'css/cssom-view/support/scroll-behavior.js',
   'css/support/color-testcommon.js',
+  'element-timing/resources/multiple-redirects.py',
+  'element-timing/resources/progressive-image.py',
+  'element-timing/resources/square100.png',
+  'fetch/compression-dictionary/resources/compressed-data.py',
   'fetch/compression-dictionary/resources/compression-dictionary-util.sub.js',
+  'fetch/compression-dictionary/resources/register-dictionary.py',
+  'fetch/connection-pool/resources/network-partition-key.py',
+  'fetch/content-type/resources/content-type.py',
   'fullscreen/trusted-click.js',
+  'html/semantics/document-metadata/the-link-element/stylesheet.py',
+  'html/semantics/embedded-content/the-img-element/resources/image-and-stash.py',
+  'html/semantics/interestfor/resources/invoker-utils.js',
+  'html/semantics/resources/controlled-response.py',
+  'html/semantics/resources/resource-test-helpers.js',
+  'html/semantics/scripting-1/the-script-element/module-fetch-tester.py',
   'html/semantics/scripting-1/the-script-element/resources/bom-utf-16be.js',
   'html/semantics/scripting-1/the-script-element/resources/bom-utf-16le.js',
   'html/semantics/scripting-1/the-script-element/resources/bom-utf-8.js',
   'html/semantics/scripting-1/the-script-element/resources/load-error-events-helpers.js',
   'html/semantics/scripting-1/the-script-element/resources/load-error-events.py',
+  'html/semantics/scripting-1/the-script-element/serve-custom-response.py',
+  'html/syntax/parsing/resources/common.js',
+  'html/syntax/parsing/resources/template.js',
+  'html/user-activation/resources/utils.js',
+  'mathml/support/mathml-fragments.js',
+  'mimesniff/mime-types/resources/mime-types-minimized.json',
+  'mimesniff/mime-types/resources/mime-types.json',
   'page-visibility/resources/window_state_context.js',
   'permissions-policy/resources/permissions-policy-clipboard-read.html',
   'permissions-policy/resources/permissions-policy-clipboard-write.html',
@@ -540,8 +595,23 @@ const SUPPORT_FILES = [
   'resources/SVGAnimationTestCase-testharness.js',
   'resources/accesskey.js',
   'resources/out-of-scope-test.js',
+  'resources/sriharness.js',
+  'speculation-rules/prerender/resources/utils.js',
+  'speculation-rules/resources/utils.js',
+  'subresource-integrity/crossorigin-anon-style.css',
+  'subresource-integrity/crossorigin-creds-style.css',
+  'subresource-integrity/crossorigin-ineligible-style.css',
+  'subresource-integrity/image.png',
+  'subresource-integrity/script.js',
+  'subresource-integrity/sri-test-helpers.sub.js',
+  'subresource-integrity/style.css',
   'svg/linking/scripted/testcommon.js',
+  'svg/resources/svg-tags.js',
   'visual-viewport/viewport_support.js',
+  'wasm/resources/load_wasm.js',
+  'workers/modules/resources/static-import-remote-origin-script-worker.sub.js',
+  'workers/resources/import-remote-origin-empty-worker-script.sub.js',
+  'worklets/resources/import-remote-origin-empty-worklet-script.sub.js',
   'resources/blank.html',               // what the <object> / <embed> tests navigate theirs to; …
   'html/semantics/embedded-content/resources/common.js',        // the lazy loading tests' promises
   'html/semantics/embedded-content/resources/should-load.html', // …and what they load, or are not to
@@ -582,6 +652,11 @@ const SUPPORT_FILES = [
   'css/support/height-keyword-classes.css',
   'css/support/1x1-lime.png',
   'css/support/blue-100.png',
+  // What css/cssom's StyleSheet-properties links and html/rendering's image sizing loads.
+  'css/support/1x1-green.png',
+  'css/support/a-green.css',
+  'css/support/b-green.css',
+  'css/support/c-red.css',
   // html/rendering pulls these two by absolute path: an image one of its replaced-element
   // reftests renders, and the cross-document stash the details/text-fragment test posts through.
   'css/css-sizing/aspect-ratio/support/100x100-green.png',
@@ -595,6 +670,8 @@ const SUPPORT_FILES = [
   'media/white.webm',
   // …and input type=image's reftests this image.
   'media/poster.png',
+  'media/1x1-green.png',
+  'media/A4.webm',
   // The text track tests' media, whose URLs they build in JS too, and the tracks of its CORS tests.
   'media/counting.mp4',
   'media/counting.webm',
@@ -618,46 +695,33 @@ const ALIASED_FILES = {
   'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js'
 };
 
-// Tests upstream has corrected since the pin — what each asserted there is what it, the spec's text and both engines have
-// left — taken at the commit that is here, and at the pin's once that is as new. (…each a file of a vendored tree)
-const CORRECTED_AT = '378208ebc46feee452369329e2c06599f1d27ac8';   // web-platform-tests/wpt @ 2026-12-18
-const CORRECTED_FILES = [
-  'clipboard-apis/clipboard-item.https.html',
-  'css/css-flexbox/percentage-heights-013.html',
-  'css/css-shadow/part/pseudo-elements-after-part.html',
-  'dom/events/scrolling/scroll-cross-origin-iframes.html',
-  'dom/events/scrolling/wheel-event-transactions-target-removal.html',
-  'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html',
-  'html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-mouse-behavior.html',
-  'html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html',
-  'html/semantics/forms/the-select-element/customizable-select/select-mouse-behavior.html',
-  'html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html',
-  'html/semantics/popovers/popover-top-layer-nesting-hints.html',
-  'web-animations/animation-model/keyframe-effects/effect-value-iteration-composite-operation.html'
-];
-
-const CONCURRENCY = 24;
-
-// Percent-encode each path SEGMENT (preserving the `/` separators) so filenames
-// containing URL-reserved characters — e.g. css/cssom support images like
-// `ruler-h-50%.png` — survive the GitHub API / raw-CDN request instead of 400ing.
-function encodePath(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
+// Runs git on the clone, with none of the user's configuration: the fetch is anonymous, and says nothing of who makes it.
+function git(args, options = {}) {
+  return execFileSync('git', ['-C', CLONE, ...args], {
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' },
+    maxBuffer: 2 ** 31 - 1,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    ...options
+  });
 }
 
-async function gh(path, accept = 'application/vnd.github+json') {
-  const headers = { Accept: accept, 'User-Agent': 'capybara-simulated-vendor' };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const res = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers });
-  if (!res.ok) throw new Error(`GitHub API ${path}: ${res.status} ${res.statusText}`);
-  return res;
+function has(sha) {
+  try {
+    git(['cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-async function resolveSha(ref) {
-  // A 40-char hex string is already a commit SHA.
-  if (/^[0-9a-f]{40}$/.test(ref)) return ref;
-  const res = await gh(`commits/${ref}`, 'application/vnd.github.sha');
-  return (await res.text()).trim();
+// The commit `ref` names, its files in the clone.
+async function fetchCommit(ref) {
+  await mkdir(CLONE, { recursive: true });
+  git(['init', '--quiet', '--bare', '.']);
+  if (/^[0-9a-f]{40}$/.test(ref) && has(ref)) return ref;
+  console.error(`Fetching ${ref}…`);
+  git(['fetch', '--quiet', '--depth', '1', REPO, ref]);
+  return git(['rev-parse', 'FETCH_HEAD']).toString().trim();
 }
 
 // Trees vendored in part: the files a predicate keeps — the tree's own tests it names, and its top-level `support/`.
@@ -684,6 +748,7 @@ const SELECTED_FILES = {
     || /^svg\/geometry\/svg-(baseval-in-display-none|length-convert-to-percentage-precision)\.html$/.test(path)
     || path === 'svg/painting/scripted/SVGMarkerElement-orientType-synchronization.html'
     || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
+  'html/semantics/selectors/pseudo-classes': (path) => /\/input-checkbox-switch[^/]*$/.test(path),
   'html/semantics/embedded-content/the-iframe-element': (path) => /lazy/.test(path)
     || /\/(resources\/(empty|subframe|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
   'html/semantics/embedded-content/the-img-element': (path) => /lazy/.test(path)
@@ -703,53 +768,39 @@ const EXCLUDED_PREFIXES = [
   'css/css-anchor-position/container-queries/'
 ];
 
-async function listBlobs(sha, tree) {
-  const res = await gh(`git/trees/${sha}:${tree}?recursive=1`);
-  const json = await res.json();
-  if (json.truncated) {
-    throw new Error(`tree ${tree} truncated — vendor it in smaller pieces`);
-  }
-  return json.tree
-    .filter((e) => e.type === 'blob')
-    .map((e) => `${tree}/${e.path}`)
+// Every file of the commit, listed once: the trees are picked out of it.
+function listFiles(sha) {
+  return git(['ls-tree', '-r', '-z', '--name-only', sha]).toString().split('\0').filter(Boolean);
+}
+
+function filesOf(files, tree) {
+  return files
+    .filter((path) => path.startsWith(`${tree}/`))
     .filter((path) => !EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)))
     .filter((path) => SELECTED_FILES[tree]?.(path) ?? true);
 }
 
-async function fetchRaw(sha, path) {
-  const encoded = encodePath(path);
-  const url = `https://raw.githubusercontent.com/${REPO}/${sha}/${encoded}`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'capybara-simulated-vendor' } });
-  if (res.ok) return Buffer.from(await res.arrayBuffer());
-  // raw.githubusercontent occasionally 400s a single valid path at a given commit
-  // (CDN quirk — the blob exists and lists in the tree). Fall back to the contents API
-  // with the `raw` media type, which returns the file's RAW bytes (and lifts the JSON
-  // endpoint's size cap). gh() throws on a non-200, so a genuinely missing path still
-  // fails loudly rather than being masked.
-  const blob = await gh(`contents/${encoded}?ref=${sha}`, 'application/vnd.github.raw');
-  return Buffer.from(await blob.arrayBuffer());
-}
-
-async function pool(items, n, worker) {
-  let i = 0;
-  let done = 0;
-  const total = items.length;
-  async function run() {
-    while (i < total) {
-      const idx = i++;
-      await worker(items[idx]);
-      done++;
-      if (done % 50 === 0 || done === total) process.stderr.write(`\r  ${done}/${total}`);
+// Each path's bytes at the commit, a batch of them in memory at a time.
+const BATCH = 2000;
+function* read(sha, paths) {
+  for (let start = 0; start < paths.length; start += BATCH) {
+    const batch = paths.slice(start, start + BATCH);
+    const out = git(['cat-file', '--batch'], { input: batch.map((path) => `${sha}:${path}\n`).join('') });
+    let at = 0;
+    for (const path of batch) {
+      const eol = out.indexOf(10, at);
+      const header = out.toString('utf8', at, eol);
+      const size = Number(/ blob (\d+)$/.exec(header)?.[1] ?? NaN);
+      if (Number.isNaN(size)) throw new Error(`${path}: ${header}`);
+      yield [path, out.subarray(eol + 1, eol + 1 + size)];
+      at = eol + 1 + size + 1;
     }
   }
-  await Promise.all(Array.from({ length: Math.min(n, total) }, run));
-  process.stderr.write('\n');
 }
 
 // Is this path inside a HARNESS_ONLY tree, and if so is it one of the files we keep? Support
 // files ride along whole (they are what the tests include); everything else has to be an `.html`
-// carrying the harness. Decided AFTER the fetch, because "is this a testharness test" is a fact
-// about the file's content, not its name.
+// carrying the harness: a fact about the file's content, not its name.
 function inHarnessOnlyTree(path) {
   return HARNESS_ONLY_TREES.some((t) => path === t || path.startsWith(`${t}/`));
 }
@@ -758,21 +809,18 @@ function keepInHarnessOnlyTree(path, buf) {
   if (segments.includes('support') || segments.includes('resources')) {
     return !HARNESS_ONLY_WITHOUT_SUPPORT.some((t) => path.startsWith(`${t}/`));
   }
-  if (!/\.(html|htm|xht|xhtml|svg)$/i.test(path)) return false;
+  if (!/\.(html|htm|xht|xhtml|xml|svg)$/i.test(path)) return false;
   // The same names `WptRunner.test_files` rejects, rejected here too, so a file it would never
   // visit is never committed either.
   // (…its type flag what comes after the last `-` up to the first `.`, as sourcefile.py reads it: `-manual.https.html`)
-  if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml|svg)$/i.test(path)) return false;
+  if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml|xml|svg)$/i.test(path)) return false;
   // A `<script src="/resources/testharness.js">` element, as WPT's manifest and `WptRunner#harness_files` ask — not
   // the text, which a page about the harness shows too. The same pattern as WptRunner::TESTHARNESS_SCRIPT: keep the two
   // alike.
   return /<(?:[\w.-]+:)?script\b[^>]*\ssrc\s*=\s*["']?\/resources\/testharness\.js["'\s>]/i.test(buf.toString('latin1'));
 }
 
-let skipped = 0;
-async function vendorPath(sha, path) {
-  const buf = await fetchRaw(sha, path);
-  if (inHarnessOnlyTree(path) && !keepInHarnessOnlyTree(path, buf)) { skipped++; return; }
+async function writeVendored(path, buf) {
   const dest = join(OUT, path);
   await mkdir(dirname(dest), { recursive: true });
   await writeFile(dest, buf);
@@ -802,15 +850,12 @@ async function cleanTree(dir) {
 }
 
 async function main() {
-  const sha = await resolveSha(REF);
+  const sha = await fetchCommit(REF);
   console.error(`Vendoring web-platform-tests @ ${sha}`);
 
-  // LIST FIRST, clean second. The listing is a handful of API calls and it is what fails when the
-  // network is down or GitHub rate-limits an unauthenticated run — cleaning before knowing the
-  // download can even start left the corpus DELETED and the working tree needing a
-  // `git checkout -- spec/wpt` to recover (measured, twice).
+  // LIST FIRST, clean second: what is missing upstream fails before anything here is deleted.
   // (…every tree, or the ones named on the command line — a tree newly added to TREES vendored without
-  // re-fetching all the others; the harness and SUPPORT_FILES come along either way, a SUPPORT_TREES entry only when
+  // the others; the harness and SUPPORT_FILES come along either way, a SUPPORT_TREES entry only when
   // named. At the pin only: WPT_VERSION records one commit for every tree.)
   const all = [...TREES, ...SUPPORT_TREES];
   const named = process.argv.slice(2);
@@ -819,15 +864,19 @@ async function main() {
   if (named.length && sha !== PINNED) throw new Error('a subset of the trees is vendored at the pinned commit only');
   const trees = named.length ? named : all;
 
+  const files = listFiles(sha);
   const paths = [];
   for (const tree of trees) {
-    const blobs = await listBlobs(sha, tree);
-    console.error(`  ${tree}: ${blobs.length} blobs`);
-    paths.push(...blobs);
+    const own = filesOf(files, tree);
+    if (!own.length) throw new Error(`${tree}: no file of it at ${sha} — moved, or gone`);
+    console.error(`  ${tree}: ${own.length} files`);
+    paths.push(...own);
   }
-  paths.push('resources/testharness.js');
-  paths.push(...SUPPORT_FILES);
-  paths.push(...TEST_FILES);
+  const single = ['resources/testharness.js', ...SUPPORT_FILES, ...TEST_FILES];
+  const known = new Set(files);
+  const missing = [...single, ...Object.values(ALIASED_FILES)].filter((path) => !known.has(path));
+  if (missing.length) throw new Error(`not at ${sha}: ${missing.join(', ')}`);
+  paths.push(...single);
 
   // Clean the vendored trees (but keep our committed resources/testharnessreport.js).
   for (const tree of trees) {
@@ -836,25 +885,24 @@ async function main() {
   await rm(join(OUT, 'resources', 'testharness.js'), { force: true });
   for (const served of Object.keys(ALIASED_FILES)) await rm(join(OUT, served), { force: true });
 
-  console.error(`Downloading ${paths.length} files (concurrency ${CONCURRENCY})…`);
-  await pool(paths, CONCURRENCY, (p) => vendorPath(sha, p));
-  for (const [served, from] of Object.entries(ALIASED_FILES)) {
-    const dest = join(OUT, served);
-    await mkdir(dirname(dest), { recursive: true });
-    await writeFile(dest, await fetchRaw(sha, from));
+  let skipped = 0;
+  for (const [path, buf] of read(sha, paths)) {
+    if (inHarnessOnlyTree(path) && !keepInHarnessOnlyTree(path, buf)) skipped++;
+    else await writeVendored(path, buf);
   }
-  await pool(CORRECTED_FILES.filter((p) => paths.includes(p)), CONCURRENCY, (p) => vendorPath(CORRECTED_AT, p));
-  if (skipped) console.error(`  ${skipped} reftest/unused files fetched and dropped (harness-only trees)`);
+  const served = Object.entries(ALIASED_FILES);
+  for (const [from, buf] of read(sha, served.map(([, from]) => from))) {
+    await writeVendored(served.find((entry) => entry[1] === from)[0], buf);
+  }
+  console.error(`  ${paths.length - skipped} files written`);
+  if (skipped) console.error(`  ${skipped} reftest/unused files left out (harness-only trees)`);
 
   // Fixtures a vendored in-scope test imports by a FIXED relative name that is ABSENT from the WPT
-  // tree at every ref checked (raw 404 + not in the git tree), so the recursive walk never fetches
-  // them. Written AFTER the download + cleanTree so a re-vendor recreates them: cleanTree spares only
+  // tree. Written AFTER the trees + cleanTree so a re-vendor recreates them: cleanTree spares only
   // `csim-*` names, and these names are fixed by the importing test, so they can't take that prefix.
   // Trivial no-op scripts (matching the sibling `resource-timing/resources/empty.js`).
   for (const [rel, content] of Object.entries(LOCAL_FIXTURES)) {
-    const dest = join(OUT, rel);
-    await mkdir(dirname(dest), { recursive: true });
-    await writeFile(dest, content);
+    await writeVendored(rel, content);
   }
   console.error(`  ${Object.keys(LOCAL_FIXTURES).length} local fixtures written (absent upstream)`);
 
@@ -865,11 +913,19 @@ async function main() {
       `\nharness-only trees: ${HARNESS_ONLY_TREES.join(', ')}` +
       `\nselected-file trees: ${Object.keys(SELECTED_FILES).join(', ')}` +
       `\nsupport: ${SUPPORT_TREES.join(', ')}, resources/testharness.js, ${SUPPORT_FILES.join(', ')}` +
-      `\ncorrected (at ${CORRECTED_AT}): ${CORRECTED_FILES.join(', ')}` +
       `\naliased: ${Object.entries(ALIASED_FILES).map(([served, from]) => `${served} (${from})`).join(', ')}\n`
   );
+  // A file of a list it has gone from, or one put here by hand, would never be brought up to date.
+  if (!named.length) {
+    const kept = new Set([...paths, ...Object.keys(ALIASED_FILES), ...Object.keys(LOCAL_FIXTURES), ...LOCAL_FILES, 'WPT_VERSION']);
+    const strays = (await readdir(OUT, { recursive: true, withFileTypes: true }))
+      .filter((ent) => ent.isFile() && !ent.name.startsWith('csim-'))
+      .map((ent) => relative(OUT, join(ent.parentPath, ent.name)))
+      .filter((path) => !kept.has(path));
+    if (strays.length) console.error(`In spec/wpt, and in none of the lists here (list or delete them): ${strays.join(', ')}`);
+  }
   console.error(`Done. Pinned SHA written to spec/wpt/WPT_VERSION.`);
-  console.error(`Next: WPT_REGEN=1 bundle exec rspec spec/wpt_gate  # refresh the allowlist`);
+  console.error(`Next: bundle exec ruby script/regen_wpt_expected_failures.rb  # refresh the allowlists`);
 }
 
 // Only when RUN, never when imported. `main()` deletes every vendored tree before it downloads,

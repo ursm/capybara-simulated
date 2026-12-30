@@ -69,6 +69,29 @@ RSpec.describe 'a WindowProxy of a pop-up', :app_answers_every_host do
       expect(read('w.location.pathname')).to eq('/dir/heard')
     end
 
+    # (…its own callbacks', the entry realm theirs, whichever window's event loop runs them: Web IDL "invoke a callback
+    # function")
+    {
+      'an animation frame' => 'requestAnimationFrame(go)',
+      'a microtask'        => 'setTimeout(() => queueMicrotask(go))',
+      'an observer'        => 'new MutationObserver(go).observe(document.body, {attributes: true}); setTimeout(() => { document.body.id = 1; })',
+      'a timer'            => 'setTimeout(go)'
+    }.each do |what, script|
+      it "resolves the URL #{what} of its own navigates it to against its own document" do
+        session.execute_script("w.eval(#{"const go = () => { location.href = 'next'; }; #{script}".to_json})")
+        session.document.synchronize(2, errors: [RSpec::Expectations::ExpectationNotMetError]) do
+          expect(read('w.location.pathname')).to eq('/next')
+        end
+      end
+    end
+
+    it "resolves the URL an event handler of its opener's navigates it to against the opener's document" do
+      session.execute_script("w.onresize = () => { w.location.href = 'next'; }; w.eval(\"setTimeout(() => dispatchEvent(new Event('resize')))\")")
+      session.document.synchronize(2, errors: [RSpec::Expectations::ExpectationNotMetError]) do
+        expect(read('w.location.pathname')).to eq('/dir/next')
+      end
+    end
+
     it 'navigates it to a fragment of its document within that document' do
       session.execute_script("w.location.href = 'http://a.test/pop?x=1#other'")
       expect(read('[w.location.hash, w.history.length]')).to eq(['#other', 2])

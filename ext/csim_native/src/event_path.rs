@@ -104,15 +104,22 @@ fn path(arena: &RealmArena, target: NodeId, related: Related, composed: bool) ->
         related: retarget(arena, related, target),
         flags: step_flags(arena, target, target_root, false) | STEP_AT_TARGET,
     }];
-    let (mut current, mut current_root) = (target, target_root);
+    let mut current = target;
     let mut slottable = assigned_slot(arena, target).map(|_| target);
     let mut slot_in_closed_tree = false;
     let mut parent = event_parent(arena, target, composed, target_root);
     // (…the root of the step before: a parent shares it, a shadow root's host or a slottable's slot is in another tree)
     let (mut prev, mut root) = (target, target_root);
+    // (…and how many shadow trees in from the current target's this step is: a slot's is in one more, a host's in one less,
+    // so one below 0 has left its tree)
+    let mut depth = 0i32;
     while let Some(p) = parent {
-        if host_of(arena, prev) == Some(p) || assigned_slot(arena, prev) == Some(p) {
+        if host_of(arena, prev) == Some(p) {
             root = arena.root_of(p);
+            depth -= 1;
+        } else if assigned_slot(arena, prev) == Some(p) {
+            root = arena.root_of(p);
+            depth += 1;
         }
         prev = p;
         if slottable.take().is_some() && closed_root(arena, arena.root_of(p)) {
@@ -122,7 +129,7 @@ fn path(arena: &RealmArena, target: NodeId, related: Related, composed: bool) ->
             slottable = Some(p);
         }
         let rel = retarget(arena, related, p);
-        if arena.shadow_including_ancestor(current_root, p) {
+        if depth >= 0 {
             // (…still in the current target's tree: its listeners see the running target)
         } else if related != Related::None && rel == Related::Node(p) {
             // (…the relatedTarget has caught up: the rest is ancestry both share, pruned)
@@ -130,7 +137,7 @@ fn path(arena: &RealmArena, target: NodeId, related: Related, composed: bool) ->
         } else {
             // (…into a lighter tree: the target retargets to this host)
             current = p;
-            current_root = arena.root_of(p);
+            depth = 0;
         }
         let at_target = if current == p { STEP_AT_TARGET } else { 0 };
         steps.push(Step { node: p, target: current, related: rel, flags: step_flags(arena, p, root, slot_in_closed_tree) | at_target });
@@ -229,15 +236,6 @@ fn retarget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set(crate::dom::nodes_value(scope, cid, &[found]));
 }
 
-// A relatedTarget as `eventPath` answers it: -1 none, -2 the event's own (no node), else its index into the nodes.
-fn related_slot(r: Related, index: &mut impl FnMut(NodeId) -> f64) -> f64 {
-    match r {
-        Related::None => -1.0,
-        Related::Other => -2.0,
-        Related::Node(r) => index(r),
-    }
-}
-
 // A click's activation target (DOM dispatch): along the path it is dispatched on — none where it is not dispatched at
 // all, nor past where the path is pruned (element_state.rs `activation_target_along`).
 fn activation_target(arena: &RealmArena, target: NodeId, related: Related, bubbles: bool, composed: bool) -> Option<NodeId> {
@@ -326,28 +324,33 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         Related::Node(r) => Related::Node(retarget_out(arena, r)),
         other => other,
     };
-    // (…each node named once)
-    let mut nodes: Vec<NodeId> = Vec::new();
-    let mut index = |n: NodeId| match nodes.iter().position(|&x| x == n) {
-        Some(i) => i as f64,
-        None => {
-            nodes.push(n);
+    // (…the steps' nodes first, each step's target the last one of them that is its own, then the relatedTargets, each run of
+    // one named once: with no search of them, a path of thousands of steps costs no more than its length)
+    let mut nodes: Vec<NodeId> = steps.iter().map(|s| s.node).collect();
+    let (of_steps, mut target_at) = (nodes.len(), 0);
+    let mut related_at = |r: Related| match r {
+        Related::None => -1.0,
+        Related::Other => -2.0,
+        Related::Node(r) => {
+            if nodes.len() == of_steps || nodes.last() != Some(&r) {
+                nodes.push(r);
+            }
             (nodes.len() - 1) as f64
         }
     };
     let mut out = Vec::with_capacity(steps.len() * 4);
-    for s in &steps {
-        out.push(index(s.node));
-        out.push(index(s.target));
-        out.push(related_slot(s.related, &mut index));
-        out.push(s.flags as f64);
+    for (i, s) in steps.iter().enumerate() {
+        if s.flags & STEP_AT_TARGET != 0 {
+            target_at = i;
+        }
+        out.extend([i as f64, target_at as f64, related_at(s.related), s.flags as f64]);
     }
     let plan = [
         end as f64,
         window as u8 as f64,
         clear_targets as u8 as f64,
-        related_slot(window_related, &mut index),
-        activation_target.map_or(-1.0, &mut index)
+        related_at(window_related),
+        activation_target.and_then(|a| steps.iter().position(|s| s.node == a)).map_or(-1.0, |i| i as f64)
     ];
     let nodes_answer = crate::dom::nodes_value(scope, cid, &nodes);
     let steps_answer = crate::dom::f64_array(scope, &out);

@@ -9334,7 +9334,12 @@ module Capybara
         return nil unless source
 
         Native.csp_response_hashed(r['hashCheck'].to_i, url, 'script', r['integrity'].to_s, source) if r['hashCheck']
-        return nil unless RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
+        # (…one that is no such module a fetch that failed, which the module map forgets — HTML "fetch a single module
+        # script" — and the document's memo with it: asked for again, it is fetched again)
+        unless RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
+          @asset_memos.forget(slot[:document], slot[:request].memo_key) if slot[:request]
+          return nil
+        end
 
         note_module_source_map(url, source)
         {source: source, base: base, policy: referrer_policy_header(headers)}
@@ -9467,7 +9472,7 @@ module Capybara
       # Resource Timing figures, and whether it taints a canvas it is drawn into: its response's (`meta`, none for a
       # `data:` image, which is basic).
       private def image_payload(entry, meta)
-        out = {'width' => entry['width'], 'height' => entry['height'], 'natural' => entry['natural'], 'orientation' => entry['orientation'], 'tainted' => meta&.[]('tainted') == true, 'encoded' => entry['encoded'], 'meta' => meta}
+        out = {'width' => entry['width'], 'height' => entry['height'], 'natural' => entry['natural'], 'tainted' => meta&.[]('tainted') == true, 'encoded' => entry['encoded'], 'meta' => meta}
         return out.merge(entry.slice('svg', 'noPixels')) unless entry['bytes']
 
         out['colorSpace'] = entry['colorSpace']

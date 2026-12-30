@@ -3258,4 +3258,31 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     JS
     expect(got).to eq(['0,0,0,0', true, '3x2', 'nothing'])
   end
+
+  # An image's bitmap flipped once it is turned as its EXIF orientation says, as Chrome and Firefox have it — HTML has the
+  # flip disregard the orientation.
+  it "flips an oriented image's bitmap as it shows" do
+    png = lambda {|exif|
+      chunk = ->(type, data) { [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data)].pack('N') }
+      rows  = "\0\xFF\0\0\0\xFF\0".b
+      "\x89PNG\r\n\x1A\n".b + chunk.('IHDR', [2, 1, 8, 2, 0, 0, 0].pack('NNC5')) + chunk.('eXIf', exif) + chunk.('IDAT', Zlib.deflate(rows)) + chunk.('IEND', '')
+    }
+    # (…a red pixel left of a green one, orientation 6: turned a quarter clockwise, the red one on top)
+    exif = 'MM'.b + [42, 8, 1, 0x112, 3, 1, 6, 0, 0].pack('nNnnnNnnN')
+    s    = simulated_session(->(env) {
+      env['PATH_INFO'] == '/i.png' ? [200, {'content-type' => 'image/png'}, [png.(exif)]] : [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><img id=i src=/i.png>']]
+    })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const seen = async (source) => {
+        const bitmap = await createImageBitmap(source, {imageOrientation: 'flipY'}), canvas = new OffscreenCanvas(1, 2);
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        return [bitmap.width, bitmap.height, ...context.getImageData(0, 0, 1, 1).data];
+      };
+      (async () => done([await seen(i), await seen(await (await fetch('/i.png')).blob())]))();
+    JS
+    expect(got).to eq([[1, 2, 0, 255, 0, 255]] * 2)
+  end
 end

@@ -106,4 +106,19 @@ RSpec.describe 'live range steps' do
     JS
     expect(got).to eq([1, 'ab', true])
   end
+
+  it 'normalizes the text nodes after one in turn, telling an observer of each' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><p id=p></p>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        p.append('a', 'b', '', 'c');
+        const observer = new MutationObserver(() => {});
+        observer.observe(p, {childList: true, characterData: true, characterDataOldValue: true, subtree: true});
+        p.normalize();
+        return observer.takeRecords().map((r) => r.type === 'characterData' ? r.oldValue : r.removedNodes[0].data);
+      })()
+    JS
+    expect(got).to eq(['a', 'b', '', 'ab', 'c'])
+  end
 end
