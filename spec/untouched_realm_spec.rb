@@ -42,6 +42,15 @@ RSpec.describe 'the realm a session reset makes' do
     end
   end
 
+  context 'with a window the last page opened' do
+    let(:body) { '<!doctype html><title>page</title><script>if (!opener) open("/")</script>' }
+
+    it 'is the next document\'s' do
+      expect(visit_after_reset).to eq(0)
+      expect(session.title).to eq('page')
+    end
+  end
+
   it 'is thrown away once a script has run in it' do
     expect(visit_after_reset(touched: true)).to eq(1)
     expect(session.evaluate_script('[typeof left, document.title]')).to eq(%w[undefined page])
