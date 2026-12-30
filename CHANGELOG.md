@@ -37,6 +37,8 @@
 - An SVG `<pattern>` of an enormous tile no longer ends the process.
 - A web font used only by the text of a `<clipPath>`, a `<mask>`, a `<pattern>` or a `<marker>` is loaded.
 - An SVG file shown as the page is clipped to its `width` and `height`.
+- An SVG element's `clip-path` of a basic shape has smooth edges, where a circle's was a polygon's; and an `inset()` larger than its box
+  is not made smaller, as in Chrome and Firefox.
 
 ### Layout
 

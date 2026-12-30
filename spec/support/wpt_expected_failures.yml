@@ -1588,24 +1588,6 @@ css/css-masking/animations/clip-composition.html:
 - 'Compositing Web Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (0.25)
   should be [rect(100px auto auto 100px)]'
-css/css-masking/clip-path-svg-content/clip-path-shape-circle-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-circle-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-circle-003.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-circle-004.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-circle-005.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-circle-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-ellipse-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-ellipse-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-ellipse-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-ellipse-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-inset-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-shape-inset-001-ref.svg"
-css/css-masking/clip-path-svg-content/clip-path-shape-inset-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/clip-path-shape-inset-001-ref.svg"
 css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-001.svg:
 - "== css/css-masking/clip-path-svg-content/reference/mask-nested-clip-path-001-ref.svg"
 css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg:

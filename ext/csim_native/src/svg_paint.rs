@@ -25,7 +25,6 @@ use style::values::computed::url::ComputedUrl;
 use style::values::specified::text::TextDecorationLine;
 use style_traits::ToCss;
 
-use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
@@ -1161,10 +1160,10 @@ impl<'a> Writer<'a> {
                 self.resourced(url, CLIP_PATH, |w, clip, _| w.clip_path(clip, Space { bbox, ..Space::of(vp) }))?
             }
             _ => {
-                let Region::Fill(rings, even_odd) = geometry::clip_region(self.arena, id, Some(s), vp, None)? else { return None };
+                let (d, nonzero) = geometry::clip_outline(self.arena, id, s, vp)?;
                 let name = self.id();
-                let rule = if even_odd { r#" clip-rule="evenodd""# } else { "" };
-                let _ = write!(self.defs, r#"<clipPath id="{name}"><path d="{}"{rule}/></clipPath>"#, rings_path(&rings, 1.0, &IDENTITY));
+                let rule = if nonzero { "" } else { r#" clip-rule="evenodd""# };
+                let _ = write!(self.defs, r#"<clipPath id="{name}"><path d="{d}"{rule}/></clipPath>"#);
                 Some(name)
             }
         }
