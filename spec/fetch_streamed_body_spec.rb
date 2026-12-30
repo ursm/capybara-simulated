@@ -128,6 +128,59 @@ RSpec.describe 'a fetch of a body its server takes its time over' do
     ])
   end
 
+  it 'is an entry of what had come where it is let go of before its integrity is checked' do
+    expect(told(<<~JS)).to eq([[2, 'AbortError'], [3, [8, 8, 308, 200]]])
+      const aborts = new AbortController();
+      setTimeout(() => aborts.abort(), 200);
+      await fetch('/slow', {integrity: 'sha256-#{Digest::SHA256.base64digest('one and two three')}', signal: aborts.signal}).catch((error) => tell(error.name));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const [entry] = performance.getEntriesByName(location.origin + '/slow');
+      tell([entry.encodedBodySize, entry.decodedBodySize, entry.transferSize, entry.responseStatus]);
+    JS
+  end
+
+  # (…a read of what a frame fetched, once it is removed: Chrome's; of Firefox's one still waiting stays so, and the next is `done`)
+  {
+    'removed'   => 'frame.remove()',
+    'navigated' => "frame.contentWindow.location = '/'"
+  }.each do |how, step|
+    it "ends as the frame that fetched it is #{how}" do
+      expect(told(<<~JS)).to eq([[1, 'one and '], [1, 'TypeError'], [1, 'TypeError']])
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        const reader = (await frame.contentWindow.fetch('/slow')).body.getReader();
+        tell(new TextDecoder().decode((await reader.read()).value));
+        const unanswered = frame.contentWindow.fetch('/slow?again');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        #{step};
+        await reader.read().catch((error) => tell(error.name));
+        await unanswered.catch((error) => tell(error.name));
+      JS
+    end
+  end
+
+  # (…Chrome's; Firefox has an AbortError)
+  it 'is not read whole through a frame that is gone' do
+    expect(told(<<~JS)).to eq([[0, 'InvalidStateError']])
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const response = await frame.contentWindow.fetch('/');
+      frame.remove();
+      await response.text().catch((error) => tell(error.name));
+    JS
+  end
+
+  context 'of a Content-Length it does not reach' do
+    let(:headers) { {'content-length' => '40'} }
+
+    it 'is read part by part up to the error' do
+      expect(told("await read((await fetch('/slow')).body.getReader())")).to eq([
+        [1, 'one and '],
+        [3, 'two '],
+        [6, 'three'],
+        [10, 'TypeError network error']
+      ])
+    end
+  end
+
   it 'gives the parts it has to a cancelled reader and a clone alike' do
     expect(told(<<~JS)).to eq([[1, 'one and '], [10, 'one and two three']])
       const r = await fetch('/slow'), copy = r.clone(), reader = r.body.getReader();

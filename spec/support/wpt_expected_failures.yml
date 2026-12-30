@@ -8212,10 +8212,6 @@ websockets/unload-a-document/004.html:
 xhr/access-control-basic-allow-preflight-cache-timeout.any.js:
 - Preflight cache should be invalidated on timeout
 - "[dedicatedworker] Preflight cache should be invalidated on timeout"
-xhr/event-readystatechange-loaded.any.js:
-- "[dedicatedworker] [harness] TIMEOUT"
-- "[dedicatedworker] event-readystatechange-loaded"
-- event-readystatechange-loaded
 xhr/event-upload-progress-crossorigin.any.js:
 - Upload events registered too late (http://www1.www.example.com/xhr/resources/corsenabled.py)
 - Upload events registered too late (resources/redirect.py?code=307&location=http://www1.www.example.com/xhr/resources/corsenabled.py)
@@ -8235,9 +8231,6 @@ xhr/overridemimetype-blob.html:
 - Loading data…
 xhr/progress-events-response-data-gzip.htm:
 - 'XMLHttpRequest: progress events and GZIP encoding'
-xhr/response-data-progress.htm:
-- 'XMLHttpRequest: progress events grow response body size, known content-length'
-- 'XMLHttpRequest: progress events grow response body size, unknown content-length'
 xhr/responsexml-document-properties.htm:
 - lastModified set to related HTTP header if provided
 xhr/send-authentication-cors-setrequestheader-no-cred.htm:

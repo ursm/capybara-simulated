@@ -33,31 +33,56 @@ RSpec.describe "a service worker's streamed response" do
     }
   }
 
-  it "routes a client's cancel after a chunk to the worker's source stream" do
-    session = simulated_session(app)
-    session.visit '/'
-    session.execute_script(<<~JS)
-      window.log = [];
-      navigator.serviceWorker.register('/sw.js', { scope: '/scope/' }).then(async (reg) => {
-        const w = reg.installing || reg.waiting || reg.active;
-        await new Promise((res) => { if (w.state === 'activated') return res(); w.addEventListener('statechange', () => { if (w.state === 'activated') res(); }); });
-        const page = document.body.appendChild(document.createElement('iframe'));
-        page.src = '/scope/page.html';
-        page.onload = async () => {
-          const W = page.contentWindow;
-          const r = await W.fetch('/scope/stream');
-          const reader = r.body.getReader();
-          const a = await reader.read(); log.push('read1 ' + a.value.length);
-          const b = await reader.read(); log.push('read2 ' + b.value.length);
-          await reader.cancel(); log.push('cancelled');
-          setTimeout(() => {
-            W.navigator.serviceWorker.onmessage = (e) => log.push(e.data);
-            W.navigator.serviceWorker.controller.postMessage('q');
-          }, 500);
-        };
-      });
+  # …and a client that stops loading (`stop()`), or an XMLHttpRequest it gives up, does too, the body read part by part till then
+  # (Chrome 159 and Firefox 162, 2026-12-30; Chrome holds an XMLHttpRequest's parts back to sniff their type).
+  {
+    "a client's cancel" => [<<~JS, ['read a', 'read b', 'cancelled']],
+      const reader = await read(2);
+      await reader.cancel();
+      log.push('cancelled');
     JS
-    poll_until(timeout: 8) { session.evaluate_script('log').any? {|l| l.start_with?('cancelled:') } }
-    expect(session.evaluate_script('log')).to eq(['read1 1', 'read2 1', 'cancelled', 'cancelled:yes'])
+
+    "a client's stop()" => [<<~JS, ['read a', 'read b', 'TypeError']],
+      const reader = await read(2);
+      W.stop();
+      await reader.read().catch((e) => log.push(e.name));
+    JS
+
+    "an XMLHttpRequest's abort()" => [<<~JS, ['progress a', 'progress ab', 'abort ']]
+      const x = new W.XMLHttpRequest();
+      x.open('GET', '/scope/stream');
+      x.onprogress = () => { log.push('progress ' + x.responseText); if (x.responseText === 'ab') x.abort(); };
+      x.send();
+      await new Promise((resolve) => { x.onabort = () => { log.push('abort ' + x.responseText); resolve(); }; });
+    JS
+  }.each do |what, (steps, told)|
+    it "routes #{what} after a chunk to the worker's source stream" do
+      session = simulated_session(app)
+      session.visit '/'
+      session.execute_script(<<~JS)
+        window.log = [];
+        navigator.serviceWorker.register('/sw.js', { scope: '/scope/' }).then(async (reg) => {
+          const w = reg.installing || reg.waiting || reg.active;
+          await new Promise((res) => { if (w.state === 'activated') return res(); w.addEventListener('statechange', () => { if (w.state === 'activated') res(); }); });
+          const page = document.body.appendChild(document.createElement('iframe'));
+          page.src = '/scope/page.html';
+          page.onload = async () => {
+            const W = page.contentWindow;
+            const read = async (chunks) => {
+              const reader = (await W.fetch('/scope/stream')).body.getReader();
+              for (let i = 0; i < chunks; i++) log.push('read ' + new TextDecoder().decode((await reader.read()).value));
+              return reader;
+            };
+            #{steps}
+            setTimeout(() => {
+              W.navigator.serviceWorker.onmessage = (e) => log.push(e.data);
+              W.navigator.serviceWorker.controller.postMessage('q');
+            }, 500);
+          };
+        });
+      JS
+      poll_until(timeout: 8) { session.evaluate_script('log').any? {|l| l.start_with?('cancelled:') } }
+      expect(session.evaluate_script('log')).to eq(told + ['cancelled:yes'])
+    end
   end
 end

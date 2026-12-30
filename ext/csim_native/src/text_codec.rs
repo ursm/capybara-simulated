@@ -130,10 +130,11 @@ fn text_decode(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
 }
 
-// __dom.decodeBytes(bytes, label[, type]) -> the Encoding Standard's "decode" of `bytes` with the fallback encoding
+// __dom.decodeBytes(bytes, label[, type[, partial]]) -> the Encoding Standard's "decode" of `bytes` with the fallback encoding
 // `label`'s — else, where it is null or no encoding's, that of `type`'s `charset` parameter (a MIME type: a Blob's, a
 // `data:` URL's), else UTF-8: a BOM's encoding over it, the BOM removed — a response's text (XHR), a FileReader's
-// `readAsText` (File API §6.4.3 "package data").
+// `readAsText` (File API §6.4.3 "package data"); `partial` where more of them are to come: a character, or a BOM, they end in
+// the middle of left out.
 fn decode_bytes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(bytes) = bytes_arg(scope, args.get(0)) else { return };
     let label = args.get(1);
@@ -145,7 +146,15 @@ fn decode_bytes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         let charset = mime.parameters.iter().find(|(n, _)| n == "charset")?;
         encoding_rs::Encoding::for_label(charset.1.as_bytes())
     });
-    let (text, _, _) = fallback.unwrap_or(encoding_rs::UTF_8).decode(&bytes);
+    let fallback = fallback.unwrap_or(encoding_rs::UTF_8);
+    let text = if args.get(3).is_true() {
+        let mut decoder = fallback.new_decoder();
+        let mut text = String::with_capacity(decoder.max_utf8_buffer_length(bytes.len()).unwrap_or(0));
+        let _ = decoder.decode_to_string(&bytes, &mut text, false);
+        std::borrow::Cow::Owned(text)
+    } else {
+        fallback.decode(&bytes).0
+    };
     let units: Vec<u16> = text.encode_utf16().collect();
     let text = utf16_string(scope, &units);
     rv.set(text);

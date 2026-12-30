@@ -146,6 +146,13 @@
 
 ### Network
 
+- **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
+  `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
+  had come in the Resource Timing timeline.
+- Two `<link rel=prefetch>`s of one URL are one request and one timing entry while it is under way.
+- `window.stop()` ends a body a service worker is streaming, and a frame removed or navigated what it was fetching: a promise the page
+  waited on stayed pending.
+- A response in `charset=utf-16` is read in it by an `XMLHttpRequest`, whatever is in it: ASCII text had a NUL after each letter.
 - `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.

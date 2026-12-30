@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, realm, realm_id, NodeId};
 use crate::font_files::Terminated;
-use crate::link_resource::{Plan, OBTAINS_MODULEPRELOAD, OBTAINS_STYLESHEET, PLAN_FAIL, PLAN_FETCH};
+use crate::link_resource::{Plan, OBTAINS_MODULEPRELOAD, OBTAINS_PREFETCH, OBTAINS_STYLESHEET, PLAN_FAIL, PLAN_FETCH};
 use crate::subresource_plan::PLAN_REQUEST;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -49,8 +49,42 @@ pub(crate) struct LinkLoads {
     next: u32,
     tasks: FxHashMap<u32, Task>,
     owners: FxHashMap<NodeId, u32>,
+    prefetches: Vec<Prefetch>,
+}
+// A prefetch under way — of its document, URL and request — the link whose fetch it is, and the links of the same that came
+// after it began, whose `load` or `error` its response is too: one request and one Resource Timing entry (Chrome 159 and
+// Firefox 162, 2026-12-30), where HTML has every link make its own. (…of another `integrity` too, each the event of the first's:
+// Firefox; Chrome checks none of a prefetch)
+struct Prefetch {
+    key: PrefetchKey,
+    link: NodeId,
+    joined: Vec<NodeId>,
+}
+#[derive(PartialEq)]
+struct PrefetchKey {
+    doc: Option<NodeId>,
+    url: String,
+    request: u32,
 }
 impl LinkLoads {
+    // The link `el` leaves the prefetch it waits for — the one of its own to go on for the first of those that joined it, which is
+    // answered.
+    fn leave_prefetch(&mut self, el: NodeId) -> Option<NodeId> {
+        for prefetch in &mut self.prefetches {
+            prefetch.joined.retain(|&joined| joined != el);
+        }
+        let at = self.prefetches.iter().position(|p| p.link == el)?;
+        if self.prefetches[at].joined.is_empty() {
+            self.prefetches.remove(at);
+            return None;
+        }
+        let next = self.prefetches[at].joined.remove(0);
+        self.prefetches[at].link = next;
+        for task in self.tasks.values_mut().filter(|t| t.el == el && matches!(t.step, Step::Link(_))) {
+            task.el = next;
+        }
+        Some(next)
+    }
     // Whether the style sheet owner `el`'s fetch, or its `@import`s', are under way.
     pub(crate) fn holds(&self, el: NodeId) -> bool {
         self.owners.contains_key(&el)
@@ -60,6 +94,7 @@ impl LinkLoads {
     // which their tasks would have let go of, for the caller to drop (module_map.rs `drop_graph`).
     pub(crate) fn forget(&mut self) -> Vec<u32> {
         self.owners.clear();
+        self.prefetches.clear();
         self.tasks.drain().filter_map(|(_, t)| if let Step::ModulePreload(gid) = t.step { gid } else { None }).collect()
     }
 }
@@ -141,8 +176,11 @@ pub(crate) fn header_link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host
     link_begin(scope, cid, host, el, false, Some(held), steps)
 }
 fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, mut held: Option<Held>, steps: &mut Vec<Action>) -> Result<(), Terminated> {
-    // (…what it prefetched before given up)
-    crate::subresource_obtain::landing_dropped(scope, cid, el);
+    // (…what it prefetched before given up, or left to the links that wait for it too)
+    match loads_of(realm(scope, cid), cid).and_then(|loads| loads.leave_prefetch(el)) {
+        Some(next) => crate::subresource_obtain::prefetch_passed(realm(scope, cid), el, next),
+        None => crate::subresource_obtain::landing_dropped(scope, cid, el),
+    }
     // What the link obtains, and whether it fetches at all (link_resource.rs `link_plan`): nothing for a disabled one, a
     // modulepreload's or a preload's whose `media` does not match (until a change of it does), a preload's whose `as`
     // names no preload destination, one with no `href`; a modulepreload whose `as` names no module fails without a
@@ -184,6 +222,12 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     }
     if early {
         return Ok(());
+    }
+    if fetches && plan.obtains == OBTAINS_PREFETCH && held.is_none() {
+        let key = PrefetchKey { doc, url: url_of(scope, doc, href.as_deref()), request: as_it_begins(scope, cid, planned, el, kind) & PLAN_REQUEST };
+        if joins_prefetch(scope, cid, el, key) {
+            return Ok(());
+        }
     }
     let preload_plan = if preload { crate::subresource_obtain::link_preload_id(realm(scope, cid), el) } else { None };
     // (…a style sheet's fetch begun now, in parallel — HTML "fetch and process the linked resource" — its load task as late
@@ -250,6 +294,36 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // script-inserted-stylesheet-link))
     steps.push(if stylesheet { Action::QueueGated(el, id, delay, holds) } else { Action::Queue(id, delay) });
     Ok(())
+}
+
+// Whether the prefetch of `key` that the link `el` asks for is under way for another link in the document, which has its
+// answer then; else it is this one's.
+fn joins_prefetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, key: PrefetchKey) -> bool {
+    let of = loads_of(realm(scope, cid), cid).and_then(|loads| loads.prefetches.iter().position(|p| p.key == key).map(|at| (at, loads.prefetches[at].link)));
+    let connected = of.is_some_and(|(_, link)| crate::dom::dom(scope).arena.is_connected(link));
+    let arena = realm(scope, cid);
+    let Some(loads) = loads_of(arena, cid) else { return false };
+    match of.filter(|_| connected) {
+        Some((at, _)) => loads.prefetches[at].joined.push(el),
+        None => {
+            loads.prefetches.push(Prefetch { key, link: el, joined: Vec::new() });
+            // (…each fetch of its an entry of its own, but one its load task is yet to make)
+            if !loads.tasks.values().any(|t| t.el == el) {
+                arena.link_timings.remove(&el);
+            }
+        }
+    }
+    connected
+}
+// The prefetch of the link `el` over: the links whose event it is, `el` among them — one moved into another document has it there
+// too, beside that of the prefetch it made as it came: HTML's, Chrome 159 telling it of the later alone and Firefox 162 of none.
+pub(crate) fn prefetch_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) -> Vec<NodeId> {
+    let prefetch = loads_of(realm(scope, cid), cid).and_then(|loads| {
+        let at = loads.prefetches.iter().position(|p| p.link == el)?;
+        Some(loads.prefetches.remove(at))
+    });
+    let joined = prefetch.map_or_else(Vec::new, |p| p.joined);
+    std::iter::once(el).chain(joined).filter(|&el| realm(scope, cid).is_connected(el)).collect()
 }
 
 // __dom.styleLoadBegin(el, host) -> the steps (`LINK_LOAD_*`) of the `<style>` `el`'s load for the sheet it has — HTML "update a
@@ -416,11 +490,16 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
 fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, (load, header): (&LinkLoad, bool), steps: &mut Vec<Action>) -> Result<Option<f64>, Terminated> {
     let connected = crate::dom::dom(scope).arena.is_connected(el);
     if !connected && !header && load.fetch.is_none() {
-        return Ok(None);
+        // (…a prefetch other links wait for made for the first of those)
+        return match loads_of(realm(scope, cid), cid).and_then(|loads| loads.leave_prefetch(el)) {
+            Some(next) => link_task(scope, cid, host, next, (load, header), steps),
+            None => Ok(None),
+        };
     }
     if load.preload_plan.is_some() && crate::subresource_obtain::link_preload_id(realm(scope, cid), el) != load.preload_plan {
         return Ok(None);
     }
+    let mut links = vec![el];
     let ok = load.plan.verdict != PLAN_FAIL && {
         let got = match load.preload_plan {
             Some(_) => crate::subresource_obtain::link_preload_run(scope, cid, host, el)?,
@@ -442,13 +521,14 @@ fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
             }
         };
         let Some(got) = got.filter(|_| connected) else { return Ok(None) };
+        links = prefetch_over(scope, cid, el);
         got
     };
     // (…its sheet made now, which asks for its `@import`s — the cascade, made stale as its fetch landed, has it at the next
     // read of style, a `load` listener's)
     let imports = if ok && load.fetch.is_some() { crate::sheet_feed::imports_due(scope, cid, host, el)? } else { None };
     if imports.is_none() {
-        steps.push(Action::Fire(el, ok));
+        steps.extend(links.into_iter().map(|el| Action::Fire(el, ok)));
     }
     Ok(imports)
 }

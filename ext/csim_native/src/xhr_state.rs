@@ -267,6 +267,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "xhrTerminate", terminate_op);
     crate::dom::register(scope, ns, "xhrLoadstarts", loadstarts_op);
     crate::dom::register(scope, ns, "xhrRespond", respond_op);
+    crate::dom::register(scope, ns, "xhrHead", head_op);
+    crate::dom::register(scope, ns, "xhrPart", part_op);
+    crate::dom::register(scope, ns, "xhrEnd", end_op);
     crate::dom::register(scope, ns, "xhrErrorSteps", error_steps_op);
     crate::dom::register(scope, ns, "xhrNext", next_op);
     crate::dom::register(scope, ns, "xhrUploadSent", upload_sent_op);
@@ -493,12 +496,12 @@ fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
 }
 
-// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label, document]`: XHR "get a final MIME type" and "get a final
+// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label, document, ascii]`: XHR "get a final MIME type" and "get a final
 // encoding", as the body is first read (from LOADING, when overrideMimeType() can no longer change them) — the override's type
 // over the one the response's `Content-Type` gives (Fetch "extract a MIME type"), `text/xml` where it gives none (an
 // empty one, `bogus`, `application`), so it parses as XML (responsexml-media-type); whether that is an XML MIME type;
 // the final encoding's label, the override's charset over the response's — null for none, or for one that names no
-// encoding; and whether it has a document response ("set a document response"): where its response type is `document`, of
+// encoding — whether it reads ASCII as ASCII (`ascii`: UTF-16 doesn't); and whether it has a document response ("set a document response"): where its response type is `document`, of
 // an HTML or XML MIME type, or the default one, of an XML one alone (any other — text/plain — a null document:
 // responsexml-invalid-type; an HTML response under '' leaves responseXML null — a Turbo / AJAX HTML fetch pays no parse it
 // won't read).
@@ -524,12 +527,13 @@ fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         .filter(|c| !c.is_empty())
         .or_else(|| response.as_ref().and_then(|r| r.parameters.iter().find(|(n, _)| n == "charset").map(|(_, v)| v.clone())))
         .filter(|l| encoding_rs::Encoding::for_label(l.as_bytes()).is_some());
+    let ascii = label.as_ref().and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes())).is_none_or(|e| e.is_ascii_compatible());
     let mime_value = v8::String::new(scope, &mime).map_or_else(|| v8::undefined(scope).into(), Into::into);
     let label_value: v8::Local<'_, v8::Value> = match label.and_then(|l| v8::String::new(scope, &l)) {
         Some(l) => l.into(),
         None => v8::null(scope).into(),
     };
-    let items = [mime_value, v8::Boolean::new(scope, is_xml).into(), label_value, v8::Boolean::new(scope, document).into()];
+    let items = [mime_value, v8::Boolean::new(scope, is_xml).into(), label_value, v8::Boolean::new(scope, document).into(), v8::Boolean::new(scope, ascii).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -610,29 +614,60 @@ fn respond_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
         error_steps(EV_ERROR)
     } else {
-        // (…a synchronous request's upload complete with no events of it: no listener flag)
-        let mut ops = vec![Op::UploadSent, Op::Current, Op::Respond];
+        let mut ops = head_steps(s.synchronous);
         if !s.synchronous {
-            ops.extend([Op::Ready(HEADERS_RECEIVED), Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE), Op::Current]);
-            if arrived {
-                ops.extend([Op::Ready(LOADING), Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE), Op::Current]);
-            }
-            ops.extend([Op::Fire(EV_PROGRESS, false, PROGRESS_RESPONSE), Op::Current]);
+            ops.extend(body_steps(arrived));
         }
-        if cut {
-            ops.push(Op::BodyError);
-        } else {
-            ops.extend([
-                Op::Ready(DONE),
-                Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE),
-                Op::CurrentDone,
-                Op::Fire(EV_LOAD, false, PROGRESS_RESPONSE),
-                Op::Fire(EV_LOADEND, false, PROGRESS_RESPONSE),
-            ]);
-        }
+        ops.extend(end_steps(cut));
         ops
     };
     rv.set_double(f64::from(s.begin(ops)));
+}
+// (…a synchronous request's upload complete with no events of it: no listener flag)
+fn head_steps(synchronous: bool) -> Vec<Op> {
+    let mut ops = vec![Op::UploadSent, Op::Current, Op::Respond];
+    if !synchronous {
+        ops.extend([Op::Ready(HEADERS_RECEIVED), Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE), Op::Current]);
+    }
+    ops
+}
+fn body_steps(arrived: bool) -> Vec<Op> {
+    let mut ops = Vec::new();
+    if arrived {
+        ops.extend([Op::Ready(LOADING), Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE), Op::Current]);
+    }
+    ops.extend([Op::Fire(EV_PROGRESS, false, PROGRESS_RESPONSE), Op::Current]);
+    ops
+}
+fn end_steps(cut: bool) -> Vec<Op> {
+    if cut {
+        return vec![Op::BodyError];
+    }
+    vec![
+        Op::Ready(DONE),
+        Op::Fire(EV_READYSTATECHANGE, false, PROGRESS_NONE),
+        Op::CurrentDone,
+        Op::Fire(EV_LOAD, false, PROGRESS_RESPONSE),
+        Op::Fire(EV_LOADEND, false, PROGRESS_RESPONSE),
+    ]
+}
+
+// …and of an asynchronous request's response that comes in parts, `xhrRespond`'s apart:
+// __dom.xhrHead(state) -> the phase of its head;
+// __dom.xhrPart(state, arrived) -> …of a part of its body, or, none having `arrived` at its end, its one progress;
+// __dom.xhrEnd(state, cut) -> …of its end, or of its being cut short.
+fn head_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    begin_steps(scope, &args, rv, head_steps(false));
+}
+fn part_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    begin_steps(scope, &args, rv, body_steps(args.get(1).is_true()));
+}
+fn end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    begin_steps(scope, &args, rv, end_steps(args.get(1).is_true()));
+}
+fn begin_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>, ops: Vec<Op>) {
+    let Some(s) = state(scope, args.get(0)) else { return rv.set_int32(0) };
+    rv.set_double(f64::from(s.borrow_mut().begin(ops)));
 }
 
 // __dom.xhrErrorSteps(state, event) -> the phase of XHR's request error steps for `event` (EV_ABORT, EV_TIMEOUT,
