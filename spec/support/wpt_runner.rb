@@ -1562,6 +1562,8 @@ module WptRunner
 
   # A file's declared variant query strings: `<meta name=variant content="?…">`
   # (HTML) or `// META: variant=?…` (a JS test's). Empty → no variants.
+  # (…but the WebSocket tests' over HTTP/3, which wptserve has no server for unless it is started with `--websocket-h3`:
+  # the driver's transport is the same under every variant, so it would run the wss one's again)
   def variant_queries(rel)
     head = source_of(rel)
     return [] if head.empty?
@@ -1572,7 +1574,7 @@ module WptRunner
       # the two an attribute of no meaning: content-encoding's `<meta name="variant" , content="?pipe=gzip">`)
       head.scan(/<meta\s+name=["']?variant["']?\s+(?:,\s+)?content=(?:["']([^"']*)["']|([^\s"'>]+))/i).flatten.compact
     end
-    qs.map(&:strip).reject(&:empty?)
+    qs.map(&:strip).reject {|q| q.empty? || q == '?wpt_flags=websocket-h3' }
   rescue StandardError
     []
   end
