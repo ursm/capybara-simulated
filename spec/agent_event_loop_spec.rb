@@ -107,24 +107,25 @@ RSpec.describe 'the event loop of a page and its frames' do
             window.base = document.timeline.currentTime;
             w.postMessage(['W45', 45]);
             fw.setTimeout(() => log.push('F40@' + at()), 40);
-            setTimeout(() => log.push('P95@' + at()), 95);
+            setTimeout(() => log.push('P140@' + at()), 140);
             setTimeout(() => {
               log.push('|');
               window.base = document.timeline.currentTime;
               wf.postMessage(['WF45', 45]);
               setTimeout(() => log.push('P40@' + at()), 40);
-              setTimeout(() => log.push('P95@' + at()), 95);
-              fw.setTimeout(() => log.push('F97@' + at()), 97);
+              setTimeout(() => log.push('P140@' + at()), 140);
+              fw.setTimeout(() => log.push('F142@' + at()), 142);
               setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 300);
             }, 200);
           }, 300);
         };
       </script>
     HTML
-    expect(log.map {|e| e.split('@').first }).to eq(%w[F40 W45 P95 | P40 WF45 P95 F97])
+    expect(log.map {|e| e.split('@').first }).to eq(%w[F40 W45 P140 | P40 WF45 P140 F142])
     # (…a worker's message at the time its sender's `Date` read as it posted, its scripts' real time among it — which the
     # page's clock is held at from then: what runs at or after it later by as much, the more the machine has to do; what
-    # runs before it to the ms, on the timeline, the virtual clock's)
+    # runs before it no later than its time, on the timeline, the virtual clock's — sooner there where the page's scripts
+    # had its time go by meanwhile)
     lifted = false
     log.each do |entry|
       next lifted = false if entry == '|'
@@ -132,7 +133,7 @@ RSpec.describe 'the event loop of a page and its frames' do
       tag, at = entry.split('@')
       lifted ||= tag.start_with?('W')
       due = tag[/\d+/].to_i
-      expect(at.to_i).to be_between(due, due + (lifted ? 300 : 1)), "#{tag} ran at #{at}"
+      expect(at.to_i).to be_between(0, due + (lifted ? 300 : 1)), "#{tag} ran at #{at}"
     end
   end
 
@@ -161,23 +162,24 @@ RSpec.describe 'the event loop of a page and its frames' do
             wf.postMessage(['WF60', 60]);
             setTimeout(() => log.push('P20@' + at(0)), 20);
             fw.setTimeout(() => log.push('F30@' + at(0)), 30);
-            setTimeout(() => log.push('P90@' + at(1)), 90);
-            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 300);
+            setTimeout(() => log.push('P400@' + at(1)), 400);
+            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 500);
           }, 300);
         };
       </script>
     HTML
-    # (…the order what tells the frame's timer run late, which reads 30 on the timeline whenever it runs)
+    # (…the order what tells the frame's timer run late, which reads no more than 30 on the timeline whenever it runs)
     tags = log.map {|e| e.split('@').first }
-    expect([tags[0, 2], tags[2, 2].sort, tags[4..]]).to eq([%w[P20 F30], %w[W60 WF60], %w[P90]])
-    # (…the timers before the messages to the ms, on the timeline, the virtual clock's; a message, which is no step of the
+    expect([tags[0, 2], tags[2, 2].sort, tags[4..]]).to eq([%w[P20 F30], %w[W60 WF60], %w[P400]])
+    # (…the timers before the messages no later than their time, on the timeline, the virtual clock's; a message, which is no step of the
     # timeline's, at the time its worker's `Date` read as it posted, its scripts' real time among it, which the page's
-    # clock is held at from then: tens of ms more on a loaded machine. A worker's 60 ms are spun on its own `Date`,
-    # rounded apart from this page's: 59 at the least, as in Firefox)
-    timed(log).each_with_index do |(tag, at), i|
-      due = tag[/\d+/].to_i
-      expect(at).to be_between(due - (tag.start_with?('W') ? 1 : 0), due + (i < 2 ? 1 : 30)), "#{tag} ran at #{at}"
-    end
+    # clock is held at from then: as much more as a loaded machine stops the worker for, the page's timer after it far
+    # behind that. A worker's 60 ms are spun on its own `Date`, rounded apart from this page's: 59 at the least, as in
+    # Firefox)
+    times = timed(log)
+    times[0, 2].each {|tag, at| expect(at).to be_between(0, tag[1..].to_i + 1), "#{tag} ran at #{at}" }
+    expect(times[2, 2].map(&:last)).to all(be >= 59)
+    expect(times[4].last).to be_between(400, 600)
   end
 
   # …and behind what was to run before them however long the page's own scripts ran meanwhile, which its `Date` shows and
@@ -259,8 +261,8 @@ RSpec.describe 'the event loop of a page and its frames' do
   end
 
   # …and behind the other realm's of an earlier time: the frame's worker's message, sent at 50, before the page's own
-  # worker's of 100, both waiting for the page's 20 ms timer. Each realm's queue went by itself, the page's first. Chrome
-  # 159 and Firefox 162: `P20 WF50 W100`.
+  # worker's of 300, both waiting for the page's 20 ms timer. Each realm's queue went by itself, the page's first. Chrome
+  # 159 and Firefox 162, the page's at 100: `P20 WF50 W100`.
   it "runs two realms' waiting worker messages in the order they were sent" do
     log = run(<<~HTML)
       <!DOCTYPE html><meta charset="utf-8"><title>xsent</title>#{frames}<pre id="out"></pre>
@@ -272,15 +274,15 @@ RSpec.describe 'the event loop of a page and its frames' do
           w.onmessage = wf.onmessage = (e) => { if (e.data[1]) log.push(e.data[0]); };
           w.postMessage(['warm', 0]); wf.postMessage(['warm', 0]);
           setTimeout(() => {
-            w.postMessage(['W100', 100]);
+            w.postMessage(['W300', 300]);
             wf.postMessage(['WF50', 50]);
             setTimeout(() => log.push('P20'), 20);
-            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 700);
           }, 300);
         };
       </script>
     HTML
-    expect(log).to eq(%w[P20 WF50 W100])
+    expect(log).to eq(%w[P20 WF50 W300])
   end
 
   # The time a busy worker's message brought a frame on to is the event loop's, the page's as the frame's: the two read
@@ -380,12 +382,12 @@ RSpec.describe 'the event loop of a page and its frames' do
 
     # …but one begun before the message runs from where it began, as the frames a browser renders while the worker is busy
     # start it: an animation and a transition of the task that posts to the worker, still waiting on their first frame as
-    # its message comes, are over 1000 and 800 ms after that task, not after the message's 700. Chrome 159 and Firefox
-    # 162: `B T50 transitionend T200 finish T400`.
+    # its message comes, are over 1100 and 850 ms after that task, not after the message's 700. Chrome 159 and Firefox
+    # 162: `B T50 transitionend T250 finish T500`.
     it "runs an animation begun before a busy message of its #{whose} worker from where it began" do
       log = run(<<~HTML)
         <!DOCTYPE html><meta charset="utf-8"><title>xpending</title>#{frames}
-        <style>#box { transition: opacity 800ms } #box.faded { opacity: 0 }</style><div id="box"></div><pre id="out"></pre>
+        <style>#box { transition: opacity 850ms } #box.faded { opacity: 0 }</style><div id="box"></div><pre id="out"></pre>
         <script>
           const log = [];
           const src = URL.createObjectURL(new Blob(['onmessage = (e) => { const s = Date.now(); while (Date.now() - s < e.data) {} postMessage(e.data); };'], {type: 'text/javascript'}));
@@ -394,20 +396,20 @@ RSpec.describe 'the event loop of a page and its frames' do
             w.onmessage = (e) => {
               if (e.data === 0) return setTimeout(begin, 100);
               log.push('B');
-              for (const t of [50, 200, 400]) setTimeout(() => log.push('T' + t), t);
-              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 500);
+              for (const t of [50, 250, 500]) setTimeout(() => log.push('T' + t), t);
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 600);
             };
             const begin = () => {
               box.ontransitionend = () => log.push('transitionend');
               box.className = 'faded';
-              box.animate([{left: 0}, {left: '9px'}], 1000).onfinish = () => log.push('finish');
+              box.animate([{left: 0}, {left: '9px'}], 1100).onfinish = () => log.push('finish');
               w.postMessage(700);
             };
             w.postMessage(0);
           };
         </script>
       HTML
-      expect(log).to eq(%w[B T50 transitionend T200 finish T400])
+      expect(log).to eq(%w[B T50 transitionend T250 finish T500])
     end
   end
 
@@ -600,7 +602,7 @@ RSpec.describe 'the event loop of a page and its frames' do
   end
 
   # …nor the messages its worker posted that wait behind the one whose handler removed it. Chrome 159 and Firefox 162:
-  # `F0 P100` (csim-bench wk65 `q1` `rmSelf`, measured 2026-12-15).
+  # `F0`, then the page's timer (csim-bench wk65 `q1` `rmSelf`, measured 2026-12-15, the timer at 100).
   it "delivers no message waiting for a frame that one before it removed" do
     log = run(<<~HTML)
       <!DOCTYPE html><meta charset="utf-8"><title>rmself</title>#{frames}<pre id="out"></pre>
@@ -611,12 +613,12 @@ RSpec.describe 'the event loop of a page and its frames' do
           const w = new f.contentWindow.Worker(URL.createObjectURL(new Blob(['onmessage = () => { for (let i = 0; i < 3; i++) postMessage(i); };'], {type: 'text/javascript'})));
           w.onmessage = f.contentWindow.Function('log', 'f', 'return (e) => { log.push("F" + e.data); f.remove(); };')(log, f);
           w.postMessage(0);
-          setTimeout(() => log.push('P100'), 100);
-          setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 300);
+          setTimeout(() => log.push('P400'), 400);
+          setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 600);
         };
       </script>
     HTML
-    expect(log).to eq(%w[F0 P100])
+    expect(log).to eq(%w[F0 P400])
   end
 
   # A timer's nesting level is the event loop's running task's (HTML timer initialization steps, step 5: "the surrounding

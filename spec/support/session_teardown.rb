@@ -12,10 +12,17 @@ require_relative 'layout_declines'
 # Prefer these over `Capybara::Session.new(:simulated, …)` in any spec that builds its own session;
 # the sessions Capybara pools (the DSL / shared-spec suites) are untouched.
 module SimulatedSessionTeardown
+  # A script waited for in real time for as long as `poll_until` waits: Capybara's two seconds are for what a user would
+  # see, and a loaded machine takes longer over the round trips of one that registers a worker. A shorter wait is one a spec
+  # asked for.
+  module PatientScripts
+    def evaluate_async_script(...) = config.default_max_wait_time < 2 ? super : using_wait_time(10) { super }
+  end
+
   # A session disposed when the example ends. `mode` names the registered driver, so a spec with its
   # own `Capybara.register_driver` (a fixed viewport, a custom user agent) is covered too.
   def simulated_session(app, mode: :simulated)
-    session = Capybara::Session.new(mode, app)
+    session = Capybara::Session.new(mode, app).extend(PatientScripts)
     (@__simulated_sessions ||= []) << session
     session
   end

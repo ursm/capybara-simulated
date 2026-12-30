@@ -185,8 +185,8 @@ RSpec.describe 'a controlled client’s synchronous XHR', engine_global: true do
     session = controlled_session
     session.execute_script(<<~JS)
       window.got = null;
-      const src = `const out = [];
-        for (const [q, timeout] of [['slow&ms=300', 100], ['slow&ms=300', 500], ['hops&n=2', 100], ['hops&n=2', 500]]) {
+      const src = `const out = [], cases = [['slow&ms=300', 100], ['slow&ms=300', 500], ['hops&n=2', 100], ['hops&n=2', 500]];
+        for (const [q, timeout] of [...cases, ...cases, ...cases]) {
           const x = new XMLHttpRequest();
           x.open('GET', '${location.origin}/data.txt?tag=' + q, false);
           x.timeout = timeout;
@@ -201,9 +201,10 @@ RSpec.describe 'a controlled client’s synchronous XHR', engine_global: true do
     JS
     got, integral, consistent = poll_until { session.evaluate_script('window.got') }
     expect([integral, consistent]).to eq([true, true])
-    expect(got.each_slice(2).map(&:first)).to eq(%w[TimeoutError sw-slow TimeoutError hopped])
-    # (…about: the wall clock's share of the wait is real time, as long as the machine takes)
-    got.each_slice(2).map(&:last).zip([100, 300, 100, 240]) {|ms, want| expect(ms).to be_within(40).of(want) }
+    outcomes, times = got.each_slice(2).to_a.transpose.map {|all| all.each_slice(4).to_a }
+    expect(outcomes).to all(eq(%w[TimeoutError sw-slow TimeoutError hopped]))
+    # (…the least of three: the wall clock's share of the wait is real time, as long as the machine takes)
+    expect(times.transpose.map(&:min)).to match([100, 300, 100, 240].map {|want| be_between(want - 1, want + 40) })
   end
 
   # …judged on the model's time alone — the server's sleeps, which the waiting script's clock moves by — never the

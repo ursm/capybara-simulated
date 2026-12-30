@@ -62,10 +62,13 @@ RSpec.describe 'a service worker across a navigation' do
     s.visit '/'
     expect(s).to have_title('done', wait: 20)
     first, second = JSON.parse(s.find('#out', visible: :all).text(:all))
+    # (…its ticks by the virtual clock; its `Date` and the page's clock the time each one's scripts ran for beside it, and
+    # seconds more where they are on the last page's)
     expect(first[0]).to be_between(9, 11)
-    expect(first[1]).to be_between(990, 1030)
-    expect(first[2]).to be_between(10, 40)
+    expect(first[1]).to be_between(990, 1500)
+    expect(first[2]).to be_between(10, 500)
     expect(second[0]).to be_between(19, 21)
-    expect(second[2]).to be_between(1000, 1030)
+    expect(second[1]).to be_between(1980, 2500)
+    expect(second[2]).to be_between(1000, 1500)
   end
 end

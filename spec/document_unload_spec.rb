@@ -3,6 +3,7 @@ require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/engine_global'
+require_relative 'support/page_clocks'
 
 # HTML "unload a document and its descendants": a navigation that replaces the page's document fires its `pagehide`
 # and `unload` — and its frames' — while its realms still live, so what their handlers do (a beacon, a storage write)
@@ -606,9 +607,10 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     expect {
       s.execute_script("__dom.agentWait(true); throw new Error('left open')")
     }.to raise_error(/left open/)
+    ran = time_in_scripts(s)
     s.execute_script('window.d0 = Date.now()')
     sleep 0.5
 
-    expect(s.evaluate_script('Date.now() - d0')).to be_between(500, 550)
+    expect(s.evaluate_script('Date.now() - d0')).to be_between(499, 501 + ran.call)
   end
 end

@@ -10,18 +10,15 @@ RSpec.describe 'the timer nesting clamp' do
     s.visit '/'
     got = s.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      const chain = [], ticks = [];
-      const t0 = performance.now();
-      const step = () => { chain.push(performance.now() - t0); if (chain.length < 9) setTimeout(step, 0); };
+      const chain = [], ticks = [], now = () => document.timeline.currentTime;
+      const step = () => { chain.push(now()); if (chain.length < 9) setTimeout(step, 0); };
       setTimeout(step, 0);
-      const i0 = performance.now();
-      const id = setInterval(() => { ticks.push(performance.now() - i0); if (ticks.length === 9) clearInterval(id); }, 0);
+      const id = setInterval(() => { ticks.push(now()); if (ticks.length === 9) clearInterval(id); }, 0);
       setTimeout(() => done({ chain, ticks }), 200);
     JS
     # (…the gaps as the clamp has them — under 4 ms for the first five, at least 4 for the rest, and well under 8, a clamp
-    # and no coarser step: the clock shows the time the scripts ran for beside the timers' own, more of it on a loaded
-    # machine, so a clamped gap may measure 5, an unclamped one 1 — each to the clock's 0.1 ms, whose differences of
-    # differences carry a double's rounding)
+    # and no coarser step — on the document's timeline, the virtual clock's: `performance.now()` shows the time the scripts
+    # ran for beside the timers' own, more of it on a loaded machine)
     clamped = ->(times) { times.each_cons(2).map {|a, b| (b - a).round(1) >= 4 && (b - a) < 8 } }
     expect(clamped.(got['chain'])).to eq([false] * 5 + [true] * 3)
     expect(clamped.(got['ticks'])).to eq([false] * 5 + [true] * 3)
@@ -32,10 +29,10 @@ RSpec.describe 'the timer nesting clamp' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8">']] })
     s.visit '/'
     runs = s.evaluate_async_script(<<~JS)
-      const done = arguments[0], began = performance.now();
+      const done = arguments[0], now = () => document.timeline.currentTime, began = now();
       (async () => {
         let runs = 0;
-        for (; runs < 5000 && performance.now() - began < 400; runs++) await new Promise((resolve) => setTimeout(resolve, 0));
+        for (; runs < 5000 && now() - began < 400; runs++) await new Promise((resolve) => setTimeout(resolve, 0));
         done(runs);
       })();
     JS

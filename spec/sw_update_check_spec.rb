@@ -22,6 +22,8 @@ RSpec.describe 'a service worker update', :every_host_local do
       type ? [200, {'content-type' => type, **headers.to_h}, [body]] : [404, {'content-type' => 'text/plain'}, ['nope']]
     })
   }
+  # (…a script's answer waited for as long as a loaded machine takes over a page's second or more)
+  around {|example| Capybara.using_wait_time(20) { example.run } }
   after { session.reset_session! }
 
   def script(path, body, type: 'text/javascript', headers: {}) = scripts[path] = [type, body, headers]

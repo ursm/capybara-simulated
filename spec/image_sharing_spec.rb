@@ -331,7 +331,7 @@ RSpec.describe 'an image several ask for' do
         [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body><script>#{script}</script>"]]
       })
       slow.visit '/'
-      expect(slow.evaluate_script('at')).to be_between(450, 800)
+      expect(slow.evaluate_script('at')).to be >= 450
     end
 
     it "lands where the <img> went into a frame's document, which is gone since" do

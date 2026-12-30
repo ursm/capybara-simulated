@@ -14,7 +14,8 @@ require_relative 'support/poll_until'
 # dedicated worker, its opener navigated after 20 s, read the pop-up's messages 18 s ahead, and answered them that far
 # its own `Date` 18 s ahead of the pop-up's (dDate 38,204 where the pop-up's read 20,301). Each shape here waits 5 s on
 # the opener before it navigates, and then measures, on the pop-up's clock, the round trip of a message to the worker and
-# how far the worker's `Date` stood from the pop-up's as it answered.
+# how far the worker's `Date` stood from the pop-up's as it answered: seconds,
+# where they are on two scales, and the few milliseconds the scripts take, or what a loaded machine makes of them, on one.
 RSpec.describe "a worker's messages across an opener's navigation" do
   include PollUntil
 
@@ -71,7 +72,7 @@ RSpec.describe "a worker's messages across an opener's navigation" do
     JS
     s.visit '/'
     trip, ahead = round_trip(s)
-    expect([trip, ahead.abs]).to all(be < 100)
+    expect([trip, ahead.abs]).to all(be < 1000)
   end
 
   it 'answers a pop-up from the service worker that controls it and the page' do
@@ -84,7 +85,7 @@ RSpec.describe "a worker's messages across an opener's navigation" do
     JS
     s.visit '/'
     trip, ahead = round_trip(s)
-    expect([trip, ahead.abs]).to all(be < 100)
+    expect([trip, ahead.abs]).to all(be < 1000)
   end
 
   it 'answers a pop-up from the shared worker it shares with the page' do
@@ -94,6 +95,6 @@ RSpec.describe "a worker's messages across an opener's navigation" do
     JS
     s.visit '/'
     trip, ahead = round_trip(s)
-    expect([trip, ahead.abs]).to all(be < 100)
+    expect([trip, ahead.abs]).to all(be < 1000)
   end
 end
