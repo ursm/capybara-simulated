@@ -1246,6 +1246,8 @@ pub(crate) struct RealmArena {
     pub(crate) text_selections: rustc_hash::FxHashMap<NodeId, crate::text_selection::TextSelection>,
     // The timelines of the SVG document fragments, by their outermost `<svg>`s (svg_timelines.rs).
     pub(crate) svg_timelines: rustc_hash::FxHashMap<NodeId, crate::svg_timelines::SvgTimeline>,
+    // How each `<svg>` a script magnified or panned is (svg_geometry.rs `set_view_op`).
+    pub(crate) svg_views: rustc_hash::FxHashMap<NodeId, [f64; 6]>,
     // What the user can undo of each text control and each document's editing hosts (edit_history.rs).
     pub(crate) histories: crate::edit_history::Histories,
     // …and the control a press focuses, with whether its selection was set since (pointer.rs `ControlPress`).
@@ -1486,6 +1488,8 @@ pub(crate) struct RealmState {
     // The generations its document was last laid out as of (walk_ops.rs `laid_out`), none where it is to be laid out
     // whatever they are — how often it was — and whether each layout is checked against one that reuses nothing.
     pub(crate) laid_out_at: Option<[u32; 3]>,
+    // …and whether a question asked of the arena is to be put again once it is laid out (rendered.rs `with_engine_in`).
+    pub(crate) layout_asked: std::cell::Cell<bool>,
     pub(crate) layout_counts: crate::walk_ops::LayoutCounts,
     pub(crate) verify_layout_reuse: bool,
     // Moves with every write to the realm's nodes that can change an element's STATE (`:checked`, `:focus`, `:valid`, `:default`, …): a
@@ -1978,6 +1982,7 @@ impl RealmArena {
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
         self.svg_timelines.retain(|id, _| live(slots, id));
+        self.svg_views.retain(|id, _| live(slots, id));
         self.histories.retain(|id| live(slots, id));
         self.change_baselines.retain(|id, _| live(slots, id));
         self.explicit_elements.retain(|(id, _), _| live(slots, id));
@@ -2391,6 +2396,9 @@ impl RealmArena {
         }
         if !self.svg_timelines.is_empty() {
             self.svg_timelines.remove(&id);
+        }
+        if !self.svg_views.is_empty() {
+            self.svg_views.remove(&id);
         }
         if !self.text_selections.is_empty() {
             self.text_selections.remove(&id);
@@ -4372,6 +4380,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::animation_ops::install(scope, ns);
     crate::walk_ops::install(scope, ns);
     crate::geometry::install(scope, ns);
+    crate::highlights::install(scope, ns);
     crate::hit_test::install(scope, ns);
     crate::scroll_into_view::install(scope, ns);
     crate::rendered::install(scope, ns);

@@ -35,7 +35,8 @@ impl Pictures {
     }
     // …or it is `bitmap`, which an image element of the document has.
     pub(crate) fn had(&mut self, mode: Mode, url: String, bitmap: Bitmap) {
-        self.under(mode).insert(url, Picture { bytes: Vec::new(), shared: None, decoded: Some(Some(Arc::new(bitmap.in_srgb()))), shrunk: None });
+        let bitmap = bitmap.in_srgb().viewed(&url);
+        self.under(mode).insert(url, Picture { bytes: Vec::new(), shared: None, decoded: Some(Some(Arc::new(bitmap))), shrunk: None });
     }
     // The image `url` obtained under the CORS mode `mode`, decoded for an image element, and whether it is tainted.
     pub(crate) fn shared(&self, url: &str, mode: Mode) -> Option<(Bitmap, bool)> {
@@ -70,7 +71,7 @@ impl Pictures {
         picture
             .decoded
             .get_or_insert_with(|| match crate::image_decode::decode(bytes, None) {
-                Decoded::Bitmap(bitmap) => Some(Arc::new(bitmap.in_srgb())),
+                Decoded::Bitmap(bitmap) => Some(Arc::new(bitmap.in_srgb().viewed(url))),
                 Decoded::Broken => None,
             })
             .clone()

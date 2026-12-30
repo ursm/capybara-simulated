@@ -181,6 +181,23 @@ RSpec.describe 'painted effects' do
   # (…the filter's region 10% around the box, its colours linear as `color-interpolation-filters` has them. A reference to
   # no filter leaves the whole chain out, Filter Effects 1 §5: Chrome leaves out only that function, and Firefox draws
   # nothing of the box.)
+  # (…each run of blocks a box of its own to the mask, whether or not its lines are)
+  it 'masks the blocks an inline box is broken around' do
+    session = visit(<<~HTML)
+      <style>
+        section { float: left; width: 100px; font: 20px/20px monospace }
+        span { mask: linear-gradient(#000, #000) 100% 100% / 10px 10px no-repeat; -webkit-box-decoration-break: clone; box-decoration-break: clone }
+        div { height: 40px; background: red }
+      </style>
+      <section><span>aa<div></div>bb</span></section>
+      <section><span>aa<div></div><div style="background:blue"></div></span></section>
+    HTML
+    expect_pixels(shot(session), {
+      [50, 40] => white, [85, 55] => white, [95, 45] => white, [95, 55] => red,
+      [195, 55] => white, [185, 95] => white, [195, 95] => blue
+    })
+  end
+
   it 'masks a box by a mask element or by luminance, and filters it by a filter element' do
     session = visit(<<~HTML)
       <i style="left:10px;top:10px;background:red;mask:url(#half)"></i>

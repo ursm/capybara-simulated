@@ -104,6 +104,12 @@ impl Data {
             _ => self.size[0] as usize * self.size[1] as usize * 4,
         }
     }
+    // …an SVG image's as its URL has it shown (svg_view.rs).
+    fn viewed(self, url: &str) -> Data {
+        let Some(vector) = self.vector.as_ref().and_then(|vector| vector.viewed(url)) else { return self };
+        let (width, height) = vector.natural.concrete();
+        Data { size: [width.round() as u32, height.round() as u32], natural: Some(vector.natural), vector: Some(vector), ..self }
+    }
     // It decoded, its pixels copied out.
     fn bitmap(&self, scope: &mut v8::PinScope<'_, '_>) -> crate::image_decode::Bitmap {
         let [width, height] = self.size;
@@ -1027,6 +1033,7 @@ fn take_available(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, url: S
     r.resumed |= lazy;
     r.update += 1;
     r.stable = r.update;
+    let data = data.viewed(&url);
     let made = r.make(url, density);
     let load = made.id;
     let old = replace_current(scope, cid, id, Request { state: State::Complete, data: Some(data), key: Some(mode), ..made });
@@ -1556,7 +1563,7 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             let data = match landed {
                 Landed::Image(data) => {
                     r.current.state = State::Complete;
-                    Some(data)
+                    Some(data.viewed(&url))
                 }
                 Landed::Broken => {
                     r.current.state = State::Broken;

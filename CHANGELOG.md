@@ -34,6 +34,10 @@
   `primitiveUnits="objectBoundingBox"` draw what browsers draw; a `feDisplacementMap` by the page's own pixels does nothing.
 - A `<clipPath>` with a clipped child among several, one on a shape with markers or a `<foreignObject>`, and a basic shape on an SVG
   element (of its stroke box) clip where browsers do.
+- **`image.svg#id` shows the part of an SVG image its URL names**: a `<view>`'s, an `svgView(…)`'s or `#xywh=…`'s, with what `:target`
+  styles in it. The fragment did nothing.
+- A mask on an inline box shows the blocks in it, which it hid.
+- `currentScale` and `currentTranslate` magnify and pan an `<svg>`, in its elements' boxes and in where a click lands too.
 - An SVG `<pattern>` of an enormous tile no longer ends the process.
 - A web font used only by the text of a `<clipPath>`, a `<mask>`, a `<pattern>` or a `<marker>` is loaded.
 - An SVG file shown as the page is clipped to its `width` and `height`.
@@ -71,6 +75,8 @@
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
+- A float in the middle of a word takes the word down with it, to the next line or below the float in its way, where the line it
+  narrows no longer holds the word.
 
 ### Styles
 
@@ -80,8 +86,12 @@
 - `style(--a: b)` leaves out the white space a value ends in, `var(--none, b )`; and a container broken over columns is as wide as a
   piece of it.
 - `moveBefore()` keeps the scroll offsets of what it moves.
+- A `Range` that ends at the end of an element's content has no client rect for that element's box.
 - A registered property refuses an initial value in container units (`cqw`), as in Chrome.
 - The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
+- A container query on an `attr()` whose attributes hold each other no longer ends the process.
+- **The CSS Custom Highlight API**: `CSS.highlights` and `Highlight`, with `highlightsFromPoint()`; `::highlight()` in
+  `getComputedStyle`; and what it paints — a background, a colour, a decoration, a shadow — in a screenshot.
 
 ### Canvas
 
@@ -109,6 +119,9 @@
   control or an editing host it moves there, with `beforeinput` and `input` of `deleteByDrag` and `insertFromDrop` — or is copied, from
   another document or from a page's plain text. What a script's `dragstart` listener put in the drag's data is inserted likewise.
 - A closing window's `blur` listener that calls `focus()` no longer brings the focus back to it.
+- **A box that scrolls takes the focus without a `tabindex`**: by `focus()`, by `autofocus`, as a dialog opens, and by Tab where
+  nothing in it does — its keys scroll it then — but not by a click.
+- A click in a frame that is scrolled out of view brings the frame into view in the page round it.
 
 ### Navigation
 

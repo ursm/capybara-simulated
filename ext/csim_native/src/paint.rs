@@ -46,6 +46,7 @@ pub(crate) mod edges;
 pub(crate) mod effects;
 mod ellipsis;
 mod gradients;
+mod highlighted;
 mod images;
 mod masks;
 mod pieces;
@@ -65,6 +66,7 @@ use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
+use crate::highlights::Highlights;
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 use crate::svg_geometry::Kind;
@@ -77,7 +79,8 @@ use crate::walk::WalkDisplay;
 // beside a word, drawn as nothing but for a decoration's line, and the pen steps of a piece drawn a character at a time,
 // `[advance, step, size]` per character — then the matrix that puts it on the page, the identity but for a piece of a
 // vertical writing mode, whose figures are along its line (layout.rs `text_row_matrix`), and how far from it its emphasis marks
-// are over it and under it (`TEXT_ROW_MARKS`).
+// are over it and under it (`TEXT_ROW_MARKS`), and what of the page's text it is: the run, -1 for none, and the places in it it
+// is from and to.
 #[derive(Default)]
 pub(crate) struct Painted {
     pub(crate) rows: Vec<f64>,
@@ -119,7 +122,7 @@ struct CutLine {
     clamped: bool,
     scrolled: bool,
 }
-pub(crate) const ROW: usize = 18;
+pub(crate) const ROW: usize = 21;
 // What a piece is drawn in but its owner's own style, 0: the owner's `::placeholder`, or what a `::first-line` makes of it.
 pub(crate) const IN_PLACEHOLDER: f64 = 1.0;
 pub(crate) const IN_FIRST_LINE: f64 = 2.0;
@@ -128,6 +131,11 @@ const AN_ELLIPSIS: f64 = 3.0;
 impl Painted {
     fn row(&self, i: usize) -> &[f64] {
         &self.rows[i * ROW..][..ROW]
+    }
+    // The run piece `i` is of, and the places in it it is between.
+    fn places(&self, i: usize) -> Option<(usize, [u32; 2])> {
+        let r = self.row(i);
+        (r[18] >= 0.0).then(|| (r[18] as usize, [r[19] as u32, r[20] as u32]))
     }
 }
 
@@ -516,6 +524,9 @@ struct Painter<'a> {
     baselines: Option<FxHashMap<u64, Vec<f64>>>,
     // The block whose first line is being painted as one picture (`Faded`).
     on_line: Option<NodeId>,
+    // The page's highlights, and the styles of each by its place among them and the colour under it (paint/highlighted.rs).
+    highlights: Option<&'a Highlights>,
+    highlight_styles: HashMap<(usize, [u32; 4]), crate::style::HighlightStyles>,
 }
 // How many surfaces nest, each drawn on the one it is a picture in — a box's group, a `<foreignObject>`'s content: all are
 // held at once as the innermost is drawn, each up to the size of the whole picture, by a call within the last's.
@@ -1256,6 +1267,9 @@ impl Painter<'_> {
                 Some(Replaced::Frame) => self.paint_frame(el),
                 None => {}
             }
+            if c.replaced.is_some() {
+                self.paint_highlights_over(el);
+            }
             if c.first_line.is_some() || page.faded.contains_key(&el) {
                 self.paint_first_line(page, c, el);
             } else if let Some(on) = on_line {
@@ -1620,9 +1634,9 @@ enum On {
 }
 
 // The display list of the document of realm `cid`, whose state `arena` holds, in the `view` it is painted in.
-fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, cid: i32, view: View, on: On, now: f64) -> List {
+fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, highlights: Option<&Highlights>, cid: i32, view: View, on: On, now: f64) -> List {
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
-    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), isolated: Default::default(), boxes: Default::default(), within: None, cut: Vec::new(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None, on_line: None };
+    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), isolated: Default::default(), boxes: Default::default(), within: None, cut: Vec::new(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None, on_line: None, highlights, highlight_styles: HashMap::new() };
     p.paint_canvas(on);
     let elided = p.elided(painted);
     let painted = elided.as_ref().unwrap_or(painted);
@@ -1639,9 +1653,9 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
     for (row, text) in painted.texts.iter().enumerate() {
         let Some(owner) = p.owner(painted, row) else { continue };
         // (…a piece of nothing but white space draws nothing — JavaScript's `\S`, which the BOM is no match for — but a line
-        // through or under it)
+        // through or under it, or a highlight on it)
         let blank = text.iter().all(|&u| char::from_u32(u32::from(u)).is_some_and(|c| c.is_whitespace() || c == '\u{feff}'));
-        if blank && p.decorations(owner).is_empty() {
+        if blank && !p.is_highlighted(painted, row) && p.decorations(owner).is_empty() {
             continue;
         }
         let drawn_with = painted.with.get(&row).map_or(owner, |&el| Owner::of(el));
@@ -1767,7 +1781,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
 // pixels, on nothing: the picture is transparent where it draws none.
 pub(crate) fn list_apart(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, map: [f64; 6], [w, h]: [f64; 2]) -> List {
     let cid = arena.cur();
-    display_list(arena, engine, painted, cid, View::of(map, [w, h]), On::Nothing, 0.0)
+    display_list(arena, engine, painted, None, cid, View::of(map, [w, h]), On::Nothing, 0.0)
 }
 // Whether the box of the root `root` of such a document has more to it than a background colour.
 pub(crate) fn is_decorated(arena: &RealmArena, root: NodeId) -> bool {
@@ -1794,6 +1808,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // placed, which it takes, and those of the documents its frames hold.
 fn list_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, view: View, on: On) -> Option<List> {
     let now = crate::dom::dom(scope).arena.timeline_time(cid);
+    let highlights = Highlights::of(scope, cid);
     let mut painted = None;
     // (…again once told the faces it asked for that no walk had: those of an `<svg>`'s text the layout never measures — a
     // `<clipPath>`'s, a `<mask>`'s, one no geometry was read of: font_resolve.rs `teach_style_faces`)
@@ -1802,7 +1817,7 @@ fn list_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, view: View, on: On) -> Op
         let (engine, arena) = (d.styles.get_mut(&cid)?, d.arena.enter_known(cid)?);
         // (…what the paint's own recording pass placed, taken: none where it laid nothing out)
         let painted = painted.get_or_insert_with(|| arena.painted.take().unwrap_or_default());
-        let mut list = crate::deep_stack::on_deep_stack(|| display_list(arena, engine, painted, cid, view, on, now));
+        let mut list = crate::deep_stack::on_deep_stack(|| display_list(arena, engine, painted, highlights.as_ref(), cid, view, on, now));
         if last || !crate::font_resolve::teach_style_faces(scope, cid) {
             paint_frames(scope, &mut list);
             return Some(list);

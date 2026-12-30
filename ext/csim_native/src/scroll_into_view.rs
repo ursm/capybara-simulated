@@ -408,7 +408,7 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     let plan = planned(scope, cid, |arena| cssom_plan(arena, id, aligns));
     make(scope, cid, plan);
     let landed = box_of(scope, cid, id);
-    scroll_frames(scope, cid, landed, aligns);
+    scroll_frames(scope, cid, landed, aligns, By::Page);
 }
 // The element `id` a `focus()` focused shown: centred along an axis it isn't shown on — a `<textarea>` with no text selected
 // scrolled to its caret first, and that centred in the boxes around it where it still isn't shown, the textarea longer
@@ -426,15 +426,8 @@ pub(crate) fn scroll_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Nod
         let around = scrolled_by(arena, id);
         let (plan, landed) = align_through(arena, around, caret, [0.0; 4], aligns);
         make(scope, cid, plan);
-        scroll_frames(scope, cid, landed, aligns);
+        scroll_frames(scope, cid, landed, aligns, By::Page);
     }
-}
-// …and one the user's focus went to: centred in its own document where none of it is shown (`scroll_if_needed`), and so in
-// those its frame is in.
-pub(crate) fn show_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
-    scroll_if_needed(scope, cid, id, false);
-    let shown = box_of(scope, cid, id);
-    scroll_frames(scope, cid, shown, [Align::CenterUnlessShown; 2]);
 }
 // The box `p` scrolled, and none around it, to align what is at `target` in it.
 fn scroll_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, p: NodeId, target: impl Fn(&RealmArena) -> Option<[f64; 4]>, aligns: [Align; 2]) {
@@ -467,22 +460,36 @@ fn caret_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, node: NodeId
         Some([cx + (bx - x) - (now[0] - scrolled[0]), cy + (by - y) - (now[1] - scrolled[1]), w, h])
     })
 }
+// Whose scrolling goes on through the frames: a page's own, to the first of another origin, or its user's, to the top one.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Page,
+    User,
+}
 // A box realm `cid`'s document scrolled into view, now `target` in its viewport, shown by the documents of its ancestor
-// navigables.
-fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<[f64; 4]>, aligns: [Align; 2]) {
+// navigables: whether any of their boxes moved.
+fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<[f64; 4]>, aligns: [Align; 2], by: By) -> bool {
     let mut inner = cid;
+    let mut any = false;
     while let Some(rect) = target {
         let arena = &dom(scope).arena;
-        let Some(container) = arena.live_container(inner) else { return };
-        let Some(outer) = arena.get(container).map(|n| n.realm).filter(|&outer| outer != inner) else { return };
-        if !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
-            return;
+        let Some(container) = arena.live_container(inner) else { break };
+        let Some(outer) = arena.get(container).map(|n| n.realm).filter(|&outer| outer != inner) else { break };
+        if by == By::Page && !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
+            break;
         }
         let plan;
-        (plan, target) = frame_plan(realm(scope, outer), container, rect, aligns);
-        make(scope, outer, plan);
+        (plan, target) = planned(scope, outer, |arena| frame_plan(arena, container, rect, aligns));
+        if make(scope, outer, plan) {
+            any = true;
+            // (…and what goes with it, as the user is then to find it)
+            if by == By::User {
+                crate::observations::show_post_layout(scope, outer);
+            }
+        }
         inner = outer;
     }
+    any
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -508,7 +515,8 @@ fn scroll_into_view_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // __dom.scrollIntoViewIfNeeded(nid, nearest) -> whether it scrolled: `nid` brought into view if it isn't (`if_needed_plan`)
 // — what every driver does before interacting with an element, centring one entirely out of view (Avo's `tabs_spec` needs
 // the 921 that centring gives: the least move left a lazy `<turbo-frame>` 24px below the fold), or (`nearest`) by the
-// least move. Only when needed: a gratuitous scroll would move the page out from under the rest of the test, and fire
+// least move — and so in each document its frame is in, a click in a frame scrolled out of view bringing the frame to the
+// user (ChromeDriver; geckodriver does it for an element its frame doesn't show). Only when needed: a gratuitous scroll would move the page out from under the rest of the test, and fire
 // `scroll` at every ancestor an editor reacts to (it hung Avo's ACE-backed code field).
 fn scroll_if_needed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
@@ -525,7 +533,13 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     if moved {
         crate::observations::show_post_layout(scope, cid);
     }
-    moved
+    // (…the top document's in no frame)
+    if dom(scope).arena.live_container(cid).is_none() {
+        return moved;
+    }
+    let shown = box_of(scope, cid, id);
+    let align = if nearest { Align::Nearest } else { Align::CenterUnlessShown };
+    scroll_frames(scope, cid, shown, [align; 2], By::User) || moved
 }
 
 // The move that shows the option at `rect` (in the viewport) in its list box `root`: the least along the block axis that holds
@@ -577,7 +591,7 @@ fn reveal_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, (root, node, offset)
     let aligns = [Align::Nearest; 2];
     let (plan, landed) = align_through(realm(scope, cid), Some((root, true)), &caret, [0.0; 4], aligns);
     make(scope, cid, plan);
-    scroll_frames(scope, cid, landed, aligns);
+    scroll_frames(scope, cid, landed, aligns, By::Page);
 }
 // Whether all of the box of `id` is in view, in its document and, as that is a frame's, in those around it, as last laid out…
 fn in_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
@@ -808,7 +822,11 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let mut to = [None; 2];
     to[axis] = Some(end);
     let to = snapped(arena, p, to, Aim::Way);
-    relative_move(scope, cid, p, to);
+    // (…to an end, a place, and no scroll by some way: css-conditional-5's `scrolled`)
+    match how & 3 {
+        SCROLL_LINE | SCROLL_PAGE => relative_move(scope, cid, p, to),
+        _ => scroll_move(scope, cid, p, to),
+    };
 }
 // __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
 // — the select's scroll alone, no ancestor's (Chrome, Firefox).

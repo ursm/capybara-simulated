@@ -3622,15 +3622,16 @@ impl StyleEngine {
         // (…one of a view transition's tree, asked about with none under way, inherits from the one it would be in: Chrome and
         // the WPT, where Firefox has the originating element's)
         let around = crate::view_transitions::pseudo_around(pseudo).and_then(|around| self.lazy_pseudo_style_with(arena, id, &around, originating, origins));
+        // (…and a highlight from its parent's)
+        let around = around.or_else(|| {
+            let under = originating.get_inherited_text().color;
+            let from = pseudo.inherits_as_a_highlight().then(|| self.highlight_around(arena, id, pseudo, under, &mut Default::default()))?;
+            Some(self.highlighted(originating, from.as_deref(), under))
+        });
         let originating = around.as_deref().unwrap_or(originating);
         in_arena(arena, self, || {
-            let guard = self.lock.read();
-            let guards = StylesheetGuards::same(&guard);
             let element = StyleNode::new(arena, id);
-            // (…one of a view transition's tree by its name: the rest their rules are kept by)
-            let selects = |selected: &PseudoElement| selected.selects(pseudo);
-            let matching: Option<&dyn Fn(&PseudoElement) -> bool> = if pseudo.pt_name_and_classes().is_some() { Some(&selects) } else { None };
-            let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, matching)?;
+            let style = self.selected_pseudo_style(element, pseudo, originating, false)?;
             let style = crate::anchors::unplaced(self, &style).unwrap_or(style);
             // (…which it computes as laid out in the originating element's own box)
             if !boxless(originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
@@ -3638,6 +3639,66 @@ impl StyleEngine {
             }
             Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins, RuleCascadeFlags::empty()))
         })
+    }
+    // …by the rules that select it — None for one none does, of a `probe`.
+    fn selected_pseudo_style(&self, element: StyleNode<'_>, pseudo: &PseudoElement, originating: &ComputedValues, probe: bool) -> Option<Arc<ComputedValues>> {
+        let guard = self.lock.read();
+        // (…one of a view transition's tree by its name, and a `::highlight()`: the rest their rules are kept by)
+        let selects = |selected: &PseudoElement| selected.selects(pseudo);
+        let named = pseudo.pt_name_and_classes().is_some() || matches!(pseudo, PseudoElement::Highlight(_));
+        let matching: Option<&dyn Fn(&PseudoElement) -> bool> = if named { Some(&selects) } else { None };
+        self.stylist.lazily_compute_pseudo_element_style(&StylesheetGuards::same(&guard), element, pseudo, RuleInclusion::All, originating, probe, matching)
+    }
+    // The style of the highlight pseudo-element `pseudo` of `id` over text of the colour `under`, which is what `currentcolor` is
+    // where no colour of its own is given (css-pseudo-4 §3.4): its own rules' over its parent element's (§3.3) — None where neither
+    // has any. Of its properties those that apply to it alone are its own. What it finds of each element is `kept`.
+    pub(crate) fn highlight_style(&self, arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, under: style::color::AbsoluteColor, kept: &mut HighlightStyles) -> Option<Arc<ComputedValues>> {
+        // (…from the outermost element none is kept of inwards)
+        let mut around = Vec::new();
+        let mut at = Some(id);
+        let mut style = None;
+        while let Some(el) = at {
+            if let Some(known) = kept.get(&el) {
+                style = known.clone();
+                break;
+            }
+            around.push(el);
+            at = crate::geometry::flat_parent(arena, el).filter(|&parent| arena.is_element(parent));
+        }
+        for el in around.into_iter().rev() {
+            let own = primary_style(arena, el).or_else(|| self.undisplayed_style(arena, el)).and_then(|own| {
+                let from = self.highlighted(&own, style.as_deref(), under);
+                in_arena(arena, self, || self.selected_pseudo_style(StyleNode::new(arena, el), pseudo, &from, true))
+            });
+            style = own.or(style);
+            kept.insert(el, style.clone());
+        }
+        style
+    }
+    // …of its parent element.
+    fn highlight_around(&self, arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, under: style::color::AbsoluteColor, kept: &mut HighlightStyles) -> Option<Arc<ComputedValues>> {
+        let parent = crate::geometry::flat_parent(arena, id).filter(|&parent| arena.is_element(parent))?;
+        self.highlight_style(arena, parent, pseudo, under, kept)
+    }
+    // …and a box of `style` with the properties of a highlight as `highlight` has them, or, of none, as they are initially, in
+    // the colour `under`.
+    pub(crate) fn highlighted(&self, style: &ComputedValues, highlight: Option<&ComputedValues>, under: style::color::AbsoluteColor) -> Arc<ComputedValues> {
+        let device = self.stylist.device();
+        let from = highlight.unwrap_or_else(|| device.default_computed_values());
+        let mut b = StyleBuilder::for_derived_style(device, None, style, None);
+        b.mutate_background().copy_background_color_from(from.get_background());
+        let (text, own) = (b.mutate_text(), from.get_text());
+        text.copy_text_decoration_line_from(own);
+        text.copy_text_decoration_style_from(own);
+        text.copy_text_decoration_color_from(own);
+        text.copy_text_decoration_thickness_from(own);
+        let (text, own) = (b.mutate_inherited_text(), from.get_inherited_text());
+        text.copy_text_shadow_from(own);
+        text.copy_text_decoration_skip_ink_from(own);
+        text.copy_text_underline_offset_from(own);
+        text.copy_text_underline_position_from(own);
+        text.color = if highlight.is_some() { own.color } else { under };
+        b.build()
     }
     // The style of the box the pseudo-elements of `id` are laid out in, whose `display` may blockify theirs, where that is
     // not the box of `id`, a `display: contents` element: the nearest one around it — one no traversal styles as well,
@@ -4623,6 +4684,9 @@ fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, orig
         }
 }
 
+// The styles of one highlight's pseudo-elements, by the element each is of (`highlight_style`).
+pub(crate) type HighlightStyles = rustc_hash::FxHashMap<NodeId, Option<Arc<ComputedValues>>>;
+
 // The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`spelling-error`,
 // `column`, `-webkit-…`), one no rule matches, which inherits what it can.
 pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
@@ -4640,7 +4704,7 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "checkmark" => PseudoElement::Checkmark,
         "picker-icon" => PseudoElement::PickerIcon,
         "picker(select)" => PseudoElement::Picker,
-        _ => crate::view_transitions::pseudo_named(name).unwrap_or_else(|| PseudoElement::UnknownWebkit(Atom::from(name))),
+        _ => crate::highlights::pseudo_named(name).or_else(|| crate::view_transitions::pseudo_named(name)).unwrap_or_else(|| PseudoElement::UnknownWebkit(Atom::from(name))),
     }
 }
 

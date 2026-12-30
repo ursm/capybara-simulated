@@ -184,6 +184,10 @@ impl<'a> TextView<'a> {
     pub(crate) fn text_of(&self, r: &TextRow) -> &[u16] {
         crate::walk::text_of(self.marks, self.texts, r)
     }
+    // Whether the white space of the run `run` is kept as it is.
+    pub(crate) fn preserves(&self, run: usize) -> bool {
+        self.runs.get(run).is_some_and(preserves)
+    }
     // The pieces `node`'s text is on, in run and line order, as indices into `rows`.
     fn pieces_of(&self, node: NodeId) -> impl Iterator<Item = usize> + '_ {
         self.by_node.get(&node).into_iter().flatten().flat_map(|&run| self.by_run.get(run).cloned().unwrap_or(0..0))
@@ -1177,6 +1181,11 @@ impl RealmArena {
         let s = mark.sources.iter().find(|s| s.node == node)?;
         let (lo, hi) = (from.max(s.start), to.min(s.end));
         (lo < hi || lo == hi && from == to).then(|| (self.run_nearest(mark, node, lo), self.run_nearest(mark, node, hi))).and_then(|(a, b)| a.zip(b))
+    }
+    // …of each run that holds some of it, with that.
+    pub(crate) fn runs_between(&self, g: &TextView, node: NodeId, from: u32, to: u32) -> Vec<(usize, u32, u32)> {
+        let runs = g.by_node.get(&node).into_iter().flatten();
+        runs.filter_map(|&run| self.run_range(g.mark(run)?, node, from, to).filter(|(a, b)| a < b).map(|(a, b)| (run, a, b))).collect()
     }
     // …and of the place in the run nearest `offset`, whether or not it holds that.
     fn run_nearest(&self, mark: &PaintMark, node: NodeId, offset: u32) -> Option<u32> {

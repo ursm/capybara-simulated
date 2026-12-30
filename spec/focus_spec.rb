@@ -182,4 +182,77 @@ RSpec.describe 'focus' do
     s.send_keys :tab
     expect(s.evaluate_script('document.activeElement.id')).to eq('o')
   end
+
+  # The scrollable region of an element is a focusable area (HTML §6.6.2) though it has no `tabindex`: `focus()`, `autofocus`,
+  # a dialog opening and the keyboard focus one its user scrolls that has something to scroll to, and no press does. Chrome
+  # 159 and Firefox 162, 2026-12-30, but where it says.
+  it 'takes focus to what scrolls, and by the keyboard' do
+    s = session_with(<<~HTML)
+      <style>.s { width: 100px; height: 60px; overflow: auto } .t { height: 200px }</style><button id=first>f</button>
+      <div class=s id=plain><div class=t id=in>x</div></div>
+      <div class=s id=holds><div class=t><button id=held>h</button></div></div>
+      <div class=s id=passes><div class=t><button tabindex=-1>i</button><button disabled>j</button></div></div>
+      <div class=s id=negative tabindex=-1><div class=t>x</div></div>
+      <div class=s id=hidden style="overflow:hidden"><div class=t>x</div></div>
+      <div class=s id=fits style="overflow:scroll"><div>x</div></div>
+      <div class=s id=across style="overflow:auto hidden"><div style="width:300px">x</div></div>
+      <div class=s id=other style="overflow:hidden auto"><div style="width:300px">x</div></div>
+      <div class=s id=outer><div class=t><div class=s id=inner><div class=t>x</div></div></div></div>
+      <div class=s id=inert inert><div class=t>x</div></div>
+      <button id=last>l</button><dialog id=dialog><div class=s id=opened><div class=t>x</div></div><button>k</button></dialog>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      [...document.querySelectorAll('.s')].filter((e) => { document.activeElement.blur(); e.focus(); return document.activeElement === e && e.tabIndex === -1; }).map((e) => e.id)
+    JS
+    expect(got).to eq(%w[plain holds passes negative across outer inner])
+
+    s.execute_script('document.getElementById("first").focus()')
+    # (…Firefox stops at the scrollers that hold a stop too, `holds` and `outer`; HTML leaves the order to the platform)
+    active = 'document.activeElement.id || document.activeElement.localName'
+    order  = Array.new(7) {
+      s.driver.send_keys(:tab)
+      s.evaluate_script(active)
+    }
+    expect(order).to eq(%w[plain held passes across inner last body])
+
+    s.execute_script('document.getElementById("last").focus()')
+    s.find('#in').click
+    expect(s.evaluate_script(active)).to eq('body')
+
+    # (…a dialog's first focusable area, HTML's; Firefox goes to the button)
+    s.execute_script('document.getElementById("dialog").showModal()')
+    expect(s.evaluate_script(active)).to eq('opened')
+  end
+
+  # (…a disabled fieldset's as HTML and Firefox have it; Chrome focuses none of a disabled control)
+  it 'takes the focus to no disabled text area or list box that scrolls, and to what scrolls by a fraction of a pixel' do
+    lines = (['line'] * 9).join("\n")
+    s = session_with(<<~HTML)
+      <!doctype html><meta charset=utf-8>
+      <textarea id=area disabled rows=2>#{lines}</textarea>
+      <select id=list disabled multiple size=2>#{'<option>x' * 9}</select>
+      <fieldset id=set disabled style="height:40px;overflow:auto"><div style="height:200px"></div></fieldset>
+      <div id=near style="height:40px;overflow:auto"><div style="height:40.1px"></div></div>
+      <div id=even style="height:40px;overflow:auto"><div style="height:40px"></div></div>
+    HTML
+    focused = s.evaluate_script("['area', 'list', 'set', 'near', 'even'].filter((id) => { document.activeElement.blur(); document.getElementById(id).focus(); return document.activeElement.id === id; })")
+    expect(focused).to eq(%w[set near])
+    expect { s.find('#area', visible: :all).native.send_keys('k') }.to raise_error(StandardError)
+    expect(s.evaluate_script('area.value')).to eq(lines)
+  end
+
+  # …which its keys scroll, and which has the focus until the next rendering update finds nothing left to scroll to.
+  it 'scrolls the region the keyboard focused, and leaves one that scrolls no more' do
+    s = session_with('<div id=r style="height:60px;overflow:auto"><div id=in style="height:200px">x</div></div>')
+    s.driver.send_keys(:tab)
+    s.driver.send_keys(:down)
+    expect(s.evaluate_script('[document.activeElement.id, document.activeElement.matches(":focus-visible"), document.getElementById("r").scrollTop]')).to eq(['r', true, 40])
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      document.getElementById('in').style.height = '10px';
+      const now = document.activeElement.id;
+      requestAnimationFrame(() => requestAnimationFrame(() => done([now, document.activeElement.localName])));
+    JS
+    expect(got).to eq(%w[r body])
+  end
 end

@@ -658,21 +658,34 @@ pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
 }
 // The range `id`'s scroll offsets may take in each axis, `[min, max]`: from 0 to how far its region reaches past its
 // scrollport — the viewport for the root, else its padding box — or to 0 from minus that where it scrolls from its far
-// edge. None for a node with no box.
+// edge — and nowhere where the region fits as it is, which its size to a whole pixel (`scroll_size`) may not. None for a node
+// with no box.
 pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 2]> {
-    let [w, h, from_left, from_top] = scroll_size(arena, id)?;
-    let [port_w, port_h] = if Some(id) == arena.layout_root {
+    let ([w, h, from_left, from_top], [port_w, port_h]) = region_and_port(arena, id)?;
+    let span = |size: f64, port: f64, from_start: f64| {
+        let reach = if exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
+        if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }
+    };
+    Some([span(w, port_w, from_left), span(h, port_h, from_top)])
+}
+// Whether its region reaches past its scrollport in each axis, by however little (`scroll_range` may have it nowhere to go).
+pub(crate) fn overflows_port(arena: &RealmArena, id: NodeId) -> [bool; 2] {
+    region_and_port(arena, id).map_or([false; 2], |([w, h, ..], [port_w, port_h])| [exceeds_port(w, port_w), exceeds_port(h, port_h)])
+}
+fn exceeds_port(size: f64, port: f64) -> bool {
+    size - port >= crate::layout::LAYOUT_UNIT
+}
+// …the two of them: the region as `scroll_region` has it, and the size of the scrollport.
+fn region_and_port(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 2])> {
+    let region = scroll_region(arena, id)?;
+    let port = if Some(id) == arena.layout_root {
         arena.viewport
     } else {
         let b = laid(arena, arena.get(id)?)?;
         let e = scrollport_edges(arena, id, b.edges);
         [b.w - e[5] - e[7], b.h - e[4] - e[6]]
     };
-    let span = |size: f64, port: f64, from_start: f64| {
-        let reach = (size - port).max(0.0);
-        if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }
-    };
-    Some([span(w, port_w, from_left), span(h, port_h, from_top)])
+    Some((region, port))
 }
 
 // The box the last layout placed `id` in, `[x, y, w, h]` in document coordinates: its record's border box, or the union

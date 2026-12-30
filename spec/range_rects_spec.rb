@@ -96,6 +96,21 @@ RSpec.describe 'range rects' do
     expect(got['transformCaret']).to eq(3)
   end
 
+  # (…which contains its end node's children, not the node: DOM §5's "contained" asks for its end to be before the range's)
+  it "leaves out the box of the element it ends in, at that one's end too" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><body style="margin:0"><p id=a>a</p><p id=b><i>b</i></p>']] })
+    session.visit '/'
+    wide = session.evaluate_script(<<~JS)
+      [[document.body, 0, b, 1], [document.body, 0, document.body, 2]].map(([start, from, end, to]) => {
+        const range = new Range();
+        range.setStart(start, from);
+        range.setEnd(end, to);
+        return [...range.getClientRects()].filter(({ width }) => width === innerWidth).length;
+      })
+    JS
+    expect(wide).to eq([1, 2])
+  end
+
   # A `<br>` that ends a line with text on it is no empty line, whatever its box: that box is its font's, hung from the
   # line's baseline, and under a `line-height` other than the font's it starts nowhere near the line's top. A caret past
   # the end of such a line is in its text; one on a line the `<br>` alone makes is before it (Chrome).

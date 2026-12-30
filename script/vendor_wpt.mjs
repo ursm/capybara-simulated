@@ -384,6 +384,8 @@ const TREES = [
   'css/css-pseudo',                    // SELECTED files only (`SELECTED_FILES`): `::first-line` and `::first-letter` — which
                                        // characters and which boxes they take, what they inherit and a script changing
                                        // the text under them. Mostly reftests, which the painter renders.
+  'css/css-highlight-api',             // The CSS Custom Highlight API: `Highlight`, `CSS.highlights` and what `::highlight()` paints —
+                                       // mostly reftests, which the painter renders.
   'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
                                        // values and used geometry.
   'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,

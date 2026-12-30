@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 
 # Where a scroll-into-view leaves the page — the driver's own click included.
@@ -332,5 +333,39 @@ RSpec.describe 'scroll into view' do
       JS
       expect(got).to eq([true, 100, 0])
     end
+  end
+
+  # A click in a frame scrolled out of view brings the frame to the user too, box by box out to the page, whatever the frame's
+  # origin: ChromeDriver's, and geckodriver's for an element its frame doesn't show — for one it does, that clicks where the
+  # frame would be, and nothing hears it. (Chrome 159, Firefox 162, 2026-12-30.)
+  it 'scrolls to the frame an element clicked in is in', :every_host_local do
+    pages = {
+      '/'  => <<~HTML,
+        <!doctype html><meta charset=utf-8><body style="margin:0"><div style="height:1500px"></div>
+        <div id=s style="height:200px;overflow:auto"><div style="height:700px"></div><iframe id=f src="/f" style="border:0;height:150px"></iframe><div style="height:700px"></div></div>
+        <div style="height:2000px"></div>
+      HTML
+      '/x' => '<!doctype html><meta charset=utf-8><body style="margin:0"><div style="height:1500px"></div><iframe id=f src="http://other.test/f" style="border:0;height:150px"></iframe><div style="height:2000px"></div>',
+      '/f' => '<!doctype html><meta charset=utf-8><body style="margin:0"><button id=a>a</button><div style="height:600px"></div><button id=b>b</button><div style="height:600px"></div>'
+    }
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [pages.fetch(env['PATH_INFO'])]] })
+    shown   = ->(id) {
+      at = session.within_frame('f') {
+        session.find(id).click
+        session.evaluate_script("(() => { const r = document.querySelector('#{id}').getBoundingClientRect(); return [r.top, r.bottom]; })()")
+      }
+      session.evaluate_script(<<~JS, *at)
+        (() => {
+          const f = document.getElementById('f').getBoundingClientRect(), s = document.getElementById('s')?.getBoundingClientRect() ?? {top: 0, bottom: innerHeight};
+          const [top, bottom] = [f.top + arguments[0], f.top + arguments[1]];
+          return scrollY > 0 && top >= Math.max(s.top, 0) && bottom <= Math.min(s.bottom, innerHeight);
+        })()
+      JS
+    }
+    got = %w[/ /x].product(%w[#a #b]).to_h {|path, id|
+      session.visit path
+      [[path, id], shown.call(id)]
+    }
+    expect(got.values).to all(be(true)), got.inspect
   end
 end

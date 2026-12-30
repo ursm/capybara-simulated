@@ -782,6 +782,8 @@ Firefox 162, but for those that give a date:
   (`prefetch_spec.rb`; 2026-12-30).
 - The first paints of a document in a frame nobody can see wait until it is seen, where Paint Timing has them whatever the frame
   (`paint_timing_spec.rb`; 2026-12-30).
+- A disabled `<textarea>` or list box that scrolls takes no focus, where HTML has "the scrollable regions of elements that are being
+  rendered and are not inert" focusable (`focus_spec.rb`; 2026-12-30).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

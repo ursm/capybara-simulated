@@ -814,7 +814,7 @@ fn show_focused(scope: &mut v8::PinScope<'_, '_>, area: Option<Entry>) {
         return;
     }
     if let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(el) {
-        crate::scroll_into_view::show_focused(scope, realm, el);
+        crate::scroll_into_view::scroll_if_needed(scope, realm, el, false);
     }
 }
 

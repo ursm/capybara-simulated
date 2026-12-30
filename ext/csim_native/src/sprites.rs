@@ -141,6 +141,7 @@ impl RealmArena {
     pub(crate) fn sprite_image_obtained(&mut self, url: String, bytes: &[u8]) {
         let crate::image_decode::Decoded::Bitmap(bitmap) = crate::image_decode::decode(bytes, None) else { return };
         let tainted = ada_url::Url::parse(&url, None).is_ok_and(|url| url.protocol().starts_with("http") && url.origin() != self.location.origin());
+        let bitmap = bitmap.viewed(&url);
         self.sprites.own.images.borrow_mut().insert(url, Held { bitmap: bitmap.into(), tainted });
         for sprite in self.sprites.own.documents.borrow().values().filter(|sprite| sprite.leads_on) {
             sprite.made.borrow_mut().clear();

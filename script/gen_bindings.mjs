@@ -25,7 +25,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
 // is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
-// svg-values.js, typed-om.js, sanitizer.js, text-tracks.js), and, `objectAsAsked`, one whose interface object alone is made
+// svg-values.js, typed-om.js, sanitizer.js, highlights.js, text-tracks.js), and, `objectAsAsked`, one whose interface object alone is made
 // so (style-proxy.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
@@ -378,7 +378,6 @@ const INTERFACES = [
     steps: { 'css-typed-om': 'unit' },
     omit: {
       'css-animation-worklet': 'animationWorklet: Animation Worklet is not implemented',
-      'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
       'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
       'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
       'css-images-4': 'elementSources: element() images are not implemented',
@@ -392,6 +391,8 @@ const INTERFACES = [
   ['trusted-types', 'TrustedScriptURL', { classOnly: true, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicyFactory', { shell: true, platform: 0, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicy', { shell: true, platform: 2, asAsked: 'trustedTypes', slots: ['name'] }],
+  ['css-highlight-api', 'Highlight', { shell: true, asAsked: 'highlights' }],
+  ['css-highlight-api', 'HighlightRegistry', { shell: true, platform: 0, asAsked: 'highlights' }],
   ['html', 'TextTrackList', { shell: true, platform: 1, asAsked: 'textTracks' }],
   ['html', 'TextTrack', {
     shell: true, platform: 1, asAsked: 'textTracks',
@@ -2354,8 +2355,8 @@ function generateInterface(def, options = {}) {
   return legacy ? `${legacy}\n${lines.join('\n')}` : lines.join('\n');
 }
 
-// A namespace (Web IDL §3.13): its operations generated in a class of their own — no `this` checked, none handed to the
-// implementation — then put on the namespace object as enumerable data properties (`exposeNamespace`), which is the
+// A namespace (Web IDL §3.13): its operations — and its attributes' getters — generated in a class of their own — no `this`
+// checked, none handed to the implementation — then put on the namespace object as enumerable properties (`exposeNamespace`), which is the
 // global's own property of its name, as an interface object is; an overloaded one resolved as an interface's is, each
 // overload its own implementation.
 function generateNamespace(def, options) {
@@ -2377,6 +2378,10 @@ function generateNamespace(def, options) {
   if (unconverted.size) throw new Error(`${name}: no argument ${[...unconverted].join(', ')} to leave unconverted`);
   for (const m of memberList) {
     const label = `${name}.${m.name || m.type}`;
+    if (m.type === 'attribute' && m.readonly) {
+      body.push(`    get ${m.name}() { return impl.get_${m.name}(); }`);
+      continue;
+    }
     if (m.type !== 'operation' || m.special) throw new Error(`${label}: a namespace's ${m.special || m.type} is not generated yet`);
     if (done.has(m.name)) continue;
     done.add(m.name);

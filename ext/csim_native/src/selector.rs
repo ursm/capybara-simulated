@@ -300,7 +300,8 @@ impl<'i> Parser<'i> for CsimParser<'_> {
         let lower = name.as_ref().to_ascii_lowercase();
         match lower.as_str() {
             "highlight" => {
-                arguments.expect_ident()?;
+                let name = arguments.expect_ident()?;
+                return Ok(PseudoEl(crate::highlights::pseudo_text(name)));
             }
             // (…a customizable `<select>`'s, CSS Forms 1 §4.2: Chrome)
             "picker" => {
@@ -946,8 +947,8 @@ mod pseudo_argument_tests {
             (" ::before", None),
             ("::before/*(*/ ", None),
             ("::before /*(*/", None),
-            ("::highlight(x/*)*/ ", Some("highlight")),
-            ("::highlight(name\t", Some("highlight")),
+            ("::highlight(x/*)*/ ", Some("highlight(x)")),
+            ("::highlight(Name\t", Some("highlight(Name)")),
             ("::view-transition-new(name)", Some("view-transition-new(name)")),
             ("::view-transition-group( \\66oo )", Some("view-transition-group(foo)")),
             ("::view-transition", Some("view-transition")),
