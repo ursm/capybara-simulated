@@ -92,6 +92,7 @@
 - A container query on an `attr()` whose attributes hold each other no longer ends the process.
 - **The CSS Custom Highlight API**: `CSS.highlights` and `Highlight`, with `highlightsFromPoint()`; `::highlight()` in
   `getComputedStyle`; and what it paints — a background, a colour, a decoration, a shadow — in a screenshot.
+- An `Animation` of a page that has gone, held by a window it opened, no longer acts on an animation of the next page.
 
 ### Canvas
 
