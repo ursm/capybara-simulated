@@ -3713,6 +3713,16 @@ impl Drop for Dom {
 }
 
 impl Dom {
+    // A page begins in realm `cid`: what is kept beside the arena of the one before it names nodes gone with it — its
+    // walk's kept pass and measures, its caret's moves, and its style engine's styles and animations, which would have the
+    // host told of frames due (the engine's sheets stay until the new page sets its own).
+    pub(crate) fn page_begins(&mut self, cid: i32) {
+        self.walk_reuse.remove(&cid);
+        self.caret_moves.remove(&cid);
+        if let Some(engine) = self.styles.get_mut(&cid) {
+            engine.reset();
+        }
+    }
     // The serializations of the port messages no delivery will read (message_ports.rs `release`), dropped.
     pub(crate) fn let_go_of_messages(&mut self) {
         for serialized in self.message_ports.take_let_go() {
@@ -4195,6 +4205,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     d.arena.realm_begins(context_id);
     d.arena.trusted_types_over();
     d.arenas.remove(&context_id);
+    d.page_begins(context_id);
     // What the style engine parses — a property, a selector — is what a page's CSSOM may ask about before any style is
     // computed (an inline script runs before the first flush), so the switches that decide it are set first.
     crate::style::enable_properties();
@@ -7077,7 +7088,7 @@ fn style_take_animation_events(
 }
 
 // __dom.resetArena() — the CALLING REALM starts a new page (a navigation): its state afresh (`RealmArena::reset`), and
-// its walk's kept pass and measures (`walk_reuse`), which name the old page's nodes: dead the moment the page is.
+// what is kept of the old page beside it (`Dom::page_begins`).
 fn reset_arena(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments<'_>,
@@ -7096,13 +7107,8 @@ fn reset_arena(
     crate::compression_streams::drop_realm(scope, cid);   // (…and its compression contexts)
     crate::html_parse::drop_realm(scope, cid, false);   // (…and its parses, a script-created one never closed among them)
     crate::agents::drop_realm(scope, cid);   // (…and the agent it was: its IndexedDB connections closed, its locks let go)
-    dom(scope).walk_reuse.remove(&cid);
-    dom(scope).caret_moves.remove(&cid);
+    dom(scope).page_begins(cid);
     dom(scope).sw_router_rules.remove(&cid);   // (…a service worker's static router rules, which a new script registers anew)
-    // …and the style engine forgets the nodes it held (its sheets stay until the new page sets its own).
-    if let Some(engine) = dom(scope).styles.get_mut(&cid) {
-        engine.reset();
-    }
 }
 
 // __dom.adoptSubtree(nid) -> whether a shadow host was among it: a subtree another realm made joined a tree of this realm,

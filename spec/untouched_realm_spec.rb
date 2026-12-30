@@ -33,6 +33,15 @@ RSpec.describe 'the realm a session reset makes' do
     expect(session.title).to eq('page')
   end
 
+  context 'with an animation of the last page still running' do
+    let(:body) { '<!doctype html><title>page</title><style>@keyframes k { to { width: 9px } } p { animation: k 60s }</style><p>p</p>' }
+
+    it 'is the next document\'s' do
+      expect(visit_after_reset).to eq(0)
+      expect(session.evaluate_script('document.getAnimations().map((a) => a.animationName)')).to eq(['k'])
+    end
+  end
+
   it 'is thrown away once a script has run in it' do
     expect(visit_after_reset(touched: true)).to eq(1)
     expect(session.evaluate_script('[typeof left, document.title]')).to eq(%w[undefined page])

@@ -40,6 +40,20 @@ RSpec.describe 'session reset' do
     expect(browser.steps_pending?).to be(false)
   end
 
+  # …and so do its animations, which the engine that styles the next page ran.
+  it 'lets go of the animations the last page had still to run' do
+    html = <<~HTML
+      <!doctype html><style>@keyframes slide { to { margin-left: 9px } } p { animation: slide 60s }</style><p>sliding</p>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit('/')
+    expect(session.evaluate_script('document.getAnimations().length')).to eq(1)
+    browser = session.driver.browser
+    expect(browser.steps_pending?).to be(true)
+    session.reset_session!
+    expect(browser.steps_pending?).to be(false)
+  end
+
   # A navigation deferred on a service worker still activating: not the next test's to make, nor to keep it stepping.
   context 'with a navigation deferred on an activating worker', :every_host_local, :https do
     let(:session) do
