@@ -486,10 +486,12 @@ pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, 
 }
 
 // Capybara::Simulated::Native.fetched_module(wire, requested) -> what a worker's module graph takes of the record a
-// module script's fetch of the URL `requested` was answered by (HTML "fetch a single module script"): `[body, URL,
-// Content-Type]`, its URL the response's — a redirect's end, which its own imports resolve against — where it has one;
-// nil for a script the graph cannot have: none (a network error), one the wire cut short, or of no ok status. (Its MIME
-// type is its module type's, held to it as the graph takes it.)
+// module script's fetch of the URL `requested` was answered by (HTML "fetch a single module script"): `[bytes, URL,
+// Content-Type, referrer policy]` — its bytes as they came, no byte-order mark or charset their encoding's to say: "the
+// result of UTF-8 decoding bodyBytes" — its URL the response's — a redirect's end, which its own imports resolve against —
+// where it has one, its referrer policy the one its `Referrer-Policy` sets, '' for none; nil for a script the graph cannot
+// have: none (a network error), one the wire cut short, or of no ok status. (Its MIME type is its module type's, held to it
+// as the graph takes it.)
 fn fetched_module(ruby: &Ruby, wire: Option<RHash>, requested: String) -> Result<Option<RArray>, Error> {
     let Some(wire) = wire else { return Ok(None) };
     let field = |name: &str| wire.get(name).filter(|v: &Value| !v.is_nil());
@@ -497,10 +499,13 @@ fn fetched_module(ruby: &Ruby, wire: Option<RHash>, requested: String) -> Result
     if field("body_error").is_some_and(|v| v.to_bool()) || !(200..300).contains(&status) {
         return Ok(None);
     }
-    let body = field("body").map_or_else(|| ruby.str_new("").as_value(), |v| v);
+    let body = field("body_bytes").or_else(|| field("body")).unwrap_or_else(|| ruby.str_new("").as_value());
     let url = field("url").and_then(|v| String::try_convert(v).ok()).filter(|u| !u.is_empty()).unwrap_or(requested);
-    let headers = field("headers").and_then(RHash::from_value).map_or(Ok(String::new()), |h| header_named(h, b"content-type"))?;
-    Ok(Some(ruby.ary_new_from_values(&[body, ruby.into_value(url), ruby.into_value(headers)])))
+    let headers = field("headers").and_then(RHash::from_value);
+    let header = |name: &[u8]| headers.map_or(Ok(String::new()), |h| header_named(h, name));
+    let (content_type, policy) = (header(b"content-type")?, header(b"referrer-policy")?);
+    let policy = crate::url_ops::policy_of_header(&policy).unwrap_or("");
+    Ok(Some(ruby.ary_new_from_values(&[body, ruby.into_value(url), ruby.into_value(content_type), ruby.into_value(policy)])))
 }
 
 pub(crate) fn define(native: magnus::RModule) -> Result<(), Error> {

@@ -219,6 +219,7 @@
 
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
   sheet asks for.
+- A worker whose `data:` URL is none fires `error`, and a module worker of an empty `blob:` no longer does.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
   `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
   had come in the Resource Timing timeline.
@@ -236,6 +237,11 @@
   scripts ran meanwhile: a page busy for 80 ms after setting a zero timer, or one of 100 ms, took a message sent at 30 or 150 first.
 - **A redirected script's `import('./x.js')` resolves against where the redirect led**, which is the import's `Referer` too, and one of a
   script of another origin, loaded without CORS, resolves no relative URL. They went by the script's `src`.
+- **A worker's script served with no `Content-Type`, or with one that is not JavaScript's, is refused**, a classic worker's and a
+  `SharedWorker`'s too: the worker fires `error` and does not run, as the specification says and Firefox does, where Chrome runs a
+  classic one: serve it as `text/javascript`. A module worker's of a `blob:` or `data:` URL is held to its type too.
+- A worker's scripts are UTF-8 whatever their charset or byte-order mark says; and the modules a worker's module imports are requested under
+  its `Referrer-Policy`.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 - So has a style sheet's import, a CSS image, and an image a service worker was asked for.
 - **A `<video poster>` loads as an image does**, and the document an SVG `<use>` references beside the page: the page's timers run while

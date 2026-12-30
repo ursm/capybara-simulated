@@ -119,7 +119,12 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         let resp = resp.and_then(|r| v8::Local::<v8::Object>::try_from(r).ok());
         let source = if route == crate::fetch_rules::ROUTE_NETWORK { SRC_NETWORK } else { SRC_SCHEME };
         let facts = facts_of(scope, resp, J_WORKER_IMPORT, source);
-        let body = resp.and_then(|r| member(scope, r, "body")).unwrap_or_else(|| v8::String::empty(scope).into());
+        // (…its bytes, where its text is not theirs, UTF-8 decoded as a `data:` one's are)
+        let bytes = resp.and_then(|r| member(scope, r, "body_bytes")).and_then(|b| crate::blob_data::bytes_arg(scope, b));
+        let body = match bytes {
+            Some(bytes) => text(scope, &encoding_rs::UTF_8.decode_with_bom_removal(&bytes).0),
+            None => resp.and_then(|r| member(scope, r, "body")).unwrap_or_else(|| v8::String::empty(scope).into()),
+        };
         // (…filed where its fetch came to a response, whatever its status or MIME type — no network error's: Fetch
         // "finalize and report timing", a URL list of none — and an Update probe's not this fetch's)
         if !facts.network_error && probed_none {
