@@ -176,6 +176,7 @@ pub(crate) fn header_link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host
     link_begin(scope, cid, host, el, false, Some(held), steps)
 }
 fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, mut held: Option<Held>, steps: &mut Vec<Action>) -> Result<(), Terminated> {
+    realm(scope, cid).unblock_rendering_if_over(cid, el);
     // (…what it prefetched before given up, or left to the links that wait for it too)
     match loads_of(realm(scope, cid), cid).and_then(|loads| loads.leave_prefetch(el)) {
         Some(next) => crate::subresource_obtain::prefetch_passed(realm(scope, cid), el, next),
@@ -348,6 +349,7 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(n) = arena.get_mut_quietly(el).filter(|n| n.element_flags & STYLE_LOAD_FIRED == 0 && crate::sheet_owners::style_is_css(n)) else { return Ok(()) };
     n.element_flags |= STYLE_LOAD_FIRED;
+    arena.unblock_rendering_if_over(cid, el);
     // (…refused as it is updated, whatever reads its sheet first)
     crate::sheet_fetch::sheet_refused(scope, cid, el, None);
     let due = crate::sheet_feed::imports_due(scope, cid, host, el)?;
@@ -402,10 +404,17 @@ fn next(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Func
     let Some(loads) = loads_of(realm(scope, cid), cid) else { return Ok(()) };
     let Some(task) = loads.tasks.remove(&id) else { return Ok(()) };
     if !task.owned || loads.owners.get(&task.el) == Some(&id) {
-        if task.owned {
-            loads.owners.remove(&task.el);
+        let (el, owned) = (task.el, task.owned);
+        if owned {
+            loads.owners.remove(&el);
         }
-        return run(scope, cid, host, id, task, steps);
+        run(scope, cid, host, id, task, steps)?;
+        // (…its sheet in, ahead of its `load`, which may have it load another)
+        let arena = realm(scope, cid);
+        if owned && !loads_of(arena, cid).is_some_and(|loads| loads.holds(el)) {
+            arena.unblock_rendering(cid, el);
+        }
+        return Ok(());
     }
     if loads.owners.contains_key(&task.el) {
         return Ok(());

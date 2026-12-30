@@ -340,6 +340,7 @@ fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Arr
     if let Some(cid) = cid {
         let arena = realm(scope, cid);
         crate::anchors::removed(arena, node);
+        arena.unblock_rendering_in(cid, node);
         if arena.removing_steps(node, Some(parent)) {
             arena.note_state_changed();
         }

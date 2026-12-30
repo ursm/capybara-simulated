@@ -4,7 +4,8 @@
 // or animation of it comes, while its tasks go on.
 //
 // An element is in the set for as long as what it was put there for is under way — the style sheet it obtains, the script it
-// prepared — which their own lists know (script_lists.rs, link_loads.rs): the set is asked, not told.
+// prepared — which their own lists know (script_lists.rs, link_loads.rs): the set is asked, and told only where an element may
+// have another load, which puts it in again or not (`unblock_rendering`).
 
 use crate::dom::{realm, NodeId, RealmArena};
 use crate::token_list::{link_types, LINK_ALTERNATE};
@@ -12,13 +13,20 @@ use crate::token_list::{link_types, LINK_ALTERNATE};
 // A realm's document's render-blocking element set (`RealmState::render_blocking`).
 #[derive(Default)]
 pub(crate) struct RenderBlocking {
-    // Those waiting on a resource, a sheet's owner or a script, each with whether it blocks rendering whatever its `blocking`
-    // says (HTML "implicitly potentially render-blocking")…
-    pending: Vec<(NodeId, bool)>,
+    // Those put in for a resource, a sheet's owner or a script…
+    pending: Vec<Pending>,
     // …and the expect links, each with the fragment it names, as it stands and decoded.
     expects: Vec<(NodeId, Vec<String>)>,
     // The script the parser stopped at last, whose ancestors are the elements it has open (HTML "stack of open elements").
     stopped_at: Option<NodeId>,
+}
+
+struct Pending {
+    el: NodeId,
+    // Whether it blocks rendering whatever its `blocking` says (HTML "implicitly potentially render-blocking").
+    implied: bool,
+    // Whether it is in the set still: what it was put in for is not over, nor was it taken out of the document since.
+    blocks: bool,
 }
 
 // Whether `el`'s blocking tokens have `render` (HTML §2.5.8).
@@ -27,6 +35,18 @@ fn names_render(arena: &RealmArena, el: NodeId) -> bool {
 }
 fn is_expect(arena: &RealmArena, el: NodeId) -> bool {
     arena.get(el).is_some_and(|n| n.is_html_named("link") && n.plain_attr("rel").is_some_and(|v| v.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("expect"))))
+}
+
+// Whether what `el` is in the set for is under way in the realm of state `s`.
+fn under_way(s: &crate::dom::RealmState, el: NodeId) -> bool {
+    s.script_lists.holds(el) || s.link_loads.holds(el) || s.parser_decided.contains_key(&el)
+}
+impl RenderBlocking {
+    fn unblock(&mut self, which: impl Fn(NodeId) -> bool) {
+        for p in self.pending.iter_mut().filter(|p| which(p.el)) {
+            p.blocks = false;
+        }
+    }
 }
 
 impl RealmArena {
@@ -51,7 +71,7 @@ impl RealmArena {
             let blocking = &s.render_blocking;
             // (…one whose `blocking` asks no more let go of, where HTML has no steps: Chrome 159, as WPT's
             // remove-attr-unblocks-rendering.optional.html asks; Firefox 162 holds on)
-            blocking.pending.iter().any(|&(el, implied)| (implied || names_render(self, el)) && self.is_in(el, doc) && (s.script_lists.holds(el) || s.link_loads.holds(el) || s.parser_decided.contains_key(&el)))
+            blocking.pending.iter().any(|p| p.blocks && (p.implied || names_render(self, p.el)) && self.is_in(p.el, doc) && under_way(s, p.el))
                 || self.document_states.lifecycle(doc).is_parsing() && blocking.expects.iter().any(|(el, fragments)| self.expects(doc, *el, fragments, blocking.stopped_at))
         })
     }
@@ -74,9 +94,36 @@ impl RealmArena {
         if !(if implied { self.document_mode(Some(doc)).1 } else { self.allows_render_blocking(doc) }) {
             return;
         }
-        if let Some(state) = self.realm_state_mut(cid).filter(|s| !s.render_blocking.pending.iter().any(|&(e, _)| e == el)) {
-            state.render_blocking.pending.push((el, implied));
+        let Some(blocking) = self.realm_state_mut(cid).map(|s| &mut s.render_blocking) else { return };
+        match blocking.pending.iter_mut().find(|p| p.el == el) {
+            Some(p) => p.blocks = true,
+            None => blocking.pending.push(Pending { el, implied, blocks: true }),
         }
+    }
+    // HTML "unblock rendering" on `el`: its style sheet in — no later one of it holds a page that has its body.
+    pub(crate) fn unblock_rendering(&mut self, cid: i32, el: NodeId) {
+        if let Some(state) = self.realm_state_mut(cid) {
+            state.render_blocking.unblock(|e| e == el);
+        }
+    }
+    // …on `el`, a load of it beginning, where the one before is over.
+    pub(crate) fn unblock_rendering_if_over(&mut self, cid: i32, el: NodeId) {
+        if self.realm_state(cid).is_some_and(|s| !under_way(s, el)) {
+            self.unblock_rendering(cid, el);
+        }
+    }
+    // …on each element of the subtree `root`, just taken out of realm `cid`'s document ("whenever a render-blocking element
+    // becomes browsing-context disconnected"): one put back is in the set again only where its new load puts it.
+    pub(crate) fn unblock_rendering_in(&mut self, cid: i32, root: NodeId) {
+        let Some(blocking) = self.realm_state(cid).map(|s| &s.render_blocking).filter(|b| b.pending.iter().any(|p| p.blocks)) else { return };
+        let gone: Vec<NodeId> = blocking.pending.iter().map(|p| p.el).filter(|&el| self.shadow_including_inclusive_ancestor(root, el)).collect();
+        if let Some(state) = self.realm_state_mut(cid) {
+            state.render_blocking.unblock(|el| gone.contains(&el));
+        }
+    }
+    // Whether `el` was put in the set whatever its `blocking` says: a style sheet's owner the parser of realm `cid`'s document made.
+    fn implied_to_block(&self, cid: i32, el: NodeId) -> bool {
+        self.realm_state(cid).is_some_and(|s| s.render_blocking.pending.iter().any(|p| p.el == el && p.implied))
     }
     // Whether the page is rendered for the first time after what `el`, or a module script of `url`, was put in the set for: its
     // request's "render-blocking", which its Resource Timing entry tells as it is filed ("If el is currently render-blocking,
@@ -84,7 +131,7 @@ impl RealmArena {
     // sheet takes, both of which Chrome 159 says of; Firefox 162 has no entry blocking at all).
     pub(crate) fn blocks_rendering(&mut self, cid: i32, el: Option<NodeId>, url: &str) -> bool {
         let Some(doc) = self.realm_document(cid).filter(|&doc| !self.document_states.lifecycle(doc).revealed) else { return false };
-        let pending: Vec<NodeId> = self.realm_state(cid).map(|s| s.render_blocking.pending.iter().map(|&(el, _)| el).collect()).unwrap_or_default();
+        let pending: Vec<NodeId> = self.realm_state(cid).map(|s| s.render_blocking.pending.iter().filter(|p| p.blocks).map(|p| p.el).collect()).unwrap_or_default();
         if el.is_some() {
             return el.is_some_and(|el| pending.contains(&el));
         }
@@ -155,12 +202,13 @@ pub(crate) fn process_expect(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: Nod
     }
 }
 
-// What a style sheet owner a script inserted, its sheet's fetch begun, blocks rendering with: one that asks to, of a sheet
-// that styles the page now — no alternative one, nor one whose `media` does not match (Chrome 159, Firefox 162).
+// What the fetch of the style sheet of `el` begun blocks rendering with, the document allowing it: one a script inserted that
+// asks to, and one its parser made, fetched anew before the body is there (HTML; Firefox 162 too, Chrome 159 not) — of a sheet
+// that styles the page now, no alternative one, nor one whose `media` does not match (Chrome 159, Firefox 162).
 pub(crate) fn sheet_under_way(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) {
     let arena = realm(scope, cid);
     let alternate = arena.get(el).is_none_or(|n| link_types(n.plain_attr("rel").unwrap_or("")) & LINK_ALTERNATE != 0);
-    if names_render(arena, el) && !alternate && crate::link_resource::media_matches(scope, cid, el) {
+    if (names_render(arena, el) || arena.implied_to_block(cid, el)) && !alternate && crate::link_resource::media_matches(scope, cid, el) {
         realm(scope, cid).block_rendering(cid, el, false);
     }
 }

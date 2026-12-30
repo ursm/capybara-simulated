@@ -563,8 +563,10 @@ struct Parse {
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
     // …and the `<link>`s and `<style>`s its last batch inserted, whose sheets and preloads `htmlSheetsInserted` begins.
     sheet_owners: Vec<crate::dom::NodeId>,
-    // …whether that batch was put into a document with no body yet, and the script it stopped at.
+    // …whether that batch is of a parse that had not come to its body — a script may have made one — the `<body>` or `<frameset>` it
+    // has inserted, and the script it stopped at.
     before_body: bool,
+    body: Option<crate::dom::NodeId>,
     stopped_at: Option<crate::dom::NodeId>,
     // The pending parsing-blocking script (HTML "An end tag whose tag name is 'script'" in the text insertion mode): a
     // script prepared at its end tag that was not ready to run there — an external one, whose fetch is under way; an
@@ -604,6 +606,7 @@ impl Parse {
             pending: None,
             sheet_owners: Vec::new(),
             before_body: false,
+            body: None,
             stopped_at: None,
             pending_script: None,
             waited: false,
@@ -1044,10 +1047,11 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
         let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::sheet_owners::is_sheet_owner)).collect();
-        let before_body = arena.body_element(document).is_none_or(|body| live.inserted.contains(&body) || live.reused.contains(&body));
+        let body = live.inserted.iter().chain(&live.reused).copied().find(|e| arena.get(*e).is_some_and(|n| (n.is_html_named("body") || n.is_html_named("frameset")) && n.parent == arena.first_element_child(document)));
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.sheet_owners = sheet_owners;
-            p.before_body = before_body;
+            p.before_body = p.body.is_none();
+            p.body = p.body.or(body);
             p.stopped_at = usize::try_from(status).ok().and_then(|handle| p.handles.get(handle).copied().flatten());
         }
         let counts = [status, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
@@ -1068,8 +1072,7 @@ fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let id = parse_id(scope, &args);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope);
-    let (owners, before_body, doc) = parses(scope).live.get_mut(&id).map_or((Vec::new(), false, None), |p| (std::mem::take(&mut p.sheet_owners), p.before_body, Some(p.doc)));
-    let body = doc.filter(|_| before_body).and_then(|doc| crate::dom::realm(scope, cid).body_element(doc));
+    let (owners, before_body, body) = parses(scope).live.get_mut(&id).map_or((Vec::new(), false, None), |p| (std::mem::take(&mut p.sheet_owners), p.before_body, p.body));
     if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
         state.script_lists.sheets_parsed = true;
     }

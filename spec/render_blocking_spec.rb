@@ -11,11 +11,11 @@ RSpec.describe 'render blocking' do
   include PollUntil
 
   # The page of `markup`, what it logs once `count` things are: `frame` the first animation frame callback, asked for in the
-  # head; a `/slow…` resource is 200 ms coming, a script logging `ran`.
+  # head; a `/slow…` resource is 200 ms coming, a `/slower…` one 500, a script logging `ran`.
   def log_of(markup, count: 3)
     app = lambda {|env|
       path = env['PATH_INFO']
-      sleep 0.2 if path.start_with?('/slow')
+      sleep(path.start_with?('/slower') ? 0.5 : 0.2) if path.start_with?('/slow')
       type, body =
         case path
         when '/'      then ['text/html', "<!DOCTYPE html><meta charset=utf-8><script>window.log = []; requestAnimationFrame(() => log.push('frame')); onload = () => log.push('load')</script>#{markup}"]
@@ -45,9 +45,79 @@ RSpec.describe 'render blocking' do
     expect(log_of("<body>text<script>document.body.append(document.createRange().createContextualFragment(`#{sheet}`))</script>")).to start_with('frame')
   end
 
+  describe "of a head's style sheet that is loaded again" do
+    # What is logged of a page whose head's sheet is loaded again by a script `ahead` of it, or `after` it, or in the `body` —
+    # which the sheet blocks, as any after it — or as it is loaded (`onload`).
+    def relogged(ahead: '', after: '1', body: '1', onload: '', count: 4)
+      log_of(<<~HTML, count: count)
+        <script>#{ahead}</script>
+        <link id="k" rel="stylesheet" href="/slow.css" onload="log.push('sheet'); #{onload}">
+        <script>#{after}</script>
+        <body>text<script>#{body}</script>
+      HTML
+    end
+
+    it 'is rendered ahead of what it loads once its body is there' do
+      again  = "k.href = '/slower.css'"
+      onload = "if (!this.again) { this.again = true; this.href = '/slower.css'; }"
+      log    = %w[sheet frame sheet load]
+
+      expect(relogged(body: again)).to                                                            eq(log)
+      expect(relogged(body: "addEventListener('DOMContentLoaded', () => { #{again}; })")).to      eq(log)
+      expect(relogged(body: "k.setAttribute('href', '/slower.css'); document.head.append(k)")).to eq(log)
+      expect(relogged(onload: onload, after: '', body: '')).to                                    eq(log)
+    end
+
+    # HTML's "linked resource fetch setup steps" have "block rendering on element" for each fetch, which the document allows while
+    # "the body element of document is null". (…Firefox 162; Chrome 159 renders it as its body comes)
+    it 'is rendered after what it loads ahead of the body' do
+      expect(relogged(after: "k.href = '/slower.css'").index('frame')).to be > 1
+    end
+
+    # HTML's steps for the first, "it has become appropriate to fetch it again", return ahead of "unblock rendering": the element
+    # is in the set until the second is in. (…Firefox 162; Chrome 159 lets go of it)
+    it 'is rendered after what it loads as the first is under way' do
+      expect(relogged(ahead: "setTimeout(() => { k.href = '/slower.css'; }, 50)", after: '', body: '', count: 3).first).to eq('sheet')
+    end
+
+    # "Whenever a render-blocking element becomes browsing-context disconnected, unblock rendering" (…Chrome 159; Firefox 162 holds)
+    it 'is rendered as the sheet is taken out, though it is put back' do
+      expect(relogged(ahead: 'setTimeout(() => { const link = k; link.remove(); document.head.append(link); }, 50)', after: '', body: '', count: 3).first).to eq('frame')
+    end
+  end
+
+  # (…Chrome 159 and Firefox 162, where HTML's document "allows adding render-blocking elements" only while it has no body)
+  it "holds a page whose script made its body to what its parser puts in the head after" do
+    body = "<script>document.documentElement.append(document.createElement('body'))</script>"
+
+    expect(log_of(%(#{body}<link rel="stylesheet" href="/slow.css" onload="log.push('sheet')"><body>text))).to                              start_with('sheet')
+    expect(log_of(%(#{body}<link rel="expect" href="#z" blocking="render"><body>text<script src="/slow.js"></script><p id="z">end</p>))).to start_with('ran')
+  end
+
+  # HTML: a document "allows adding render-blocking elements", and is so render-blocked, while "the body element of document is
+  # null". (…Firefox 162; Chrome 159 renders one a script opened, body or none)
+  it 'renders a document a script opened once it has a body, or is closed' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body><iframe id="f"></iframe>']] })
+    log     = lambda {|steps|
+      session.visit '/'
+      session.evaluate_async_script(<<~JS)
+        const done = arguments[0], log = [], w = f.contentWindow, d = w.document;
+        d.open();
+        d.write('<title>x</title>');
+        w.requestAnimationFrame(() => log.push('frame'));
+        setTimeout(() => { log.push('then'); #{steps}; }, 100);
+        setTimeout(() => done(log), 300);
+      JS
+    }
+
+    expect(log.call('d.close()')).to              eq(%w[then frame])
+    expect(log.call("d.write('<p>text')")).to     eq(%w[then frame])
+    expect(log.call("d.write('<meta name=a>')")).to eq(%w[then])
+  end
+
   it "renders a page ahead of a sheet its body has, in a shadow tree too" do
-    expect(log_of('<body>text<link rel="stylesheet" href="/slow.css"><p>more')).to                                                     start_with('frame')
-    expect(log_of('<body><div><template shadowrootmode="open"><link rel="stylesheet" href="/slow.css"><p>text</template></div>')).to start_with('frame')
+    expect(log_of('<body>text<link rel="stylesheet" href="/slow.css"><p>more', count: 2)).to                                                     start_with('frame')
+    expect(log_of('<body><div><template shadowrootmode="open"><link rel="stylesheet" href="/slow.css"><p>text</template></div>', count: 2)).to start_with('frame')
   end
 
   # (…Chrome's, as "allows adding render-blocking elements" has it: "document's content type is "text/html""; Firefox holds it)
