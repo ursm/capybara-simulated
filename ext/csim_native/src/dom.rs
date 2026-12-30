@@ -1406,6 +1406,10 @@ pub(crate) struct RealmState {
     pub(crate) sw_chains: crate::sw_request::Chains,
     // …and its own of its sheets' fetches (sheet_fetch.rs).
     pub(crate) sheet_fetches: crate::sheet_fetch::RealmSheets,
+    // …and what blocks its rendering (render_blocking.rs).
+    pub(crate) render_blocking: crate::render_blocking::RenderBlocking,
+    // …and what it has told of its paints (paint_timing.rs).
+    pub(crate) paint_timing: crate::paint_timing::PaintTiming,
     // …and the loads of its `<link>`s and `<style>`s (link_loads.rs).
     pub(crate) link_loads: crate::link_loads::LinkLoads,
     // Whether its document's load event is delayed — fired once nothing delays it — and, where it is, its container's
@@ -2450,6 +2454,8 @@ impl RealmArena {
         // speculative places its own, `parserBegins`, which the new parse takes before this runs)
         self.script_fetches = Default::default();
         self.script_lists.reset();
+        self.render_blocking = Default::default();
+        self.paint_timing = Default::default();
         // (…nor its module map: the new document's is its own)
         self.modules = Default::default();
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)

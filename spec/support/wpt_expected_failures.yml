@@ -2975,8 +2975,6 @@ css/css-view-transitions/navigation/mismatched-snapshot-containing-block-size-sk
 - "[harness] TIMEOUT"
 css/css-view-transitions/navigation/old_vt_promises_bfcache.html:
 - VT object created on the old Document is skipped before persisting in BFCache
-css/css-view-transitions/navigation/skip-outbound-vt-before-reveal.html:
-- when navigating away before revealing, never start a view transition
 # No window is minimized here.
 css/css-view-transitions/transition-in-hidden-page.html:
 - A view transition should be immediately skipped if started when document is hidden
@@ -3266,10 +3264,6 @@ dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
 - "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:
 - Pointer capture should not be released when moving
-dom/nodes/moveBefore/preserve-render-blocking-script.html:
-- A moved script should keep its render-blocking state
-dom/nodes/moveBefore/preserve-render-blocking-style.html:
-- A moved script should keep its render-blocking state
 dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore anchor node moved up to expand selection and absorb nodes
 - moveBefore focus node moved up to shrink selection and exclude nodes; focus node
@@ -6619,102 +6613,6 @@ html/dom/idlharness.https.html:
 - 'Worklet interface: existence and properties of interface prototype object''s @@unscopables
   property'
 - 'Worklet interface: operation addModule(USVString, optional WorkletOptions)'
-html/dom/render-blocking/element-render-blocking-002.html:
-- blocking defers until needed element is parsed
-html/dom/render-blocking/element-render-blocking-004.html:
-- removing link in the head makes it no longer blocking
-html/dom/render-blocking/element-render-blocking-005.html:
-- removing 'blocking' makes it no longer blocking
-html/dom/render-blocking/element-render-blocking-007.html:
-- link with non-matching media has no effect
-html/dom/render-blocking/element-render-blocking-009.html:
-- changing media to non-matching makes it non blocking
-html/dom/render-blocking/element-render-blocking-010.html:
-- changing rel to non-expect makes it non blocking
-html/dom/render-blocking/element-render-blocking-013.html:
-- removing href makes it no longer blocking
-html/dom/render-blocking/element-render-blocking-014.html:
-- link in the body has no effect
-html/dom/render-blocking/element-render-blocking-015.html:
-- removing link the body makes it non blocking
-html/dom/render-blocking/element-render-blocking-016.html:
-- removing 'blocking' in the body makes it non blocking
-html/dom/render-blocking/element-render-blocking-017.html:
-- adding 'blocking=render' in the body has no effect
-html/dom/render-blocking/element-render-blocking-018.html:
-- changing media to matching in the body has no effect
-html/dom/render-blocking/element-render-blocking-019.html:
-- changing media to non-matching in the body makes it non blocking
-html/dom/render-blocking/element-render-blocking-020.html:
-- changing rel to non-expect in the body makes it non blocking
-html/dom/render-blocking/element-render-blocking-021.html:
-- changing rel to expect in the body has no effect
-html/dom/render-blocking/element-render-blocking-022.html:
-- adding href in the body has no effect
-html/dom/render-blocking/element-render-blocking-023.html:
-- removing href in the body makes it non blocking
-html/dom/render-blocking/element-render-blocking-025.html:
-- adding an id in the body satisfies render block
-html/dom/render-blocking/element-render-blocking-026.html:
-- removing id after it was renderer keeps render block satisfied
-html/dom/render-blocking/element-render-blocking-028.html:
-- removing some links but not all keeps at least the matching link blocking
-html/dom/render-blocking/element-render-blocking-029.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-030.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-031.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-032.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-033.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-034.html:
-- relative URLs that match this document are OK
-html/dom/render-blocking/element-render-blocking-035.html:
-- relative URLs that match this document are OK, regarless of <base>
-html/dom/render-blocking/element-render-blocking-036.html:
-- link URLs are relative to base URL, not to document URL
-html/dom/render-blocking/element-render-blocking-037.html:
-- relative URLs that match this document are OK, regarless of <base>
-html/dom/render-blocking/element-render-blocking-038.html:
-- 'link rel=expect: only connected elements are eligible'
-html/dom/render-blocking/element-render-blocking-040.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/element-render-blocking-041.html:
-- blocking defers frames until full parsing
-html/dom/render-blocking/parser-blocking-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/parser-inserted-async-inline-module-with-import.html:
-- Parser-inserted async inline module script elements with "blocking=render" are render-blocking
-html/dom/render-blocking/parser-inserted-async-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/parser-inserted-defer-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/parser-inserted-inline-module-with-import.html:
-- Parser-inserted module script elements with "blocking=render" are render-blocking
-html/dom/render-blocking/parser-inserted-module-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/parser-inserted-style-element.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/parser-inserted-stylesheet-link.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/remove-attr-script-keeps-blocking.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/remove-attr-style-keeps-blocking.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/script-inserted-inline-module-with-import.html:
-- Script-inserted module script elements with "blocking=render" are render-blocking
-html/dom/render-blocking/script-inserted-module-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/script-inserted-script.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/script-inserted-style-element.html:
-- Rendering is blocked before render-blocking resources are loaded
-html/dom/render-blocking/script-inserted-stylesheet-link.html:
-- Rendering is blocked before render-blocking resources are loaded
 html/dom/usvstring-reflection.https.html:
 - 'RTCDataChannel.send: unpaired surrogate codepoint should be replaced with U+FFFD.'
 html/editing/dnd/canvas/003.html:
@@ -7328,6 +7226,12 @@ navigation-timing/prefetch-transfer-size-iframe.html:
 navigation-timing/response-start-after-coop-bcg-switch.https.html:
 - Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
   context group switch
+paint-timing/first-contentful-canvas-webgl2.html:
+- First contentful paint fires due to webgl2 canvas render.
+paint-timing/with-lcp/fcp-document-opacity-image.html:
+- Test that FCP after opacity change is not a larger value than LCP
+paint-timing/with-lcp/fcp-document-opacity-text.html:
+- Test that FCP after opacity change is not a larger value than LCP
 preload/modulepreload-sri-importmap.html:
 - Script should not be loaded if modulepreload's integrity is invalid
 preload/modulepreload-sri.html:
@@ -7427,6 +7331,10 @@ resource-timing/nested-nav-fallback-timing.html:
 - Cross-origin TAO-fail object entries should report window load time
 resource-timing/ping-rt-entries.html:
 - Hyperlink auditing (<a ping>) should have a resource timing entry
+# IN SCOPE, against the tests: HTML "fetch and process the linked resource" and "prepare the script element" have "If el is
+# currently render-blocking, then set request's render-blocking to true". The tests want `blocking` of an element with
+# `blocking=render` inserted once the body has begun too, of a preload a blocking sheet takes, and of what a `<style>` in the
+# body `@import`s: Chrome 159 says so of each, Firefox 162 `non-blocking` of every resource there is (2026-12-30).
 resource-timing/render-blocking-status-link.html:
 - Validate render blocking status of link resources in PerformanceResourceTiming
 resource-timing/render-blocking-status-script.html:

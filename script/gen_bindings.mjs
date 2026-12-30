@@ -754,6 +754,7 @@ const INTERFACES = [
     shell: true, platform: 2,
     omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' }
   }],
+  ['paint-timing', 'PerformancePaintTiming', { shell: true, platform: 4, slots: ['paintTime', 'presentationTime'] }],
   ['html', 'NotRestoredReasonDetails', { shell: true, platform: 1, slots: ['reason'] }],
   ['html', 'NotRestoredReasons', { shell: true, platform: 6, slots: ['src', 'id', 'name', 'url', 'reasons', 'children'] }],
   ['navigation-timing', 'PerformanceTimingConfidence', { shell: true, platform: 2, slots: ['randomizedTriggerRate', 'value'] }],

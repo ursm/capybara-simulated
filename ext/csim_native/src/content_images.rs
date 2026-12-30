@@ -120,6 +120,7 @@ impl RealmArena {
         keep(&mut images.pictures, url.clone());
         let source = document.and_then(|document| Some((document, images.pictures.source(mode, &url)?)));
         self.restyled_by_image(waiting);
+        self.paint_timing.look_again();
         if let Some((document, source)) = source {
             self.sprite_obtained(document, &source);
         }

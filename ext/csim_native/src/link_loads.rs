@@ -51,6 +51,10 @@ pub(crate) struct LinkLoads {
     owners: FxHashMap<NodeId, u32>,
 }
 impl LinkLoads {
+    // Whether the style sheet owner `el`'s fetch, or its `@import`s', are under way.
+    pub(crate) fn holds(&self, el: NodeId) -> bool {
+        self.owners.contains_key(&el)
+    }
     // Its page gone: what its tasks were for gone with it, a task still queued running to nothing — its numbers going on
     // from where they were, which none of the next page's takes — and the graphs of the modulepreloads still landing,
     // which their tasks would have let go of, for the caller to drop (module_map.rs `drop_graph`).
@@ -118,6 +122,7 @@ fn link_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope);
     let mut steps = Vec::new();
+    crate::render_blocking::process_expect(scope, cid, el, false);
     if !crate::dom::dom(scope).arena.is_connected(el) || link_begin(scope, cid, host, el, false, None, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
     }
@@ -236,6 +241,9 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     let holds = fetch.is_some();
     let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch };
     let owned = load.fetch.is_some();
+    if owned {
+        crate::render_blocking::sheet_under_way(scope, cid, el);
+    }
     let id = queue_task(scope, cid, Task { el, blocking, owned, step: Step::Link(Box::new(load)), held });
     // (…a task, not a microtask, whatever its delay: a parse-time microtask checkpoint would fire its `load` mid-parse —
     // before the rest of the document, the element its sheet styles, was parsed (render-blocking
@@ -274,6 +282,7 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     let blocking = crate::script_lists::sheet_queued(realm(scope, cid), cid, el, due.is_some(), due.unwrap_or(0.0));
     if let Some(due) = due {
         queue_imports(scope, cid, el, due, blocking, steps);
+        crate::render_blocking::sheet_under_way(scope, cid, el);
     } else {
         // (…an earlier update's import task superseded, its tree let go of)
         let arena = realm(scope, cid);

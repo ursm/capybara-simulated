@@ -142,7 +142,14 @@ pub(crate) fn masks_svg(arena: &RealmArena, image: &CssImage) -> bool {
 }
 // …as a box that shows it is sized by it (content_images.rs): None for a gradient too.
 pub(crate) fn content_size(arena: &RealmArena, image: &CssImage) -> Option<NaturalSize> {
-    let (source, density) = source(image, NO_CORS)?;
+    picture_size(arena, image, NO_CORS)
+}
+// …and whether `image`, a mask's, is one a URL names, which has come.
+pub(crate) fn is_mask_picture(arena: &RealmArena, image: &CssImage) -> bool {
+    picture_size(arena, image, ANONYMOUS).is_some()
+}
+fn picture_size(arena: &RealmArena, image: &CssImage, mode: Mode) -> Option<NaturalSize> {
+    let (source, density) = source(image, mode)?;
     matches!(source, Source::Url(..)).then(|| source.natural(arena, density)).flatten()
 }
 impl Source<'_> {

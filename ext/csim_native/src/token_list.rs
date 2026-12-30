@@ -102,12 +102,13 @@ fn link_noopener_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 
 // HTML's "supported tokens" of an element's attribute's DOMTokenList, by the element's local name: the keywords the
 // engine registers (Chromium 148's, measured — a strict subset of those merely valid on the attribute, as a feature-detect
-// must see: Vite's boot-time `link.relList.supports('modulepreload')`) — none where the attribute defines none
+// must see: Vite's boot-time `link.relList.supports('modulepreload')`) and `expect`, which HTML lists and Firefox 162
+// answers for (Chrome 159 acts on it and says no) — none where the attribute defines none
 // (`class`), which `supports()` throws for.
 fn supported_tokens(local_name: &str, attr: &str) -> Option<&'static [&'static str]> {
     match (attr, local_name) {
         ("rel", "link") => Some(&[
-            "alternate", "canonical", "dns-prefetch", "icon", "manifest", "modulepreload", "next", "preconnect", "prefetch",
+            "alternate", "canonical", "dns-prefetch", "expect", "icon", "manifest", "modulepreload", "next", "preconnect", "prefetch",
             "preload", "stylesheet", "apple-touch-icon",
         ]),
         // (…a / area / form relLists reflect the same three hyperlink keywords)

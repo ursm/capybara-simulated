@@ -35,7 +35,7 @@ pub(super) fn nth<T>(list: &[T], i: usize) -> &T {
 }
 
 // Whether a box of style `s` has any background to paint.
-pub(super) fn has_background(s: &ComputedValues) -> bool {
+pub(crate) fn has_background(s: &ComputedValues) -> bool {
     s.resolve_color(&s.get_background().background_color).alpha > 0.0 || has_images(s)
 }
 // Whether some of it is clipped to the box's text.

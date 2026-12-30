@@ -144,6 +144,7 @@ mod image_requests;
 mod drag_and_drop;
 mod drag_data_store;
 mod paint;
+mod paint_timing;
 mod panics;
 mod perf_timeline;
 mod request_state;
@@ -244,6 +245,7 @@ mod reflect_keywords;
 mod registered_properties;
 // Bringing a box into view: the scroll boxes that move, and to where (`scrollIntoView`, a driver's scroll-if-needed).
 // What is rendered, and the text it renders (`innerText`, the visible text a driver reads).
+mod render_blocking;
 mod rendered;
 mod script;
 mod script_fetch;

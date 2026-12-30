@@ -450,7 +450,7 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
 // __dom.resourceTimingEntry(desc) -> the fields of the entry a fetch files (`entry_fields`), its `name`, `startTime`
 // and `initiatorType` among them, `serverTiming` a flat [name, duration, description, …] list — or null for a resource
 // of no network scheme, or that the page files no more. `desc` what the fetch tells of it: `{ name, kind, nid, plan,
-// initiatorType, startTime, endTime, resp, answer, body, renderBlocking, noCors, cached, encoded, decoded, status,
+// initiatorType, owner, startTime, endTime, resp, answer, body, noCors, cached, encoded, decoded, status,
 // headers, type, redirected, broken }`, `resp` a response hash (status / headers / bytes / encoded / cached / redirected / type /
 // url / tao / timing / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of
 // its times alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body | size, status, type,
@@ -519,12 +519,15 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     // response exposes none of: Resource Timing "mark resource timing", the response's origin not the request's)
     let mut navigation = false;
     let mut memory_cached = false;
+    let mut render_blocking = false;
     let cid = crate::dom::realm_id(scope);
     // (…of its consumer's `kind` — `J_*`, constants.js, `J_*` here for a fetch only an entry is filed for — its request's
     // `plan`, else its element's (`nid`) now: what says its initiator type, whether its request is a no-cors one and
     // whether the page files it at all — `filed_once`)
+    use crate::subresource_judge::{J_CLASSIC_SCRIPT, J_LINK, J_SHEET};
     if let Some(kind) = member(scope, desc, "kind").and_then(|v| v.uint32_value(scope)) {
         let nid = member(scope, desc, "nid").and_then(|v| v.integer_value(scope)).and_then(crate::dom::NodeId::from_i64);
+        let owner = member(scope, desc, "owner").and_then(|v| v.integer_value(scope)).and_then(crate::dom::NodeId::from_i64);
         let planned = member(scope, desc, "plan").and_then(|v| v.uint32_value(scope));
         let broken = flag_of(scope, desc, "broken");
         let realm = crate::dom::realm(scope, cid);
@@ -537,6 +540,10 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             navigation = crate::subresource_plan::navigation(plan);
         }
         memory_cached = planned_kind(kind);
+        // (…an `@import`'s where its owner's does)
+        if matches!(kind & 0xff, J_LINK | J_SHEET | J_CLASSIC_SCRIPT | crate::subresource_plan::J_MODULE_SCRIPT) {
+            render_blocking = realm.blocks_rendering(cid, owner.or(nid), &name);
+        }
         let ok = !failed && (200.0..300.0).contains(&status);
         if !filed_once(realm, kind, nid, &name, failed || broken, ok, no_cors) {
             return;
@@ -592,7 +599,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         content_type,
         content_encoding: string_of(scope, resp, "contentEncoding", false).or(encoding_header),
         server_timing: string_of(scope, resp, "serverTiming", false).or(timing_header),
-        render_blocking: flag_of(scope, desc, "renderBlocking"),
+        render_blocking,
         failed,
         worker,
         answered,

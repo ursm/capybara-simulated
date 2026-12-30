@@ -68,7 +68,7 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
     let mut delay = None;
     style_op(scope, realm, |scope| {
         let d = dom(scope);
-        if d.arena.realm_state(realm).is_none() || d.arena.rendering_suppressed(realm) {
+        if d.arena.realm_state(realm).is_none() || d.arena.rendering_held(realm) {
             return;
         }
         let now = d.arena.timeline_time(realm);

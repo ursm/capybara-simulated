@@ -137,9 +137,14 @@
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
 - A `<style>` moved into a frame with an `@import` under way fires one `load`, not two.
+- **A page is not rendered while its head's style sheets and scripts block it**: no `requestAnimationFrame` callback runs, and no
+  observer is told, until what blocks it is in — with `blocking=render` and `<link rel=expect>` too.
+- **`first-paint` and `first-contentful-paint` are there** for a page that asks for them (`performance.getEntriesByType('paint')`, a
+  `PerformanceObserver`).
 
 ### Network
 
+- `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
 - A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.

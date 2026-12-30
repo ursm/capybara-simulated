@@ -188,13 +188,18 @@ impl RealmLocation {
         if raw.is_empty() {
             return Vec::new();
         }
-        let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
-        if decoded == raw { vec![raw.to_owned()] } else { vec![raw.to_owned(), decoded.into_owned()] }
+        fragment_names(raw)
     }
     // Whether the target fragment is the URL's still: a `pushState` since moves the URL alone.
     pub(crate) fn is_at_target(&self) -> bool {
         self.target_hash.as_ref().is_none_or(|hash| *hash == self.parts[HASH])
     }
+}
+
+// The names an element is looked for by for a URL's `fragment`: as it stands, then decoded.
+pub(crate) fn fragment_names(fragment: &str) -> Vec<String> {
+    let decoded = percent_encoding::percent_decode_str(fragment).decode_utf8_lossy();
+    if decoded == fragment { vec![fragment.to_owned()] } else { vec![fragment.to_owned(), decoded.into_owned()] }
 }
 
 impl RealmArena {
