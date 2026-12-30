@@ -2429,6 +2429,10 @@ impl StyleEngine {
             self.update_animations(arena);
             self.compute_effects(arena);
         }
+        // (…but not for a frame's sake, whose viewport this lays out as the rendering update comes to its animations)
+        if !arena.event_loop.animates_another(arena.cur) {
+            self.web_animations.complete_transitions();
+        }
     }
 
     // The containers `moved` are another size, or in another scroll state, than their contents were styled with: those are
@@ -3494,50 +3498,48 @@ impl StyleEngine {
     pub(crate) fn take_animation_events(&mut self, arena: &RealmArena) -> Vec<AnimationEvent> {
         let mut css = self.web_animations.take_css_events();
         // (…none of a picker or a `<details>`'s content, whose animations and transitions no page hears of: Chrome, Firefox)
-        css.retain(|e| !e.owner.pseudo.as_ref().is_some_and(is_unheard));
+        css.retain(|e| !e.place.owner.pseudo.as_ref().is_some_and(is_unheard));
         // (…the CSS animations and transitions a cancel event was generated for, each with the owning element it was of:
         // sorted as owned by it still, before those of it not cancelled — css-animations-2 §2.2, "for the purpose of
         // sorting events", which a released one would otherwise sort after as an animation of no class)
-        let mut cancelled: Vec<(waapi::AnimationId, waapi::Target, bool, u64, String)> = Vec::new();
-        for e in css.iter().filter(|e| e.kind.ends_with("cancel")) {
-            if !cancelled.iter().any(|(id, ..)| *id == e.animation) {
-                cancelled.push((e.animation, e.owner.clone(), e.transition, e.order, e.name.clone()));
-            }
-        }
+        // (…a transition that was over owes no cancel event of its own, its Animation's alone)
+        let playback = self.web_animations.take_playback_events();
+        let of_css = css.iter().filter(|e| e.kind.ends_with("cancel")).map(|e| (e.animation, &e.place));
+        let cancelled: rustc_hash::FxHashMap<waapi::AnimationId, crate::css::CssPlace> =
+            of_css.chain(playback.iter().filter_map(|e| Some((e.animation, e.cancelled.as_ref()?)))).map(|(id, place)| (id, place.clone())).collect();
+        // (…each element's tree path found once)
+        let paths = std::cell::RefCell::new(rustc_hash::FxHashMap::<NodeId, std::rc::Rc<Vec<i64>>>::default());
+        let path = |id: NodeId| paths.borrow_mut().entry(id).or_insert_with(|| tree_path(arena, id).into()).clone();
         if css.len() > 1 {
-            let mut paths = rustc_hash::FxHashMap::default();
-            for e in &css {
-                paths.entry(e.owner.node).or_insert_with(|| tree_path(arena, e.owner.node));
-            }
-            let live = |e: &crate::css::CssEvent| !cancelled.iter().any(|(id, ..)| *id == e.animation);
             // (Stable: one animation's events keep the order it queued them in.)
             let key = |e: &crate::css::CssEvent| to_microseconds(e.scheduled / 1000.0);
-            css.sort_by(|a, b| {
-                key(a).total_cmp(&key(b)).then_with(|| {
-                    (!a.transition, &paths[&a.owner.node], self.web_animations.pseudo_rank(&a.owner.pseudo), live(a), a.order, &a.name).cmp(&(
-                        !b.transition,
-                        &paths[&b.owner.node],
-                        self.web_animations.pseudo_rank(&b.owner.pseudo),
-                        live(b),
-                        b.order,
-                        &b.name,
-                    ))
-                })
+            css.sort_by_cached_key(|e| {
+                let p = &e.place;
+                let live = !cancelled.contains_key(&e.animation);
+                (!p.transition, path(p.owner.node), self.web_animations.pseudo_rank(&p.owner.pseudo), live, p.order, p.name.clone())
             });
+            css.sort_by(|a, b| key(a).total_cmp(&key(b)));
         }
-        let playback = self.web_animations.take_playback_events();
+        // (…and those of the same owners that are over already with nothing to hold them, which the engine no longer has: one
+        // that replaced a cancelled one goes after it)
+        let owners: rustc_hash::FxHashSet<&waapi::Target> = cancelled.values().map(|place| &place.owner).collect();
+        let released: rustc_hash::FxHashMap<waapi::AnimationId, crate::css::CssPlace> = css
+            .iter()
+            .filter(|e| owners.contains(&e.place.owner) && !self.web_animations.animations.contains_key(&e.animation))
+            .map(|e| (e.animation, e.place.clone()))
+            .collect();
         let mut events: Vec<AnimationEvent> = css
             .into_iter()
             .map(|e| AnimationEvent {
                 kind: e.kind,
-                node: Some(e.owner.node),
-                pseudo: e.owner.pseudo.as_ref().and_then(pseudo_name),
-                name: e.name,
+                node: Some(e.place.owner.node),
+                pseudo: e.place.owner.pseudo.as_ref().and_then(pseudo_name),
+                name: e.place.name,
                 time: Some(to_microseconds(e.elapsed)),
                 timeline_time: None,
                 animation: e.animation,
                 scheduled: e.scheduled,
-                class: if e.transition { 0 } else { 1 },
+                class: if e.place.transition { 0 } else { 1 },
             })
             .chain(playback.into_iter().map(|e| AnimationEvent {
                 kind: e.kind,
@@ -3555,7 +3557,6 @@ impl StyleEngine {
             let mut ids: Vec<waapi::AnimationId> = events.iter().map(|e| e.animation).collect();
             ids.sort_unstable();
             ids.dedup();
-            let mut ordered = self.in_composite_order(arena, ids);
             let model = &self.web_animations;
             // (…a cancelled one in the place its owner and its generation or position, as they were immediately before it
             // was cancelled, give it among the others of its class — css-transitions-2 §6.1, css-animations-2 §2.2 — not
@@ -3566,52 +3567,32 @@ impl StyleEngine {
             // (…its key: the owner's tree path, its pseudo-element, its generation or position, and a transition's property
             // name — what composite order sorts them by, several transitions of one element and generation by their names'
             // code points, cancelled or not: Firefox's `color opacity width`)
-            let key_of = |x: &waapi::AnimationId| {
-                let css = model.animations.get(x)?.css.as_ref()?;
-                let owner = css.owner.as_ref()?;
-                let (order, name) = match &css.kind {
-                    crate::css::CssKind::Transition(t) => (t.generation, css.name()),
-                    crate::css::CssKind::Animation(a) => (a.position as u64, String::new()),
+            let key_of = |id: waapi::AnimationId| {
+                let gone = cancelled.get(&id).map(|place| (place, 0)).or_else(|| Some((released.get(&id)?, 1)));
+                let (place, live) = match gone {
+                    Some((place, live)) => (std::borrow::Cow::Borrowed(place), live),
+                    None => (std::borrow::Cow::Owned(model.animations.get(&id)?.css.as_ref()?.place()?), 2),
                 };
-                Some((css.transition().is_some(), (tree_path(arena, owner.node), self.web_animations.pseudo_rank(&owner.pseudo), order, name)))
+                if live < 2 && !arena.is_connected(place.owner.node) {
+                    return None;
+                }
+                let name = if place.transition { place.name.clone() } else { String::new() };
+                Some((!place.transition, path(place.owner.node), model.pseudo_rank(&place.owner.pseudo), place.order, name, live))
             };
-            let mut placing: Vec<_> = cancelled
-                .iter()
-                .map(|(id, owner, transition, order, name)| {
-                    let key = arena.is_connected(owner.node).then(|| {
-                        (tree_path(arena, owner.node), self.web_animations.pseudo_rank(&owner.pseudo), *order, if *transition { name.clone() } else { String::new() })
-                    });
-                    (*id, *transition, key)
-                })
-                .collect();
-            // (…in the order of their keys, each placed after those of its class placed before it)
-            placing.sort_by(|a, b| a.2.cmp(&b.2));
-            let mut placed: rustc_hash::FxHashMap<waapi::AnimationId, (bool, _)> = rustc_hash::FxHashMap::default();
-            for (id, transition, key) in placing {
-                let Some(at) = ordered.iter().position(|x| *x == id) else { continue };
-                ordered.remove(at);
-                let before = match &key {
-                    Some(own) => {
-                        let key_at = |x: &waapi::AnimationId| match placed.get(x) {
-                            Some((t, k)) => Some((*t, Clone::clone(k))),
-                            None if cancelled.iter().any(|(c, ..)| c == x) => None,
-                            None => key_of(x),
-                        };
-                        let same: Vec<(usize, _)> =
-                            (0..ordered.len()).filter_map(|i| key_at(&ordered[i]).filter(|k| k.0 == transition).map(|k| (i, k.1))).collect();
-                        // (…ahead of one at the same place, a live one there the animation that replaced it at its position)
-                        let after = same.iter().find(|(i, k)| if placed.contains_key(&ordered[*i]) { k > own } else { k >= own }).map(|(i, _)| *i);
-                        after.or_else(|| same.last().map(|(i, _)| i + 1)).unwrap_or(at.min(ordered.len()))
-                    },
-                    None => at.min(ordered.len()),
-                };
-                ordered.insert(before, id);
-                if let Some(own) = key {
-                    placed.insert(id, (transition, own));
+            let mut placed: Vec<_> = Vec::new();
+            let mut unplaced = Vec::new();
+            for id in ids {
+                match key_of(id) {
+                    Some(key) => placed.push((key, id)),
+                    None => unplaced.push(id),
                 }
             }
-            let rank: rustc_hash::FxHashMap<waapi::AnimationId, usize> = ordered.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
-            let ended = |id| events.iter().rev().find(|e| e.animation == id && e.node.is_some()).is_some_and(|e| e.kind.ends_with("end"));
+            placed.sort();
+            let ordered = placed.into_iter().map(|(_, id)| id).chain(self.in_composite_order(arena, unplaced));
+            let rank: rustc_hash::FxHashMap<waapi::AnimationId, usize> = ordered.enumerate().map(|(i, id)| (id, i)).collect();
+            let last: rustc_hash::FxHashMap<waapi::AnimationId, &str> =
+                events.iter().filter(|e| e.node.is_some()).map(|e| (e.animation, e.kind)).collect();
+            let ended = |id| last.get(&id).is_some_and(|kind| kind.ends_with("end"));
             let step = |e: &AnimationEvent| crate::animation_ops::event_step(e.kind, e.node.is_none(), || ended(e.animation));
             let keys: Vec<_> = events.iter().map(|e| (e.scheduled, e.animation, e.class, step(e))).collect();
             let mut slots: Vec<Option<AnimationEvent>> = events.into_iter().map(Some).collect();

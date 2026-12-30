@@ -109,6 +109,10 @@
 - The rules a constructed style sheet had are out of it (`parentStyleSheet` null) as soon as `replaceSync()` returns.
 - `getTiming().easing` of a CSS transition is its `transition-timing-function`, `ease` by default, and its keyframes are `linear`:
   they were the other way round.
+- A transition whose element is removed, hidden or changed as it ends — in its `transitionend` listener, a `finish` one, a reaction
+  of `finished` or an animation frame callback of that frame — fires `cancel` at its `Animation`.
+- A transition that takes the place of a canceled one has its `transitionrun` and `transitionstart` after the `cancel`, however soon
+  it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
 
 ### Canvas

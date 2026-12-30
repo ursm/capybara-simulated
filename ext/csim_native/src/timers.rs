@@ -1826,6 +1826,16 @@ pub(crate) struct RenderUpdate {
     stepping: bool,
 }
 
+impl EventLoop {
+    // Whether the rendering update is at its "update animations and send events" for a document of another realm than
+    // `realm`: what is asked of `realm`'s then is that one's viewport, its frame's, and no script of its own reads it.
+    pub(crate) fn animates_another(&self, realm: i32) -> bool {
+        self.renders.last().is_some_and(|u| {
+            RENDER_ORDER.get(u.step) == Some(&RENDER_ANIMATIONS) && u.realm.checked_sub(1).and_then(|at| u.realms.get(at)).is_some_and(|&at| at != realm)
+        })
+    }
+}
+
 impl RenderUpdate {
     // The next step and the realm it runs in, none once its documents' updates have all ended.
     fn advance(&mut self) -> Option<(i32, u8)> {

@@ -7082,7 +7082,12 @@ fn style_tick_unguarded(
     engine.web_animations_op(|animations| animations.set_timeline_time(now));
     engine.cancel_unstyled(arena);
     engine.web_animations_op(|animations| animations.tick(now));
+    // (…the transitions it saw end their owners' still past this flush, which precedes their events: until the next)
+    let ended = engine.web_animations.ended_transitions.clone();
     crate::pickers::flush(engine, arena, now);
+    if !ended.is_empty() {
+        engine.web_animations_op(|animations| animations.ended_transitions = ended);
+    }
     // (…and then the animations it replaced are removed: what their effects animate, as the flush computed it, is what
     // decides — §4.4 "update animations and send events")
     engine.remove_replaced_animations(arena);

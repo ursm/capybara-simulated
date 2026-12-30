@@ -165,20 +165,30 @@ impl Animations {
         }
     }
 
-    // Where a transition stands for its owner's style: its play state — but one a script finished (`finish()`, a
-    // `currentTime` or `startTime` past its end, a shorter `updateTiming()`) that no rendering update has seen end yet still RUNNING (css-transitions-1 §3: a
-    // transition is completed as the update that sends its `transitionend` finds its end reached), the style change of
-    // the task that finished it canceling it — Chrome 159 and Firefox 162 `fin tcancel`, where it ended with no event at
-    // all (csim-bench wk65 `S6`). (…not one the timeline took to its end unseen: a frame that would have seen it was owed,
-    // a busy worker's message having led the timeline past it — timers.rs `EventLoop::led` — whose events its `let_go`
-    // sends.)
+    // Where a transition stands for its owner's style: its play state — but one that is over still RUNNING until a rendering
+    // update has seen it end and the styles been updated since (`complete_transitions`), a change of its owner's style before
+    // that canceling it: one in the reactions to its `finished`, a listener of its events or the animation frame callbacks of
+    // that update, where css-transitions-1 §3 has a transition completed as it ends (Chrome 159 and Firefox 162, which goes
+    // on so for good); one in the task a script finished it in — `finish()`, a `currentTime` or `startTime` past its end, a
+    // shorter `updateTiming()` (Chrome and Firefox `fin tcancel`, where it ended with no event at all: csim-bench wk65 `S6`).
+    // (…not one the timeline took to its end unseen: a frame that would have seen it was owed, a busy worker's message
+    // having led the timeline past it — timers.rs `EventLoop::led` — whose events its `let_go` sends.)
     pub(crate) fn transition_state(&self, id: AnimationId) -> PlayState {
         let state = self.play_state(id);
-        let unseen = self.animations[&id].css.as_ref().is_some_and(|css| css.seeked && css.last_phase() != crate::animations::Phase::After);
-        if state == PlayState::Finished && unseen {
+        let running = self.animations[&id].css.as_ref().is_some_and(|css| match css.last_phase() {
+            Phase::After => self.ended_transitions.contains(&id),
+            _ => css.seeked,
+        });
+        if state == PlayState::Finished && running {
             return PlayState::Running;
         }
         state
+    }
+
+    // The styles were updated since the rendering update that saw the transitions of `ended_transitions` end: they are
+    // completed ones, which a change of style lets go.
+    pub(crate) fn complete_transitions(&mut self) {
+        self.ended_transitions.clear();
     }
 
     // css-transitions-1 §3, for one property.

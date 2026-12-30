@@ -62,4 +62,93 @@ RSpec.describe 'the CSSTransition of a transition' do
       })()
     JS
   end
+
+  # css-transitions-1 §3 has a transition completed as it ends, and a completed one let go as its element's style changes.
+  # Chrome and Firefox both cancel it still until the styles have been updated once since the frame it ended in: in what
+  # its `finished` resolves, the listeners of its events, and that frame's animation frame callbacks. After that Firefox goes
+  # on so for good and Chrome lets it go, as the text does.
+  describe 'over, its element changed' do
+    def outcome(session, moment, change)
+      session.execute_script(<<~JS)
+        const t = start(), first = t.finished, log = [];
+        const act = () => { #{change}; };
+        t.addEventListener('cancel', () => log.push('cancel'));
+        a.addEventListener('transitioncancel', () => log.push('transitioncancel'));
+        a.addEventListener('transitionend', () => setTimeout(() => { window.told = [log.join(), t.playState, t.finished === first]; }, 400), {once: true});
+        #{moment};
+      JS
+      session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(window.told), 1200)')
+    end
+
+    changes = {
+      'removed'             => 'a.remove()',
+      'hidden'              => "a.style.display = 'none'",
+      'in a box hidden'     => "box.style.display = 'none'",
+      'given no transition' => "a.style.transition = 'none'",
+      'changed back'        => "a.classList.remove('on')"
+    }
+    {
+      'its `finished` reaction'                   => 't.finished.then(act)',
+      'its `finish` listener'                     => "t.addEventListener('finish', act)",
+      'a `transitionend` listener'                => "a.addEventListener('transitionend', act, {once: true})",
+      'an animation frame callback of that frame' => "a.addEventListener('transitionend', () => requestAnimationFrame(act), {once: true})"
+    }.each do |where, moment|
+      changes.each do |how, change|
+        it "is canceled in #{where}: #{how}" do
+          expect(outcome(page, moment, change)).to eq(['cancel', 'idle', false])
+        end
+      end
+    end
+
+    # …of a page with a frame, which asks its viewport of the page's layout as the update comes to its animations.
+    it 'is canceled in an animation frame callback of that frame, beside a frame' do
+      session = page
+      session.execute_script("document.body.append(Object.assign(document.createElement('iframe'), {srcdoc: '<p>framed'}))")
+      session.within_frame(0) { session.find('p') }
+      expect(outcome(session, "a.addEventListener('transitionend', () => requestAnimationFrame(act), {once: true})", 'a.remove()')).to eq(['cancel', 'idle', false])
+    end
+
+    # …ahead of the events of the one that takes its place.
+    {
+      'its `finished` reaction'                   => 't.finished.then(act)',
+      'a `transitionend` listener'                => "a.addEventListener('transitionend', act, {once: true})",
+      'an animation frame callback of that frame' => "a.addEventListener('transitionend', () => requestAnimationFrame(act), {once: true})"
+    }.each do |where, moment|
+      it "is canceled before the next one runs, changed back in #{where}" do
+        session = page
+        session.execute_script(<<~JS)
+          const t = start(), act = () => { a.classList.remove('on'); };
+          window.log = [];
+          t.addEventListener('cancel', () => log.push('cancel'));
+          for (const type of ['transitionrun', 'transitionstart', 'transitionend']) a.addEventListener(type, () => log.push(type));
+          #{moment};
+        JS
+        log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 1200)')
+        expect(log.drop_while {|type| type != 'transitionend' }).to eq(%w[transitionend cancel transitionrun transitionstart transitionend])
+      end
+    end
+
+    # …one turned back on its way, its successor over so soon that the engine has let it go as the events are sent.
+    it 'is canceled before the shorter one back runs' do
+      session = page
+      log = session.evaluate_async_script(<<~JS)
+        const done = arguments[0], log = [];
+        start('transition: opacity 100ms linear').addEventListener('cancel', () => log.push('cancel'));
+        for (const type of ['transitionrun', 'transitionstart', 'transitioncancel', 'transitionend']) a.addEventListener(type, () => log.push(type));
+        setTimeout(() => requestAnimationFrame(() => a.classList.remove('on')), 50);
+        setTimeout(() => done(log), 600);
+      JS
+      expect(log).to eq(%w[transitionrun transitionstart cancel transitioncancel transitionrun transitionstart transitionend])
+    end
+
+    {
+      'the next frame'                                => 'requestAnimationFrame(() => requestAnimationFrame(act))',
+      'a timer'                                       => 'setTimeout(act, 100)',
+      'the listener itself, the styles updated there' => 'document.body.offsetWidth; act()'
+    }.each do |where, moment|
+      it "is let go in #{where}, finished" do
+        expect(outcome(page, "a.addEventListener('transitionend', () => { #{moment}; }, {once: true})", 'a.remove()')).to eq(['', 'finished', true])
+      end
+    end
+  end
 end
