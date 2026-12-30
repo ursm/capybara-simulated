@@ -189,9 +189,7 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
         return vec![Piece { gap: area.gap.map(snap), ..Piece::unbroken(s, snap(area.rect), border, padding) }];
     };
     // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
-    let blocks = if columns { Vec::new() } else { blocks_in(arena, el) };
-    let around_blocks = |f: &[f64; 4]| blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
-    let mut lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
+    let mut lines = if columns { fragments.to_vec() } else { lines_and_block_runs(arena, el, fragments).0 };
     let [sx, sy] = crate::geometry::scroll_shift(arena, el);
     let vertical = s.writing_mode.is_vertical() != columns;
     let reversed = if columns { s.writing_mode.is_vertical_rl() } else { !s.writing_mode.is_bidi_ltr() };
@@ -259,6 +257,22 @@ pub(super) fn snapped([x, y, w, h]: [f64; 4], by: [f64; 2]) -> [f64; 4] {
     let (left, top) = (round(x, by[0]), round(y, by[1]));
     let far = |near: f64, end: f64, by: f64, length: f64| if length > 0.0 { round(end, by) - near } else { 0.0 };
     [left, top, far(left, x + w, by[0], w), far(top, y + h, by[1], h)]
+}
+
+// The fragments of the inline box `el` that are of lines, and those of the runs of blocks it is broken around.
+fn lines_and_block_runs(arena: &RealmArena, el: NodeId, fragments: &[[f64; 4]]) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    let blocks = blocks_in(arena, el);
+    let of_line = |f: &[f64; 4]| !blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
+    fragments.iter().copied().partition(of_line)
+}
+// What a mask of the inline box `el` is placed in and shows of the runs of blocks it is broken around: each a box of its own,
+// with no border or padding (Chrome 159 and Firefox 162, 2026-12-30).
+pub(super) fn block_runs(arena: &RealmArena, el: NodeId, s: &ComputedValues, map: &[f64; 6]) -> Vec<Piece> {
+    let fragments = arena.get(el).and_then(|node| crate::geometry::line_frags(arena, node)).filter(|f| f.len() > 1);
+    let Some(fragments) = fragments else { return Vec::new() };
+    let [sx, sy] = crate::geometry::scroll_shift(arena, el);
+    let placed = |[x, y, w, h]: [f64; 4]| Piece::unbroken(s, on_pixels([x - sx, y - sy, w, h], map), [0.0; 4], [0.0; 4]);
+    lines_and_block_runs(arena, el, fragments).1.into_iter().map(placed).collect()
 }
 
 // The boxes of the block-level boxes an inline box holds, through the inline ones in it, where the layout placed them.

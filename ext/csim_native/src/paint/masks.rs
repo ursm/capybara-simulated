@@ -12,7 +12,7 @@ use style::values::computed::Image as CssImage;
 use style::values::specified::background::BackgroundClip;
 
 use super::background::{edge, mask_layer, nth};
-use super::edges::{Piece, Rounded};
+use super::edges::{block_runs, Piece, Rounded};
 use super::effects::{Step, Subject};
 use super::{affine_product, transformed_bounds, Cmd, Group, List, Painter, Svg, IDENTITY};
 use crate::canvas_state::Color;
@@ -36,7 +36,10 @@ impl Painter<'_> {
         if !has_mask(of.s) {
             return None;
         }
-        let pieces = of.pieces(self.arena);
+        let mut pieces = of.pieces(self.arena);
+        if of.of_box {
+            pieces.extend(block_runs(self.arena, of.el, of.s, &of.map));
+        }
         self.picture([left, top, left + w, top + h], |p| p.paint_mask(of, rect, &Boxes::Css(&pieces))).map(|(list, _)| list)
     }
     // …and the mask of an SVG element, a picture for the `rect` of it.
