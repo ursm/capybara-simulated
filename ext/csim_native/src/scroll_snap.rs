@@ -54,6 +54,24 @@ impl ScrollSnaps {
 
 type Resting = [Option<NodeId>; 2];
 
+// Whether box `id` is the area its container has come to rest at, `[x, y]` — or, where none is, the last of those larger than
+// the snapport that it shows nothing but, the inner of two (Chrome): each place in one is a valid snap position (§5.3).
+pub(crate) fn snapped_to(arena: &RealmArena, id: NodeId) -> [bool; 2] {
+    let snaps = &arena.scroll_snaps;
+    let container = || {
+        let p = captured_by(arena, id)?;
+        let &(_, how) = snaps.containers.iter().find(|(of, _)| *of == p)?;
+        let asked = snaps.areas.iter().copied().find(|(of, _)| *of == id)?;
+        let resting = snaps.resting.borrow().get(&p).copied().unwrap_or_default();
+        Some((p, resting, Container::holding(arena, p, how, &[asked])?, arena.get(p)?.scroll))
+    };
+    container().map_or([false; 2], |(p, resting, own, at)| {
+        // (…the others looked at only where it is one)
+        let last = |axis: usize| own.covered(axis, at).is_some() && Container::of(arena, p).and_then(|c| c.covered(axis, at)) == Some(id);
+        [0, 1].map(|axis| resting[axis].map_or_else(|| last(axis), |area| area == id))
+    })
+}
+
 // Whether a box may be either, by its style.
 pub(crate) fn declares(b: &style::properties::style_structs::Box) -> bool {
     b.scroll_snap_type != ScrollSnapType::none() || b.scroll_snap_align != ScrollSnapAlign::none()
@@ -245,6 +263,11 @@ impl Container {
     fn aligned_at(&self, axis: usize, at: [f64; 2]) -> impl Iterator<Item = &Area> {
         self.areas.iter().filter(move |a| a.aligned_at(axis, at[axis]) && a.seen_at(1 - axis, at[1 - axis]))
     }
+    // The last of the areas in sight there that the snapport is within in `axis`, where it snaps in it.
+    fn covered(&self, axis: usize, at: [f64; 2]) -> Option<NodeId> {
+        let covers = |a: &&Area| self.how[axis] != Strictness::None && a.covers(axis, at[axis]) && a.seen_at(1 - axis, at[1 - axis]);
+        self.areas.iter().rfind(covers).map(|a| a.id)
+    }
     // The one it comes to rest at in each axis, at `at`: of several, one aligned in the other axis as well — where it snaps
     // in one alone the first, in sight or not (Chrome; Firefox follows none of a grid's as they move).
     fn resting_at(&self, at: [f64; 2]) -> Resting {
@@ -301,6 +324,9 @@ impl Area {
     fn aligned_at(&self, axis: usize, at: f64) -> bool {
         self.aligned[axis].is_some_and(|v| (v - at).abs() < 0.5)
     }
+    fn covers(&self, axis: usize, at: f64) -> bool {
+        self.covering[axis].is_some_and(|[first, last]| (first..=last).contains(&at))
+    }
     fn seen_at(&self, axis: usize, at: f64) -> bool {
         self.seen[axis][0] <= at && at <= self.seen[axis][1]
     }
@@ -313,7 +339,7 @@ fn starts_far(style: &ComputedValues) -> [bool; 2] {
 }
 // The scroll container that captures `id` as an area of its own: the nearest that scrolls it, the root for the viewport —
 // none past a fixed box, which none does.
-fn captured_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+pub(crate) fn captured_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let mut at = id;
     loop {
         if arena.get(at).and_then(|n| laid(arena, n)).is_some_and(is_fixed) {
@@ -373,7 +399,7 @@ pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest]) -> Vec<(NodeId, [f64; 
         }
         let kept = rest.map_or([None; 2], |r| r.areas);
         // (…anywhere within one it still shows nothing but)
-        let rests = |a: &Area, axis: usize| a.covering[axis].filter(|[first, last]| (*first..=*last).contains(&at[axis])).map(|_| at[axis]).or(a.aligned[axis]);
+        let rests = |a: &Area, axis: usize| if a.covers(axis, at[axis]) { Some(at[axis]) } else { a.aligned[axis] };
         let kept = [0, 1].map(|axis| c.areas.iter().find(|a| c.how[axis] != Strictness::None && kept[axis] == Some(a.id)).and_then(|a| Some((rests(a, axis)?, a.id))));
         let chosen = match kept {
             [None, None] => c.snapped(at, at.map(Some), Aim::Place),

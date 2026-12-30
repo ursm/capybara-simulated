@@ -755,7 +755,10 @@ Firefox 162, but for those that give a date:
   (`timer_nesting_spec.rb`; 2026-12-30).
 - In css-shapes-1 (`shape_outside_spec.rb`; 2026-12-29): a line beside only part of a float's margin box also meets the parts of its
   shape above and below the line, where the text has the line's own height; and a `shape-outside` image is fetched for an element
-  that has a box and does not float, where the property applies to floats alone.
+  that has a box and does not float, where the property applies to floats alone. An `inset()` whose sides add up to more than its box
+  is not reduced, where §3.1 has the sides "proportionally reduce the inset effect to 100%": it has no size, at the left or top side it
+  names, and so for the start of an `offset-path`; and a float's shape wholly past its margin box leaves the lines at that edge, where
+  §6.1 has it "clipped to the float's margin box", nothing left of it (`shape_outside_spec.rb`; 2026-12-30).
 - Of the effects of an SVG element (`svg_effects_spec.rb`; 2026-12-30): a `<feImage>` of an image the page may read can be the map of
   a `<feDisplacementMap>`, where Filter Effects 1 §15.1 taints every one; the `bias` of a `<feConvolveMatrix>` is added to each
   premultiplied component, not scaled by the alpha; a mask of one image alone that has none to show leaves the element unmasked, where

@@ -1117,14 +1117,6 @@ fn pass_on(engine: &StyleEngine, arena: &RealmArena) -> bool {
     moved
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
-    crate::dom::register(scope, ns, "anchoredShown", anchored_shown);
-}
-// __dom.anchoredShown() — the rendering update shows the calling realm's document (`show`).
-fn anchored_shown(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope);
-    show(scope, cid);
-}
 // Realm `cid`'s document as it is shown: laid out, every box placed by an anchor where that has scrolled to (§3.3, "updated
 // each frame") and in the position option it has (§6.5.1.1, "at the time that ResizeObserver events are determined and
 // delivered") — as well where it is a user's scrolling that moved it, who sees it move with it.
@@ -1138,7 +1130,6 @@ pub(crate) fn show(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let laid_out = crate::walk_ops::lay_out_realm(scope, cid).is_ok();
     let arena = crate::dom::realm(scope, cid);
     arena.anchors.updating.set(false);
-    crate::observations::ran(arena, crate::observations::ANCHORED);
     if laid_out {
         arena.anchors.boxes.borrow().values().flatten().filter(|b| b.fits).for_each(|b| b.is_shown.set(true));
     }

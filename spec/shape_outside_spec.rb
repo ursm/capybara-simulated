@@ -17,7 +17,15 @@ require_relative 'support/layout_golden'
 #   another float, which goes as high as it can (Firefox; Chrome takes one written in a line below it where the line is beside);
 # - a margin of part of a pixel round an image is as large as it is (Chrome has the next whole one, Firefox the one before);
 # - a shape of no width is where its edges are (Firefox: "the shape's edges are still used"), and one of no height nowhere
-#   (Chrome: "a horizontal line").
+#   (Chrome: "a horizontal line");
+# - `path()` and `shape()` are shapes of a float as they are of a `clip-path`: css-shapes-1 (ED of 26 December 2026) has
+#   "<basic-shape> = <basic-shape-rect> | <circle()> | <ellipse()> | <polygon()> | <path()> | <shape()>", and csswg-drafts#9728
+#   resolved so (Chrome; Firefox 162 refuses the declaration, and its lines are beside the margin box).
+#
+# Two departures from the text, both engines being against it (Chrome 159, Firefox 162; 2026-12-30): insets that add up to more than
+# the box are as they are, the shape of no width at the left one or of no height at the top one, where §3.1 has them "proportionally
+# reduce the inset effect to 100%"; and a shape all past an edge of the margin box leaves the lines at that edge, where it "is
+# clipped to the float's margin box" (§6.1) and nothing is left of it.
 RSpec.describe 'shape-outside' do
   def page(body)
     html = %(<!doctype html><meta charset="utf-8"><body style="margin:0">#{body})
@@ -67,6 +75,15 @@ RSpec.describe 'shape-outside' do
     'a shape of no width'                      => 'shape-outside:inset(0 50% 0 50%)',
     'a shape of no height'                     => 'shape-outside:inset(50% 0 50% 0)',
     'insets that overlap'                      => 'shape-outside:inset(0 80px 0 40px)',
+    'insets that overlap, and a margin'        => 'shape-outside:inset(0 80px 0 40px);shape-margin:5px',
+    'insets that overlap down, and a margin'   => 'shape-outside:inset(75px 0 75px 0);shape-margin:20px',
+    'a shape past the margin box'              => 'shape-outside:inset(0 -100px 0 150px)',
+    'a polygon that goes level and back'       => 'shape-outside:polygon(0 0, 40px 0, 40px 45px, 80px 45px, 40px 45px, 40px 100px, 0 100px)',
+    'a path'                                   => %(margin-right:20px;shape-outside:path('M0 0H40V45H80V100H0Z')),
+    'a zoomed path'                            => %(zoom:1.5;shape-outside:path('M0 0H20V25H40V60H0Z')),
+    'a path of curves and a margin'            => %(margin-right:20px;shape-outside:path('M0 0C100 0 100 100 0 100Z');shape-margin:5px),
+    'a shape()'                                => 'margin-right:20px;shape-outside:shape(from 0 0, hline to 40%, vline by 45px, arc to 0 100% of 80px, close)',
+    'a shape() in the content box'             => 'padding:20px;shape-outside:shape(from 0 0, line to 100% 0, line to 0 100%, close) content-box',
     'a zoomed float'                           => "zoom:1.5;shape-outside:#{triangle}",
     'a float above its place'                  => "margin-top:-10px;shape-outside:#{triangle}",
     'a gradient'                               => 'shape-outside:linear-gradient(90deg, #000 40%, transparent 40%)',

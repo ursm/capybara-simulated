@@ -37,12 +37,14 @@
 - An SVG `<pattern>` of an enormous tile no longer ends the process.
 - A web font used only by the text of a `<clipPath>`, a `<mask>`, a `<pattern>` or a `<marker>` is loaded.
 - An SVG file shown as the page is clipped to its `width` and `height`.
+- An SVG element's `clip-path` of a basic shape has smooth edges, where a circle's was a polygon's; and an `inset()` larger than its box
+  is not made smaller, as in Chrome and Firefox.
 
 ### Layout
 
-- **The lines beside a float go round its `shape-outside`** — a basic shape, `margin-box` and the other boxes with their rounded
-  corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its `shape-margin`; they went round its box.
-  The image is asked for with CORS, and the page's `load` waits for it.
+- **The lines beside a float go round its `shape-outside`** — a basic shape, `path()` and `shape()` too, `margin-box` and the
+  other boxes with their rounded corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its
+  `shape-margin`; they went round its box. The image is asked for with CORS, and the page's `load` waits for it.
 - A line that comes out taller than its text, with an image in it, and is so beside another float is narrowed by that float too.
 - **Ruby is laid out**: the `<rt>` of a `<ruby>` is over its base, small, and not in the line after it — paired with it, making room
   in its line, on the side `ruby-position` says, spread by `ruby-align` and hanging over the text beside it by `ruby-overhang` — so
@@ -69,6 +71,17 @@
 - A line with emphasis marks is as much higher as the marks need, where its `line-height` leaves them no room.
 - The line of a text field, a drop-down or a button `<input>` has that room too, and its marks show.
 - An upright character of a vertical text (`text-orientation: upright`) goes as far down as it is high, and not as it is wide.
+
+### Styles
+
+- **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
+  (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.
+- A `@container` condition with a feature no browser knows holds for nothing, `not (…)` of one too.
+- `style(--a: b)` leaves out the white space a value ends in, `var(--none, b )`; and a container broken over columns is as wide as a
+  piece of it.
+- `moveBefore()` keeps the scroll offsets of what it moves.
+- A registered property refuses an initial value in container units (`cqw`), as in Chrome.
+- The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
 
 ### Canvas
 

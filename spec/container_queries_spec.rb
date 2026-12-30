@@ -97,6 +97,61 @@ RSpec.describe 'container queries' do
     expect(session).to have_css('#t', style: {'color' => /0, 128, 0/})
   end
 
+  it 'has no container for a condition with a feature that is unknown' do
+    session = visit(<<~CSS, '<div id="box"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>')
+      #box { container-type: size; width: 200px; height: 100px }
+      @container (width > 0) { #a { color: green } }
+      @container (width > 0) or (unknown: 1px) { #b { color: green } }
+      @container not (unknown: 1px) { #c { color: green } }
+    CSS
+    # ("If the <container-query> contains unknown or unsupported container features, no query container will be selected for that
+    # <container-condition>": css-conditional-5 §6.1)
+    expect(%w[a b c].map {|id| color(session, id) }).to eq([green, black, black])
+  end
+
+  # An operand of a style range is any `<declaration-value>` (§6.2): one that compares with nothing is no unknown feature (Chrome and
+  # Firefox), where an unknown term in a `style()` is one (Chrome).
+  it 'knows a style range of a value that is no number, and no unknown term of a style query' do
+    session = visit(<<~CSS, '<div id="box"><p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p></div>')
+      #box { container-type: size; width: 200px; height: 100px; --a: one; --n: 5px }
+      @container (width > 0) or style(--a = one two) { #a { color: green } }
+      @container style(--a = one) { #b { color: green } }
+      @container (width > 0) or style(not (unknown: 1)) { #c { color: green } }
+      @container style(1px < --n <= 5px) { #d { color: green } }
+      @container style(1px < foo(2) < --n) { #d { color: red } }
+    CSS
+    expect(%w[a b c d].map {|id| color(session, id) }).to eq([green, black, black, green])
+    expect(session.evaluate_script('document.styleSheets[0].cssRules[document.styleSheets[0].cssRules.length - 1].conditionText')).to eq('style(1px < foo(2) < --n)')
+  end
+
+  # The white space a `var()`'s fallback ends in is no part of an unregistered value (Chrome; Firefox has the two differ).
+  it 'compares the values of a custom property without the white space they end in' do
+    session = visit("#box { --a: one; --b: var(--none, one ) }\n@container style(--b: one) { #a { color: green } } @container style(--a: var(--b)) { #b { color: green } }", '<div id="box"><p id="a">a</p><p id="b">b</p></div>')
+    expect(%w[a b].map {|id| color(session, id) }).to eq([green, green])
+  end
+
+  # A container broken over columns is as wide as a piece of it, not as all of them side by side (Chrome and Firefox); one of
+  # `container-type: size` is not broken.
+  it 'holds a rule by the width of a piece of a container broken over columns' do
+    session = visit(<<~CSS, '<div id="cols"><div style="height: 50px"></div><div id="box"><p id="a"></p></div></div>')
+      #cols { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px }
+      #box { container-type: inline-size; height: 120px }
+      p { margin: 0 }
+      @container (width = 100px) { #a { color: green } }
+    CSS
+    expect(color(session, 'a')).to eq(green)
+  end
+
+  # A container length is no initial value of a registered property, not being "computationally independent" (css-properties-values-api
+  # §2.1; Chrome, where Firefox takes one of `registerProperty()`).
+  it 'refuses a container length as the initial value of a registered property' do
+    session = visit("@property --x { syntax: '<length>'; inherits: false; initial-value: 1cqw } #a { --y: 1px }", '<p id="a">a</p>')
+    expect(session.evaluate_script("getComputedStyle(a).getPropertyValue('--x')")).to eq('')
+    expect(session.evaluate_script(<<~JS)).to eq('SyntaxError')
+      (() => { try { CSS.registerProperty({name: '--z', syntax: '<length>', inherits: false, initialValue: 'calc(1px + 1cqi)'}) } catch (e) { return e.name } })()
+    JS
+  end
+
   it 'follows the window, and a rule a script adds' do
     session = visit('#box { container-type: inline-size }', '<div id=box><p id=t>text</p></div>')
     session.current_window.resize_to 800, 600

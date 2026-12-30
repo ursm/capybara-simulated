@@ -794,15 +794,22 @@ impl Outline<'_> {
             }
         }
     }
-    // …as a path to go along (css-motion-1 §3); None for a path of no points.
-    pub(crate) fn track(self) -> Option<Rc<Track>> {
-        Track::of(&match self {
+    fn segments(self) -> Vec<Seg> {
+        match self {
             Outline::Rounded(rect, corners) => rounded_segments(rect, corners),
             Outline::Ellipse(ellipse) => ellipse_segments(ellipse),
             Outline::Polygon(points) => line_segments(&points, true),
             Outline::Path(data) => segments(&data),
             Outline::Data(data) => segments(&data_text(data)),
-        })
+        }
+    }
+    // …as a path to go along (css-motion-1 §3); None for a path of no points.
+    pub(crate) fn track(self) -> Option<Rc<Track>> {
+        Track::of(&self.segments())
+    }
+    // …and as path data, under the map `m`.
+    pub(crate) fn path(self, m: &Affine) -> String {
+        segments_text(&self.segments(), m)
     }
 }
 
@@ -1806,21 +1813,10 @@ fn instance_at(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space, p: 
 // geometry's and its viewport's (CSS Masking 1 §5.1) — each, and the point, multiplied by its zoom as the shape's lengths
 // are — or, of a `<clipPath>`, those of what refers to it, of the bounding box `referring`.
 fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f64; 2], vp: [f64; 2], referring: Option<&dyn Fn() -> [f64; 4]>) -> bool {
-    use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
     let Some(s) = s else { return true };
     let zoom = zoom_of(Some(s));
-    let boxed = |extent| {
-        let own = || bbox_in(arena, id, vp, extent).map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
-        referring.map_or_else(own, |bbox| bbox())
-    };
-    let reference = |of: Reference| {
-        let rect = match of {
-            Reference::FillBox | Reference::ShapeBox(ShapeBox::PaddingBox | ShapeBox::ContentBox) => boxed(Extent::DRAWN),
-            Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
-            _ => boxed(Extent::STROKED),
-        };
-        (rect.map(|v| v * zoom), [[0.0; 2]; 4])
-    };
+    let boxed = |extent| referring_box(arena, id, vp, referring, extent);
+    let reference = |of| clip_reference(vp, zoom, boxed, of);
     crate::clip_path::path_leaves(arena, id, s, reference, p.map(|v| v * zoom), &|| boxed(Extent::DRAWN), |arena, clip, bbox| {
         clip_path_holds(arena, clip, p, bbox)
     })
@@ -1900,23 +1896,35 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
 // The region the `clip-path` of the SVG element `id` leaves in its user space — what `clip_leaves` asks of a point, as
 // rings — or None where it clips nothing.
 pub(crate) fn clip_region(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, vp: [f64; 2], referring: Option<&dyn Fn() -> [f64; 4]>) -> Option<Region> {
-    use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
     let s = s.filter(|s| crate::clip_path::clips(s) && !boxless(s))?;
     let zoom = zoom_of(Some(s));
-    let boxed = |extent| {
-        let own = || bbox_in(arena, id, vp, extent).map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
-        referring.map_or_else(own, |bbox| bbox())
-    };
-    let reference = |of: Reference| {
-        let rect = match of {
-            Reference::FillBox | Reference::ShapeBox(ShapeBox::PaddingBox | ShapeBox::ContentBox) => boxed(Extent::DRAWN),
-            Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
-            _ => boxed(Extent::STROKED),
-        };
-        (rect.map(|v| v * zoom), [[0.0; 2]; 4])
-    };
+    let boxed = |extent| referring_box(arena, id, vp, referring, extent);
+    let reference = |of| clip_reference(vp, zoom, boxed, of);
     let region_of = |arena: &RealmArena, clip, bbox: &dyn Fn() -> [f64; 4]| clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom, y * zoom));
     crate::clip_path::path_region(arena, id, s, reference, &|| boxed(Extent::DRAWN), region_of).map(|r| r.map(&|(x, y)| (x / zoom, y / zoom)))
+}
+// …and the path a basic shape or a box of it clips to there, with whether by the `nonzero` rule: None for a `<clipPath>` too.
+pub(crate) fn clip_outline(arena: &RealmArena, id: NodeId, s: &ComputedValues, vp: [f64; 2]) -> Option<(String, bool)> {
+    let zoom = zoom_of(Some(s));
+    let reference = |of| clip_reference(vp, zoom, |extent| referring_box(arena, id, vp, None, extent), of);
+    let (outline, m, nonzero) = crate::clip_path::own_outline(s, reference).filter(|_| !boxless(s))?;
+    Some((outline.path(&m.map(|v| v / zoom)), nonzero))
+}
+// The box a `clip-path` of `id` goes by, `[x, y, w, h]` of its user space: that of what it is drawn of (`extent`) — or, one of
+// a `<clipPath>`, of what refers to that.
+fn referring_box(arena: &RealmArena, id: NodeId, vp: [f64; 2], referring: Option<&dyn Fn() -> [f64; 4]>, extent: Extent) -> [f64; 4] {
+    let own = || bbox_in(arena, id, vp, extent).map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+    referring.map_or_else(own, |bbox| bbox())
+}
+// …and its reference box `of`, in CSS pixels.
+fn clip_reference(vp: [f64; 2], zoom: f64, boxed: impl Fn(Extent) -> [f64; 4], of: style::values::generics::basic_shape::ShapeGeometryBox) -> crate::clip_path::ReferenceBox {
+    use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
+    let rect = match of {
+        Reference::FillBox | Reference::ShapeBox(ShapeBox::PaddingBox | ShapeBox::ContentBox) => boxed(Extent::DRAWN),
+        Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
+        _ => boxed(Extent::STROKED),
+    };
+    (rect.map(|v| v * zoom), [[0.0; 2]; 4])
 }
 // The boxes a mask of the SVG element `id` is laid out in, `[left, top, width, height]` of its user space: its fill box, its
 // stroke box and its view box (CSS Masking 1 §7.5, §7.6). None for one of no geometry.

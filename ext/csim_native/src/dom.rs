@@ -1668,6 +1668,8 @@ pub(crate) struct RealmState {
     pub(crate) unsettled_selects: std::cell::RefCell<Vec<NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
     pub(crate) anchors: crate::anchors::Anchors,
+    // …and what its containers of scroll states are shown in (scroll_state.rs).
+    pub(crate) scroll_states: crate::scroll_state::ScrollStates,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
@@ -2329,6 +2331,7 @@ impl RealmArena {
         }
         self.popovers.forget(id);
         self.anchors.forget(id);
+        self.scroll_states.forget(id);
         if !self.open_dialogs.is_empty() {
             self.open_dialogs.remove(&id);
             for list in self.open_dialogs.values_mut() {
@@ -3157,6 +3160,26 @@ impl RealmArena {
                 if let Some(node) = self.get_mut_quietly(n) {
                     node.scroll = [0.0; 2];
                 }
+            }
+        }
+        // (…and the way each was scrolled by, back at 0 or not)
+        if !self.scroll_states.scrolled.is_empty() {
+            let mut scrolled = std::mem::take(&mut self.scroll_states.scrolled);
+            scrolled.retain(|&n, _| !run.contains(&self.shadow_including_root(n)));
+            self.scroll_states.scrolled = scrolled;
+        }
+    }
+    // The scroll offsets held in `root`'s shadow-including subtree, which an atomic move takes along (`moveBefore`).
+    pub(crate) fn scrolls_in(&self, root: NodeId) -> Vec<(NodeId, [f64; 2])> {
+        let held = self.scrolled_nodes.iter().filter(|&&n| self.shadow_including_ancestor(root, n));
+        held.filter_map(|&n| Some((n, self.get(n)?.scroll))).collect()
+    }
+    // …and as they were, once it is where it goes.
+    pub(crate) fn scrolls_kept(&mut self, held: Vec<(NodeId, [f64; 2])>) {
+        for (n, scroll) in held {
+            if let Some(node) = self.get_mut_quietly(n) {
+                node.scroll = scroll;
+                self.scrolled_nodes.push(n);
             }
         }
     }
@@ -4164,7 +4187,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::frame_response::install(scope, ns);
     crate::pickers::install(scope, ns);
     crate::plugins::install(scope, ns);
-    crate::anchors::install(scope, ns);
     crate::color_scheme::install(scope, ns);
     crate::worker_import::install(scope, ns);
     crate::load_gates::install(scope, ns);

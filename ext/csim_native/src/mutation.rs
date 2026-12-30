@@ -555,12 +555,13 @@ fn change_children_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 
 // DOM "move" (`moveBefore`) of `node` into `parent` before `child` (none: last) — the checks passed — as its edges and
 // the engine's moving steps go: out of its old parent and into the new one with the live ranges' and NodeIterators'
-// steps of each (it stays connected: none of the bindings' removing or insertion steps — the engine's radio group and
-// registry steps of an insertion run, as Chrome's do: a checked radio moved into another group unchecks the rest of it),
-// recorded as a removal from the old parent and an insertion into the new one; a form the parser gave a control in it
-// no longer its owner where they are no longer in the same tree (HTML's moving steps); and the focused or hovered
-// element moved with it — the old ancestors' `:focus-within` / `:hover` ending and the new ones' beginning, a flip of
-// state no setter sees (`note_state_changed`). The parent it left — None where a node factory threw making its records.
+// steps of each, the scroll offsets in it kept (it stays connected: none of the bindings' removing or insertion steps
+// — the engine's radio group and registry steps of an insertion run, as Chrome's do: a checked radio moved into
+// another group unchecks the rest of it), recorded as a removal from the old parent and an insertion into the new one;
+// a form the parser gave a control in it no longer its owner where they are no longer in the same tree (HTML's moving
+// steps); and the focused or hovered element moved with it — the old ancestors' `:focus-within` / `:hover` ending and
+// the new ones' beginning, a flip of state no setter sees (`note_state_changed`). The parent it left — None where a
+// node factory threw making its records.
 fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, node: NodeId, child: Option<NodeId>) -> Option<Option<NodeId>> {
     let renewals = crate::dom::dom(scope).arena.sheet_renewals;
     let arena = realm(scope, cid);
@@ -568,10 +569,12 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
     let child = if child == Some(node) { arena.sibling(node, 1) } else { child };
     let old = arena.parent_of(node);
     let (previous, next) = (arena.sibling(node, -1), arena.sibling(node, 1));
+    let scrolls = arena.scrolls_in(node);
     if old.is_some() {
         crate::dom::take_out(scope, cid, node);
     }
     crate::dom::insert_nodes(scope, cid, parent, &[node], child);
+    realm(scope, cid).scrolls_kept(scrolls);
     if old != Some(parent) {
         if let Some(old) = old {
             crate::text_tracks::children_removed(scope, old, &[node]);

@@ -35039,11 +35039,6 @@ css/css-break/underflow-from-next-page-print.html:
     name flag of WPT). The driver renders to the screen alone, with no page boxes,
     and nothing a script or a session can ask reads a printed page. Fragmentation
     itself is in scope, over the columns of a multi-column container.'
-css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html:
-- name: Test that stuck state is updated in the resizeObserver loop
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot.tentative.html:
 - name: Test that the stuck state is updated in the resizeObserver loop
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

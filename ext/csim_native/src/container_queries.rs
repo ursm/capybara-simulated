@@ -73,7 +73,7 @@ impl Containers {
         let otherwise = || {
             before.writing_mode != after.writing_mode || before.get_font().font_size.computed_size() != after.get_font().font_size.computed_size()
         };
-        if was.container_type != is.container_type || was.container_name != is.container_name || (is_container(after) && otherwise()) {
+        if was.container_type != is.container_type || was.container_name != is.container_name || (after.get_box().container_type != ContainerType::NORMAL && otherwise()) {
             self.answered.borrow_mut().insert(id, None);
         }
     }
@@ -114,6 +114,11 @@ impl Containers {
         moved
     }
 
+    // A container's contents are to be styled again: the document is settled no more.
+    pub(crate) fn unsettle(&mut self) {
+        self.settled_at = None;
+    }
+
     fn settled(&mut self) {
         self.settling = false;
         self.fresh.borrow_mut().clear();
@@ -146,15 +151,14 @@ fn is_container(style: &ComputedValues) -> bool {
     style.get_box().container_type.intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE)
 }
 
-// The content box the last layout gave `id`, where a box of `display` can take size containment: one that can't is no
-// container of size queries, which find its size unknown (CSS Conditional 5 §4.1).
+// The content box the last layout gave `id` — of one broken over columns its own, as wide as a piece of it — where a box of
+// `display` can take size containment: one that can't is no container of size queries, which find its size unknown (CSS
+// Conditional 5 §4.1).
 fn content_size(arena: &RealmArena, id: NodeId, display: &Display) -> Answer {
     if !crate::geometry::takes_size_containment(arena, id, display) {
         return Answer::default();
     }
-    let Some([_, _, w, h]) = arena.get(id).and_then(|n| crate::geometry::laid(arena, n)).map(crate::geometry::content_box) else {
-        return Answer::default();
-    };
+    let Some([_, _, w, h]) = crate::geometry::own_content_box(arena, id) else { return Answer::default() };
     Size2D::new(Some(Au::from_f64_px(w)), Some(Au::from_f64_px(h)))
 }
 

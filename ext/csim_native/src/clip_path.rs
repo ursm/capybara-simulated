@@ -18,7 +18,7 @@ use crate::intersection::intersect;
 use crate::layout::{CLIP_X, CLIP_Y};
 use crate::paint::edges::{sliced, ClipPieces};
 use crate::sprites::AskedFor;
-use crate::svg_geometry::{external_reference, own_resource, with_external, Kind, Outline, Shape, Within};
+use crate::svg_geometry::{external_reference, own_resource, with_external, Affine, Kind, Outline, Shape, Within, IDENTITY};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
 use style::values::computed::url::ComputedUrl;
@@ -425,6 +425,23 @@ fn of_named<R>(arena: &RealmArena, id: NodeId, url: &ComputedUrl, bbox: &dyn Fn(
     let bbox = bbox();
     with_external(arena, id, url, CLIP, |arena, _, clip, _| take(arena, clip, &|| bbox))
 }
+// The outline a `clip-path` that names no `<clipPath>` clips to, the map from its space to that of the reference boxes given,
+// and whether its area is by the `nonzero` rule.
+pub(crate) fn own_outline(s: &ComputedValues, reference: impl Fn(Reference) -> ReferenceBox) -> Option<(Outline<'_>, Affine, bool)> {
+    match &s.get_svg().clip_path {
+        ClipPath::None | ClipPath::Url(_) => None,
+        ClipPath::Box(of) => {
+            let (rect, corners) = reference(*of);
+            Some((Outline::Rounded(rect, corners), IDENTITY, true))
+        }
+        ClipPath::Shape(shape, of) => {
+            let [x, y, w, h] = reference(*of).0;
+            let unit = unit(shape, s);
+            let (outline, nonzero) = outline(shape, [w, h], [w / 2.0, h / 2.0]);
+            Some((outline, [unit, 0.0, 0.0, unit, x, y], nonzero))
+        }
+    }
+}
 // Whether the `clip-path` of `id`, of style `s`, leaves the point `p`, given its reference boxes in the space `p` is in, and
 // whether a `<clipPath>` it names does, of its bounding box `bbox`. A reference to no `<clipPath>` clips nothing (§5).
 pub(crate) fn path_leaves(
@@ -437,18 +454,10 @@ pub(crate) fn path_leaves(
     holds: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> bool,
 ) -> bool {
     match &s.get_svg().clip_path {
-        ClipPath::None => true,
         ClipPath::Url(url) => of_named(arena, id, url, bbox, holds).unwrap_or(true),
-        ClipPath::Box(of) => {
-            let (rect, corners) = reference(*of);
-            Shape::rounded(rect, corners).holds(p, true)
-        }
-        ClipPath::Shape(shape, of) => {
-            let [x, y, w, h] = reference(*of).0;
-            let unit = unit(shape, s);
-            let (outline, nonzero) = outline(shape, [w, h], [w / 2.0, h / 2.0]);
+        _ => own_outline(s, reference).is_none_or(|(outline, [unit, _, _, _, x, y], nonzero)| {
             outline.shape().holds([(p[0] - x) / unit, (p[1] - y) / unit], nonzero)
-        }
+        }),
     }
 }
 
@@ -462,18 +471,10 @@ pub(crate) fn path_region(
     region_of: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> Region,
 ) -> Option<Region> {
     match &s.get_svg().clip_path {
-        ClipPath::None => None,
         ClipPath::Url(url) => of_named(arena, id, url, bbox, region_of),
-        ClipPath::Box(of) => {
-            let (rect, corners) = reference(*of);
-            Some(Region::Fill(Shape::rounded(rect, corners).rings(), false))
-        }
-        ClipPath::Shape(shape, of) => {
-            let [x, y, w, h] = reference(*of).0;
-            let unit = unit(shape, s);
-            let (outline, nonzero) = outline(shape, [w, h], [w / 2.0, h / 2.0]);
-            Some(Region::Fill(outline.shape().rings(), !nonzero).map(&|(px, py)| (px * unit + x, py * unit + y)))
-        }
+        _ => own_outline(s, reference).map(|(outline, [unit, _, _, _, x, y], nonzero)| {
+            Region::Fill(outline.shape().rings(), !nonzero).map(&|(px, py)| (px * unit + x, py * unit + y))
+        }),
     }
 }
 
@@ -499,9 +500,8 @@ pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Ou
         generic::GenericBasicShape::Rect(inset) => {
             let sides = &inset.rect;
             let [top, right, bottom, left] = [px(&sides.0, h), px(&sides.1, w), px(&sides.2, h), px(&sides.3, w)];
-            // (…insets that overlap leave no area, and are reduced as corners are for where its edge is: a float's shape has it)
-            let fit = |a: f64, b: f64, side: f64| if a + b > side && a + b > 0.0 { [a, b].map(|v| v * side / (a + b)) } else { [a, b] };
-            let ([left, right], [top, bottom]) = (fit(left, right, w), fit(top, bottom, h));
+            // (…insets that overlap leave no area, at the left and the top one of them: Chrome 159 and Firefox 162, in a float's shape and
+            // in a path to go along, where the text reduces the two to 100% together)
             let rect = [left, top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
             let radius = |c: &BorderCornerRadius| [px(&c.0.width.0, w), px(&c.0.height.0, h)];
             let round = &inset.round;

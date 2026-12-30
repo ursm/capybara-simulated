@@ -346,7 +346,7 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // nearest SCROLLPORT, then stays there while the content scrolls on under it, as far as the end of its containing
 // block, which pushes it back out (css-position-3 §3.4). Without it a sticky sidebar scrolled off the top of the
 // viewport with the page, and a sticky header stopped covering what it covers.
-fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+pub(crate) fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     sticky_box(arena, id)?;
     // …those of the sticky boxes around it in its scroller first, from the outermost in: each carries what is in it
     let mut around = Vec::new();
@@ -838,6 +838,11 @@ pub(crate) fn own_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let Some(pieces) = arena.get(id).filter(|n| laid(arena, n).is_some()).and_then(|n| laid_frags(arena, n)) else { return Some(whole) };
     let ([x, y, ..], [_, _, w, h]) = (pieces[0], arena.stitched.get(&id).map_or(whole, |s| s.rect));
     Some([x, y, w, h])
+}
+// …and its content box so.
+pub(crate) fn own_content_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let b = laid(arena, arena.get(id)?)?;
+    Some(within(own_box(arena, id)?, &b.edges.unwrap_or([0.0; 12])))
 }
 // Box `id`'s border box in the coordinates the insets of a box placed against `around` are in: as laid out — but with the
 // columns `around` is broken over one after the other in one, from the corner of its first piece.

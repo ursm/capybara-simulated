@@ -257,6 +257,7 @@ mod scroll_boxes;
 mod scroll_events;
 mod scroll_into_view;
 mod scroll_snap;
+mod scroll_state;
 mod selection;
 mod selector;
 mod serialize;
