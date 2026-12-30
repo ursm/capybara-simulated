@@ -180,6 +180,84 @@ RSpec.describe 'the event loop of a page and its frames' do
     end
   end
 
+  # …and behind what was to run before them however long the page's own scripts ran meanwhile, which its `Date` shows and
+  # its timers' virtual clock doesn't: a page 80 ms at work as it had set its timers, or in a task after, took the message
+  # of 150 ahead of its 100 ms timer, and one of 30 ahead of a zero timer or a message it had queued — as did one a loaded
+  # machine had stopped for as long. Every task before it, not the first due on the virtual clock alone: there a timer of 80
+  # set as the work is done comes before one of 100 set as it began. On each way from a worker. Chrome 159 and Firefox 162
+  # (2026-12-30) as here.
+  {
+    'a timer, the page at work in the task that set it' => ['T100 W150 T600', 150, 'set(100); post(); work();'],
+    'a timer, the page at work in a later task'         => ['T100 W150 T600', 150, 'set(100); post(); setTimeout(work, 10);'],
+    'a timer one set later falls due before'            => ['T100 W120 T80 T600', 120, 'set(100); post(); work(); set(80);'],
+    'a zero timer and a message'                        => ['T0 M W30 T600', 30, 'set(0); queue(); post(); work();'],
+    'a timer, on a port'                                => ['T100 W150 T600', 150, 'set(100); post("port"); work();'],
+    'a timer, on a channel'                             => ['T100 W150 T600', 150, 'set(100); post("channel"); work();']
+  }.each do |what, (order, spins, script)|
+    it "runs a worker's message after #{what}" do
+      log = run(<<~HTML)
+        <!DOCTYPE html><meta charset="utf-8"><title>xwork</title><pre id="out"></pre>
+        <script>
+          const log = [];
+          const src = URL.createObjectURL(new Blob([`const ways = {channel: new BroadcastChannel('xwork'), worker: self};
+            onmessage = ({data: {way, spins, port}}) => {
+              if (port) ways.port = port;
+              const s = Date.now(); while (Date.now() - s < spins) {}
+              ways[way].postMessage(spins);
+            };`], {type: 'text/javascript'}));
+          const w = new Worker(src), ways = new MessageChannel(), own = new MessageChannel(), channel = new BroadcastChannel('xwork');
+          const work = () => { const s = performance.now(); while (performance.now() - s < 80) {} };
+          const set = (t) => setTimeout(() => log.push('T' + t), t);
+          const queue = () => own.port2.postMessage('');
+          const post = (way = 'worker') => w.postMessage({way, spins: #{spins}});
+          own.port1.onmessage = () => log.push('M');
+          w.onmessage = ways.port1.onmessage = channel.onmessage = (e) => {
+            if (e.data) return log.push('W' + e.data);
+            setTimeout(() => {
+              set(600);
+              #{script}
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 900);
+            }, 100);
+          };
+          onload = () => w.postMessage({way: 'worker', spins: 0, port: ways.port2}, [ways.port2]);
+        </script>
+      HTML
+      expect(log).to eq(order.split)
+    end
+  end
+
+  # …and one that was overdue as the work was done holds a message back by no more than its own run: after 700 ms of it a
+  # 600 ms timer had 600 to wait on the virtual clock, and a 400 ms timer set then, a request's timeout, came before what
+  # took no time — an echo of a worker's, a service worker's answer. Every overdue one, in the order they were to run,
+  # before what is set after the work, which keeps an order of its own: a message on a channel behind a zero timer set
+  # after it. Firefox 162 as here, and Chrome 159 but for those two, which it runs first, the message ahead (2026-12-30).
+  it "runs a worker's quick answer before a timeout set with it, whatever timer was overdue" do
+    log = run(<<~HTML)
+      <!DOCTYPE html><meta charset="utf-8"><title>xoverdue</title><pre id="out"></pre>
+      <script>
+        const log = [];
+        const w = new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => postMessage(e.data)'], {type: 'text/javascript'})));
+        w.onmessage = (e) => {
+          if (e.data === 'asked') return log.push('answered');
+          new BroadcastChannel('own').onmessage = () => log.push('channel');
+          setTimeout(() => {
+            setTimeout(() => log.push('overdue'), 600);
+            setTimeout(() => log.push('sooner'), 500);
+            const work = (ms) => { const s = performance.now(); while (performance.now() - s < ms) {} };
+            work(700);
+            new BroadcastChannel('own').postMessage(0);
+            work(5);
+            setTimeout(() => log.push('zero'), 0);
+            setTimeout(() => { log.push('timeout'); document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+            w.postMessage('asked');
+          }, 100);
+        };
+        onload = () => w.postMessage('begin');
+      </script>
+    HTML
+    expect(log).to eq(%w[sooner overdue zero channel answered timeout])
+  end
+
   # …and behind the other realm's of an earlier time: the frame's worker's message, sent at 50, before the page's own
   # worker's of 100, both waiting for the page's 20 ms timer. Each realm's queue went by itself, the page's first. Chrome
   # 159 and Firefox 162: `P20 WF50 W100`.

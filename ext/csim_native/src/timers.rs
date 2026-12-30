@@ -32,18 +32,21 @@ struct Timer {
     period: Option<f64>,
     // Its task's timer nesting level (HTML §8.6): one more than that of the timer task it was scheduled in, 0 outside one.
     nesting: u32,
-    // The time on its realm's clock it runs no earlier than — the time it was set at and its timeout, its realm's `Date`
-    // then — and that timeout, a repeating one's next run counted from the time it runs (`timerNext`). Due on the virtual
-    // clock, which the realm's clock may stand ahead of while it is held (agent_clock.rs `clockAtLeast`) — a worker's
+    // The time on its realm's clock it is to run at — the time it was set at and its timeout, its realm's `Date` then, a
+    // repeating one's next run counted from the time it runs (`timerNext`); the time it was queued at, for no timeout —
+    // which a crossing sent later waits for (`turn_due`). None (infinite) for a crossing queue's turn.
+    ready: f64,
+    // Whether its realm's clock is held on to that as it runs, which it runs no earlier than. Due on the virtual clock,
+    // which the realm's clock may stand ahead of while it is held (agent_clock.rs `clockAtLeast`) — a worker's
     // whose scripts ran longer than its window's step, a page a busy worker's answer brought on — a `setTimeout(…, 50)` set
     // then fell due as the virtual clock reached it, 50 ms behind: it runs with its realm's clock held on to that time,
     // its virtual clock and its due times as they stand (HTML timer initialization). Where another agent's time held the
     // clock, it falls due that much later on the virtual clock instead (agent_clock.rs `timer_times`); where a worker's own
     // scripts did, not: a service worker's `setTimeout(…, 2000)` set as its 1 s computation ended falls due 2 s later on
     // the virtual clock and runs with its `Date` 3 s on — its answer, which carries that time, landing on the page 3 s on
-    // all the same (sw-client.js). None for no timeout, nor a crossing queue's turn: due with a timer, not on to its delay
-    // past a clock held ahead as it runs, which moved the realm's time on by the wait.
-    not_early: Option<(f64, f64)>,
+    // all the same (sw-client.js). Not one with no timeout; nor a crossing queue's turn: due with a timer, not on to its
+    // delay past a clock held ahead as it runs, which moved the realm's time on by the wait.
+    held: bool,
 }
 
 // HTML §8.6 timer initialization steps 5-7: a timer scheduled in a timer task whose nesting level is past 5, with a
@@ -60,6 +63,9 @@ pub(crate) struct Timers {
     // The keys in the order they run: by when they are due, then by their turn (`AHEAD` before `IN_TURN`), then by when
     // they were scheduled.
     order: BTreeSet<(Due, u8, u64, i64)>,
+    // …and those keys by the time each is to run at (`Timer::ready`), kept from the first crossing that asks on (`ready_by`):
+    // a page with no worker makes none.
+    by_ready: Option<BTreeSet<(Due, i64)>>,
     last_id: i64,
     // Its animation frame callbacks (HTML "map of animation frame callbacks"), by the id `requestAnimationFrame` gave
     // each, in the order they were requested — and those of the frame being run, taken as it began (one requested by
@@ -311,6 +317,7 @@ impl Timers {
         let kept = &self.sources;
         self.order.retain(|&(.., key)| kept.contains_key(&key));
         self.by_key.retain(|key, _| kept.contains_key(key));
+        self.by_ready = None;
         self.frames.clear();
         self.running.clear();
         self.idle.clear();
@@ -318,13 +325,32 @@ impl Timers {
     }
     fn add(&mut self, key: i64, timer: Timer) {
         self.order.insert((Due(timer.due), timer.turn, timer.seq, key));
+        if let Some(by_ready) = &mut self.by_ready {
+            by_ready.insert((Due(timer.ready), key));
+        }
         self.by_key.insert(key, timer);
     }
     fn clear(&mut self, key: i64) -> bool {
         let Some(t) = self.by_key.remove(&key) else { return false };
         self.sources.remove(&key);
         self.order.remove(&(Due(t.due), t.turn, t.seq, key));
+        if let Some(by_ready) = &mut self.by_ready {
+            by_ready.remove(&(Due(t.ready), key));
+        }
         true
+    }
+    // The task of it to run first by its realm's clock (`Timer::ready`), and when.
+    fn first_ready(&mut self) -> Option<(f64, i64)> {
+        let Timers { order, by_key, by_ready, .. } = self;
+        let by_ready = by_ready.get_or_insert_with(|| order.iter().filter_map(|&(.., key)| Some((Due(by_key.get(&key)?.ready), key))).collect());
+        by_ready.first().map(|&(Due(ready), key)| (ready, key))
+    }
+    // The task of key `key` to fall due at `due`, not when it was to.
+    fn set_due(&mut self, key: i64, due: f64) {
+        let Some(t) = self.by_key.get_mut(&key) else { return };
+        self.order.remove(&(Due(t.due), t.turn, t.seq, key));
+        t.due = due;
+        self.order.insert((Due(due), t.turn, t.seq, key));
     }
     // HTML §8.6 timer task step 7: a repeating timer, its handler run, runs the timer initialization steps again — due
     // its timeout after it ran, clamped at its nesting level and a level deeper, ordered after every timer scheduled
@@ -339,6 +365,9 @@ impl Timers {
         t.nesting += 1;
         t.seq = seq;
         self.order.insert((Due(t.due), t.turn, seq, key));
+        if let Some(by_ready) = &mut self.by_ready {
+            by_ready.insert((Due(t.ready), key));
+        }
     }
 }
 
@@ -867,7 +896,9 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let handle_value: v8::Local<v8::Value> = v8::Integer::new_from_unsigned(scope, handle).into();
     let list: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, &[handle_value]).into();
     let list = v8::Global::new(scope, list);
-    let arena = &mut dom(scope).arena;
+    let d = dom(scope);
+    let ready = crate::agent_clock::queued_at(d, cid) + timeout;
+    let arena = &mut d.arena;
     if arena.takes_page_timers(cid) {
         let timeout = (timeout > 0.0).then(|| {
             arena.task_keys.last -= 1;
@@ -876,7 +907,7 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             let due = arena.event_loop.now() + timeout;
             let seq = arena.event_loop.next_seq();
             arena.event_loop.changed();
-            let timer = Timer { due, turn: IN_TURN, seq, handler: timed_out, args: Some(list), period: None, nesting: 0, not_early: None };
+            let timer = Timer { due, turn: IN_TURN, seq, handler: timed_out, args: Some(list), period: None, nesting: 0, held: false, ready };
             arena.enter(cid).timers.add(key, timer);
             key
         });
@@ -1119,17 +1150,19 @@ pub(crate) fn queue_task_at(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: 
     let handler = v8::Global::new(scope, v8::Local::<v8::Value>::from(task));
     let list: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, args).into();
     let list = v8::Global::new(scope, list);
-    let arena = &mut dom(scope).arena;
-    if !arena.takes_timers(realm) {
+    let d = dom(scope);
+    if !d.arena.takes_timers(realm) {
         return None;
     }
+    let ready = crate::agent_clock::queued_at(d, realm);
+    let arena = &mut d.arena;
     arena.task_keys.last -= 1;
     let key = arena.task_keys.last;
     arena.task_keys.realms.insert(key, realm);
     let due = arena.event_loop.clock;
     let seq = arena.task_place(realm, false);
     arena.event_loop.changed();
-    let timer = Timer { due, turn: IN_TURN, seq, handler, args: Some(list), period: None, nesting: 0, not_early: None };
+    let timer = Timer { due, turn: IN_TURN, seq, handler, args: Some(list), period: None, nesting: 0, held: false, ready };
     arena.enter(realm).timers.add(key, timer);
     wake(scope);
     Some(key)
@@ -1146,7 +1179,7 @@ pub(crate) fn cancel_task(scope: &mut v8::PinScope<'_, '_>, key: i64) -> Option<
 // and, `ahead`, runs ahead of those due with it (`AHEAD`; a page's timer never). A page's, or a platform task of a
 // timeout — an XHR's `timeout`, an AbortSignal's — falls due later the first time by what the realm's `Date` stands ahead
 // of this clock by (agent_clock.rs `timer_times`), which its timeout is counted from, and runs no earlier on its realm's
-// clock than its timeout after it was set (`Timer::not_early`). A platform task of a source the event loop treats apart
+// clock than its timeout after it was set (`Timer::held`). A platform task of a source the event loop treats apart
 // is kept as one (`source`: 1 a crossing queue's turn, which neither, 2 a request's, 3 a response's, `BEHIND` those due
 // with it — `Source` — 4 a response to a fetch the parser began as it scanned ahead, behind them alike but in turn as of
 // the parse's beginning: Chrome and Firefox, whose preload scanners fetch a page's scripts as its bytes come, land an
@@ -1168,17 +1201,19 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     };
     let cid = realm_id(scope);
     let d = dom(scope);
-    let (not_early, lead) = if (timeout > 0.0 && source != Some(Source::Turn)) || !task {
-        let (at, lead) = crate::agent_clock::timer_times(d, cid, timeout);
-        ((timeout > 0.0).then_some((at, timeout)), lead)
+    let nesting = if task { 0 } else { d.arena.event_loop.task_nesting.unwrap_or(0) };
+    let timeout = if task { timeout } else { clamped(timeout, nesting) };
+    let held = timeout > 0.0 && source != Some(Source::Turn);
+    let (ready, lead) = if held || !task {
+        crate::agent_clock::timer_times(d, cid, timeout)
+    } else if source == Some(Source::Turn) {
+        (f64::INFINITY, 0.0)
     } else {
-        (None, 0.0)
+        (crate::agent_clock::queued_at(d, cid), 0.0)
     };
     let arena = &mut d.arena;
     let now = arena.event_loop.clock;
     let takes = if task { arena.takes_timers(cid) } else { arena.takes_page_timers(cid) };
-    let nesting = if task { 0 } else { arena.event_loop.task_nesting.unwrap_or(0) };
-    let timeout = if task { timeout } else { clamped(timeout, nesting) };
     let due = Some(now + timeout + lead).filter(|d| d.is_finite()).unwrap_or(f64::MAX);
     let period = repeats.then_some(timeout);
     let key = if task {
@@ -1199,7 +1234,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         let timers = &mut arena.enter(cid).timers;
         let nesting = if task { 0 } else { nesting + 1 };
         let behind = turn > IN_TURN;
-        timers.add(key, Timer { due, turn, seq, handler, args: list, period, nesting, not_early });
+        timers.add(key, Timer { due, turn, seq, handler, args: list, period, nesting, held, ready });
         if let Some(source) = source {
             timers.sources.insert(key, source);
         }
@@ -1244,7 +1279,7 @@ fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.timerNext(limit) -> `[handler, args, page]`: the calling realm's next timer, where it falls due by `limit` — taken
 // from the list, one that repeats to be scheduled again as its task ends (`timerTaskEnd`); undefined for none. The clock
 // is moved on to when it falls due (`move_clock`), and its realm's clock held on to the time it runs no earlier than
-// (`Timer::not_early`) — a repeating one's next counted from now. A page's (`page`) is the timer task
+// (`Timer::held`) — a repeating one's next counted from now. A page's (`page`) is the timer task
 // running from here, a platform task none. (A task a terminated handler never ended is ended here first.)
 fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     crate::csp::collect(scope);
@@ -1264,28 +1299,31 @@ fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let timers = &mut arena.enter(cid).timers;
     let run = due.max(now);
     let repeats = timers.by_key.get(&key).and_then(|t| t.period);
-    let (handler, list, nesting, not_early) = match repeats {
+    let (handler, list, nesting, held, ready) = match repeats {
         Some(_) => {
             let Some(t) = timers.by_key.get(&key) else { return };
             timers.repeating = Some((key, run));
-            (t.handler.clone(), t.args.clone(), Some(t.nesting), t.not_early)
+            (t.handler.clone(), t.args.clone(), Some(t.nesting), t.held, t.ready)
         }
         None => {
             let Some(t) = timers.by_key.remove(&key) else { return };
             arena.task_keys.realms.remove(&key);
-            (t.handler, t.args, (key > 0).then_some(t.nesting), t.not_early)
+            (t.handler, t.args, (key > 0).then_some(t.nesting), t.held, t.ready)
         }
     };
+    if let Some(by_ready) = &mut arena.enter(cid).timers.by_ready {
+        by_ready.remove(&(Due(ready), key));
+    }
     arena.event_loop.task_nesting = nesting;
     move_clock(scope, due);
     let d = dom(scope);
-    if let Some((at, timeout)) = not_early {
-        crate::agent_clock::hold(d, cid, at);
-        if repeats.is_some() {
-            let next = crate::agent_clock::timer_times(d, cid, timeout).0;
-            if let Some(t) = d.arena.timers_of(cid).and_then(|timers| timers.by_key.get_mut(&key)) {
-                t.not_early = Some((next, timeout));
-            }
+    if held {
+        crate::agent_clock::hold(d, cid, ready);
+    }
+    if let Some(timeout) = repeats {
+        let next = crate::agent_clock::timer_times(d, cid, clamped(timeout, nesting.unwrap_or(0))).0;
+        if let Some(t) = d.arena.timers_of(cid).and_then(|timers| timers.by_key.get_mut(&key)) {
+            t.ready = next;
         }
     }
     let handler = v8::Local::new(scope, handler);
@@ -1413,8 +1451,8 @@ fn agent_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // message's task is queued on the receiver's event loop (HTML "queue a global task" on the posted message task source of
 // the target's global), which runs the tasks of the page and its frames in the order they fall due, a frame's 40 ms timer
 // before the page's message from a worker sent at 45 — judged against the realm's own time (agent_clock.rs `own_now`), no
-// lift an earlier message put on its clock — those running first, at their own times, the queue waiting behind them one
-// timer's due at a time; then at once, its clock held at that time (`clockAtLeast`) until its virtual clock passes it. A
+// lift an earlier message put on its clock — nor was to run by then, by the time it was set for (`turn_due`) — those running
+// first, at their own times, the queue waiting behind them one timer's due at a time; then at once, its clock held at that time (`clockAtLeast`) until its virtual clock passes it. A
 // worker's 1 s computation answered the page ahead of the page's `setTimeout(…, 300)` and `(…, 600)`, its `Date` lifted
 // by it for good; and with two senders waiting, each saw the other's turn in the queue as a timer of the page's, or the
 // clock the other had lifted, and ran ahead of the page's timers. The virtual clock moves only to the realm's own due
@@ -1504,25 +1542,105 @@ fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     }
 }
 
-// Where a crossing at `when` is to wait for a task of the event loop's that falls due before its time on realm `cid`'s
-// own clock, or for another realm's crossing of an earlier time: the time to that task, or to the turn of that realm's
-// queue, at which a turn of the queue's is to be queued — none where it runs now.
+// Where a crossing at `when` is to wait for a task of the event loop's that is to run before it, or for another realm's
+// crossing of an earlier time: the time to that task, or to the turn of that realm's queue, at which a turn of the
+// queue's is to be queued — none where it runs now. A task is to run before it that was to run by `when` on the page's own
+// clock (`Timer::ready`), not that falls due by then on the virtual clock: that one has none of the scripts' time in it, and
+// a page at work for 80 ms as it had set its timers took its worker's message of 30 ms ahead of a zero timer, and of 120
+// ahead of a 100 ms one, by how fast the machine ran it (Chrome 159 and Firefox 162: each in its order).
 fn turn_due(d: &mut crate::dom::Dom, cid: i32, when: f64) -> Option<f64> {
     let now = d.arena.event_loop.clock;
     if let Some(turn) = d.arena.earlier_elsewhere(cid, when) {
         return Some(if turn > now { turn - now } else { 0.0 });
     }
-    let own = crate::agent_clock::own_now(d, cid) + crate::agent_clock::agent_shift_of(d, cid);
-    let ahead = if when > 0.0 { when - own } else { 0.0 };
-    if ahead <= 0.0 {
+    if when <= 0.0 {
         return None;
     }
-    d.arena.agent_first_task().map(|((Due(next), ..), _)| next).filter(|&next| next <= now + ahead).map(|next| next - now)
+    let own = crate::agent_clock::own_now(d, cid) + crate::agent_clock::agent_shift_of(d, cid);
+    if !bring_on_ready(d, own, when) {
+        return None;
+    }
+    let ((Due(next), ..), _) = d.arena.agent_first_task()?;
+    Some(if next > now { next - now } else { 0.0 })
+}
+// Whether a task of the event loop's was to run by `when`, its clock at `own`, both on the agent's `Date` scale: those
+// that were brought on, on the virtual clock, where waiting for them there would hold the crossing back past what is to
+// run after it. What is overdue runs now, all of it, in the order it was to — after 1.2 s of work a 1 s timer had its last
+// second to wait there, and a 500 ms one set as the work was done, an AbortSignal's, came before the answer of a service
+// worker that took no time. The first one to come, where a task that is to run after the crossing falls due sooner, runs as
+// much later as it has left. What was to run after the crossing keeps its time there: what the scripts took, real time,
+// moves none of that.
+fn bring_on_ready(d: &mut crate::dom::Dom, own: f64, when: f64) -> bool {
+    let realms: Vec<(i32, f64)> = if d.arena.page_alone() { vec![0] } else { d.arena.event_loop_realms() }
+        .into_iter()
+        .map(|realm| (realm, crate::agent_clock::agent_shift_of(d, realm)))
+        .collect();
+    if bring_on_overdue(d, &realms, own, when.min(own)) {
+        return true;
+    }
+    let mut first: Option<(f64, i64, i32)> = None;
+    for &(realm, shift) in &realms {
+        let Some((ready, key)) = d.arena.timers_of(realm).and_then(Timers::first_ready) else { continue };
+        if ready + shift <= first.map_or(when, |(earliest, ..)| earliest) {
+            first = Some((ready + shift, key, realm));
+        }
+    }
+    let Some((ready, key, realm)) = first else { return false };
+    let Some(((Due(next), .., next_key), next_realm)) = d.arena.agent_first_task() else { return false };
+    let next_ready = d.arena.timers_of(next_realm).and_then(|t| t.by_key.get(&next_key)).map_or(f64::INFINITY, |t| t.ready);
+    let due = next.min(d.arena.event_loop.clock + (ready - own).ceil());
+    if next_ready + crate::agent_clock::agent_shift_of(d, next_realm) > when {
+        if let Some(timers) = d.arena.timers_of(realm).filter(|t| t.by_key.get(&key).is_some_and(|t| t.due > due)) {
+            timers.set_due(key, due);
+            d.arena.event_loop.changed();
+        }
+    }
+    true
+}
+// Whether a task of `realms` (each with its shift to the agent's scale) was to run by `until`, no later than their clock
+// now, `own`. Those the virtual clock has not come to are due as long before now as they are overdue; and, for them to
+// take their places among the tasks due already, so is each of these — but no sooner than the one before it, as they are
+// in an order of their own: a message on a channel, a script's load, behind a zero timer set after it.
+fn bring_on_overdue(d: &mut crate::dom::Dom, realms: &[(i32, f64)], own: f64, until: f64) -> bool {
+    let now = d.arena.event_loop.clock;
+    let mut waits = false;
+    let mut late: Vec<(f64, i64, i32)> = Vec::new();
+    for &(realm, shift) in realms {
+        let Some(timers) = d.arena.timers_of(realm) else { continue };
+        timers.first_ready();
+        for &(Due(ready), key) in timers.by_ready.iter().flatten().take_while(|(Due(ready), _)| ready + shift <= until) {
+            waits = true;
+            if timers.by_key.get(&key).is_some_and(|t| t.due > now) {
+                late.push((ready + shift, key, realm));
+            }
+        }
+    }
+    if late.is_empty() {
+        return waits;
+    }
+    let mut due = Vec::new();
+    for &(realm, shift) in realms {
+        let Some(timers) = d.arena.timers_of(realm) else { continue };
+        due.extend(timers.order.iter().take_while(|(Due(due), ..)| *due <= now).filter_map(|&place| Some((place, timers.by_key.get(&place.3)?.ready + shift, realm))));
+    }
+    due.sort_unstable_by_key(|&(place, ..)| place);
+    let mut at = f64::NEG_INFINITY;
+    let placed = due.into_iter().map(|((.., key), ready, realm)| {
+        at = at.max(ready.min(own));
+        (at, key, realm)
+    });
+    for (ready, key, realm) in placed.chain(late) {
+        if let Some(timers) = d.arena.timers_of(realm) {
+            timers.set_due(key, now - (own - ready));
+        }
+    }
+    d.arena.event_loop.changed();
+    true
 }
 
 // __dom.crossingNext(turnEnds) -> the calling realm's crossing queue's next to run, now: its head's number, taken, the
-// realm's clock held at its time (agent_clock.rs `clockAtLeast`) — or 0 where a task of the event loop's falls due before
-// its time on the realm's own clock, or another realm's queue holds an earlier one, a turn of the queue's to be queued
+// realm's clock held at its time (agent_clock.rs `clockAtLeast`) — or 0 where a task of the event loop's is to run before
+// it (`turn_due`), or another realm's queue holds an earlier one, a turn of the queue's to be queued
 // (timers.js `runCrossings`) at the time to that task, or that queue's turn (`crossingTurnDelay`): due with it, after
 // those due with it — no other turn of a queue's one it waits for (`agent_first_task`): two realms' queues, each seeing
 // the other's turn due now, queued theirs again at one instant ever after. Undefined for an empty queue. `turnEnds`:
