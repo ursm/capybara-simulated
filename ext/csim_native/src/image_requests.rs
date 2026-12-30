@@ -28,8 +28,9 @@ enum State {
 
 // An image request (HTML): its number — what a response for it, and its task, find it by — its current URL ('' for none),
 // the pixel density of its source (a `2x` candidate's 2: what its natural size is divided by), its state, its image data,
-// the CORS mode the list of available images keeps that data under with its URL once it is complete (none for a `blob:`
-// URL's, whose bytes are its store's), and what its response came to, held for the task that applies it.
+// the CORS mode the list of available images keeps that data under with its URL once it is complete — a `blob:` one's too,
+// which so shows again once it is revoked (Firefox 162, and HTML, whose list no revocation empties; Chrome 159 fires `error`
+// for one asked for again) — and what its response came to, held for the task that applies it.
 #[derive(Clone)]
 struct Request {
     id: u32,
@@ -900,10 +901,6 @@ pub(crate) fn cors_state(crossorigin: Option<&str>) -> Mode {
         Some(_) => ANONYMOUS,
     }
 }
-// …and what the list has the element's image of `url` under: none for a `blob:` URL's, which the list keeps none of.
-fn list_key(arena: &RealmArena, id: NodeId, url: &str) -> Option<Mode> {
-    (!url.starts_with("blob:")).then(|| cors_mode(arena, id))
-}
 // The element's current request replaced by `request`, its pending one aborted and none pending: what it shows its
 // data, and the `decode()`s waiting on the one it replaces rejected (the current request changed), but those of the image
 // `request` has at hand, selected again: Chrome 159 and Firefox 162 resolve them, and reject those of the same URL still
@@ -1097,10 +1094,10 @@ fn take_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8:
     if reacting && arena.image(id).is_some_and(|r| r.current.url == url && r.current.state != State::Unavailable) {
         return keep_shown(scope, cid, id, density);
     }
-    let key = list_key(arena, id, &url);
-    let available = key.and_then(|mode| Some((mode, available(scope, cid, mode, &url, host)?)));
+    let mode = cors_mode(arena, id);
+    let available = available(scope, cid, mode, &url, host);
     let arena = crate::dom::realm(scope, cid);
-    let asked = (cid, cors_mode(arena, id));
+    let asked = (cid, mode);
     let r = arena.image_mut(id);
     // (…nor one the current request is coming from still — as HTML has it for one partially available, a resource here
     // being nothing until it is whole: a parsed image re-appended fetches it once)
@@ -1115,12 +1112,12 @@ fn take_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8:
         }
         return;
     }
-    if let Some((mode, data)) = available {
+    if let Some(data) = available {
         take_available(scope, cid, id, url, density, mode, data);
         return;
     }
     let mut request = r.make(url.clone(), density);
-    request.key = key;
+    request.key = Some(mode);
     request.asked = asked;
     request.reacting = reacting;
     let load = request.id;
@@ -1242,7 +1239,7 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
     if let (Some((source, density)), Some(doc)) = (reselected, crate::dom::node_document(scope, id)) {
         let arena = crate::dom::realm(scope, cid);
         let url = arena.parse_document_url(doc, &source).map(|u| u.href().to_owned());
-        let key = url.as_deref().and_then(|url| list_key(arena, id, url));
+        let key = Some(cors_mode(arena, id));
         if let (Some(url), Some(request)) = (url, arena.images.get_mut(&id).and_then(|r| r.request_mut(load))) {
             request.url = url;
             request.density = density;
@@ -1681,7 +1678,7 @@ fn selects_the_shown_again(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool
     let (Some(cid), Some(doc)) = (arena.get(id).map(|n| n.realm), crate::dom::node_document(scope, id)) else { return false };
     let Some((source, _)) = select_source(scope, cid, id) else { return false };
     let arena = crate::dom::realm(scope, cid);
-    arena.parse_document_url(doc, &source).is_some_and(|url| url.href() == shown && list_key(arena, id, &shown) == key)
+    arena.parse_document_url(doc, &source).is_some_and(|url| url.href() == shown && Some(cors_mode(arena, id)) == key)
 }
 // __dom.imageNaturalSize(img, vertical) -> its `naturalWidth`, `naturalHeight` (`image_natural_size`).
 fn natural_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

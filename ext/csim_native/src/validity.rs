@@ -258,7 +258,7 @@ impl RealmArena {
     // An `<input>`'s value, sanitized for its type as the `value` getter returns it (`input_value::sanitize`) — for the
     // types a constraint reads the value of (a colour is none of them).
     pub(crate) fn sanitized_value(&self, n: &NodeData, ty: &str) -> String {
-        crate::input_value::sanitize(ty, &self.raw_value(n), &crate::input_value::Attrs::of(n), &|v| v.to_string())
+        crate::input_value::sanitize(ty, &self.raw_value(n), &crate::input_value::Attrs::of(n), &|v, _| v.to_string())
     }
 
     // `id`'s custom validity becomes `flags`, with `message` its validation message, newlines normalized — none, and no

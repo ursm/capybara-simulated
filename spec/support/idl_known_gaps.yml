@@ -68,6 +68,7 @@ HTMLElement:
   - ontouchstart
   - scrollParent
 HTMLInputElement:
+  - alpha
   - webkitEntries
 Navigator:
   - adAuctionComponents

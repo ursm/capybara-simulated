@@ -314,4 +314,102 @@ RSpec.describe 'pointer gestures' do
     session.find('#ed').double_click
     expect(log.grep(/^(mousedown|mouseup|dblclick)\d/)).to eq(['mousedown1:', 'mouseup1:', 'mousedown2:', 'mouseup2:hello', 'dblclick2:hello'])
   end
+
+  # Where an event is, in an element's own space. Chrome 159 and Firefox 162, 2026-12-30.
+  describe 'coordinates' do
+    def session_of(body)
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body style=\"margin:0;height:3000px\">#{body}"]] })
+      session.visit '/'
+      session
+    end
+
+    # A mouse event's offset is a whole number wherever its target lies, a click's too, where CSSOM View says the distance
+    # from the padding edge; a pointer event's keeps its fraction.
+    it "are whole pixels in a mouse event's offset, and as they are in a pointer event's" do
+      session = session_of(<<~HTML)
+        <div id=a style="position:absolute;left:10.4px;top:7.7px;width:51px;height:33px">a</div>
+        <script>
+          window.log = {};
+          for (const type of ['pointerdown', 'mousedown', 'click']) a.addEventListener(type, (e) => { log[type] = [e.offsetX, e.offsetY]; });
+        </script>
+      HTML
+      session.find('#a').click
+      log = session.evaluate_script('log')
+      expect(log['pointerdown']).to match([be_within(0.02).of(24.6), be_within(0.02).of(16.3)])
+      expect(log.slice('mousedown', 'click')).to eq('mousedown' => [25, 16], 'click' => [25, 16])
+    end
+
+    # …and so are its `pageX` and `pageY` of a page scrolled by a fraction (Firefox's: Chrome's page is scrolled by whole pixels).
+    it "are whole pixels in a mouse event's page position, and as they are in a pointer event's" do
+      at = session_of('<div id=a>a</div>').evaluate_script(<<~JS)
+        (() => {
+          scrollTo(0, 10.6);
+          const at = [];
+          for (const type of ['pointermove', 'click', 'mousemove']) a.addEventListener(type, (e) => at.push([e.type, e.pageX, +e.pageY.toFixed(3)]));
+          a.dispatchEvent(new PointerEvent('pointermove', {clientX: 5, clientY: 120}));
+          a.dispatchEvent(new PointerEvent('click', {clientX: 5, clientY: 120}));
+          a.dispatchEvent(new MouseEvent('mousemove', {clientX: 5, clientY: 120}));
+          return at;
+        })()
+      JS
+      expect(at).to eq([['pointermove', 5, 130.6], ['click', 5, 131], ['mousemove', 5, 131]])
+    end
+
+    # The offset is told "ignoring the transforms that apply to the element and its ancestors" (CSSOM View), and goes on
+    # being told once the event has been dispatched, where the text gives the page's; an inline box in a scroller counts
+    # from the scroller's start, as far as it is scrolled.
+    it 'are those of the element before its transforms and its scrolling, after the event too' do
+      at = session_of(<<~HTML).evaluate_script(<<~JS)
+        <div id=t style="position:absolute;left:300px;top:100px;width:200px;height:100px;transform:scale(.5);border:4px solid;overflow:auto"><span id=sp>span</span><div style="height:300px"></div></div>
+        <div id=r style="position:absolute;left:0;top:0;width:100px;height:100px;transform:rotate(90deg)"></div>
+      HTML
+        (() => {
+          t.scrollTop = 20;
+          const at = (el, clientX, clientY) => {
+            const e = new MouseEvent('click', {clientX, clientY});
+            el.addEventListener('click', () => { at.during = [e.offsetX, e.offsetY]; }, {once: true});
+            el.dispatchEvent(e);
+            return [at.during, [e.offsetX, e.offsetY]];
+          };
+          return {scaled: at(t, 358, 139), inline: at(sp, 358, 139), text: at(sp.firstChild, 358, 139), turned: at(r, 90, 20)};
+        })()
+      JS
+      expect(at).to eq('scaled' => [[8, 20]] * 2, 'inline' => [[8, 40]] * 2, 'text' => [[8, 40]] * 2, 'turned' => [[20, 10]] * 2)
+    end
+
+    # The movement is a move's alone: "zero for all mouse events except `mousemove` and `pointermove`" (Pointer Lock); and a
+    # mouse event a script makes has a whole number of what it is given, where the text's is a double.
+    it "tell a move's movement, and no other event's" do
+      session = session_of(<<~HTML)
+        <div id=a style="position:absolute;left:10px;top:100px;width:50px;height:50px">a</div>
+        <div id=b style="position:absolute;left:210px;top:180px;width:50px;height:50px">b</div>
+        <script>
+          window.log = [];
+          for (const type of ['pointermove', 'mousemove', 'mouseover', 'mousedown', 'click'])
+            addEventListener(type, (e) => log.push([type, e.movementX, e.movementY]));
+        </script>
+      HTML
+      session.find('#a').hover
+      session.execute_script('log.length = 0')
+      session.find('#b').click
+      expect(session.evaluate_script('log')).to contain_exactly(
+        ['pointermove', 200, 80],
+        ['mouseover', 0, 0],
+        ['mousemove', 200, 80],
+        ['mousedown', 0, 0],
+        ['click', 0, 0]
+      )
+      expect(session.evaluate_script("(({movementX, movementY}) => [movementX, movementY])(new MouseEvent('mousemove', {movementX: 1.7, movementY: -2.7}))")).to eq([1, -2])
+    end
+
+    # An image button's entries are its click's offset, whole numbers.
+    it "are an image button's entries" do
+      session = session_of(<<~HTML)
+        <form><input type=image name=i id=i alt=i style="position:absolute;left:10.4px;top:20.7px;width:51px;height:33px"></form>
+        <script>document.forms[0].onsubmit = (e) => { e.preventDefault(); window.sent = [...new FormData(e.target, e.submitter)]; };</script>
+      HTML
+      session.find('#i').click
+      expect(session.evaluate_script('sent')).to eq([%w[i.x 25], %w[i.y 16]])
+    end
+  end
 end

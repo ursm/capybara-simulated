@@ -226,6 +226,8 @@ pub(crate) struct Attrs<'a> {
     pub(crate) step: Option<&'a str>,
     pub(crate) value: Option<&'a str>,
     pub(crate) multiple: bool,
+    // …a colour's: whether it is written in the Display P3 space (`colorspace`).
+    pub(crate) display_p3: bool,
 }
 impl<'a> Attrs<'a> {
     pub(crate) fn of(n: &'a NodeData) -> Attrs<'a> {
@@ -235,6 +237,7 @@ impl<'a> Attrs<'a> {
             step: n.plain_attr("step"),
             value: n.plain_attr("value"),
             multiple: n.plain_attr("multiple").is_some(),
+            display_p3: n.plain_attr("colorspace").is_some_and(|v| v.eq_ignore_ascii_case("display-p3")),
         }
     }
 }
@@ -242,9 +245,9 @@ impl<'a> Attrs<'a> {
 // The value sanitization algorithm of `ty` (§4.10.5.1.x) over `v`: newlines stripped from a line of text, a URL or an
 // e-mail address trimmed too and an address's domain made ASCII (IDNA), a number or a date that is no valid one
 // emptied, a datetime-local written in its normalized form, a range's value clamped into its range and snapped onto
-// its step, a colour (`colour`, the style engine's) as `#rrggbb`. Anything else is left as it is. Over UTF-16 code
+// its step, a colour (`colour`, the style engine's) as its `colorspace` has it. Anything else is left as it is. Over UTF-16 code
 // units, as a DOMString is: what is only stripped or trimmed keeps a lone surrogate it holds.
-pub(crate) fn sanitize_units(ty: &str, v: &[u16], attrs: &Attrs<'_>, colour: &dyn Fn(&str) -> String) -> Vec<u16> {
+pub(crate) fn sanitize_units(ty: &str, v: &[u16], attrs: &Attrs<'_>, colour: &dyn Fn(&str, &Attrs<'_>) -> String) -> Vec<u16> {
     let is_ws = |u: &u16| matches!(*u, 0x09 | 0x0A | 0x0C | 0x0D | 0x20);
     let trim = |u: &[u16]| -> Vec<u16> {
         let start = u.iter().position(|c| !is_ws(c)).unwrap_or(u.len());
@@ -276,7 +279,7 @@ pub(crate) fn sanitize_units(ty: &str, v: &[u16], attrs: &Attrs<'_>, colour: &dy
             match ty {
                 "number" => s.filter(|s| parse_float(s).is_some()).map_or_else(Vec::new, |s| units(s.to_string())),
                 "range" => units(to_js_string(range_value(s.unwrap_or(""), attrs))),
-                "color" => units(colour(&String::from_utf16_lossy(v))),
+                "color" => units(colour(&String::from_utf16_lossy(v), attrs)),
                 "date" | "month" | "week" | "time" => {
                     s.filter(|s| number_of(ty, s).is_some()).map_or_else(Vec::new, |s| units(s.to_string()))
                 }
@@ -287,7 +290,7 @@ pub(crate) fn sanitize_units(ty: &str, v: &[u16], attrs: &Attrs<'_>, colour: &dy
     }
 }
 // …over a string.
-pub(crate) fn sanitize(ty: &str, v: &str, attrs: &Attrs<'_>, colour: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn sanitize(ty: &str, v: &str, attrs: &Attrs<'_>, colour: &dyn Fn(&str, &Attrs<'_>) -> String) -> String {
     String::from_utf16_lossy(&sanitize_units(ty, &v.encode_utf16().collect::<Vec<_>>(), attrs, colour))
 }
 // An e-mail address with its domain (after the LAST `@`) converted to ASCII — `user@お.com` is `user@xn--t8j.com`, as a
@@ -422,7 +425,7 @@ impl crate::dom::RealmArena {
     // it, a checkbox's and a radio's `on` where it has none; a "value" mode type's live value — its attribute until
     // dirtied — sanitized for its type, but a number field the user typed into, whose value reads as it was typed where
     // it converts ("001.50", "1e2" — Chrome).
-    pub(crate) fn input_value(&self, n: &NodeData, ty: &str, colour: &dyn Fn(&str) -> String) -> Option<Text> {
+    pub(crate) fn input_value(&self, n: &NodeData, ty: &str, colour: &dyn Fn(&str, &Attrs<'_>) -> String) -> Option<Text> {
         let attr = |or: &str| n.plain_attr_text("value").unwrap_or_else(|| Text::Utf8(or.to_owned()));
         Some(match crate::input_types::value_mode(ty) {
             crate::input_types::MODE_FILENAME => return None,
@@ -440,19 +443,26 @@ impl crate::dom::RealmArena {
     }
 }
 
-pub(crate) const NO_ATTRS: Attrs<'static> = Attrs { min: None, max: None, step: None, value: None, multiple: false };
+pub(crate) const NO_ATTRS: Attrs<'static> = Attrs { min: None, max: None, step: None, value: None, multiple: false, display_p3: false };
 
-// A colour input's value for `v`: the colour the style engine parses it as, opaque sRGB `#rrggbb` — `#000000` for none.
-pub(crate) fn colour_value(engine: Option<&crate::style::StyleEngine>, arena: &crate::dom::RealmArena, v: &str) -> String {
-    let Some(c) = crate::style::parse_color(engine, arena, trim_ascii_ws(v), "") else { return "#000000".to_string() };
-    let [r, g, b, _] = *c.to_color_space(style::color::ColorSpace::Srgb).raw_components();
-    let hex = |x: f32| ((f64::from(x).clamp(0.0, 1.0) * 255.0 + 0.5).floor()) as u8;
-    format!("#{:02x}{:02x}{:02x}", hex(r), hex(g), hex(b))
+// A colour input's value for `v` (HTML "serialize a color well control color"): the colour the style engine parses it as,
+// black for none, opaque — `#rrggbb`, of sRGB in 8 bits a component, or in the Display P3 space as a `color()`, unrounded.
+pub(crate) fn colour_value(engine: Option<&crate::style::StyleEngine>, arena: &crate::dom::RealmArena, v: &str, attrs: &Attrs<'_>) -> String {
+    use style::color::{AbsoluteColor, ColorSpace};
+    use style_traits::ToCss;
+    let color = crate::style::parse_color(engine, arena, trim_ascii_ws(v), "").unwrap_or(AbsoluteColor::BLACK);
+    let space = if attrs.display_p3 { ColorSpace::DisplayP3 } else { ColorSpace::Srgb };
+    let [r, g, b, _] = *color.to_color_space(space).raw_components();
+    if attrs.display_p3 {
+        return AbsoluteColor::new(space, r, g, b, 1.0).to_css_string();
+    }
+    let [r, g, b] = [r, g, b].map(|x| (f64::from(x).clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 // __dom.inputSanitize(nid, type, value) -> the input's value sanitized as `type` (`sanitize`), by its attributes; a
-// colour by the style engine, opaque sRGB `#rrggbb`, `#000000` for no colour — and as `textarea`, a textarea's: its
-// newlines normalized (CR LF and CR a LF), as its `value` setter normalizes them.
+// colour by the style engine (`colour_value`) — and as `textarea`, a textarea's: its newlines normalized (CR LF and CR a
+// LF), as its `value` setter normalizes them.
 fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let id = crate::dom::nid_arg(scope, &args, 0);
@@ -461,7 +471,7 @@ fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let d = crate::dom::dom(scope);
     let arena: &crate::dom::RealmArena = d.arena.enter(cid);
     let engine = d.styles.get(&cid);
-    let colour = |v: &str| colour_value(engine, arena, v);
+    let colour = |v: &str, attrs: &Attrs<'_>| colour_value(engine, arena, v, attrs);
     let out = if ty == "textarea" {
         crate::validity::normalize_newlines(value.iter().copied())
     } else {
@@ -507,7 +517,7 @@ pub(crate) fn stepped(arena: &crate::dom::RealmArena, id: crate::dom::NodeId, ke
     use ValueKey::*;
     let n = arena.get(id)?;
     let (ty, a) = (n.input_type(), Attrs::of(n));
-    let value = String::from_utf16_lossy(&arena.input_value(n, ty, &|v| v.to_owned())?.into_units());
+    let value = String::from_utf16_lossy(&arena.input_value(n, ty, &|v, _| v.to_owned())?.into_units());
     let sign = match key {
         Up | PageUp => 1.0,
         Down | PageDown => -1.0,
@@ -572,7 +582,7 @@ fn value_in(scope: &mut v8::PinScope<'_, '_>, caller: i32, id: crate::dom::NodeI
     let cid = if d.arena.enter_known(cid).is_some() { cid } else { caller };
     let arena: &crate::dom::RealmArena = d.arena.enter(cid);
     let engine = d.styles.get(&cid);
-    let colour = |v: &str| colour_value(engine, arena, v);
+    let colour = |v: &str, attrs: &Attrs<'_>| colour_value(engine, arena, v, attrs);
     let n = arena.get(id)?;
     arena.input_value(n, n.input_type(), &colour)
 }
@@ -652,7 +662,7 @@ mod tests {
     use super::*;
 
     fn attrs<'a>(min: Option<&'a str>, max: Option<&'a str>, step: Option<&'a str>) -> Attrs<'a> {
-        Attrs { min, max, step, value: None, multiple: false }
+        Attrs { min, max, step, value: None, ..NO_ATTRS }
     }
 
     #[test]
@@ -685,7 +695,7 @@ mod tests {
     #[test]
     fn sanitizes() {
         let none = attrs(None, None, None);
-        let keep = |v: &str| v.to_string();
+        let keep = |v: &str, _: &Attrs<'_>| v.to_string();
         assert_eq!(sanitize("text", "a\r\nb", &none, &keep), "ab");
         assert_eq!(sanitize("email", " user@お.com ", &none, &keep), "user@xn--t8j.com");
         assert_eq!(sanitize("datetime-local", "2001-01-01 10:00:00", &none, &keep), "2001-01-01T10:00");

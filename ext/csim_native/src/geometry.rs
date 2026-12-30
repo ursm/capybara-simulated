@@ -815,6 +815,7 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     // it: the offsets are from there in Chrome and Firefox, whose `offsetParent` alone goes with them)
     let around = |p: NodeId| if position.is_absolutely_positioned() { flat_parent(arena, p) } else { render_parent(arena, p) };
     let mut at = spanned_columns(arena, id).or_else(|| flat_parent(arena, id));
+    let mut past_containing = false;
     while let Some(p) = at {
         let pn = arena.get(p)?;
         if pn.kind != crate::dom::NodeKind::Element {
@@ -826,9 +827,13 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         if hidden && box_style(arena, p).is_some_and(|s| s.get_box().clone_position() == Position::Fixed) && !contained(p) {
             return None;
         }
+        // (…past the one that contains a fixed box, hidden from it, the next as for any: Chrome's and Firefox's, where CSSOM
+        // View has a box in a fixed position containing block look for another of those alone, and so none)
+        let within_containing = fixed && !past_containing;
+        past_containing |= hidden && contains(p);
         // (…a fixed box's only the one that contains it: a positioned ancestor or the body inside that is passed)
         let cell = static_id && ["td", "th", "table"].iter().any(|t| pn.is_html_named(t)) && offset_origin(arena, p).is_some();
-        let qualifies = if fixed { contains(p) } else { is_body(arena, p) || positioned(arena, p) || contains(p) || cell };
+        let qualifies = if within_containing { contains(p) } else { is_body(arena, p) || positioned(arena, p) || contains(p) || cell };
         if !hidden && qualifies {
             return Some(p);
         }
@@ -1312,7 +1317,12 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     if is_boxless(arena, node, &style) || !takes_transforms(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = frame.of(arena, node, reference_box(arena, node, &style)?);
+    let rect = frame.of(arena, node, reference_box(arena, node, &style)?);
+    style_transform(b, rect, |origin| offset_transform(arena, node, &style, origin))
+}
+// …of a box styled `b` whose reference box is the rectangle given, `moved` the offset transform about the origin it is handed
+// (css-motion-1 §2.7), None for none.
+pub(crate) fn style_transform(b: &style::properties::style_structs::Box, [x, y, w, h]: [f64; 4], moved: impl FnOnce([f64; 2]) -> Option<M4>) -> Option<M4> {
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
@@ -1326,7 +1336,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     let origin = &b.transform_origin;
     let [ox, oy] = [resolve(&origin.horizontal, w), resolve(&origin.vertical, h)];
     let mut m = matrix(translate([0.0; 3]), &individual_transforms(b))?;
-    if let Some(moved) = offset_transform(arena, node, &style, [ox, oy]) {
+    if let Some(moved) = moved([ox, oy]) {
         m = multiply(&m, &moved);
     }
     let m = matrix(m, &b.transform.0)?;
@@ -1335,7 +1345,7 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
     }
     Some(about([x + ox, y + oy, f64::from(origin.depth.px())], &m))
 }
-// The offset transform of `node`, a box, about its transform's `origin` in its reference box (css-motion-1 §2.7).
+// The offset transform of `node`, a box, about its transform's `origin` in its reference box.
 fn offset_transform(arena: &RealmArena, node: NodeId, style: &ComputedValues, [ox, oy]: [f64; 2]) -> Option<M4> {
     if matches!(style.get_box().offset_path, style::values::generics::motion::GenericOffsetPath::None) {
         return None;
@@ -1687,17 +1697,19 @@ pub(crate) fn first_box_origin(arena: &RealmArena, id: NodeId) -> Option<[f64; 2
 // box has no area. Three corners is all an affine has room for, so the fourth lands at `p1 + p2 - p0` — a parallelogram
 // where the truth is a trapezoid — and the painter clips to the true quad (`paint_quad`).
 pub(crate) fn paint_transform(arena: &RealmArena, id: NodeId) -> Option<Option<[f64; 6]>> {
-    let m = transform_chain(arena, id)?;
+    transform_chain(arena, id).map(|m| drawn_affine(&m, || laid_out_box(arena, id)))
+}
+// …`m` as that affine, of the box `rect` gives.
+pub(crate) fn drawn_affine(m: &M4, rect: impl FnOnce() -> Option<[f64; 4]>) -> Option<[f64; 6]> {
     if m[3] == 0.0 && m[7] == 0.0 {
         let w = if m[15] == 0.0 { 1.0 } else { 1.0 / m[15] };
-        return Some(Some([m[0] * w, m[1] * w, m[4] * w, m[5] * w, m[12] * w, m[13] * w]));
+        return Some([m[0] * w, m[1] * w, m[4] * w, m[5] * w, m[12] * w, m[13] * w]);
     }
-    let Some([x, y, w, h]) = laid_out_box(arena, id).filter(|r| r[2] != 0.0 && r[3] != 0.0) else { return Some(None) };
-    let corners = (project(&m, x, y), project(&m, x + w, y), project(&m, x, y + h));
-    let (Some(p0), Some(p1), Some(p2)) = corners else { return Some(None) };
+    let [x, y, w, h] = rect().filter(|r| r[2] != 0.0 && r[3] != 0.0)?;
+    let [p0, p1, p2] = [project(m, x, y)?, project(m, x + w, y)?, project(m, x, y + h)?];
     let [a, b] = [(p1[0] - p0[0]) / w, (p1[1] - p0[1]) / w];
     let [c, d] = [(p2[0] - p0[0]) / h, (p2[1] - p0[1]) / h];
-    Some(Some([a, b, c, d, p0[0] - a * x - c * y, p0[1] - b * x - d * y]))
+    Some([a, b, c, d, p0[0] - a * x - c * y, p0[1] - b * x - d * y])
 }
 // …and the true QUAD a projected box covers, its corners clockwise from the top left — for the painter to clip that
 // parallelogram to. None where the map is affine (the quad is exactly what the matrix draws) or a corner has no image.
@@ -2493,7 +2505,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "renderedBox", rendered_box_op);
     register(scope, ns, "scrollSize", scroll_size_op);
     register(scope, ns, "laidOutScrollSize", laid_out_scroll_size_op);
-    register(scope, ns, "paddingEdgeOrigin", padding_edge_origin_op);
+    register(scope, ns, "paddingEdgeOffset", padding_edge_offset_op);
     register(scope, ns, "clientBox", client_box_op);
     register(scope, ns, "cssZoom", css_zoom_op);
     register(scope, ns, "frameViewport", frame_viewport_op);
@@ -2508,8 +2520,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // (`rendered_box`), and its scrollable overflow region's size (`scroll_size`) as `scrollWidth` / `scrollHeight` report it,
 // in its own coordinate space (`zoom_of`) — written to the Float64Array `out`. laidOutScrollSize(nid, out): that region as
 // laid out, zoomed, as the viewport's pixels are — what a full-page screenshot is as tall as.
-// paddingEdgeOrigin(nid, out): its padding edge's corner, `[x, y]`, where `renderedBox` puts its border box — what a mouse
-// event's offset is measured from.
 fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, rendered_box);
 }
@@ -2519,15 +2529,35 @@ fn scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn laid_out_scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, |arena, id| scroll_size(arena, id).map(|[w, h, ..]| [w, h]));
 }
-fn padding_edge_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, |arena, id| {
-        let [x, y, ..] = rendered_box(arena, id)?;
-        // (…past its borders, laid out as they are — none for a box-less one, a non-replaced inline one: `client_box`)
-        let style = box_style(arena, id)?;
-        let bordered = !(is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style));
-        let e = if bordered { declared_edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
-        Some([x + crate::walk::js_round(e[7]), y + crate::walk::js_round(e[4])])
+// __dom.paddingEdgeOffset(nid, out, x, y, content): where the viewport point (`x`, `y`) is, written to `out`, from the corner of the padding edge of
+// `nid`'s box, carried back through the transforms that turn both — a mouse event's offset (CSSOM View: "ignoring the transforms
+// that apply to the element and its ancestors") — of `content` in the box, which scrolls with it, from where that has carried the
+// corner (Chrome 159, Firefox 162). Whether there is one: not of an element with no box, nor of one drawn at no
+// size, which nothing maps back to.
+fn padding_edge_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let point = [2, 3].map(|i| args.get(i).number_value(scope).unwrap_or(f64::NAN));
+    let content = args.get(4).is_true();
+    let cid = crate::dom::realm_id(scope);
+    let offset = crate::dom::nid_arg(scope, &args, 0).and_then(|id| {
+        of_element(scope, cid, id, |arena, id| {
+            let [left, top, ..] = laid_out_box(arena, id)?;
+            // (…past its borders, laid out as they are — none for a box-less one, a non-replaced inline one: `client_box`)
+            let style = box_style(arena, id)?;
+            let bordered = !(is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style));
+            let e = if bordered { declared_edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
+            let [x, y] = match transform_chain(arena, id) {
+                Some(m) => project(&inverse_homography(&m)?, point[0], point[1])?,
+                None => point,
+            };
+            // (…the root's scrolling the viewport's, which has moved its box)
+            let [across, down] = arena.get(id).filter(|_| content && arena.layout_root != Some(id)).map_or([0.0; 2], |n| n.scroll);
+            Some([x - left - crate::walk::js_round(e[7]) + across, y - top - crate::walk::js_round(e[4]) + down])
+        })
     });
+    if let Some(offset) = offset {
+        crate::dom::write_f64s(args.get(1), &offset);
+    }
+    rv.set_bool(offset.is_some());
 }
 // The content area's `[width, height]` of `id`'s box, None for none, as the layout sized it, in its own coordinate space
 // (`observed_sizes`) — a non-replaced inline's, an image rendering its alt text, its fragments' bounding box less its
@@ -2541,7 +2571,7 @@ pub(crate) fn content_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     })
 }
 // What `read` measures of `id` in realm `cid` — a graphics element's as svg_geometry.rs `measured` has it.
-fn of_element<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, read: fn(&RealmArena, NodeId) -> R) -> R {
+fn of_element<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, read: impl Fn(&RealmArena, NodeId) -> R) -> R {
     if !crate::dom::realm(scope, cid).get(id).is_some_and(crate::svg_geometry::is_svg) {
         return read(crate::dom::realm(scope, cid), id);
     }

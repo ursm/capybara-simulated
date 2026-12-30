@@ -1776,7 +1776,12 @@ module Capybara
         c.attach('@moduleFetchTake', ->(r) {
           RuntimeShared.safe_call {
             answer = @browser.module_fetch_take(r)
-            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], r['type'], r['plan']) : answer
+            next answer unless answer.is_a?(Hash)
+
+            # (…its response's referrer policy its fetch options' from here on: HTML "fetch a single module script", "if
+            # referrerPolicy is not the empty string, set options's referrer policy to referrerPolicy")
+            plan = answer[:policy] ? Native.subresource_plan_under(r['plan'].to_i, answer[:policy]) : r['plan'].to_i
+            [*module_record(realm, answer[:source], answer[:base], r['type'], plan), plan]
           }
         })
         c.attach('@moduleRecord', ->(source, base, type, plan, inline) {

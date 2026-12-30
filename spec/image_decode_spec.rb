@@ -546,4 +546,38 @@ RSpec.describe 'image decode' do
     JS
     expect(got).to eq(['load 100', 'error'])
   end
+
+  # An image the document has loaded from a blob: URL is in its list of available images as any is, so an `<img>` of the URL
+  # shows it once the URL is revoked too: HTML, and Firefox 162 throughout. Chrome 159 fires `error`, but for one whose `src`
+  # was set before the revocation, which both show.
+  it 'shows an image it has loaded from a blob: URL again once that is revoked' do
+    session = simulated_session(app).tap {|s| s.visit '/' }
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const canvas = document.createElement('canvas');
+      canvas.width = 3;
+      const ev = (img) => new Promise((r) => { img.onload = () => r(img.naturalWidth); img.onerror = () => r('error'); });
+      const loaded = async (blob) => {
+        const img = new Image(), url = URL.createObjectURL(blob), shown = ev(img);
+        img.src = url;
+        await shown;
+        return [url, img];
+      };
+      canvas.toBlob(async (blob) => {
+        const [first] = await loaded(blob), before = new Image();
+        before.src = first;
+        URL.revokeObjectURL(first);
+        const got = [await ev(before)];
+        const [second, img] = await loaded(blob);
+        URL.revokeObjectURL(second);
+        const after = new Image();
+        after.src = second;
+        got.push(await ev(after));
+        img.src = second;
+        got.push(await ev(img));
+        done(got);
+      });
+    JS
+    expect(got).to eq([3, 3, 3])
+  end
 end

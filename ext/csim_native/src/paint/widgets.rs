@@ -249,7 +249,8 @@ impl Painter<'_> {
             Kind::Range | Kind::Progress | Kind::Meter => self.paint_bar(el, s, kind, piece.content_edge().rect, accent, faint, unit),
             Kind::Color => {
                 let Some(node) = self.arena.get(el) else { return };
-                let value = crate::input_value::colour_value(Some(&*self.engine), self.arena, &self.arena.raw_value(node));
+                // (…opaque sRGB, whatever `colorspace` its value is written in)
+                let value = crate::input_value::colour_value(Some(&*self.engine), self.arena, &self.arena.raw_value(node), &crate::input_value::NO_ATTRS);
                 let hex = |k: usize| value.get(1 + 2 * k..3 + 2 * k).and_then(|c| u8::from_str_radix(c, 16).ok()).unwrap_or(0);
                 // (…its swatch in a wrapper's padding inside its own)
                 let swatch = piece.content_edge().inset([4.0 * unit, 2.0 * unit, 4.0 * unit, 2.0 * unit]);

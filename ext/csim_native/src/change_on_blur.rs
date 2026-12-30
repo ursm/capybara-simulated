@@ -24,7 +24,7 @@ impl RealmArena {
     // Its value as the `value` getter reads it: a `<textarea>`'s API value, an `<input>`'s by its type (`input_value`).
     fn change_value(&self, n: &NodeData) -> Vec<u16> {
         if n.is_html_named("input") {
-            self.input_value(n, n.input_type(), &str::to_owned).map_or_else(Vec::new, crate::dom::Text::into_units)
+            self.input_value(n, n.input_type(), &|v, _| v.to_owned()).map_or_else(Vec::new, crate::dom::Text::into_units)
         } else {
             self.raw_value_units(n)
         }

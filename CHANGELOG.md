@@ -80,6 +80,11 @@
 
 ### Styles
 
+- An element taken out of the page and put elsewhere begins its CSS animations again and ends its transitions, as in a browser;
+  they went on. `moveBefore()` keeps them.
+- `::backdrop` is the box its own `inset`, `width`, `height`, margins, padding and borders make, drawn and clicked there, transformed
+  and with its corners rounded; it always covered the viewport.
+- `getAnimations({pseudoElement: '::before'})`.
 - **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
   (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.
 - A `@container` condition with a feature no browser knows holds for nothing, `not (…)` of one too.
@@ -112,6 +117,15 @@
 
 ### Input
 
+- **`offsetX` and `offsetY` of a click or any mouse event are whole numbers**, as in Chrome and Firefox, where the target lies at a
+  fraction of a pixel, and so are its `pageX`, `pageY` and an `<input type="image">`'s coordinates. They are in the element's own
+  space, its transforms undone, and go on being so after the event.
+- `movementX` and `movementY` of a `pointermove` and a `mousemove`; both were 0.
+- `<input type="color">` has the `colorspace` attribute, as HTML and Firefox have it: the value is a `color(display-p3 …)` in the
+  Display P3 space, which Chrome 159 has not. `HTMLInputElement` has no `alpha`, as neither browser has one.
+- `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with
+  a `DataError`. The Blob of a `web` format has its type with the prefix, and `ClipboardItem.supports()` takes no type with
+  parameters or capitals.
 - **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
   gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
   frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
@@ -173,6 +187,8 @@
 
 ### Network
 
+- What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
+  sheet asks for.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
   `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
   had come in the Resource Timing timeline.
@@ -239,6 +255,7 @@
 
 ### Images
 
+- An image a page has loaded from a `blob:` URL is shown again by an `<img>` of that URL after `URL.revokeObjectURL()`.
 - **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
   `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is

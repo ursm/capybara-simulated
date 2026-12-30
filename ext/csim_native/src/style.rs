@@ -2456,10 +2456,10 @@ impl StyleEngine {
         animated.filter_map(|(property, ..)| values.get(property).cloned()).collect()
     }
 
-    // What `getAnimations()` reports: the relevant animations targeting `node` itself (not its pseudo-elements) — with
-    // `subtree`, those targeting its pseudo-elements and its descendants too, in its own tree — a shadow tree's are its
+    // What `getAnimations()` reports: the relevant animations targeting `of` itself — an element, not its pseudo-elements, or
+    // the one of them named — with `subtree`, those targeting an element's pseudo-elements and its descendants too, in its own tree — a shadow tree's are its
     // shadow root's, not its host's document's ("the relevant animations for a subtree") — in composite order.
-    pub(crate) fn relevant_animations(&self, arena: &RealmArena, node: NodeId, subtree: bool) -> Vec<waapi::AnimationId> {
+    pub(crate) fn relevant_animations(&self, arena: &RealmArena, of: &waapi::Target, subtree: bool) -> Vec<waapi::AnimationId> {
         let order = |a, b| tree_order(arena, a, b);
         let within = |root: NodeId, node: NodeId| {
             let mut cur = Some(node);
@@ -2473,10 +2473,10 @@ impl StyleEngine {
         };
         // (…none of a pseudo-element gone with the view transition whose tree it was in: Chrome and Firefox)
         let gone = |t: &waapi::Target| t.pseudo.as_ref().is_some_and(|pseudo| in_view_transition(pseudo) && backing_box(arena, t.node, pseudo).is_none());
-        if subtree {
-            self.web_animations.relevant_animations(|t| within(node, t.node) && !gone(t), &order)
+        if subtree && of.pseudo.is_none() {
+            self.web_animations.relevant_animations(|t| within(of.node, t.node) && !gone(t), &order)
         } else {
-            self.web_animations.relevant_animations(|t| t.node == node && t.pseudo.is_none(), &order)
+            self.web_animations.relevant_animations(|t| t == of && !gone(t), &order)
         }
     }
 
@@ -3303,7 +3303,7 @@ impl StyleEngine {
         // (…a style given anew, an element's moved in the document, compared with none before it: what an animation of it no
         // rule names there goes by, which no task of the traversal's tells)
         let unlisted = |owner: &waapi::Target| target_style(arena, &self.lazy_styles, owner).is_some_and(|style| !style.get_ui().specifies_animations());
-        let mut unstyled: Vec<waapi::AnimationId> = model
+        let unstyled: Vec<waapi::AnimationId> = model
             .css_by_owner
             .iter()
             .filter(|id| {
@@ -3311,13 +3311,37 @@ impl StyleEngine {
                 !self.rendered_unanimated(arena, owner) || css.animation().is_some() && unlisted(owner)
             })
             .collect();
-        // (…target by target, their promises rejected in that order: Chrome and Firefox)
+        self.cancel_css(arena, unstyled);
+    }
+    // The subtree of `root` was taken out of its tree: the CSS animations and transitions its elements own end there, whether
+    // or not it is put back before a style is next asked for — which starts them anew. (…Chrome and Firefox: css-transitions-1
+    // §3 has an element "no longer in the document" cancel them, and css-animations-1 one that is not rendered) The driver's
+    // own: they end as of `now`, so that a transition whose end passed as the page was busy is over, and says so.
+    pub(crate) fn removed(&mut self, arena: &RealmArena, root: NodeId, now: f64) {
+        let model = &mut self.web_animations;
+        if model.css_by_owner.is_empty() && model.completed_transitions.is_empty() {
+            return;
+        }
+        let left = arena.shadow_including_elements(root, |_| true);
+        for node in &left {
+            model.completed_transitions.remove(node);
+        }
+        if left.iter().any(|&node| model.css_by_owner.has_node(node)) {
+            model.set_timeline_time(now);
+            let ended = left.iter().flat_map(|&node| model.css_by_owner.of_node(node)).collect();
+            self.cancel_css(arena, ended);
+        }
+    }
+    // `ids`, whose owners are rendered no more, ended — target by target, their promises rejected in that order (Chrome and
+    // Firefox).
+    fn cancel_css(&mut self, arena: &RealmArena, mut ids: Vec<waapi::AnimationId>) {
+        let model = &self.web_animations;
         let owner = |id: &waapi::AnimationId| model.animations[id].css.as_ref().and_then(|css| css.owner.as_ref());
-        unstyled.sort_by(|x, y| {
+        ids.sort_by(|x, y| {
             let place = |id| owner(id).map(|owner| (tree_path(arena, owner.node), model.pseudo_rank(&owner.pseudo)));
             place(x).cmp(&place(y)).then_with(|| model.composite_order(*x, *y, &|a, b| tree_order(arena, a, b)))
         });
-        for id in unstyled {
+        for id in ids {
             self.web_animations.unrendered(id);
         }
     }
@@ -3572,7 +3596,9 @@ impl StyleEngine {
                 }
             }
             let rank: rustc_hash::FxHashMap<waapi::AnimationId, usize> = ordered.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
-            let keys: Vec<_> = events.iter().map(|e| (e.scheduled, e.animation, e.class, e.node.is_none())).collect();
+            let ended = |id| events.iter().rev().find(|e| e.animation == id && e.node.is_some()).is_some_and(|e| e.kind.ends_with("end"));
+            let step = |e: &AnimationEvent| crate::animation_ops::event_step(e.kind, e.node.is_none(), || ended(e.animation));
+            let keys: Vec<_> = events.iter().map(|e| (e.scheduled, e.animation, e.class, step(e))).collect();
             let mut slots: Vec<Option<AnimationEvent>> = events.into_iter().map(Some).collect();
             events = crate::animation_ops::event_order(&keys, &rank).into_iter().filter_map(|i| slots[i].take()).collect();
         }
@@ -4165,7 +4191,8 @@ impl StyleEngine {
     }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)
+        let style = self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)?;
+        Some(crate::anchors::computed_values(self, style))
     }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:

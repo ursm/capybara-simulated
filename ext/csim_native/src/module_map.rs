@@ -33,10 +33,11 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //                                     its answer as it lands — its request's URL, module type and integrity metadata
 //                                     the entry's, its Resource Timing entry timed from `started` on the page's clock and
 //                                     filed as the consumer kind `initiator` — made a record: `[record, requests, base
-//                                     URL, script id]` — the
+//                                     URL, script id, plan]` — the
 //                                     record's number, its requests `[specifier, type, …]` (`type` its `type` import
 //                                     attribute, null for none), the response's URL, the id its code's stack frames name it
-//                                     by (none: a synthetic one) — or a parse error `[name, message, filename, lineno]`,
+//                                     by (none: a synthetic one), its fetch options as its response's referrer policy left
+//                                     them — or a parse error `[name, message, filename, lineno]`,
 //                                     null for none (a network error, a MIME type no module of its type is, an integrity
 //                                     mismatch) — or how many milliseconds later it lands (a controlling worker let it
 //                                     through to a server that took time); the record naming the referring script of
@@ -45,7 +46,7 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //                                     (csp.rs `csp_hash_check`), null for none
 //   H_MODULE_RECORD (source, base URL, type, plan, inline)
 //                                     a module script's source the engine has made a record, answered as `H_MODULE_TAKE`
-//                                     answers: an `inline` one's, or a `data:` or `blob:` URL's text
+//                                     answers but for the plan: an `inline` one's, or a `data:` or `blob:` URL's text
 pub(crate) const H_MODULE_START: u32 = 34;
 pub(crate) const H_MODULE_TAKE: u32 = 35;
 pub(crate) const H_MODULE_RECORD: u32 = 36;
@@ -675,21 +676,23 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, options: 
 
 // A module script of what the host answered making a record of one of `ty` (`H_MODULE_TAKE`) — its parse error where that
 // is what it answered, a JavaScript one's requests as its record has them — None for none.
-fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Global<v8::Value>>, ty: ModuleType, url: &str, options: Options) -> Option<Script> {
+fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Global<v8::Value>>, ty: ModuleType, url: &str, mut options: Options) -> Option<Script> {
     let answer = answer.map(|a| v8::Local::new(scope, a))?;
     let answer = v8::Local::<v8::Array>::try_from(answer).ok()?;
     let first = answer.get_index(scope, 0)?;
-    let script = |record, parse_error, base: String, requests| Script { record, parse_error, base, requests, options: options.clone(), resolved: None, linked: false };
     if !first.is_number() {
         let name = first.to_rust_string_lossy(scope);
         let message = answer.get_index(scope, 1).map(|m| m.to_rust_string_lossy(scope)).unwrap_or_default();
         let filename = answer.get_index(scope, 2).filter(|f| f.is_string()).map(|f| f.to_rust_string_lossy(scope));
         let lineno = answer.get_index(scope, 3).filter(|l| l.is_number()).and_then(|l| l.int32_value(scope));
         let error = Rethrow { name, message, filename, lineno, once: None }.kept();
-        return Some(script(0, Some(error), url.to_owned(), Vec::new()));
+        return Some(Script { record: 0, parse_error: Some(error), base: url.to_owned(), requests: Vec::new(), options, resolved: None, linked: false });
     }
     let record = first.uint32_value(scope).unwrap_or(0);
     let base = answer.get_index(scope, 2).filter(|b| b.is_string()).map_or_else(|| url.to_owned(), |b| b.to_rust_string_lossy(scope));
+    if let Some(plan) = answer.get_index(scope, 4).filter(|p| p.is_uint32()).and_then(|p| p.uint32_value(scope)) {
+        options.plan = plan;
+    }
     // (…its code's script id, the referring script a frame of it is: `activeScript`)
     if let Some(id) = answer.get_index(scope, 3).filter(|i| i.is_int32()).and_then(|i| i.int32_value(scope))
         && let Some(map) = map_of(scope, cid)
@@ -711,7 +714,7 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
         }
         _ => Vec::new(),
     };
-    Some(script(record, None, base, requests))
+    Some(Script { record, parse_error: None, base, requests, options, resolved: None, linked: false })
 }
 
 // The graph `gid` gone on with — as far as the event loop's clock has come (`sync`: every fetch it waits on taken now,

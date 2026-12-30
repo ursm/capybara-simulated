@@ -43,6 +43,20 @@ RSpec.describe 'offsets' do
     expect(got).to eq([['r6', 2, 0, 5, 5], ['r6', 5, 5, 5, 5], ['r7', 8, 5, 5, 5]])
   end
 
+  # …and where what contains a fixed box is in a shadow tree it is slotted through, the next box round it is, as for any other,
+  # where CSSOM View's answer is null: "The element is in a fixed position containing block, and ancestor is a containing block
+  # for fixed-positioned descendants" is all that one hidden from it leaves (Chrome 159, Firefox 162, 2026-12-30).
+  it 'finds the box round a fixed one contained in a shadow tree it is not in' do
+    got = offsets(
+      '<div id="cont" style="position:relative"><div id="host"><div id="fx" style="position:fixed;width:5px;height:5px"></div></div></div>',
+      <<~JS
+        document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<div style="transform:translate(10px,10px)"><div style="position:fixed;padding:45px 0 0 85px"><slot></slot></div></div>';
+        return show(document.getElementById('fx'));
+      JS
+    )
+    expect(got).to eq(['cont', 85, 45, 5, 5])
+  end
+
   # What CSSOM View reads off an element is in its own coordinate space, its zoom undone (CSS Viewport 1 §5): under `zoom: 2`
   # a 50px box with 5px padding and a 1px border is 62 to `offsetWidth`, 60 to `clientWidth` and `scrollWidth`, 8 from its
   # offsetParent's padding edge, 50px to `getComputedStyle` — and 124 to `getBoundingClientRect`, which is in the

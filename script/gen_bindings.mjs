@@ -245,7 +245,10 @@ const INTERFACES = [
   ['html', 'HTMLFormElement', { install: true }],
   ['html', 'HTMLInputElement', {
     install: true,
-    omitMembers: { webkitEntries: 'the Entries API\'s file system entries are not implemented' }
+    omitMembers: {
+      alpha: 'neither Chrome nor Firefox has it (2026-12-30)',
+      webkitEntries: 'the Entries API\'s file system entries are not implemented'
+    }
   }],
   ['html', 'HTMLCanvasElement', {
     install: true,

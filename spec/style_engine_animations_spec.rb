@@ -1155,4 +1155,54 @@ RSpec.describe 'style engine animations', engine_global: true do
     drain(s, 8)
     expect(s.evaluate_script('window.ended && window.ended.animation && window.ended.animation.transitionProperty')).to eq('opacity')
   end
+
+  # An element taken out of the document has its CSS animations and transitions canceled, put back at once or not: the animation
+  # begins again, the transition is over (css-animations-1 §4, css-transitions-1 §3). `moveBefore()` keeps them, and a
+  # script's own animation goes on. Chrome 159 and Firefox 162.
+  it 'ends the CSS animation and transition of an element inserted elsewhere, and keeps those of one moved' do
+    session = page(<<~HTML, '.a{animation:fade 100s linear} .t{transition:margin-left 100s linear -50s} .t.on{margin-left:100px}')
+      <div id=one><div id=a class=a>a</div><div id=t class=t>t</div></div><div id=two></div>
+    HTML
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const opacity = () => getComputedStyle(a).opacity, margin = () => getComputedStyle(t).marginLeft;
+        const [animation] = a.getAnimations();
+        animation.currentTime = 90000;
+        margin();
+        t.classList.add('on');
+        const got = [opacity(), margin()];
+        two.moveBefore(a, null);
+        two.moveBefore(t, null);
+        got.push(a.getAnimations()[0] === animation, opacity(), margin());
+        const scripted = t.animate({opacity: [0, 1]}, 100000);
+        one.append(a, t);
+        got.push(a.getAnimations()[0] === animation, opacity(), margin(), scripted.playState);
+        return got;
+      })()
+    JS
+    expect(got).to eq(['0.1', '50px', true, '0.1', '50px', false, '1', '100px', 'running'])
+  end
+
+  # …after the events it had come to: its end is told ahead of the `cancel` (Chrome 159, Firefox 162).
+  it "tells an animation's end before its cancel, where the end has its element removed" do
+    session = page('<div id=a></div>', '.on{animation:fade .1s}')
+    session.execute_script(<<~JS)
+      window.told = [];
+      a.className = 'on';
+      const [animation] = a.getAnimations();
+      a.addEventListener('animationend', () => told.push('animationend'));
+      animation.oncancel = () => told.push('cancel');
+      animation.finished.then(() => a.remove());
+    JS
+    drain(session, 8)
+    expect(session.evaluate_script('told')).to eq(%w[animationend cancel])
+  end
+
+  # `getAnimations({pseudoElement})` is the pseudo-element's alone (Web Animations; Firefox 162 — Chrome 159 takes no such
+  # member).
+  it "lists a pseudo-element's animations by its name" do
+    session = page('<div id=a></div>', '#a{animation:fade 100s} #a::before{content:"x";animation:widen 100s}')
+    names = ->(options) { session.evaluate_script("a.getAnimations(#{options}).map((x) => x.animationName)") }
+    expect([names.(''), names.("{pseudoElement: '::before'}"), names.("{pseudoElement: '::after'}")]).to eq([['fade'], ['widen'], []])
+  end
 end

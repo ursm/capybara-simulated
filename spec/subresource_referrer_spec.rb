@@ -373,4 +373,46 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
     session.visit '/e'
     expect(referers.slice('/e.css', '/e.js')).to eq('/e.css' => nil, '/e.js' => 'http://www.example.com/')
   end
+
+  # …and a module's imports under the policy its own response sets (HTML "fetch a single module script"), an `import()`
+  # of it too, one of another origin's whatever its CORS headers show of it.
+  it "is referred under the policy of the module that imports it" do
+    referers = {}
+    app = lambda do |env|
+      path = env['PATH_INFO']
+      referers[path] = env['HTTP_REFERER']
+      next [200, {'content-type' => 'text/html'}, ['<!doctype html><script type=module src=/m.js></script><script type=module src=http://other.example/o.js></script>']] if path == '/'
+
+      headers = {'content-type' => 'text/javascript', 'access-control-allow-origin' => '*'}
+      headers['referrer-policy'] = {'/m.js' => 'no-referrer', '/o.js' => 'origin'}[path] if %w[/m.js /o.js].include?(path)
+      [200, headers, [{'/m.js' => "import './m1.js'; import('./m2.js')", '/o.js' => "import './o1.js'", '/m1.js' => "import './m3.js'"}[path] || '1']]
+    end
+    session = simulated_session(app)
+    session.visit '/'
+    session.evaluate_script('1')
+    expect(referers.except('/')).to eq(
+      '/m.js'  => 'http://www.example.com/',
+      '/o.js'  => 'http://www.example.com/',
+      '/m1.js' => nil,
+      '/m2.js' => nil,
+      '/m3.js' => nil,
+      '/o1.js' => 'http://other.example/'
+    )
+  end
+
+  # …and what a style sheet of another origin asks for, under the sheet's.
+  it "is referred under the policy of a cross-origin style sheet's response" do
+    referers = {}
+    app = lambda do |env|
+      path = env['PATH_INFO']
+      referers[path] = env['HTTP_REFERER']
+      next [200, {'content-type' => 'text/html'}, ['<!doctype html><link rel=stylesheet crossorigin href=http://other.example/a.css>']] if path == '/'
+
+      [200, {'content-type' => 'text/css', 'access-control-allow-origin' => '*', 'referrer-policy' => 'origin'}, [path == '/a.css' ? '@import "/b.css";' : 'p {}']]
+    end
+    session = simulated_session(app)
+    session.visit '/'
+    session.evaluate_script('1')
+    expect(referers['/b.css']).to eq('http://other.example/')
+  end
 end

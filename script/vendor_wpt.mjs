@@ -517,6 +517,31 @@ const SUPPORT_FILES = [
   // idlharness: without it every `idlharness.*` test loads, generates NO subtests, and completes green — the IDL
   // surface, the one thing those files test, measured by nothing. Its parser is ALIASED_FILES' WebIDLParser.js.
   'resources/idlharness.js',
+  // …and the helpers tests load by absolute path from a tree we don't vendor, or not whole: without its own a test throws
+  // as it starts, or reports no subtest at all.
+  'compat/green-ref.html',
+  'cors/support.js',
+  'css/css-easing/testcommon.js',
+  'css/css-pseudo/support/highlights.css',
+  'css/css-scroll-snap/support/common.js',
+  'css/cssom-view/support/scroll-behavior.js',
+  'css/support/color-testcommon.js',
+  'fetch/compression-dictionary/resources/compression-dictionary-util.sub.js',
+  'fullscreen/trusted-click.js',
+  'html/semantics/scripting-1/the-script-element/resources/bom-utf-16be.js',
+  'html/semantics/scripting-1/the-script-element/resources/bom-utf-16le.js',
+  'html/semantics/scripting-1/the-script-element/resources/bom-utf-8.js',
+  'html/semantics/scripting-1/the-script-element/resources/load-error-events-helpers.js',
+  'html/semantics/scripting-1/the-script-element/resources/load-error-events.py',
+  'page-visibility/resources/window_state_context.js',
+  'permissions-policy/resources/permissions-policy-clipboard-read.html',
+  'permissions-policy/resources/permissions-policy-clipboard-write.html',
+  'permissions-policy/resources/permissions-policy.js',
+  'resources/SVGAnimationTestCase-testharness.js',
+  'resources/accesskey.js',
+  'resources/out-of-scope-test.js',
+  'svg/linking/scripted/testcommon.js',
+  'visual-viewport/viewport_support.js',
   'resources/blank.html',               // what the <object> / <embed> tests navigate theirs to; …
   'html/semantics/embedded-content/resources/common.js',        // the lazy loading tests' promises
   'html/semantics/embedded-content/resources/should-load.html', // …and what they load, or are not to
@@ -592,6 +617,24 @@ const SUPPORT_FILES = [
 const ALIASED_FILES = {
   'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js'
 };
+
+// Tests upstream has corrected since the pin — what each asserted there is what it, the spec's text and both engines have
+// left — taken at the commit that is here, and at the pin's once that is as new. (…each a file of a vendored tree)
+const CORRECTED_AT = '378208ebc46feee452369329e2c06599f1d27ac8';   // web-platform-tests/wpt @ 2026-12-18
+const CORRECTED_FILES = [
+  'clipboard-apis/clipboard-item.https.html',
+  'css/css-flexbox/percentage-heights-013.html',
+  'css/css-shadow/part/pseudo-elements-after-part.html',
+  'dom/events/scrolling/scroll-cross-origin-iframes.html',
+  'dom/events/scrolling/wheel-event-transactions-target-removal.html',
+  'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html',
+  'html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-mouse-behavior.html',
+  'html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html',
+  'html/semantics/forms/the-select-element/customizable-select/select-mouse-behavior.html',
+  'html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html',
+  'html/semantics/popovers/popover-top-layer-nesting-hints.html',
+  'web-animations/animation-model/keyframe-effects/effect-value-iteration-composite-operation.html'
+];
 
 const CONCURRENCY = 24;
 
@@ -800,6 +843,7 @@ async function main() {
     await mkdir(dirname(dest), { recursive: true });
     await writeFile(dest, await fetchRaw(sha, from));
   }
+  await pool(CORRECTED_FILES.filter((p) => paths.includes(p)), CONCURRENCY, (p) => vendorPath(CORRECTED_AT, p));
   if (skipped) console.error(`  ${skipped} reftest/unused files fetched and dropped (harness-only trees)`);
 
   // Fixtures a vendored in-scope test imports by a FIXED relative name that is ABSENT from the WPT
@@ -821,6 +865,7 @@ async function main() {
       `\nharness-only trees: ${HARNESS_ONLY_TREES.join(', ')}` +
       `\nselected-file trees: ${Object.keys(SELECTED_FILES).join(', ')}` +
       `\nsupport: ${SUPPORT_TREES.join(', ')}, resources/testharness.js, ${SUPPORT_FILES.join(', ')}` +
+      `\ncorrected (at ${CORRECTED_AT}): ${CORRECTED_FILES.join(', ')}` +
       `\naliased: ${Object.entries(ALIASED_FILES).map(([served, from]) => `${served} (${from})`).join(', ')}\n`
   );
   console.error(`Done. Pinned SHA written to spec/wpt/WPT_VERSION.`);

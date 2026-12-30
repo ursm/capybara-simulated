@@ -18,6 +18,7 @@ mod anchors;
 mod audio;
 mod autofocus;
 mod av1;
+mod backdrops;
 mod bidi;
 mod blob_data;
 mod blob_registry;
@@ -496,6 +497,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // The request a service worker's fetch event is made of, the host's (sw_request.rs).
     native.define_module_function("content_decoded", magnus::function!(content_coding::decoded_for_ruby, 2))?;
     native.define_module_function("sw_request", magnus::function!(sw_request::sw_request_for_ruby, 1))?;
+    native.define_module_function("subresource_plan_under", magnus::function!(subresource_plan::plan_under_for_ruby, 2))?;
     native.define_module_function("subresource_plan_fields", magnus::function!(subresource_plan::fields_for_ruby, 1))?;
     service_worker::define(native, ruby)?;
     // A session's service worker registrations (sw_registry.rs).

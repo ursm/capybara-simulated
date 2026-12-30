@@ -9275,7 +9275,7 @@ module Capybara
       # module type and integrity metadata, when it began on the page's clock, `started`, and the consumer kind its
       # Resource Timing entry is filed as, `initiator`): what came in — `{source:, base:}`, the module's source bytes and
       # its base URL (its response's URL), its Resource Timing entry noted (`take_module_rt`, timed from its beginning to
-      # `now` on the page's clock) — where the engine finds it may be the module (`RuntimeShared.module_response?`: its integrity
+      # `now` on the page's clock), and the referrer policy its response sets, nil for none — where the engine finds it may be the module (`RuntimeShared.module_response?`: its integrity
       # matched, its MIME type its type's); nil where none came in, or none it may be — or, a controlling worker letting it
       # through to a server that takes time, how many milliseconds later it lands (`module_passthrough`).
       def module_fetch_take(r)
@@ -9313,7 +9313,7 @@ module Capybara
           note_module_fetch(url, answer: answer, times: [:page, r['started'].to_f, over], kind: kind, leg: leg)
           return nil if answer['blocked']
 
-          source, content_type = answer['bytes'], answer['contentType']
+          source, content_type, headers = answer['bytes'], answer['contentType'], answer['headers']
           base = answer['url'].to_s.empty? ? url : answer['url'].to_s
         else
           # (…timed on the page's clock, as a classic script's — from its beginning to its landing, or, a fetch made for it
@@ -9327,7 +9327,8 @@ module Capybara
           # (…its bytes, where its text was decoded by a charset: a module script's are UTF-8 whatever its Content-Type,
           # its element or its document says — HTML "fetch a single module script", WPT module/charset-01, -03)
           source = raw || text
-          content_type = meta&.dig('headers', 'content-type')
+          headers = meta&.fetch('headers', nil)
+          content_type = headers&.fetch('content-type', nil)
           base = meta&.[]('url').to_s.empty? ? url : meta['url']
         end
         return nil unless source
@@ -9336,7 +9337,7 @@ module Capybara
         return nil unless RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
 
         note_module_source_map(url, source)
-        {source: source, base: base}
+        {source: source, base: base, policy: referrer_policy_header(headers)}
       end
       # …and a font's download (CSS Font Loading "load()", font_files.rs): made now — a slot as a script's, its server's
       # sleeps counted in it — and taken as it lands, the face's file `{path, meta}` (`web_font_fetch`); answered at

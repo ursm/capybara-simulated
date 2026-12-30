@@ -270,6 +270,9 @@ impl<T: Copy + PartialEq> ByTarget<T> {
     pub(crate) fn has_node(&self, node: NodeId) -> bool {
         self.0.contains_key(&node)
     }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         self.0.values().flat_map(|of_node| of_node.values().flatten().copied())
     }
@@ -1246,8 +1249,9 @@ impl Animations {
             return Err(AnimationError::InvalidState);
         }
         let original = self.animations[&id].pending_playback_rate;
-        let rate = self.effective_playback_rate(id);
-        self.animations.get_mut(&id).unwrap().pending_playback_rate = Some(-rate);
+        // (…a rate of 0 staying 0, not the -0 a page would read of it)
+        let rate = 0.0 - self.effective_playback_rate(id);
+        self.animations.get_mut(&id).unwrap().pending_playback_rate = Some(rate);
         let played = self.play(id, true);
         if played.is_err() {
             self.animations.get_mut(&id).unwrap().pending_playback_rate = original;
@@ -1582,7 +1586,8 @@ impl Animations {
     }
 
     // Is animation `id` one `getAnimations()` reports (§5.3 "relevant")? Not idle, and current or in effect: before its
-    // active interval going forwards (after it going backwards), in it, or filling.
+    // active interval going forwards (after it going backwards), in it, or filling — by its playback rate, not one that is
+    // pending yet.
     pub(crate) fn relevant(&self, id: AnimationId) -> bool {
         if self.play_state(id) == PlayState::Idle {
             return false;
@@ -1593,12 +1598,11 @@ impl Animations {
         if self.inactive && a.start_time.is_some() && timing.local_time.is_none() {
             return true;
         }
-        let backwards = self.effective_playback_rate(id) < 0.0;
         timing.progress.is_some()
             || match timing.phase {
                 Phase::Active => true,
-                Phase::Before => !backwards,
-                Phase::After => backwards,
+                Phase::Before => a.playback_rate > 0.0,
+                Phase::After => a.playback_rate < 0.0,
                 Phase::Idle => false,
             }
     }

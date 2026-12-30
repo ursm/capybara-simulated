@@ -175,23 +175,27 @@ fn key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     }
 }
 
-// __dom.clipboardWriteKeys(types) -> the keys `write()`'s representations of `types` (a web custom format's "web "
-// and its own) are held under, in order — a NotAllowedError for a type no page may write, or whose key an earlier one
-// has already (a clipboard holding a Blob per type cannot keep both; Chrome refuses a Blob whose type is not its
-// key's).
+// __dom.clipboardWriteKeys(types, blobTypes) -> the keys `write()`'s representations, of an item's `types`, are held under, in
+// order — a NotAllowedError for a type no page may write, one whose key an earlier one has already (a clipboard holding a
+// Blob per type cannot keep both), or one whose Blob is of another type (Chrome 159, Firefox 162) — a web custom format's
+// with the "web " or without.
 fn write_keys_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let types = strings(scope, args.get(0));
+    let blob_types = strings(scope, args.get(1));
+    let whole = |ty: &str| crate::mime::parse(ty).map(|mime| (mime.essence.clone(), crate::mime::serialize(&mime)));
     let mut keys: Vec<String> = Vec::with_capacity(types.len());
-    for ty in &types {
+    for (ty, blob_type) in types.iter().zip(&blob_types) {
+        let blob_type = blob_type.strip_prefix(WEB).filter(|_| ty.starts_with(WEB)).unwrap_or(blob_type);
         let refused = match key(ty) {
             None => "not supported on write",
+            Some(_) if !whole(blob_type).is_some_and(|(essence, whole)| [essence.as_str(), whole.as_str()].contains(&ty.strip_prefix(WEB).unwrap_or(ty))) => "does not match the type of its Blob",
             Some(k) if keys.contains(&k) => "is given more than once",
             Some(k) => {
                 keys.push(k);
                 continue;
             }
         };
-        let words = format!("Failed to execute 'write' on 'Clipboard': Type {} {refused}.", if ty.is_empty() { "(none)" } else { ty });
+        let words = format!("Failed to execute 'write' on 'Clipboard': Type {ty} {refused}.");
         return crate::clone::throw_named(scope, "NotAllowedError", &words);
     }
     rv.set(strings_value(scope, &keys));
@@ -209,9 +213,9 @@ fn files_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 }
 
 // __dom.clipboardWrite(partition, entries): the session's clipboard holds `entries` — `[type, bytes, …]`, each's bytes a
-// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on. A NotAllowedError for an image that is none
-// (§7.3.3: "If sanitization was attempted and was not successfully completed"; Chrome and Firefox refuse it too, each
-// with an error of its own: w3c/clipboard-apis#235), the clipboard as it was.
+// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on. A DataError for an image that is none (Chrome 159
+// and Firefox 162, where §7.3.3 has a NotAllowedError "If sanitization was attempted and was not successfully completed":
+// w3c/clipboard-apis#235), the clipboard as it was.
 fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition(scope, &args);
     let mut entries = Vec::new();
@@ -221,7 +225,7 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             let ty = list.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
             let Some(bytes) = list.get_index(scope, k + 1).map_or_else(|| Some(Vec::new()), |v| crate::blob_data::bytes_arg(scope, v)) else { return };
             if ty == "image/png" && !matches!(crate::image_decode::decode(&bytes, None), crate::image_decode::Decoded::Bitmap(b) if !b.rgba.is_empty()) {
-                return crate::clone::throw_named(scope, "NotAllowedError", "Failed to execute 'write' on 'Clipboard': Failed to decode the image/png data.");
+                return crate::clone::throw_named(scope, "DataError", "Failed to execute 'write' on 'Clipboard': Failed to decode the image/png data.");
             }
             entries.push((ty, bytes));
             k += 2;

@@ -56,42 +56,9 @@
   }
 
   // ---- cancelable-when-passive --------------------------------------------
-  // A trusted wheel / touchstart / touchmove event is cancelable iff some
-  // listener on its propagation path is NON-passive. (The spec marks the event
-  // non-cancelable for the whole dispatch when a passive listener would
-  // otherwise be defeated; these tests register exactly one listener, so
-  // "is there a non-passive listener on the path?" is exact.) The event ctor
-  // never derives this — we must compute it and pass `cancelable` in.
-  function listHasNonPassive(list) {
-    return !!(list && list.some(function (e) { return !e.passive; }));
-  }
-  function chainHasNonPassive(target, type) {
-    // (…along the composed event path the UA's event takes — through a slot and its shadow root to the host — and
-    // the window, where it reaches the document)
-    var path = W.RustyRacer.steps.composedPathOf(target);
-    for (var i = 0; i < path.length; i++) {
-      if (listHasNonPassive(W.RustyRacer.steps.listenersFor(path[i], type))) return true;
-    }
-    var top = path[path.length - 1];
-    return !!(top && top.nodeType === 9 && top === D() && listHasNonPassive(W.RustyRacer.steps.windowListenersFor(type)));
-  }
+  // A trusted touchstart / touchmove event is cancelable iff some listener on its propagation path is NON-passive, which
+  // the event's constructor never derives: the driver says (dispatch.js `heardCancelably`), and `cancelable` is passed in.
 
-  // ---- target resolution without layout -----------------------------------
-  // BFS the tree for the first element carrying a listener of `type`. This is
-  // how a "viewport"-origin gesture finds its target: the test attaches its one
-  // listener to a known element (div/body/document) or the window.
-  function elementWithListenerFor(type) {
-    var root = D() && D().documentElement;
-    if (!root) return null;
-    var stack = [root], guard = 0;
-    while (stack.length && guard++ < 200000) {
-      var el = stack.pop();
-      if (W.RustyRacer.steps.listenersFor(el, type).length) return el;
-      var kids = el.children;
-      if (kids) for (var i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
-    }
-    return null;
-  }
   function scroller() {
     var d = D();
     return (d && (d.scrollingElement || d.documentElement || d.body)) || d || null;
@@ -112,7 +79,7 @@
 
   function fireTouch(target, type) {
     if (!target) return;
-    var c = chainHasNonPassive(target, type);
+    var c = W.RustyRacer.steps.heardCancelably(target, type);
     var pt = new W.Touch({ identifier: 0, target: target, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0 });
     var live = (type === 'touchend') ? [] : [pt];
     dispatch(target, new W.TouchEvent(type, {
@@ -121,25 +88,18 @@
     }));
   }
 
-  function nodeWithListenerFor(type) {
-    var el = elementWithListenerFor(type);
-    if (el) return el;
-    var d = D();
-    if (d && W.RustyRacer.steps.listenersFor(d, type).length) return d;  // listener on document
-    return null;
-  }
-  function fireWheelOn(target, dx, dy) {
-    // An explicit origin element wins; otherwise dispatch on the node (element
-    // OR document) actually listening for wheel/mousewheel; else the scroller
-    // (whose bubbling event reaches document/window listeners).
-    var t = target || nodeWithListenerFor('wheel') || nodeWithListenerFor('mousewheel') || scroller();
-    if (!t) return;
-    var init = { bubbles: true, composed: true, deltaX: dx || 0, deltaY: dy || 0 };
-    dispatch(t, new W.WheelEvent('wheel', Object.assign({ cancelable: chainHasNonPassive(t, 'wheel') }, init)));
-    // Legacy `mousewheel` — fire unconditionally; tests register {once} so a
-    // non-matching extra dispatch is harmless, and it removes the "does this
-    // engine fire mousewheel?" ambiguity for the mousewheel variants.
-    dispatch(t, new W.WheelEvent('mousewheel', Object.assign({ cancelable: chainHasNonPassive(t, 'mousewheel') }, init)));
+  // WebDriver's in-view centre point of an element, which an action's offset from it is from.
+  function centreOf(element) { return W.RustyRacer.steps.pointerCentre(element); }
+
+  // A wheel turned at a point — an element origin's from its centre — the driver's own gesture (bridge.entry.js
+  // `wheelAction`): the event at what is there, and the scroll it makes. The legacy `mousewheel` beside it, as Chrome fires
+  // it, for the tests of that.
+  var lastWheel = null;
+  function wheelAction(a) {
+    var from = a.origin && a.origin.nodeType ? centreOf(a.origin) : { x: 0, y: 0 };
+    var x = from.x + (a.x || 0), y = from.y + (a.y || 0), goesOn = lastWheel !== null && lastWheel.x === x && lastWheel.y === y;
+    lastWheel = { x: x, y: y };
+    W.RustyRacer.steps.wheelAction(x, y, a.dx || 0, a.dy || 0, keysHeld(), ['wheel', 'mousewheel'], goesOn);
   }
 
   // A mouse pointer's action — a move, a press, a release (`phase`: 1, 2, 4) at what is at the pointer — the driver's own
@@ -160,14 +120,14 @@
 
   // ---- action replay -------------------------------------------------------
   function performAction(state, a) {
-    var p, t;
+    var p;
     switch (a.kind) {
       case 'pointerMove':
         p = state[a.pointer];
         if (a.origin && typeof a.origin === 'object' && a.origin.nodeType) {
           // (…an element origin: the offset from its centre — the element itself the target)
-          var box = a.origin.getBoundingClientRect();
-          p.x = box.left + box.width / 2 + (a.x || 0); p.y = box.top + box.height / 2 + (a.y || 0);
+          var centre = centreOf(a.origin);
+          p.x = centre.x + (a.x || 0); p.y = centre.y + (a.y || 0);
           // (…what is at that point inside it, in its shadow tree too — not retargeted: the event is, as it climbs; the
           // element itself where what is there is not inside it)
           p.target = W.RustyRacer.steps.pointerTargetAt ? W.RustyRacer.steps.pointerTargetAt(a.origin, p.x, p.y) : a.origin;
@@ -198,8 +158,7 @@
         p.down = false;
         break;
       case 'scroll':
-        t = (a.origin && a.origin.nodeType) ? a.origin : null;
-        fireWheelOn(t, a.dx, a.dy);
+        wheelAction(a);
         break;
       case 'keyDown':
         W.RustyRacer.steps.keyAction(true, a.key);
@@ -218,6 +177,7 @@
   async function action_sequence(actions) {
     if (D().readyState !== 'complete') await new Promise(function (resolve) { W.addEventListener('load', resolve, { once: true }); });
     W.RustyRacer.steps.keyRelease();   // each chain starts with no keys depressed
+    lastWheel = null;   // …and turns its wheel anew
     var state = Object.create(null);
     for (var i = 0; i < actions.length; i++) {
       var a = actions[i];
@@ -297,10 +257,10 @@
       // driver's own gesture (`mouseAction`), trusted, its activation the click's dispatch's. (testdriver-vendor.js
       // replaces this with the driver's `clickResolve`, which scrolls the element into view first.)
       var t = element || (D() && D().body);
-      var box = t.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
-      mouseAction(1, t, x, y, 0);
-      mouseAction(2, t, x, y, 0);
-      mouseAction(4, t, x, y, 0);
+      var at = centreOf(t);
+      mouseAction(1, t, at.x, at.y, 0);
+      mouseAction(2, t, at.x, at.y, 0);
+      mouseAction(4, t, at.x, at.y, 0);
       return settled();
     },
     // Gestures/state we can't meaningfully back — resolve so awaiting tests proceed.

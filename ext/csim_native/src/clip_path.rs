@@ -281,6 +281,10 @@ pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x:
     }
     rounded_edge(arena, id, s, Reference::StrokeBox).is_some_and(|curve| outside(arena, id, &curve, x, y))
 }
+// …or `p` outside the curve of the border box `rect` of a box of style `s`, in the space it is placed in.
+pub(crate) fn off_corner(s: &ComputedValues, rect: [f64; 4], p: [f64; 2]) -> bool {
+    rounds_corners(s) && !Shape::rounded(rect, border_radii(s, rect)).holds(p, true)
+}
 // …or outside the curve of the edge it clips what overflows it at (`rounded_clip`).
 pub(crate) fn clips_corner(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     box_style(arena, id).and_then(|s| clip_curve(arena, id, &s)).is_some_and(|curve| outside(arena, id, &curve, x, y))
