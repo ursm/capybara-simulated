@@ -122,6 +122,24 @@ RSpec.describe 'an XMLHttpRequest for a body its server takes its time over' do
     end
   end
 
+  # XHR "handle response end-of-body": what came since the last was told of has a `progress`, and no `readystatechange`, of its own…
+  context 'whose last part comes soon after the one before' do
+    let(:parts) { ['a', 0.2, 'b', 0.02, 'c'] }
+
+    it 'tells of it by a progress alone' do
+      expect(told[..-2].map {|row| row[1, 2] }).to eq([[2, ''], [3, 'a'], ['progress', 1], [3, 'ab'], ['progress', 2], ['progress', 3], [4, 'abc'], ['load']])
+    end
+
+    # …and nothing where it was cut short.
+    context 'ahead of its Content-Length' do
+      let(:headers) { {'content-length' => '40'} }
+
+      it 'tells of it by none' do
+        expect(told[..-2].map {|row| row[1, 2] }).to eq([[2, ''], [3, 'a'], ['progress', 1], [3, 'ab'], ['progress', 2], [4, ''], ['error']])
+      end
+    end
+  end
+
   # (…XHR's "text response" has what the bytes so far decode to, a cut character a U+FFFD: neither engine)
   context 'in parts that cut a character' do
     let(:parts) { ["a\xE3\x81", 0.2, "\x82", 0.2, "\xE3"] }
