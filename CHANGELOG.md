@@ -34,6 +34,8 @@
   `primitiveUnits="objectBoundingBox"` draw what browsers draw; a `feDisplacementMap` by the page's own pixels does nothing.
 - A `<clipPath>` with a clipped child among several, one on a shape with markers or a `<foreignObject>`, and a basic shape on an SVG
   element (of its stroke box) clip where browsers do.
+- **`image.svg#id` shows the part of an SVG image its URL names**: a `<view>`'s, an `svgView(…)`'s or `#xywh=…`'s, with what `:target`
+  styles in it. The fragment did nothing.
 - A mask on an inline box shows the blocks in it, which it hid.
 - `currentScale` and `currentTranslate` magnify and pan an `<svg>`, in its elements' boxes and in where a click lands too.
 - An SVG `<pattern>` of an enormous tile no longer ends the process.

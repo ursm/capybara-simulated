@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use resvg::usvg;
 use web_atoms::ns;
 
-use crate::dom::{NaturalSize, NodeData, NodeId, NodeKind, RealmArena};
+use crate::dom::{DocumentTarget, NaturalSize, NodeData, NodeId, NodeKind, RealmArena};
 use crate::font_faces::{FaceRecord, FaceSource};
 use crate::image_decode::{decode, fits, svg_natural_size, unpremultiplied, Bitmap, Decoded};
 use crate::sheet_owners::{associates_sheet, pi_attributes, style_is_css};
@@ -21,12 +21,15 @@ use crate::style::{Screen, StyleEngine};
 use crate::svg_geometry as geometry;
 use crate::svg_lengths::Lengths;
 use crate::svg_paint::{rendered, Document, Picture, Shown};
+use crate::svg_view::View;
 use crate::walk::FaceKey;
 
 // An SVG image's document, and the picture last drawn of it: at which size, in px, and in how many pixels.
 pub(crate) struct Vector {
     pub(crate) source: String,
     pub(crate) natural: NaturalSize,
+    // …as the fragment of its URL asks for it to be shown.
+    view: View,
     drawn: Mutex<Option<([f64; 2], [u32; 2], Arc<Bitmap>)>>,
 }
 // The most pixels such a picture has as it is shown: one drawn larger — behind the whole of a tall page — is enlarged from
@@ -34,7 +37,20 @@ pub(crate) struct Vector {
 const MOST_RENDERED: f64 = (1u32 << 24) as f64;
 impl Vector {
     pub(crate) fn of(source: String, natural: NaturalSize) -> Arc<Vector> {
-        Arc::new(Vector { source, natural, drawn: Mutex::default() })
+        Arc::new(Vector { source, natural, view: View::default(), drawn: Mutex::default() })
+    }
+    // …as the URL `url` has it shown: none for one that is what it is already.
+    pub(crate) fn viewed(&self, url: &str) -> Option<Arc<Vector>> {
+        let fragment = url.split_once('#').map_or("", |(_, fragment)| fragment);
+        if fragment.is_empty() && self.view.is_whole() {
+            return None;
+        }
+        let document = parsed(&self.source)?;
+        let view = View::of(document.root_element(), natural_size(&document, &View::default()), fragment);
+        if view == self.view {
+            return None;
+        }
+        Some(Arc::new(Vector { source: self.source.clone(), natural: natural_size(&document, &view), view, drawn: Mutex::default() }))
     }
     // Drawn at `size` px, `scale` pixels each, sharp however it is scaled — of `MOST_RENDERED` pixels at the most, or as many as
     // its own size where that has more, its bitmap saying how many: None for one of no area, or that the renderer cannot take.
@@ -115,7 +131,8 @@ impl Vector {
     fn styled(&self, size: [f64; 2], fit: Option<&str>) -> Option<Styled> {
         let document = parsed(&self.source)?;
         let root = document.root_element();
-        if root.attribute("viewBox").is_some_and(geometry::view_box_empty) {
+        let view_box = self.view.view_box.as_deref();
+        if view_box.or_else(|| root.attribute("viewBox")).is_some_and(geometry::view_box_empty) {
             return None;
         }
         // (…in place of the root's own attributes; and the size of its content box, whatever its style sheets say of it: Chrome and
@@ -126,11 +143,17 @@ impl Vector {
         if self.natural.view_box.is_none() {
             let own = [self.natural.width.unwrap_or(w), self.natural.height.unwrap_or(h)];
             given.push(("viewBox", format!("0 0 {} {}", own[0], own[1])));
+        } else {
+            given.extend(view_box.map(|view_box| ("viewBox", view_box.to_owned())));
         }
-        if let Some(fit) = if self.natural.view_box.is_none() { Some("none") } else { fit } {
+        if let Some(fit) = if self.natural.view_box.is_none() { Some("none") } else { fit.or(self.view.fit.as_deref()) } {
             given.push(("preserveAspectRatio", fit.to_owned()));
         }
-        contained(|| Some(Styled::of(&document, &given, size)))
+        contained(|| {
+            let mut styled = Styled::of(&document, &given, size);
+            styled.show(&self.view, size);
+            Some(styled)
+        })
     }
 }
 // What the renderer draws of an SVG image with no CSS box in it.
@@ -145,10 +168,10 @@ impl Drawing {
         contained(|| crate::svg_paint::tree(&self.0.text, &images, &[]))
     }
 }
-// The natural size of an SVG image.
-pub(crate) fn natural_size(doc: &roxmltree::Document<'_>) -> NaturalSize {
+// The natural size of an SVG image, shown as `view` has it.
+pub(crate) fn natural_size(doc: &roxmltree::Document<'_>, view: &View) -> NaturalSize {
     let root = doc.root_element();
-    let of = |lengths: &Lengths| svg_natural_size(|name| root.attribute(name), lengths);
+    let of = |lengths: &Lengths| svg_natural_size(|name| view.view_box.as_deref().filter(|_| name == "viewBox").or_else(|| root.attribute(name)), lengths);
     // (…one in units of its font, which its style sheets may set, with it styled)
     let relative = |name: &str| root.attribute(name).is_some_and(|v| ["em", "ex", "ch", "cap", "ic", "lh"].iter().any(|unit| v.to_ascii_lowercase().contains(unit)));
     if !relative("width") && !relative("height") {
@@ -208,6 +231,19 @@ impl Styled {
         let ids: Vec<u32> = found.sheets.iter().map(|source| arena.sheets.make(&lock, source, false).0).collect();
         engine.set_sheets(doc, &ids.iter().filter_map(|&id| arena.sheets.get(id)).collect::<Vec<_>>());
         Styled { arena, engine, root, foreign: found.foreign, faces: None }
+    }
+    // Shown at `size` px as `view` transforms it, the element it names its document's target.
+    fn show(&mut self, view: &View, [w, h]: [f64; 2]) {
+        let Styled { arena, root, .. } = self;
+        if let Some(transform) = view.transform {
+            let user = arena.get(*root).map_or(geometry::IDENTITY, |n| geometry::viewbox_map(n, w, h).0);
+            let shown = geometry::invert(&user).map(|back| geometry::then(&geometry::then(&user, &transform), &back));
+            arena.svg_views.insert(*root, shown.unwrap_or(geometry::IDENTITY));
+        }
+        if let (Some(target), Some(doc)) = (&view.target, arena.realm_document(arena.cur())) {
+            let named = std::iter::once(*root).chain(crate::focus::descendants(arena, *root)).find(|&id| arena.get(id).is_some_and(|n| n.get_attr("id") == Some(target)));
+            arena.target = Some(DocumentTarget { doc, fragments: vec![target.clone()], element: named, tries: false, adopted_out: false });
+        }
     }
     // Its viewport units those of a viewport of `size`, its media queries still of its own.
     pub(crate) fn size_viewport_units(&mut self, size: [f64; 2]) {
@@ -312,7 +348,7 @@ fn contained<R>(draw: impl FnOnce() -> Option<R>) -> Option<R> {
 // The image a URL holds itself.
 fn holding(href: &str) -> Option<Held> {
     let Decoded::Bitmap(bitmap) = decode(&crate::data_url::process(href.trim())?.1, None) else { return None };
-    Some(Held { bitmap: bitmap.into(), tainted: false })
+    Some(Held { bitmap: bitmap.viewed(href).into(), tainted: false })
 }
 impl Held {
     // The picture of it as an `<image>` shows it.

@@ -332,9 +332,23 @@ pub(crate) fn numbers(s: &str) -> Vec<f64> {
 pub(crate) fn viewbox_empty(n: &NodeData) -> bool {
     n.plain_attr("viewBox").is_some_and(view_box_empty)
 }
+// Whether a `viewBox` is one: four numbers, neither side negative (SVG 2 §8.6: an error, "which must be ignored").
+pub(crate) fn view_box_valid(value: &str) -> bool {
+    number_list(value).is_some_and(|v| v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0)
+}
 pub(crate) fn view_box_empty(value: &str) -> bool {
     let v = numbers(value);
     v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0)
+}
+// Whether a `preserveAspectRatio` is one: `<align> <meetOrSlice>?` (SVG 2 §8.7).
+pub(crate) fn fit_valid(value: &str) -> bool {
+    let mut words = value.split_ascii_whitespace();
+    let side = |of: &str| matches!(of, "Min" | "Mid" | "Max");
+    let align = words.next().is_some_and(|align| {
+        let sides = align.strip_prefix('x').and_then(|sides| sides.split_once('Y'));
+        align == "none" || sides.is_some_and(|(x, y)| side(x) && side(y))
+    });
+    align && matches!(words.next(), None | Some("meet" | "slice")) && words.next().is_none()
 }
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
 // and meet or slice), the identity where it has none; and the size of that user space.

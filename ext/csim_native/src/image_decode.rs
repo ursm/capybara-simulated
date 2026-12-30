@@ -48,6 +48,18 @@ impl Bitmap {
         let natural = NaturalSize::sized(f64::from(width), f64::from(height));
         Bitmap { width, height, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1, vector: None }
     }
+    // …an SVG image as its URL has it shown (svg_view.rs).
+    pub(crate) fn viewed(self, url: &str) -> Bitmap {
+        match self.vector.as_ref().and_then(|vector| vector.viewed(url)) {
+            Some(vector) => Bitmap::of_vector(vector),
+            None => self,
+        }
+    }
+    // …of its concrete size, rounded.
+    fn of_vector(vector: Arc<Vector>) -> Bitmap {
+        let (width, height) = vector.natural.concrete();
+        Bitmap { natural: vector.natural, vector: Some(vector), ..Bitmap::undrawable(width.round() as u32, height.round() as u32) }
+    }
 }
 
 pub(crate) enum Decoded {
@@ -274,10 +286,8 @@ pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>, 
 fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     let text = std::str::from_utf8(bytes).map_err(|_| Decoded::Broken)?;
     let doc = parsed(text).ok_or(Decoded::Broken)?;
-    let natural = crate::svg_image::natural_size(&doc);
-    let (width, height) = natural.concrete();
-    let none = Bitmap::undrawable(width.round() as u32, height.round() as u32);
-    Ok(Bitmap { natural, vector: Some(Vector::of(text.to_owned(), natural)), ..none })
+    let natural = crate::svg_image::natural_size(&doc, &Default::default());
+    Ok(Bitmap::of_vector(Vector::of(text.to_owned(), natural)))
 }
 
 // A rendered picture's RGBA pixels, which tiny-skia keeps premultiplied.

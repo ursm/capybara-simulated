@@ -286,6 +286,7 @@ mod svg_text;
 mod svg_text_layout;
 mod svg_timelines;
 mod svg_values;
+mod svg_view;
 mod tables;
 mod attributes;
 mod selected_content;
