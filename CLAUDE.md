@@ -768,6 +768,20 @@ Firefox 162, but for those that give a date:
 - Percentages in what a `<clipPath>` or a `<mask>` holds are of the viewport of the `<svg>` it is in, where css-masking-1 §6.1 has the
   user coordinate system of the element referring to it; and the viewport of a file `url(file.svg#id)` names has no size for its
   media queries and the `vw` in it (`svg_external_resources_spec.rb`; 2026-12-29).
+- A later import map's top-level rule is dropped only where its key is a specifier already resolved or a `/`-ended prefix of one, where
+  HTML drops each that a resolved "specifier starts with" (`import_map_registration_spec.rb`; 2026-12-30).
+- A body removed after the parse, or once rendering has begun, holds no rendering, where HTML asks only whether "the body element of
+  document is null" (`render_blocking_spec.rb`; 2026-12-30).
+- In Trusted Types (`trusted_types_spec.rb`; 2026-12-30): `execCommand()` takes a TrustedHTML, where HTML has a `DOMString`; the
+  `'script'` of `require-trusted-types-for` is known in lower case alone, where the ABNF's strings are case-insensitive; and the
+  `javascript:` URL of a parsed frame's `src` never runs under it, whatever the default policy returns, where the text runs what that does.
+- An XMLHttpRequest (`xhr_streamed_body_spec.rb`; 2026-12-30) fires no last `progress` where all of its body has been told, leaves a
+  character cut in two out of its `responseText` while loading, and tells of parts within 50 ms of the last by a timer, where XHR
+  fires one always, decodes what has come, and returns.
+- Two `<link rel=prefetch>`s of one URL share the request under way and its timing entry, where HTML has each make one
+  (`prefetch_spec.rb`; 2026-12-30).
+- The first paints of a document in a frame nobody can see wait until it is seen, where Paint Timing has them whatever the frame
+  (`paint_timing_spec.rb`; 2026-12-30).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
