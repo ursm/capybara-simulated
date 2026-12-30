@@ -4334,6 +4334,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::animation_ops::install(scope, ns);
     crate::walk_ops::install(scope, ns);
     crate::geometry::install(scope, ns);
+    crate::highlights::install(scope, ns);
     crate::hit_test::install(scope, ns);
     crate::scroll_into_view::install(scope, ns);
     crate::rendered::install(scope, ns);

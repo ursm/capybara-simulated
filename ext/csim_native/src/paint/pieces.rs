@@ -100,8 +100,12 @@ impl Painted {
             _ if r[10] as u8 & ON_FIRST_LINE != 0 => IN_FIRST_LINE,
             _ => 0.0,
         };
+        // (…a hyphen with the character before it, and the white space that collapses to one with the first of it)
+        let run = r[0] as usize;
+        let collapsed = white && !g.preserves(run);
+        let places = [if hyphen { start.saturating_sub(1) } else { start }, if collapsed { end.min(start + 1) } else { end }];
         let [a, b, c, d, e, f] = text_row_matrix(r);
-        self.rows.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift_of(r)), r[6], r[7], owner, drawn_in, from as f64, steps as f64, r[13] % 2.0, a, b, c, d, e, f, r[TEXT_ROW_MARKS], r[TEXT_ROW_MARKS + 1]]);
+        self.rows.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift_of(r)), r[6], r[7], owner, drawn_in, from as f64, steps as f64, r[13] % 2.0, a, b, c, d, e, f, r[TEXT_ROW_MARKS], r[TEXT_ROW_MARKS + 1], run as f64, places[0] as f64, places[1] as f64]);
         self.texts.push(text);
     }
 }

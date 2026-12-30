@@ -86,6 +86,8 @@
 - A registered property refuses an initial value in container units (`cqw`), as in Chrome.
 - The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
 - A container query on an `attr()` whose attributes hold each other no longer ends the process.
+- **The CSS Custom Highlight API**: `CSS.highlights` and `Highlight`, with `highlightsFromPoint()`; `::highlight()` in
+  `getComputedStyle`; and what it paints — a background, a colour, a decoration, a shadow — in a screenshot.
 
 ### Canvas
 

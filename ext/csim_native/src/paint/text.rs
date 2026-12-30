@@ -6,8 +6,10 @@ use rustc_hash::FxHashMap;
 use style::computed_values::float::T as Float;
 use style::computed_values::list_style_position::T as ListStylePosition;
 use style::computed_values::text_decoration_style::T as DecorationStyle;
+use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
+use style::values::computed::effects::SimpleShadow;
 use style::values::computed::Length;
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 use style::values::generics::text::GenericTextDecorationLength;
@@ -15,7 +17,9 @@ use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::specified::text::{TextDecorationLine, TextDecorationSkipInk, TextUnderlinePosition};
 
 use super::borders::broken_line;
+use super::highlighted::{topmost_color, Lit};
 use super::{affine_product, grown, inked, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
+use crate::canvas::Region;
 use crate::canvas_path::{line_rings, stroked, Pen, Ring, LETTERING_MITER};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
@@ -31,7 +35,8 @@ const MOST_SKIPPED: f64 = 13.0;
 // What of a piece is drawn at once: all of it, or, of one placed a character at a time, a character with the marks on it, or
 // the letters of a vertical line that lie on their side — from its left edge, in its advance, `joins` where no spacing
 // follows it.
-struct Glyphs {
+#[derive(Clone)]
+pub(super) struct Glyphs {
     text: String,
     at: f64,
     advance: f64,
@@ -40,6 +45,14 @@ struct Glyphs {
     joins: bool,
     // …and whether its letters are of a cursive script, the marks on them aside.
     cursive: bool,
+    // The part of the line it is drawn in alone, of letters that join others past that.
+    within: Option<[f64; 2]>,
+}
+impl Glyphs {
+    // …between two `edges` along the line.
+    pub(super) fn between(&self, edges: [f64; 2]) -> Glyphs {
+        Glyphs { within: Some(edges), ..self.clone() }
+    }
 }
 
 // A box whose lines a piece is decorated by (§2: "the decorating box"): its style, and the box, None for a pseudo-element's.
@@ -60,17 +73,31 @@ pub(crate) struct Line {
 
 // Pieces of a line about to be drawn, the words of one element side by side: from the left edge of the first to the right
 // edge of the last, on one baseline, in one font.
-struct Words {
-    x: f64,
-    y: f64,
-    width: f64,
-    font: Font,
+pub(super) struct Words {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) font: Font,
     marker: bool,
     // …how far above it the middle of its line is, a vertical one's (`central`).
     central: f64,
     // (…how far from it its emphasis marks are, over it and under it)
     marks: [f64; 2],
-    glyphs: Vec<Glyphs>,
+    pub(super) glyphs: Vec<Glyphs>,
+}
+impl Words {
+    // Part of it: `width` of it from `x` on, whose glyphs are `glyphs`.
+    pub(super) fn part(&self, x: f64, width: f64, glyphs: Vec<Glyphs>) -> Words {
+        Words { x, y: self.y, width, font: self.font, marker: self.marker, central: self.central, marks: self.marks, glyphs }
+    }
+}
+// What a piece is drawn in: its own style, the lines on it with the baseline of each and whether they skip ink, and the
+// highlights on it, the bottommost first.
+struct Dress<'a> {
+    style: &'a ComputedValues,
+    decorations: &'a [(Decoration, f64)],
+    skips: bool,
+    lit: &'a [Lit],
 }
 
 // The triangle a `<summary>`'s marker is (Counter Styles 3 §6.1: `disclosure-open` and `disclosure-closed` are for the UA
@@ -91,7 +118,7 @@ impl Painter<'_> {
         let touches = |a: &(usize, Owner), b: &(usize, Owner)| {
             let (r, s) = (painted.row(a.0), painted.row(b.0));
             let apart = (r[0] + r[3] - s[0]).abs().min((s[0] + s[3] - r[0]).abs());
-            (a.1.node, a.1.pseudo, a.1.ellipsis) == (b.1.node, b.1.pseudo, b.1.ellipsis) && r[2] == s[2] && r[10..] == s[10..] && apart < 0.01
+            (a.1.node, a.1.pseudo, a.1.ellipsis) == (b.1.node, b.1.pseudo, b.1.ellipsis) && r[2] == s[2] && r[10..18] == s[10..18] && apart < 0.01
         };
         for run in rows.chunk_by(touches) {
             let words: Vec<usize> = run.iter().map(|&(row, _)| row).collect();
@@ -127,12 +154,16 @@ impl Painter<'_> {
         let Some(font) = self.font(owner) else { return };
         // (…moved from where the flow placed them as their band is)
         let shift = band[0] - rows.iter().map(|&row| painted.row(row)[0]).fold(f64::INFINITY, f64::min);
-        let glyphs = rows.iter().flat_map(|&row| self.glyphs(painted, row, owner, shift)).collect();
+        let glyphs = rows.iter().flat_map(|&row| self.glyphs(painted.row(row), &painted.texts[row], painted.steps_of(row), owner, shift)).collect();
         let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), central: central(self.arena, &style), marks: [painted.row(rows[0])[16], painted.row(rows[0])[17]], glyphs };
-        let decorations = self.decorations(owner);
-        let baselines: Vec<f64> = decorations.iter().map(|d| self.baseline_of(painted, rows[0], owner, d, &piece)).collect();
+        let parts = if self.stencil { Vec::new() } else { self.highlighted_parts(painted, rows, owner, &style, &piece, shift) };
+        let decorations: Vec<(Decoration, f64)> = self.decorations(owner).into_iter().map(|d| {
+            let baseline = self.baseline_of(painted, rows[0], owner, &d, &piece);
+            (d, baseline)
+        }).collect();
         let shadows = &style.get_inherited_text().text_shadow.0;
         let skips = style.get_inherited_text().text_decoration_skip_ink != TextDecorationSkipInk::None;
+        let dress = |lit| Dress { style: &style, decorations: &decorations, skips, lit };
         // (…a drop-down's beside its arrow)
         let room = super::widgets::text_room(self.arena, box_owner).filter(|r| band[0] < r[0] || band[0] + band[2] > r[0] + r[2]);
         // (…where the flow put the first of it)
@@ -142,50 +173,83 @@ impl Painter<'_> {
         let placed = turn.map(|turn| super::transformed_bounds(&turn, [first[0], first[2], first[3], 0.0]));
         self.clipped_at(box_owner, placed, (m != IDENTITY).then_some(m), true, |p| {
             if let Some(room) = room {
-                p.list.cmds.extend([Cmd::Save, Cmd::Clip(crate::canvas::Region::rect(room))]);
+                p.list.cmds.extend([Cmd::Save, Cmd::Clip(Region::rect(room))]);
             }
-            let own = style.get_inherited_text();
-            let width = stroke_width(&style);
-            let marks = Marks::of(&style);
-            let draw = |p: &mut Self, shadow: bool, m: [f64; 6]| {
-                for (d, &baseline) in decorations.iter().zip(&baselines) {
-                    p.paint_lines(&piece, d, baseline, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, skips);
-                }
-                // (…its fill and its stroke, one over the other as `paint-order` has them, Compat §5.2 — but in a shadow, which
-                // is that of the fill alone: Chrome and Firefox)
-                let fill = p.ink(style.resolve_color(&own._webkit_text_fill_color)).map(|color| (color, None));
-                let stroke = if width > 0.0 && !shadow { p.ink(style.resolve_color(&own._webkit_text_stroke_color)) } else { None }.map(|color| (color, Some(width)));
-                let passes = if crate::svg_paint::stroke_under(&style) { [stroke, fill] } else { [fill, stroke] };
-                for (color, stroke) in passes.into_iter().flatten() {
-                    p.paint_glyphs(&piece, color, stroke, m);
-                }
-                if let Some(marks) = &marks {
-                    if let Some(color) = p.ink(style.resolve_color(&own.text_emphasis_color)) {
-                        p.paint_marks(&piece, marks, &style, color, m);
-                    }
-                }
-                for (d, &baseline) in decorations.iter().zip(&baselines) {
-                    p.paint_lines(&piece, d, baseline, TextDecorationLine::LINE_THROUGH, false);
-                }
-            };
-            // (…"the first shadow is on top", and none of the text a background is clipped to; its offsets across the page and
-            // down it whichever way the line runs, CSS Text Decoration 4 §4: Firefox — Chrome turns them with a vertical line)
+            // (…none of the text a background is clipped to)
             if !p.stencil {
-                for shadow in shadows.iter().rev() {
-                    let color = Color::of(style.resolve_color(&shadow.color));
-                    let [dx, dy, blur] = [shadow.horizontal.px(), shadow.vertical.px(), shadow.blur.0.px()].map(f64::from);
-                    let offset = upright.map_or([dx, dy], |up| [up[0] * dx + up[2] * dy, up[1] * dx + up[3] * dy]);
-                    p.paint_text_shadow(color, offset, blur, inked(band), m, |p, moved| draw(p, true, moved));
-                }
+                p.paint_text_shadows(&style, shadows, upright, inked(band), m, |p, moved| p.paint_piece(&piece, &dress(&[]), true, moved));
             }
-            draw(p, false, m);
+            if parts.is_empty() {
+                p.paint_piece(&piece, &dress(&[]), false, m);
+            }
+            // (…part by part, each over what of the last reaches into it — Chrome, Firefox: of one with highlights, the background and
+            // the shadows of each over those of the ones under it, and the text over them all, css-pseudo-4 §3.5)
+            for (part, lit) in &parts {
+                for (i, light) in lit.iter().enumerate() {
+                    let r = p.line_of(owner, [part.x, band[1], part.width, band[3]]);
+                    p.paint_highlight_background(light, r, m);
+                    let shadows = &light.style.get_inherited_text().text_shadow.0;
+                    p.paint_text_shadows(&light.style, shadows, upright, inked(r), m, |p, moved| p.paint_letters(part, &dress(&lit[..=i]), true, moved));
+                }
+                p.paint_piece(part, &dress(lit), false, m);
+            }
             if room.is_some() {
                 p.list.cmds.push(Cmd::Restore);
             }
         });
     }
+    // The letters of `piece`, its marks and the lines on it, dressed so — or, for a `shadow`, what of it casts one.
+    fn paint_piece(&mut self, piece: &Words, dress: &Dress<'_>, shadow: bool, m: [f64; 6]) {
+        let lines = |p: &mut Self, which: TextDecorationLine, skips: bool| {
+            // (…those of the text itself in the colour of the topmost highlight that gives one: css-pseudo-4 §3.6)
+            let over = topmost_color(dress.lit);
+            for (d, baseline) in dress.decorations {
+                p.paint_lines(piece, &d.style, over, *baseline, which, skips && dress.skips);
+            }
+            for light in dress.lit {
+                let skip_ink = light.style.get_inherited_text().text_decoration_skip_ink != TextDecorationSkipInk::None;
+                p.paint_lines(piece, &light.style, None, piece.y, which, skips && skip_ink);
+            }
+        };
+        lines(self, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, true);
+        self.paint_letters(piece, dress, shadow, m);
+        lines(self, TextDecorationLine::LINE_THROUGH, false);
+    }
+    // …its letters and its marks alone.
+    fn paint_letters(&mut self, piece: &Words, dress: &Dress<'_>, shadow: bool, m: [f64; 6]) {
+        let style = dress.style;
+        let own = style.get_inherited_text();
+        // (…in the colour of the topmost highlight on it, whatever `-webkit-text-fill-color` is, and with no stroke: Chrome, Firefox)
+        let lit = dress.lit.last().map(|light| light.style.get_inherited_text().color);
+        let width = if lit.is_none() { stroke_width(style) } else { 0.0 };
+        // (…its fill and its stroke, one over the other as `paint-order` has them, Compat §5.2 — but in a shadow, which
+        // is that of the fill alone: Chrome and Firefox)
+        let fill = self.ink(lit.unwrap_or_else(|| style.resolve_color(&own._webkit_text_fill_color))).map(|color| (color, None));
+        let stroke = if width > 0.0 && !shadow { self.ink(style.resolve_color(&own._webkit_text_stroke_color)) } else { None }.map(|color| (color, Some(width)));
+        let passes = if crate::svg_paint::stroke_under(style) { [stroke, fill] } else { [fill, stroke] };
+        for (color, stroke) in passes.into_iter().flatten() {
+            self.paint_glyphs(piece, color, stroke, m);
+        }
+        if let Some(marks) = Marks::of(style) {
+            let color = topmost_color(dress.lit).unwrap_or_else(|| style.resolve_color(&own.text_emphasis_color));
+            if let Some(color) = self.ink(color) {
+                self.paint_marks(piece, &marks, style, color, m);
+            }
+        }
+    }
+    // The `shadows` of a text, in the colours a box of `style` has, each of what `draw` draws — "the first shadow is on top" —
+    // its offsets across the page and down it whichever way the line runs (`upright` undoes its turn), CSS Text Decoration 4 §4:
+    // Firefox — Chrome turns them with a vertical line.
+    fn paint_text_shadows(&mut self, style: &ComputedValues, shadows: &[SimpleShadow], upright: Option<[f64; 6]>, band: [f64; 4], m: [f64; 6], draw: impl Fn(&mut Self, [f64; 6])) {
+        for shadow in shadows.iter().rev() {
+            let color = Color::of(style.resolve_color(&shadow.color));
+            let [dx, dy, blur] = [shadow.horizontal.px(), shadow.vertical.px(), shadow.blur.0.px()].map(f64::from);
+            let offset = upright.map_or([dx, dy], |up| [up[0] * dx + up[2] * dy, up[1] * dx + up[3] * dy]);
+            self.paint_text_shadow(color, offset, blur, band, m, &draw);
+        }
+    }
     // The place of a text's colour among the list's: black for one drawn for its shape alone, whatever its colour.
-    fn ink(&mut self, color: style::color::AbsoluteColor) -> Option<usize> {
+    fn ink(&mut self, color: AbsoluteColor) -> Option<usize> {
         if self.stencil { Some(self.list.color(Color::rgba([0; 3], 1.0))) } else { self.color(color) }
     }
 
@@ -241,13 +305,13 @@ impl Painter<'_> {
     pub(super) fn mark_label(&mut self, style: &ComputedValues, font: Font, text: &str, [x, y]: [f64; 2], width: f64) {
         let Some(marks) = Marks::of(style).filter(|_| style.writing_mode.is_horizontal()) else { return };
         let Some(color) = self.color(style.resolve_color(&style.get_inherited_text().text_emphasis_color)) else { return };
-        let glyphs = Glyphs { text: text.to_owned(), at: x, advance: width, rtl: false, upright: false, joins: false, cursive: false };
+        let glyphs = Glyphs { text: text.to_owned(), at: x, advance: width, rtl: false, upright: false, joins: false, cursive: false, within: None };
         self.paint_marks(&Words { x, y, width, font, marker: false, central: 0.0, marks: [0.0; 2], glyphs: vec![glyphs] }, &marks, style, color, IDENTITY);
     }
     // How far past a text its marks, its stroke and its shadows reach.
     pub(super) fn text_reach(&mut self, owner: Owner) -> f64 {
         let Some(s) = self.text_style(owner) else { return 0.0 };
-        let reach = |s: &style::values::computed::effects::SimpleShadow| s.horizontal.px().abs().max(s.vertical.px().abs()) + 1.5 * s.blur.0.px();
+        let reach = |s: &SimpleShadow| s.horizontal.px().abs().max(s.vertical.px().abs()) + 1.5 * s.blur.0.px();
         // (…a mark's box as far as twice its size from the text's)
         let marks = if Marks::of(&s).is_some() { super::drawn_em(self.arena, &s) * 2.0 * crate::emphasis::SCALE } else { 0.0 };
         marks.max(stroke_reach(&s)) + s.get_inherited_text().text_shadow.0.iter().map(|s| f64::from(reach(s))).fold(0.0, f64::max)
@@ -292,25 +356,23 @@ impl Painter<'_> {
         [x, y + h / 2.0 - over, w, over + under]
     }
 
-    // What piece `row` is drawn as, `shift` along the line from where the flow placed it.
-    fn glyphs(&mut self, painted: &Painted, row: usize, owner: Owner, shift: f64) -> Vec<Glyphs> {
-        let r = painted.row(row);
+    // What the piece of the row `r`, its text and its pen steps, is drawn as, `shift` along the line from where the flow placed it.
+    pub(super) fn glyphs(&mut self, r: &[f64], text: &[u16], steps: &[f64], owner: Owner, shift: f64) -> Vec<Glyphs> {
         // The piece's text in the direction its bidi level gives it (the line put the pieces themselves in visual order),
         // drawn from its left edge whichever that is.
         let (x, width, rtl) = (r[0] + shift, r[3], r[9] != 0.0);
-        let text = String::from_utf16_lossy(&painted.texts[row]);
+        let text = String::from_utf16_lossy(text);
         if text.is_empty() {
             return Vec::new();
         }
         // Condensed to the advance the FLOW reserved: the layout's figure is the one every geometry query reports, so
         // it wins where the canvas shapes the piece a little differently (it kerns; the flow sums advances).
-        if r[8] <= 0.0 {
-            return vec![Glyphs { text, at: x, advance: width, rtl, upright: false, joins: true, cursive: false }];
+        if steps.is_empty() {
+            return vec![Glyphs { text, at: x, advance: width, rtl, upright: false, joins: true, cursive: false, within: None }];
         }
         // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
         // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
         // does: from its right edge leftwards where it reads right to left.
-        let steps = &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize];
         let upright = self.upright(owner, &text);
         let cursive = |c: char| crate::unicode::is_cursive(u32::from(c));
         let mut pen = if rtl { x + width } else { x };
@@ -338,7 +400,7 @@ impl Painter<'_> {
                     last.advance += adv;
                     last.at = last.at.min(at);
                 }
-                _ => glyphs.push(Glyphs { text: ch.to_string(), at, advance: adv, rtl, upright: stands, joins: adv == step, cursive: cursive(ch) }),
+                _ => glyphs.push(Glyphs { text: ch.to_string(), at, advance: adv, rtl, upright: stands, joins: adv == step, cursive: cursive(ch), within: None }),
             }
         }
         glyphs.retain(|g| g.advance > 0.0 && !g.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')));
@@ -351,7 +413,13 @@ impl Painter<'_> {
     // The glyphs of `piece` in `color`, filled or stroked as wide as `stroke`.
     fn paint_glyphs(&mut self, piece: &Words, color: usize, stroke: Option<f64>, m: [f64; 6]) {
         let &Words { y, font, marker, central, .. } = piece;
-        for &Glyphs { ref text, at, advance, rtl, upright, .. } in &piece.glyphs {
+        let mut within = None;
+        for &Glyphs { ref text, at, advance, rtl, upright, within: part, .. } in &piece.glyphs {
+            if part != within {
+                self.list.cmds.extend(within.map(|_| Cmd::Restore));
+                self.list.cmds.extend(part.into_iter().flat_map(|[left, right]| [Cmd::Save, Cmd::Clip(Region::rect([left, y - 2.0 * font.size, right - left, 4.0 * font.size]))]));
+                within = part;
+            }
             if let Some(corners) = disclosure(text).filter(|_| marker) {
                 let ring = corners.map(|(right, down)| (at + right * font.size, y + down * font.size)).to_vec();
                 let rings = match stroke {
@@ -375,6 +443,7 @@ impl Painter<'_> {
                 self.list.cmds.push(Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max: (advance > 0.0).then_some(advance), stroke });
             }
         }
+        self.list.cmds.extend(within.map(|_| Cmd::Restore));
     }
 
     // Which of the characters of `text`, written in `owner`, stand upright in its line — empty for a horizontal line: none in
@@ -458,14 +527,15 @@ impl Painter<'_> {
         let near = lines.get(&decoration.node.to_f64().to_bits()).into_iter().flatten().copied().min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs()));
         near.filter(|b| (b - r[2]).abs() < piece.font.size).map_or(piece.y, |baseline| baseline + shift)
     }
-    // The lines of `d` that are among `which`, across the piece, by the baseline they are drawn from.
-    fn paint_lines(&mut self, piece: &Words, d: &Decoration, baseline: f64, which: TextDecorationLine, skips: bool) {
-        let text = d.style.get_text();
+    // The lines a box of `style` decorates its text with that are among `which`, across the piece, by the baseline they are drawn
+    // from — in their own colour, or in `over`.
+    fn paint_lines(&mut self, piece: &Words, style: &ComputedValues, over: Option<AbsoluteColor>, baseline: f64, which: TextDecorationLine, skips: bool) {
+        let text = style.get_text();
         if !text.text_decoration_line.intersects(which) || !(piece.width > 0.0) {
             return;
         }
-        let Some(color) = self.ink(d.style.resolve_color(&text.text_decoration_color)) else { return };
-        for line in lines(self.arena, &d.style, which) {
+        let Some(color) = self.ink(over.unwrap_or_else(|| style.resolve_color(&text.text_decoration_color))) else { return };
+        for line in lines(self.arena, style, which) {
             self.paint_line(piece, color, baseline, &Line { skips: skips && line.skips, ..line });
         }
     }
