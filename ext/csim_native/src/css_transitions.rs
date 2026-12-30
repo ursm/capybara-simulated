@@ -135,6 +135,9 @@ impl Animations {
         changes: Vec<TransitionChange>,
         lock: &SharedRwLock,
     ) {
+        if self.is_inactive() {
+            return;
+        }
         self.style_changes += 1;
         let generation = self.style_changes;
         for id in self.css_transitions_of(owner) {

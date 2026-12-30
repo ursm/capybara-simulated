@@ -986,10 +986,14 @@ impl StyleEngine {
         self.rules_changed |= self.html_sheet.set(html_document, &mut self.stylist, &self.lock.read());
     }
 
-    // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
-    pub(crate) fn reset(&mut self) {
+    // The realm's nodes were freed for a new page: nothing the engine held of them means anything now — but the animations
+    // a script of the realm's window may hold, where that is kept for the page (`Animations::succeeded`).
+    pub(crate) fn reset(&mut self, window_kept: bool) {
         self.doc = None;
-        self.web_animations = std::mem::take(&mut self.web_animations).succeeded();
+        let animations = std::mem::take(&mut self.web_animations);
+        if window_kept {
+            self.web_animations = animations.succeeded();
+        }
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();

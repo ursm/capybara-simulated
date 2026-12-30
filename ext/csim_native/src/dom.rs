@@ -3715,12 +3715,13 @@ impl Drop for Dom {
 impl Dom {
     // A page begins in realm `cid`: what is kept beside the arena of the one before it names nodes gone with it — its
     // walk's kept pass and measures, its caret's moves, and its style engine's styles and animations, which would have the
-    // host told of frames due (the engine's sheets stay until the new page sets its own).
-    pub(crate) fn page_begins(&mut self, cid: i32) {
+    // host told of frames due (the engine's sheets stay until the new page sets its own). `window_kept`: in the Window of
+    // the one before, whose context it is.
+    pub(crate) fn page_begins(&mut self, cid: i32, window_kept: bool) {
         self.walk_reuse.remove(&cid);
         self.caret_moves.remove(&cid);
         if let Some(engine) = self.styles.get_mut(&cid) {
-            engine.reset();
+            engine.reset(window_kept);
         }
     }
     // The serializations of the port messages no delivery will read (message_ports.rs `release`), dropped.
@@ -3826,6 +3827,16 @@ fn mark_retired(scope: &mut v8::PinScope<'_, '_>, context: &v8::Global<v8::Conte
     // SAFETY: `context` is a context of this isolate, on its thread.
     unsafe { csim_context_set_field(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, RETIRED_FIELD, 1) };
     dom(scope).arena.navigables.retired.bump();
+}
+// Whether the calling realm's id is a later document's by now: the page's is every next page's too, and a window the page
+// opened may still call what it holds of it, which is to ask, and move, nothing of the page there is.
+pub(crate) fn realm_succeeded(scope: &mut v8::PinScope<'_, '_>) -> bool {
+    // SAFETY: as `realm_id`'s.
+    let retired = unsafe { csim_current_realm(scope.as_raw_isolate_ptr(), RETIRED_FIELD, 0) } != 0;
+    retired && {
+        let cid = realm_id(scope);
+        dom(scope).realm_contexts.contains_key(&cid)
+    }
 }
 // __dom.callbackRetired(callback) -> whether `callback`'s realm (a function's through its binds and proxies) is retired
 // (`retire_context`): its document not fully active, whose callbacks Chrome and Firefox run none of — a listener, a
@@ -4205,7 +4216,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     d.arena.realm_begins(context_id);
     d.arena.trusted_types_over();
     d.arenas.remove(&context_id);
-    d.page_begins(context_id);
+    d.page_begins(context_id, false);
     // What the style engine parses — a property, a selector — is what a page's CSSOM may ask about before any style is
     // computed (an inline script runs before the first flush), so the switches that decide it are set first.
     crate::style::enable_properties();
@@ -7107,7 +7118,7 @@ fn reset_arena(
     crate::compression_streams::drop_realm(scope, cid);   // (…and its compression contexts)
     crate::html_parse::drop_realm(scope, cid, false);   // (…and its parses, a script-created one never closed among them)
     crate::agents::drop_realm(scope, cid);   // (…and the agent it was: its IndexedDB connections closed, its locks let go)
-    dom(scope).page_begins(cid);
+    dom(scope).page_begins(cid, true);
     dom(scope).sw_router_rules.remove(&cid);   // (…a service worker's static router rules, which a new script registers anew)
 }
 
@@ -7155,6 +7166,9 @@ pub(crate) fn discard_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::pointer::realm_gone(scope, cid);
     retire_context(scope, cid);
     dom(scope).arena.discard_realm(cid);
+    if let Some(engine) = dom(scope).styles.get_mut(&cid) {
+        engine.web_animations_op(|model| model.document_inactive());
+    }
     // (…its channels and ports, which a document no longer fully active delivers nothing to — its signals stay: a
     // removed frame's script, which its parent may still call, aborts what it made as before)
     dom(scope).forget_realm_objects(cid);

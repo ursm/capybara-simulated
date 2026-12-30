@@ -464,6 +464,8 @@ pub(crate) struct Animation {
     pub(crate) css: Option<Css>,
     // A JS handle holds it: what it signals has somewhere to go.
     pub(crate) handled: bool,
+    // It is of a document its window has gone on from (`Animations::succeeded`).
+    pub(crate) outlived: bool,
 }
 
 // The document's animations and effects, and its timeline's time.
@@ -485,6 +487,8 @@ pub(crate) struct Animations {
     next_sequence: u64,
     // The document timeline's current time (ms), None before the page has one.
     pub(crate) timeline_time: Option<f64>,
+    // Whether the document is fully active no more (`document_inactive`).
+    inactive: bool,
     pub(crate) signals: Vec<Signal>,
     // The playback events queued since the last rendering update took them (`take_playback_events`), and the animations
     // they are of…
@@ -506,10 +510,50 @@ pub(crate) struct Animations {
 }
 
 impl Animations {
-    // The next page's model: afresh, but with ids of its own, for a window this one's page opened may hold an Animation of
-    // it yet, which would act on the next page's of the same id.
-    pub(crate) fn succeeded(self) -> Animations {
-        Animations { next_animation: self.next_animation, next_effect: self.next_effect, ..Animations::default() }
+    // The document is fully active no more — its frame removed or navigated, its window closed — while a script elsewhere may
+    // hold its animations yet: its timeline is inactive from now on (§4.3.1), its time unresolved, and nothing of it is
+    // rendered, which cancels its CSS animations and transitions, with no event, and starts none.
+    pub(crate) fn document_inactive(&mut self) {
+        let mut owned: Vec<AnimationId> = self.animations.iter().filter(|(_, a)| a.css.as_ref().is_some_and(|css| css.owner.is_some())).map(|(&id, _)| id).collect();
+        owned.sort_unstable();
+        for id in owned {
+            self.unrendered(id);
+        }
+        self.playback_events.clear();
+        self.queued.clear();
+        self.css_events.clear();
+        self.timeline_time = None;
+        self.inactive = true;
+    }
+    // The model of the next document of a window that is kept (CLAUDE.md: v8_runtime.rb `reuse_frame_realm`), whose scripts
+    // may hold the animations and effects of the last yet: those stay as they stand in a document that is gone, which shows
+    // nothing of them — with no timeline, no target, and no event to come — and their ids are none of the next one's.
+    pub(crate) fn succeeded(mut self) -> Animations {
+        self.document_inactive();
+        self.animations.retain(|_, a| a.handled);
+        for a in self.animations.values_mut() {
+            a.timeline = None;
+            a.outlived = true;
+        }
+        let animations = &self.animations;
+        self.effects.retain(|_, e| {
+            e.animation = e.animation.filter(|a| animations.contains_key(a));
+            e.target = None;
+            e.computed = None;
+            e.animation.is_some() || !e.orphaned
+        });
+        Animations {
+            animations: self.animations,
+            effects: self.effects,
+            signals: self.signals,
+            next_animation: self.next_animation,
+            next_effect: self.next_effect,
+            next_sequence: self.next_sequence,
+            ..Animations::default()
+        }
+    }
+    pub(crate) fn is_inactive(&self) -> bool {
+        self.inactive
     }
     pub(crate) fn new_effect(&mut self, timing: EffectTiming) -> EffectId {
         self.next_effect += 1;
@@ -870,6 +914,7 @@ impl Animations {
                 sequence: self.next_sequence,
                 css: None,
                 handled: true,
+                outlived: false,
             },
         );
         self.set_effect(id, effect);
@@ -1409,8 +1454,9 @@ impl Animations {
     // The document timeline's time becomes `now` — the page's clock, read whenever an animation is asked about or
     // composed (a frame of this engine's clock is a tenth of a second, where a browser's is a sixtieth: between two,
     // a page reading an animation reads the clock). What runs moves with it.
+    // (…but an inactive one's, which has none.)
     pub(crate) fn set_timeline_time(&mut self, now: f64) {
-        if self.timeline_time == Some(now) {
+        if self.inactive || self.timeline_time == Some(now) {
             return;
         }
         self.timeline_time = Some(now);
@@ -1490,7 +1536,9 @@ impl Animations {
         }
         let mut best: Option<f64> = None;
         for (&id, a) in &self.animations {
-            let due = if a.pending.is_some() && a.timeline.is_some() {
+            let due = if a.timeline.is_none() {
+                None
+            } else if a.pending.is_some() {
                 Some(0.0)
             } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 {
                 let current = self.current_time(id).unwrap_or(0.0);
@@ -1541,6 +1589,10 @@ impl Animations {
         }
         let a = &self.animations[&id];
         let Some(timing) = a.effect.and_then(|e| self.computed_timing(e)) else { return false };
+        // (…one still running as its document went, too, though it has no current time any more: Chrome and Firefox)
+        if self.inactive && a.start_time.is_some() && timing.local_time.is_none() {
+            return true;
+        }
         let backwards = self.effective_playback_rate(id) < 0.0;
         timing.progress.is_some()
             || match timing.phase {
@@ -1652,7 +1704,7 @@ impl Animations {
     // A playback event of `id`, scheduled `at` on its timeline, where a handle is to dispatch it.
     fn queue_playback_event(&mut self, id: AnimationId, kind: &'static str, current_time: Option<f64>, timeline_time: Option<f64>, at: Option<f64>) {
         let a = &self.animations[&id];
-        if !a.handled {
+        if !a.handled || a.outlived {
             return;
         }
         let class = match a.css.as_ref().map(|css| css.transition().is_some()) {

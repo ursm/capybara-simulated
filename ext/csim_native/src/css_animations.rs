@@ -78,6 +78,9 @@ impl Animations {
     // the one by its name it ran before — matched from the end of both lists — and a new one is made where there is
     // none; one the style no longer lists is canceled and let go.
     pub(crate) fn update_css_animations(&mut self, owner: &Target, styles: Vec<CssAnimationStyle>, guard: &SharedRwLockReadGuard) {
+        if self.is_inactive() {
+            return;
+        }
         let mut old = self.css_animations_of(owner);
         for (position, style) in styles.into_iter().enumerate().rev() {
             let same_name = old.iter().rposition(|&id| self.css_animation(id).is_some_and(|a| a.name == style.name));

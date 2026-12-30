@@ -433,8 +433,12 @@ fn feed_due(arena: &RealmArena, cid: i32) -> bool {
         || g.get(GEN_STYLE_FED) != cascade
         || (arena.realm_state(cid).is_some_and(|s| s.shadow_hosts) && [g.get(GEN_SHADOWS_FED), g.get(GEN_SHADOWS_TREE)] != [cascade, g.get(GEN_TREE)])
 }
-// __dom.styleFlush(): the realm's document styled as it stands (`styled`), as a forced `getComputedStyle` has it.
+// __dom.styleFlush(): the realm's document styled as it stands (`styled`), as a forced `getComputedStyle` has it — not the
+// next page's, for one that is gone (`realm_succeeded`).
 fn style_flush_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if crate::dom::realm_succeeded(scope) {
+        return;
+    }
     let cid = realm_id(scope);
     let _ = styled(scope, cid);
 }
