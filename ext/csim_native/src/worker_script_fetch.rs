@@ -55,10 +55,10 @@ enum Step {
     Follow,
     // A network error: the worker fails to start, never falling back to another answer.
     Fail,
-    // The script: a response of an ok status.
+    // The script: a response of an ok status and a JavaScript MIME type.
     Script,
-    // A response that is no script — an HTTP error, a redirect status with no Location — which fails the worker's load
-    // as a response does.
+    // A response that is no script — an HTTP error, a redirect status with no Location, one of another MIME type — which
+    // fails the worker's load as a response does.
     NotOk,
 }
 
@@ -150,7 +150,8 @@ impl WorkerScriptFetch {
         if rb_self.response_blocked(reply.text("url")) {
             return Ok(Some((Step::Fail.name(), None)));
         }
-        let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()));
+        let content_type = reply.header("content-type");
+        let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()), content_type.as_deref().unwrap_or(""));
         {
             let mut st = rb_self.st.borrow_mut();
             st.policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
@@ -161,18 +162,19 @@ impl WorkerScriptFetch {
         let bytes = (step == Step::Script).then(|| reply.bytes("body_b64").unwrap_or_default());
         if let Some(bytes) = &bytes {
             let target = rb_self.st.borrow().chain.target.clone();
-            rb_self.st.borrow_mut().worker_answer = Some((reply.number("status").unwrap_or(200), target, reply.header("content-type"), bytes.len()));
+            rb_self.st.borrow_mut().worker_answer = Some((reply.number("status").unwrap_or(200), target, content_type, bytes.len()));
         }
         Ok(Some((step.name(), bytes.map(|b| ruby.str_from_slice(&b)))))
     }
 
-    // #network(status, url, policy, enforced, reported, reporting) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
+    // #network(status, url, content_type, policy, enforced, reported, reporting) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
     // fetch — the response of `status` at `url` it came to, its redirects followed (a same-origin one's alone: the
-    // request's mode fails one to another origin), a redirect status where it had no Location to follow — `policy` its
+    // request's mode fails one to another origin), a redirect status where it had no Location to follow — `content_type` its `Content-Type` ('' none), `policy` its
     // `Referrer-Policy` header's value (nil none), `enforced` and `reported` its `Content-Security-Policy` and
     // `Content-Security-Policy-Report-Only` ones, `reporting` its `Reporting-Endpoints` one's fields.
-    fn network(&self, status: u32, url: String, policy: Option<String>, enforced: Vec<String>, reported: Vec<String>, reporting: Vec<String>) -> &'static str {
-        let step = self.step(status, &[], Some(url));
+    #[allow(clippy::too_many_arguments)]
+    fn network(&self, status: u32, url: String, content_type: String, policy: Option<String>, enforced: Vec<String>, reported: Vec<String>, reporting: Vec<String>) -> &'static str {
+        let step = self.step(status, &[], Some(url), &content_type);
         let mut st = self.st.borrow_mut();
         st.from_network = step == Step::Script;
         st.policy = policy.as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
@@ -192,13 +194,15 @@ impl WorkerScriptFetch {
         self.st.borrow().reporting.clone()
     }
 
-    fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>) -> Step {
+    // (…a script of a JavaScript MIME type alone, a classic worker's as a module one's: HTML "fetch a classic worker
+    // script", where its response's URL is an HTTP(S) one, and "fetch a single module script")
+    fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>, content_type: &str) -> Step {
         let mut st = self.st.borrow_mut();
         if let Some(url) = url.filter(|u| !u.is_empty()) {
             st.chain.target = url;
         }
         if !crate::fetch_rules::redirect_status(status) {
-            return if (200..=299).contains(&status) { Step::Script } else { Step::NotOk };
+            return if (200..=299).contains(&status) && crate::script::javascript_content(content_type) { Step::Script } else { Step::NotOk };
         }
         // (…the 21st redirect a network error as it is reached — Fetch "HTTP-redirect fetch": a request redirected 20
         // times already — as a navigation's is; one of no Location is the response, step 4 before the count's step 8)
@@ -260,7 +264,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_singleton_method("new", function!(WorkerScriptFetch::new, 4))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 2))?;
-    class.define_method("network", method!(WorkerScriptFetch::network, 6))?;
+    class.define_method("network", method!(WorkerScriptFetch::network, 7))?;
     class.define_method("referrer_policy", method!(WorkerScriptFetch::referrer_policy, 0))?;
     class.define_method("csp", method!(WorkerScriptFetch::csp, 0))?;
     class.define_method("reporting", method!(WorkerScriptFetch::reporting, 0))?;
@@ -279,7 +283,7 @@ mod tests {
 
     fn hop(f: &WorkerScriptFetch, status: u32, locations: &[&str], url: &str) -> Step {
         let locations: Vec<Vec<u8>> = locations.iter().map(|l| l.as_bytes().to_vec()).collect();
-        f.step(status, &locations, Some(url.to_owned()))
+        f.step(status, &locations, Some(url.to_owned()), "text/javascript")
     }
 
     #[test]
@@ -294,7 +298,7 @@ mod tests {
         assert!(!f.timed());
         // (…the network's answer, its own redirects followed, the script's URL the one it came to)
         // (…its `Referrer-Policy` fields combined, the last it knows the one set)
-        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned()), Vec::new(), Vec::new(), Vec::new()), "script");
+        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), "text/javascript".to_owned(), Some("no-referrer, bogus".to_owned()), Vec::new(), Vec::new(), Vec::new()), "script");
         assert_eq!(f.target(), "http://a.test/last.js");
         assert_eq!(f.referrer_policy(), "no-referrer");
         assert_eq!(f.controller(), Some(3));
@@ -302,11 +306,11 @@ mod tests {
         // (…a shared worker's no entry of its creator's, an HTTP error's none)
         let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true, None);
         shared.begin_hop();
-        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "script");
+        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), "text/javascript".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "script");
         assert!(!shared.timed());
         let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
         missing.begin_hop();
-        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "not_ok");
+        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), "text/javascript".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "not_ok");
         assert!(!missing.timed());
         assert_eq!(missing.controller(), None);
         assert_eq!(missing.referrer_policy(), "");

@@ -10,9 +10,9 @@
 // a kind's only where it is owed or the layout moved since it last did (`due`).
 //
 // (…and of kinds of their own, the `<object>`s and `<embed>`s that wait to be rendered, plugins.rs, what the update says of
-// the layout until the next — the boxes anchors place, anchors.rs, the scroll states containers are asked for, scroll_state.rs
-// — and what is under the mouse pointer once what was there is out of the document or a look at it is asked
-// for, pointer.rs `owe_look`)
+// the layout until the next — the boxes anchors place, anchors.rs, the scroll states containers are asked for, scroll_state.rs,
+// where scroll containers snap, scroll_snap.rs, and the scrollers too far away to be seen, skipped_scrollers.rs — and what is
+// under the mouse pointer once what was there is out of the document or a look at it is asked for, pointer.rs `owe_look`)
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
 
@@ -32,13 +32,18 @@ impl RealmState {
         let kinds = u32::from(self.intersection_observers.observing()) * INTERSECTION
             | u32::from(self.resize_observers.observing()) * RESIZE
             | u32::from(!self.waiting_plugins.is_empty()) * PLUGINS
-            | u32::from(self.anchors.has_styled() || self.scroll_states.asked()) * POST_LAYOUT
+            | u32::from(self.anchors.has_styled() || self.scroll_states.asked() || self.settles_scrollers()) * POST_LAYOUT
             | u32::from(self.look_asked || self.pointed.is_some() && self.hover_lost) * POINTED;
         self.generations.set(GEN_OBSERVERS, kinds);
         let owed = self.generations.get(GEN_OBSERVATIONS);
         if owed & !kinds != 0 {
             self.generations.set(GEN_OBSERVATIONS, owed & kinds);
         }
+    }
+    // Whether a rendering update may move a scroller by its layout, or by where the page is scrolled to: one snaps, or is
+    // far away in contents a scroll may show.
+    fn settles_scrollers(&self) -> bool {
+        self.snap_styled.get() || self.waiting_scrollers.any_far()
     }
     // `kinds` owed, of those this realm has observers of: whether any was not owed before.
     pub(crate) fn owe_observations(&self, kinds: u32) -> bool {
@@ -52,10 +57,16 @@ impl RealmState {
 }
 
 // Realm `cid`'s document as it is shown until the next rendering update, or the next move a user makes of it: HTML's "run
-// snapshot post-layout state steps".
+// snapshot post-layout state steps" — and its scrollers settled where that layout has them, whose scroll events are the next
+// update's.
 pub(crate) fn show_post_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::anchors::show(scope, cid);
     crate::scroll_state::show(scope, cid);
+    if crate::dom::realm(scope, cid).settles_scrollers() {
+        if crate::walk_ops::lay_out_realm(scope, cid).is_ok() {
+            crate::walk_ops::settle_waiting(scope, cid, None);
+        }
+    }
     ran(crate::dom::realm(scope, cid), POST_LAYOUT);
 }
 // __dom.showPostLayout() — …the calling realm's.

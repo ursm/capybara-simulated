@@ -818,6 +818,11 @@ Firefox 162, but for those that give a date:
 - Setting an option's `selected` to what it already is leaves the option clean and its select as it was, and so does taking the
   `selected` attribute from one that is not selected, where HTML makes the option dirty and resets the select (whatwg/html#9682;
   `select_ask_for_reset_spec.rb`; 2026-12-31).
+- A transition whose element is hidden, removed or given another value as it ends, in its `finished` reaction, a `finish` or
+  `transitionend` listener or that frame's animation frame callback, is canceled, where css-transitions-1 §5 has it complete "prior to
+  the first style change event" after its end (`css_transition_animation_objects_spec.rb`; 2026-12-31).
+- `updatePlaybackRate()` on a running script animation of a frame that is gone leaves it pending at the rate it had, where Web Animations
+  §4.4.15.2 applies the new one as "animation's current time is unresolved" (`web_animations_spec.rb`; 2026-12-31).
 - What a shared worker's script throws as it is run fires an ErrorEvent at its SharedWorkers, where HTML reports up from a dedicated
   worker alone (`shared_worker_error_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a

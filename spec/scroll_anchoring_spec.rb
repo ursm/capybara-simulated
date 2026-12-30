@@ -37,10 +37,10 @@ RSpec.describe 'scroll anchoring' do
     expect(s.evaluate_script('window.scrollY')).to eq(200 + 800)
   end
 
-  # An adjustment is a scroll (§2.2): `scroll` fires at the viewport — no `scrollend`, which ends a scroll the page or the
-  # user began. Made by the layout that moved the anchor, which a geometry read runs: the read sees the offset adjusted,
-  # and the next rendering update fires the event.
-  it 'fires scroll for an adjustment, and no scrollend' do
+  # An adjustment is a scroll (§2.2): `scroll` fires at the viewport, and `scrollend` after it (Chrome 159, Firefox 162).
+  # Made by the layout that moved the anchor, which a geometry read runs: the read sees the offset adjusted, and the next
+  # rendering update fires the events.
+  it 'fires scroll and scrollend for an adjustment' do
     s = simulated_session(page_app(<<~HTML))
       <div id="a" class="row"></div>
       <div class="row"></div>
@@ -58,7 +58,7 @@ RSpec.describe 'scroll anchoring' do
 
     s.driver.browser.advance_virtual_clock_ms(100)
 
-    expect(s.evaluate_script('seen')).to eq(['scroll 250'])
+    expect(s.evaluate_script('seen')).to eq(['scroll 250', 'scrollend 250'])
   end
 
   # An anchor that stops generating a box — `display: none` — is out of the selection (§2.1): the next is selected, as
@@ -194,5 +194,86 @@ RSpec.describe 'scroll anchoring' do
     s.execute_script("g.style.height = '10px'")
 
     expect(s.evaluate_script('scrollY')).to eq(130)
+  end
+
+  # A scroller in contents nobody sees is adjusted as they are shown, or as a script asks for the geometry of something in
+  # them (Chrome 159; Firefox 162 moves nothing while they are closed either, but drops the adjustment).
+  describe 'in a closed <details>' do
+    let(:session) do
+      simulated_session(page_app(<<~HTML)).tap {|s| s.visit '/' }
+        <p id="beside">beside</p>
+        <details id="d" open>
+          <div id="s" style="height:100px;overflow:auto"><div id="a" class="row"></div><div class="row"></div><div class="row"></div></div>
+        </details>
+        <script>
+          seen = [];
+          for (const type of ['scroll', 'scrollend']) s.addEventListener(type, () => seen.push(type));
+        </script>
+      HTML
+    end
+
+    def step(script)
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    end
+
+    before do
+      step 's.scrollTop = 150'
+      step 'd.open = false'
+      step "seen.length = 0; a.style.height = '130px'; beside.offsetTop"
+      step "document.body.style.paddingTop = '10px'; beside.offsetTop"
+      expect(session.evaluate_script('seen')).to eq([])
+    end
+
+    it 'waits until it is opened' do
+      step 'd.open = true; beside.offsetTop'
+      expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
+      expect(session.evaluate_script('s.scrollTop')).to eq(180)
+    end
+
+    it 'waits until something in it is read' do
+      expect(session.evaluate_script('s.scrollTop')).to eq(180)
+      step ''
+      expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
+    end
+
+    # Laid out once, as it opens, it has one change to its content: with a margin of the anchor's among it, none to adjust for.
+    it 'leaves out an adjustment suppressed while it was closed' do
+      step "s.children[1].style.marginTop = '5px'; beside.offsetTop"
+      step "a.style.height = '150px'; beside.offsetTop"
+      step 'd.open = true; beside.offsetTop'
+      expect(session.evaluate_script('s.scrollTop')).to eq(150)
+    end
+
+    it 'is where it was after its content was gone and back' do
+      step "s.style.overflowAnchor = 'none'; rows = [...s.children]; s.replaceChildren(); beside.offsetTop"
+      step 's.append(...rows); beside.offsetTop'
+      step 'd.open = true; beside.offsetTop'
+      expect(session.evaluate_script('s.scrollTop')).to eq(150)
+    end
+  end
+
+  # …and in a `content-visibility: auto` box far away, by the rendering update that shows it: no script reads a thing.
+  it 'adjusts a scroller as the page is scrolled to it' do
+    session = simulated_session(page_app(<<~HTML))
+      <p id="beside">beside</p>
+      <div style="height:3000px"></div>
+      <div style="content-visibility:auto;contain-intrinsic-size:auto 100px">
+        <div id="s" style="height:100px;overflow:auto"><div id="a" class="row"></div><div class="row"></div><div class="row"></div></div>
+      </div>
+      <script>
+        seen = [];
+        for (const type of ['scroll', 'scrollend']) s.addEventListener(type, () => seen.push(type));
+      </script>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = 150', "seen.length = 0; a.style.height = '130px'; beside.offsetTop", 'scrollTo(0, 3000)'].each do |script|
+      expect(session.evaluate_script('seen')).to eq([])
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+      session.execute_script('seen.length = 0') if script.start_with?('s.')
+    end
+    expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
+    expect(session.evaluate_script('s.scrollTop')).to eq(180)
   end
 end

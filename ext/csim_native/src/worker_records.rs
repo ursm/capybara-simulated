@@ -406,15 +406,13 @@ impl WorkerHost {
     fn worker_referrer_policy(&self, handle: i64) -> &'static str {
         self.identity(handle, "", |i| i.referrer_policy)
     }
-    // #worker_module_policy(handle) -> the referrer policy its module graph's imports are fetched under: its script's
-    // response's where it names one, else its creator's — the graph's fetch client is its creator's environment (HTML
-    // "run a worker": "fetch a module worker script graph" given the outside settings; "fetch a single module script" a
-    // module response's `Referrer-Policy` for its descendants). (A module that names one of its own below it not told
-    // apart: its graph's own. And a service worker's creator is its Register or Update job's client, whose environment
-    // its graph is fetched with — Service Workers' Update: "fetch a module worker script graph given job's serialized
-    // script url, job's client, …" — a Soft Update's none, the default.)
+    // #worker_module_policy(handle) -> the referrer policy its module graph's imports are fetched under where no response of
+    // a module that imports them named one: its creator's — the graph's fetch client is its creator's environment (HTML
+    // "run a worker": "fetch a module worker script graph" given the outside settings). (A service worker's creator is its
+    // Register or Update job's client, whose environment its graph is fetched with — Service Workers' Update: "fetch a
+    // module worker script graph given job's serialized script url, job's client, …" — a Soft Update's none, the default.)
     fn worker_module_policy(&self, handle: i64) -> &'static str {
-        self.identity(handle, "", |i| if i.referrer_policy.is_empty() { i.creator_policy } else { i.referrer_policy })
+        self.identity(handle, "", |i| i.creator_policy)
     }
     fn identity<R>(&self, handle: i64, none: R, f: impl FnOnce(&Identity) -> R) -> R {
         self.records().identities.get(&handle).map_or(none, f)

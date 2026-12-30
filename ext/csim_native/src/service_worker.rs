@@ -151,6 +151,7 @@ struct ScriptResponse {
     headers: Vec<(String, String)>,
     content_type: Option<String>,
     service_worker_allowed: Option<String>,
+    // Its body's text, UTF-8 decoded whatever its byte-order mark or its charset says, as the worker runs it.
     body: Vec<u8>,
 }
 
@@ -167,7 +168,12 @@ impl ScriptResponse {
             status: field("status").map_or(Ok(0), |v| v.funcall("to_i", ()))?,
             kind: field("type").map(String::try_convert).transpose()?,
             tainted: field("tainted").is_some_and(|v| v.to_bool()),
-            body: field("body").map(magnus::RString::try_convert).transpose()?.map(crate::fetch_rules::ruby_bytes).unwrap_or_default(),
+            body: field("body_bytes")
+                .or_else(|| field("body"))
+                .map(magnus::RString::try_convert)
+                .transpose()?
+                .map(|body| encoding_rs::UTF_8.decode_with_bom_removal(&crate::fetch_rules::ruby_bytes(body)).0.into_owned().into_bytes())
+                .unwrap_or_default(),
             ..Self::default()
         };
         if let Some(headers) = field("headers").map(magnus::RHash::try_convert).transpose()? {

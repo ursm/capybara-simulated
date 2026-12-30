@@ -59,6 +59,10 @@ pub(crate) struct SwRequest {
 }
 
 impl SwRequest {
+    // Its redirect mode, `follow` where none is given: what Fetch gives a request, and no subresource's algorithm says otherwise.
+    fn redirect_mode(&self) -> &str {
+        if self.redirect.is_empty() { "follow" } else { &self.redirect }
+    }
     // Its referrer determined of `source` under `policy` (its own, its container's, else the default), for its URL.
     pub(crate) fn refer(&mut self, policy: &str, source: &str) {
         self.referrer = Some(crate::referrer::request_referrer(policy, source, &self.url).unwrap_or_default());
@@ -840,7 +844,7 @@ impl SwChain {
         let r = &self.request;
         let hop = InterceptedHop {
             mode: &r.mode,
-            redirect_mode: &r.redirect,
+            redirect_mode: r.redirect_mode(),
             url: &r.url,
             method: r.method.as_bytes(),
             request_origin: &self.origin,

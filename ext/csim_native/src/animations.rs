@@ -216,8 +216,7 @@ impl EffectTiming {
         } else {
             BeforeFlag::Unset
         };
-        let epsilon = if self.duration > 0.0 { 1.0 / (200.0 * self.duration) } else { 1e-7 };
-        out.progress = Some(self.easing.calculate_output(directed, before_flag, epsilon));
+        out.progress = Some(self.easing.calculate_output(directed, before_flag, 1e-7));
         out
     }
 }
@@ -425,8 +424,9 @@ pub(crate) enum Signal {
 // animation event queue (§4.4.2, §4.4.13, §5.5): `current_time` / `timeline_time` what its `AnimationPlaybackEvent`
 // carries, `scheduled` its scheduled event time at the document's time (its timeline's origin time on; negative
 // infinity for none), and `class` its animation's class in composite order as it was when it was queued — 0 a CSS
-// transition, 1 a CSS animation, 2 any other — which places it where the engine no longer can.
-#[derive(Clone, Copy, PartialEq, Debug)]
+// transition, 1 a CSS animation, 2 any other — which places it where the engine no longer can — and `cancelled` the place of
+// a CSS one that it cancels, among those of its class.
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct PlaybackEvent {
     pub(crate) animation: AnimationId,
     pub(crate) kind: &'static str,
@@ -434,6 +434,7 @@ pub(crate) struct PlaybackEvent {
     pub(crate) timeline_time: Option<f64>,
     pub(crate) scheduled: f64,
     pub(crate) class: u8,
+    pub(crate) cancelled: Option<crate::css::CssPlace>,
 }
 
 // A script-visible error of an animation method (§4.4): a DOMException's name, or a TypeError.
@@ -510,6 +511,9 @@ pub(crate) struct Animations {
     pub(crate) style_changes: u64,
     // The transitions that ran to their end with nothing holding them, by owning element (css_transitions.rs).
     pub(crate) completed_transitions: FxHashMap<NodeId, Vec<crate::css_transitions::CompletedTransition>>,
+    // …and those a handle holds that the last rendering update saw end, until the styles are next updated
+    // (`transition_state`).
+    pub(crate) ended_transitions: Vec<AnimationId>,
 }
 
 impl Animations {
@@ -1285,12 +1289,14 @@ impl Animations {
         }
         match previous_state {
             PlayState::Idle | PlayState::Paused => self.apply_pending_playback_rate(id),
-            _ if current.is_none() => self.apply_pending_playback_rate(id),
+            // (…running on no timeline, that is: one whose document is gone plays, and stays pending — Chrome and Firefox)
+            _ if current.is_none() && self.animations[&id].timeline.is_none() => self.apply_pending_playback_rate(id),
             PlayState::Finished => {
                 let a = self.animations.get_mut(&id).unwrap();
+                // (…as it was where its document, and with it its timeline, is gone: finished still, as in Chrome and Firefox)
                 a.start_time = match (unconstrained, timeline) {
                     (Some(u), Some(t)) if rate != 0.0 => Some(t - u / rate),
-                    (_, t) => t,
+                    (_, t) => t.or(a.start_time),
                 };
                 self.apply_pending_playback_rate(id);
                 self.update_finished_state(id, false, false);
@@ -1717,7 +1723,8 @@ impl Animations {
             None => 2,
         };
         let scheduled = at.map_or(f64::NEG_INFINITY, |at| at + a.timeline.unwrap_or(0.0));
-        self.playback_events.push(PlaybackEvent { animation: id, kind, current_time, timeline_time, scheduled, class });
+        let cancelled = a.css.as_ref().filter(|_| kind == "cancel").and_then(Css::place);
+        self.playback_events.push(PlaybackEvent { animation: id, kind, current_time, timeline_time, scheduled, class, cancelled });
         if self.queued.insert(id) {
             self.signals.push(Signal::EventQueued { animation: id });
         }
@@ -1977,7 +1984,7 @@ mod tests {
         assert!(signals.contains(&Signal::FinishedResolved { animation: id, generation: 0 }));
         assert_eq!(
             model.take_playback_events(),
-            [PlaybackEvent { animation: id, kind: "finish", current_time: Some(1000.0), timeline_time: Some(1500.0), scheduled: 1000.0, class: 2 }]
+            [PlaybackEvent { animation: id, kind: "finish", current_time: Some(1000.0), timeline_time: Some(1500.0), scheduled: 1000.0, class: 2, cancelled: None }]
         );
         // …and playing it again rewinds it, with a new finished promise.
         model.play(id, true).unwrap();

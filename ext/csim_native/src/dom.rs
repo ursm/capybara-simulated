@@ -1234,6 +1234,9 @@ pub(crate) struct RealmArena {
     // The line of its document the text of each script and style the parser made begins on (html_parse.rs `OP_TEXT_LINE`),
     // a script's until it runs (script.rs `scriptEnter`).
     pub(crate) text_lines: rustc_hash::FxHashMap<NodeId, u32>,
+    // The base URL of each classic script fetched that is not the URL its element names — its response's, a redirect's end
+    // — until it runs (subresource_obtain.rs `classic_answer`, module_map.rs `classic_referring`).
+    pub(crate) script_bases: rustc_hash::FxHashMap<NodeId, String>,
     // Each script element's script text, where a policy of the isolate's has come to require Trusted Types — none kept
     // before one does (trusted_types.rs).
     pub(crate) script_texts: Option<rustc_hash::FxHashMap<NodeId, Vec<u16>>>,
@@ -1707,6 +1710,9 @@ pub(crate) struct RealmState {
     pub(crate) vertical_seen: std::cell::Cell<bool>,
     // …and whether any style text of the realm's has named `scroll-snap-type`, a sheet's apart (`snaps_named`).
     pub(crate) snap_seen: std::cell::Cell<bool>,
+    // …and whether any element of its document has been styled with one: a scroll container each layout may bring back to where
+    // it snaps, which a rendering update lays out for (observations.rs `POST_LAYOUT`).
+    pub(crate) snap_styled: std::cell::Cell<bool>,
     // …and whether any INLINE box it has read is sticky, which has no record to say so of (geometry.rs `sticky_box`).
     pub(crate) sticky_inline_seen: std::cell::Cell<bool>,
     // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
@@ -1743,6 +1749,8 @@ pub(crate) struct RealmState {
     pub(crate) scroll_snaps: crate::scroll_snap::ScrollSnaps,
     // …and, while a layout is settling, where each of those rested before its first pass (walk_ops.rs `settle_scrolls`).
     pub(crate) scroll_rests: Option<Vec<crate::scroll_snap::Rest>>,
+    // …and those of either whose move waits for someone to see it (skipped_scrollers.rs).
+    pub(crate) waiting_scrollers: crate::skipped_scrollers::Waiting,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
     // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,
@@ -2022,6 +2030,7 @@ impl RealmArena {
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
         self.text_lines.retain(|id, _| live(slots, id));
+        self.script_bases.retain(|id, _| live(slots, id));
         if let Some(texts) = &mut self.script_texts {
             texts.retain(|id, _| live(slots, id));
         }
@@ -2369,6 +2378,9 @@ impl RealmArena {
         }
         if !self.text_lines.is_empty() {
             self.text_lines.remove(&id);
+        }
+        if !self.script_bases.is_empty() {
+            self.script_bases.remove(&id);
         }
         if let Some(texts) = &mut self.script_texts {
             texts.remove(&id);
@@ -7082,7 +7094,12 @@ fn style_tick_unguarded(
     engine.web_animations_op(|animations| animations.set_timeline_time(now));
     engine.cancel_unstyled(arena);
     engine.web_animations_op(|animations| animations.tick(now));
+    // (…the transitions it saw end their owners' still past this flush, which precedes their events: until the next)
+    let ended = engine.web_animations.ended_transitions.clone();
     crate::pickers::flush(engine, arena, now);
+    if !ended.is_empty() {
+        engine.web_animations_op(|animations| animations.ended_transitions = ended);
+    }
     // (…and then the animations it replaced are removed: what their effects animate, as the flush computed it, is what
     // decides — §4.4 "update animations and send events")
     engine.remove_replaced_animations(arena);

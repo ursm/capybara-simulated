@@ -223,4 +223,93 @@ RSpec.describe 'scroll snapping' do
     steps = %w[start end center nearest].map {|block| "s.scrollTop = 0; document.querySelector('.t').scrollIntoView({block: '#{block}'})" }
     expect(offsets(page, *steps, axis: 'scrollTop')).to eq([180, 160, 170, 160])
   end
+
+  # What the layout brings to where it snaps scrolls there, though no script asks where it is: a `scroll`, then a
+  # `scrollend`, by the rendering update's own layout (Chrome 159, Firefox 162).
+  describe 'by the layout of a rendering update' do
+    listening = "<script>told = []; for (const type of ['scroll', 'scrollend']) addEventListener(type, (e) => told.push(type + ' ' + (e.target.id || 'page')), true)</script>"
+    slides    = '<div id=first style="height:50px"></div><div style="height:100px;scroll-snap-align:start"></div><div style="height:300px"></div>'
+    box       = "<div id=box class=s style=\"scroll-snap-type:y mandatory\">#{slides}</div>"
+    {
+      'a box as the page loads'  => box,
+      'the page as it loads'     => "<style>html { scroll-snap-type: y mandatory }</style>#{slides}<div style=\"height:3000px\"></div>",
+      'a box inserted'           => "<p id=p></p><script>onload = () => setTimeout(() => { p.innerHTML = '#{box.gsub("'", '')}'; }, 50)</script>",
+      'a box shown'              => "<div id=o style=\"display:none\">#{box}</div><script>onload = () => setTimeout(() => { o.style.display = ''; }, 50)</script>",
+      'a box that comes to snap' => "#{box.sub('scroll-snap-type:y mandatory', '')}<script>onload = () => setTimeout(() => { box.style.scrollSnapType = 'y mandatory'; }, 50)</script>",
+      'a box whose content grew' => "#{box.sub('height:50px', 'height:0')}<script>onload = () => setTimeout(() => { first.style.height = '50px'; }, 50)</script>"
+    }.each do |what, html|
+      it "fires the scroll events of #{what}" do
+        session = page_of(listening + html)
+        name    = what.start_with?('the page') ? 'page' : 'box'
+        20.times { session.evaluate_script('told.length') < 2 ? sleep(0.05) : break }
+        expect(session.evaluate_script('told')).to eq(["scroll #{name}", "scrollend #{name}"])
+      end
+    end
+
+    # …but not in contents that are skipped, which snap as they are shown, or as a script asks for the geometry of what is in
+    # them: of anything else, nothing lays them out (a `content-visibility: auto` box's far away the same).
+    {
+      'a closed <details>'           => ["<details id=o>#{box}</details>", 'o.open = true'],
+      '`content-visibility: hidden`' => ["<div id=o style=\"content-visibility:hidden\">#{box}</div>", "o.style.contentVisibility = 'visible'"],
+      '`hidden=until-found`'         => ["<div id=o hidden=until-found>#{box}</div>", 'o.hidden = false'],
+      '`content-visibility: auto`'   => ["<div style=\"height:5000px\"></div><div id=o style=\"content-visibility:auto\">#{box}</div>", 'scrollTo(0, 5000)']
+    }.each do |what, (html, show)|
+      it "fires those of a box in #{what} once it is shown" do
+        session = page_of("#{listening}#{html}<script>onload = () => setTimeout(() => { told.push('shown'); #{show}; }, 100)</script>")
+        20.times { session.evaluate_script('told').count {|t| !t.end_with?('page') } < 3 ? sleep(0.05) : break }
+        expect(session.evaluate_script('told') - ['scroll page', 'scrollend page']).to eq(['shown', 'scroll box', 'scrollend box'])
+      end
+
+      {'box.scrollTop' => 50, "getComputedStyle(box).height && 'read'" => 'read', "first.offsetTop + 'read'" => /read/}.each do |read, answer|
+        it "fires those of a box in #{what} once a script reads `#{read}`" do
+          session = page_of("#{listening}<p id=p>beside</p>#{html}<script>onload = () => setTimeout(() => { p.offsetHeight; o.offsetHeight; setTimeout(() => { told.push('read'); answer = #{read}; }, 50); }, 50)</script>")
+          20.times { session.evaluate_script('told.length') < 3 ? sleep(0.05) : break }
+          expect(session.evaluate_script('told')).to eq(['read', 'scroll box', 'scrollend box'])
+          expect(session.evaluate_script('answer')).to match(answer)
+        end
+      end
+
+      # (…Chrome 159; Firefox 162 for the far one alone, the others as they are shown)
+      it "fires those of a box in #{what} as something in it is scrolled into view" do
+        session = page_of("#{listening}#{html}<script>onload = () => setTimeout(() => { told.push('asked'); first.nextSibling.scrollIntoView(); }, 100)</script>")
+        20.times { session.evaluate_script('told').count {|t| !t.end_with?('page') } < 3 ? sleep(0.05) : break }
+        expect(session.evaluate_script('told') - ['scroll page', 'scrollend page']).to eq(['asked', 'scroll box', 'scrollend box'])
+        expect(session.evaluate_script('box.scrollTop')).to eq(50)
+      end
+    end
+
+    # …and nothing is done to one there meanwhile: its content gone and back, it is where it was, with no scroll told
+    # (Chrome 159, Firefox 162).
+    it 'keeps the place of a box whose content is gone and back while nobody sees it' do
+      session = page_of("#{listening}<p id=p>beside</p><details id=o open>#{box}</details>")
+      step    = ->(script) { session.execute_script(script); session.driver.browser.advance_virtual_clock_ms(100) }
+      step.('box.scrollTop = 170')
+      step.('o.open = false')
+      step.('told.length = 0; slides = [...box.children]; box.replaceChildren(); p.offsetHeight')
+      step.('box.append(...slides); p.offsetHeight')
+      step.('o.open = true')
+      expect(session.evaluate_script('[told.length, box.scrollTop]')).to eq([0, 50])
+    end
+
+    # A range's rects are read of all it selects (Chrome 159; Firefox 162 of what is where it starts).
+    {'ends in' => 'first.nextSibling, 0', 'goes past' => 'after, 0'}.each do |what, last|
+      it "fires those of a box in a closed <details> as the rects of a range that #{what} it are read" do
+        session = page_of("#{listening}<p id=p>beside</p><details>#{box.sub('start"></div>', 'start">slide</div>')}</details><p id=after></p>")
+        session.execute_script("const range = document.createRange(); range.setStart(p, 0); range.setEnd(#{last.sub('nextSibling, 0', 'nextSibling, 1')}); range.getBoundingClientRect()")
+        session.driver.browser.advance_virtual_clock_ms(100)
+        expect(session.evaluate_script('told')).to eq(['scroll box', 'scrollend box'])
+      end
+    end
+
+    # What is scrolled into view in a frame scrolls nothing round a frame that is skipped (Chrome 159, Firefox 162).
+    it 'leaves a box in a closed <details> where a frame in it scrolls something into view' do
+      frame   = '<iframe id=f srcdoc="<div style=height:900px></div><p id=t>t</p>"></iframe>'
+      session = page_of("#{listening}<details id=o>#{box.sub('start"></div>', "start\">#{frame}</div>")}</details>")
+      session.execute_script("f.contentDocument.getElementById('t').scrollIntoView()")
+      session.driver.browser.advance_virtual_clock_ms(100)
+      expect(session.evaluate_script("told.filter((t) => t.endsWith('box'))")).to eq([])
+      expect(session.evaluate_script('f.contentWindow.scrollY')).to be > 0
+      expect(session.evaluate_script('box.scrollTop')).to eq(50)
+    end
+  end
 end
