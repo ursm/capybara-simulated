@@ -28811,34 +28811,17 @@ clipboard-apis/async-custom-formats-write-fail.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: navigator.clipboard.write() fails for custom format with web prefix, but different
-    Blob type
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: navigator.clipboard.write() fails for custom formats with web prefix, but
     invalid MIME types
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: navigator.clipboard.write() fails for invalid mime type that is different
-    than the Blob type
+- name: navigator.clipboard.write() fails for invalid mime type with web prefix and
+    the Blob type
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-clipboard-apis/async-custom-formats-write-read-web-prefix.tentative.https.html:
-- name: navigator.clipboard.write() for custom format and Blob type with web prefix
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-clipboard-apis/async-custom-formats-write-read-without-web-prefix.tentative.https.html:
-- name: navigator.clipboard.write() for custom format with web prefix, but Blob type
-    without web prefix
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-clipboard-apis/async-custom-formats-write-read.tentative.https.html:
-- name: Verify write and read clipboard given 2 platform-neutral custom format inputs
+- name: navigator.clipboard.write() fails for more than 100 custom formats
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -28904,12 +28887,6 @@ clipboard-apis/async-unsanitized-html-formats-write-read.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-clipboard-apis/async-unsanitized-plaintext-formats-write-read.tentative.https.html:
-- name: Verify write and read unsanitized content to the clipboard given standard
-    and custom formats as input
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 clipboard-apis/async-unsanitized-standard-html-read-fail.tentative.https.html:
 - name: navigator.clipboard.read() fails for multiple unsanitized formats requested.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -28940,20 +28917,10 @@ clipboard-apis/permissions-policy/clipboard-read/clipboard-read-disabled-by-perm
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permissions-policy.tentative.https.sub.html:
-- name: Permissions-Policy header clipboard-read=* allows same-origin iframes.
+- name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-? clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-on-self-origin-by-permissions-policy.tentative.https.sub.html
-: - name: Permissions-Policy header clipboard-read=self allows same-origin iframes.
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
-  - name: Permissions-Policy header clipboard-read=self disallows cross-origin iframes.
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
 clipboard-apis/permissions-policy/clipboard-write/clipboard-write-disabled-by-permissions-policy.tentative.https.sub.html:
 - name: Permissions-Policy header clipboard-write=() disallows cross-origin iframes.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -28967,20 +28934,10 @@ clipboard-apis/permissions-policy/clipboard-write/clipboard-write-disabled-by-pe
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-by-permissions-policy.tentative.https.sub.html:
-- name: Permissions-Policy header clipboard-write=* allows same-origin iframes.
+- name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-? clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-on-self-origin-by-permissions-policy.tentative.https.sub.html
-: - name: Permissions-Policy header clipboard-write=self allows same-origin iframes.
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
-  - name: Permissions-Policy header clipboard-write=self disallows cross-origin iframes.
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
 content-security-policy/embedded-enforcement/allow_csp_from-header.html:
 - name: Allow-CSP-From header enforces EmbeddingCSP.
   reason: 'Unratified: CSP Embedded Enforcement (w3c.github.io/webappsec-cspee, a
@@ -35212,6 +35169,108 @@ css/css-flexbox/intrinsic-size/row-005.html:
     test (measured 2026-12-24). The latter has 300 by its text, which has an item
     contribute "the larger of its outer min-content size and outer preferred size
     if that is not an automatic size"; both browsers have the preferred size alone.'
+css/css-flexbox/intrinsic-size/row-008.html:
+- name: ".min-width-flexbox 10"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 11"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 3"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 4"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 5"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 6"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 7"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: ".min-width-flexbox 9"
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+css/css-flexbox/intrinsic-size/row-use-cases-001.html:
+- name: same heights
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
+- name: zero width
+  reason: >-
+    Holds css-flexbox §9.9.1.1's "Ideal Algorithm" for a flex container's intrinsic
+    main sizes, of which the draft says "because it was not implemented correctly
+    initially, and existing content became dependent on the (unfortunately consistent)
+    incorrect implemented behavior, it is not Web-compatible", an implementation conforming
+    "if it conforms to either the Ideal Algorithm or the Web-compatible Algorithm"
+    (§9.9.1.2, "take the sum of the max-content contributions of all the non-collapsed
+    flex items"). Chrome 159 and Firefox 162 have the second, as the driver does,
+    with the same figures here.
 css/css-flexbox/intrinsic-size/row-wrap-001.html:
 - name: ".floating-flexbox 1"
   reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
@@ -56493,6 +56552,104 @@ css/css-transitions/properties-value-001.html:
     must start transitions for all its longhand sub-properties" (§6.1.2: `propertyName`
     "is always the name of a longhand property") — so the event names `baseline-shift`.
     Chrome keeps the CSS 2.1 longhand (measured: its `transitionProperty` is `vertical-align`).'
+css/css-transitions/properties-value-002.html:
+- name: vertical-align vertical(keyword) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: vertical-align vertical(keyword) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+css/css-transitions/properties-value-003.html:
+- name: background-image image(gradient) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: background-image image(gradient) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: background-size background-size(keyword) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: background-size background-size(keyword) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: display display(block to inline-block) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: display display(block to inline-block) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: display display(static to absolute) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: display display(static to absolute) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(absolute to fixed) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(absolute to fixed) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(relative to absolute) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(relative to absolute) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(static to absolute) / events
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
+- name: position position(static to absolute) / values
+  reason: >-
+    Holds that a transition of `transition-behavior: normal` starts for a discrete
+    property. The current css-transitions-2 §2.5 says "When normal is specified, transitions
+    will not be started for discrete properties, only for interpolable properties."
+    Chrome 159, Firefox 162 and the driver start none.
 css/css-transitions/properties-value-implicit-001.html:
 - name: vertical-align length-em(em) / events
   reason: 'Holds CSS 2.1 §10.8.1, where `vertical-align` is a property of its own
@@ -86018,6 +86175,173 @@ html/dom/idlharness.https.html:
     where "partial interface Window { typedef Document HTMLDocument; }" makes HTMLDocument
     another name of Document's; Chrome 159 and Firefox 162 both have HTMLDocument
     an interface of its own that inherits the operation, and the driver with them.
+- name: 'HTMLInputElement interface: attribute alpha'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("button") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("checkbox") must inherit property
+    "alpha" with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("color") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("date") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("datetime-local") must inherit property
+    "alpha" with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("email") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("file") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("hidden") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("image") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("month") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("number") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("password") must inherit property
+    "alpha" with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("radio") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("range") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("reset") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("search") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("submit") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("tel") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("text") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("time") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("url") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: createInput("week") must inherit property "alpha"
+    with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'HTMLInputElement interface: document.createElement("input") must inherit
+    property "alpha" with the proper type'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
 - name: 'HTMLMediaElement interface: attribute audioTracks'
   reason: 'No engine ships it: `AudioTrack`, `AudioTrackList`, `VideoTrack`, `VideoTrackList`
     and the `audioTracks` and `videoTracks` of a media element (HTML §4.8.11.10),
@@ -89530,6 +89854,779 @@ html/semantics/forms/the-fieldset-element/disabled-003.html:
     and the resize observations) and passes; no implementation passes both. Chrome
     (measured 2026-11-27) blurs a disabled fieldset''s control at once but an input
     disabled itself at the rendering update.'
+html/semantics/forms/the-input-element/color-attributes.window.js:
+- name: "<input type=color>: alpha attribute"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+html/semantics/forms/the-input-element/color.window.js:
+- name: Adding alpha reparses the original value attribute for a non-dirty value
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Display P3 colors can be out-of-bounds
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Setting alpha by setAttribute should update the value
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff '' with color space ''display-p3'' and  without alpha
+    (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff '' with color space ''display-p3'' and with alpha (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff '' with color space ''limited-srgb'' and  without alpha
+    (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff '' with color space ''limited-srgb'' and with alpha (setAttribute("value"))'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff '' with color space ''limited-srgb'' and with alpha (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff'' with color space ''display-p3'' and  without alpha (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff'' with color space ''display-p3'' and with alpha (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff'' with color space ''limited-srgb'' and  without alpha
+    (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff'' with color space ''limited-srgb'' and with alpha (setAttribute("value"))'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: 'Testing '' #ffffff'' with color space ''limited-srgb'' and with alpha (value)'
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#0F0F0F' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#0F0F0F' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#0F0F0F' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#0F0F0F' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#0F0F0F' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFF' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFF' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFF' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFF' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFF' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFὊ9' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFὊ9' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFὊ9' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFὊ9' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#FFFFFὊ9' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#fff' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#fff' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#fff' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#fff' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#fff' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: "Testing '#ffffff\0' with color space 'display-p3' and  without alpha (value)"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: "Testing '#ffffff\0' with color space 'display-p3' and with alpha (value)"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: "Testing '#ffffff\0' with color space 'limited-srgb' and  without alpha (value)"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: "Testing '#ffffff\0' with color space 'limited-srgb' and with alpha (setAttribute(\"value\"))"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: "Testing '#ffffff\0' with color space 'limited-srgb' and with alpha (value)"
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff ' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff ' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff ' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff ' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff ' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'display-p3' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff08' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff;' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff;' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff;' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff;' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#ffffff;' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#gggggg' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#gggggg' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#gggggg' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#gggggg' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing '#gggggg' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'bisque' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'bisque' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'bisque' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'bisque' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'bisque' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'crimson' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'crimson' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'crimson' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'crimson' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'crimson' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'currentColor' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'currentColor' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'currentColor' with color space 'limited-srgb' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'currentColor' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'currentColor' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'fffffff' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'fffffff' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'fffffff' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'fffffff' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'fffffff' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'foobar' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'foobar' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'foobar' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'foobar' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'foobar' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'inherit' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'inherit' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'inherit' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'inherit' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'inherit' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1)' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1)' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1)' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1)' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1)' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'display-p3' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'display-p3' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'limited-srgb' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,0.5)' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,1)' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,1)' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,1)' with color space 'limited-srgb' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,1)' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'rgb(1,1,1,1)' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'display-p3' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing 'transparent' with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing no value with color space 'display-p3' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing no value with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing no value with color space 'limited-srgb' and  without alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing no value with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing no value with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing the empty string with color space 'display-p3' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing the empty string with color space 'display-p3' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing the empty string with color space 'limited-srgb' and  without alpha
+    (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing the empty string with color space 'limited-srgb' and with alpha (setAttribute("value"))
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
+- name: Testing the empty string with color space 'limited-srgb' and with alpha (value)
+  reason: 'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14)
+    is in neither Chrome 159 nor Firefox 162 (`"alpha" in input` is false in both,
+    and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured
+    2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit
+    when either ships it.'
 html/semantics/forms/the-input-element/input-type-checkbox-switch.tentative.window.js:
 - name: Cloning a switch control
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -89678,34 +90775,6 @@ html/semantics/popovers/light-dismiss-event-ordering.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/semantics/popovers/popover-top-layer-nesting-hints.html:
-- name: Nested auto/hint ancestors, target is auto with dialog
-  reason: 'Holds the hint ordering whatwg/html#12764 withdrew: the pinned test keeps
-    a hint popover open (data-stay-open=true) as a modal dialog opens inside an auto
-    popover, where HTML "hide popovers until" now runs "hide popover stack until given
-    document, endpoint, Hint" first, whose "Let lastHideIndex be 0 if popoverList
-    does not contain endpoint" hides every hint when the endpoint is an auto popover.
-    Upstream WPT updated the case to data-stay-open=false (2026-08-11, "Update existing
-    tests for popovers reacting to fullscreen & dialog open"); Chrome and Firefox
-    hide the hint.'
-- name: Unrelated hint, target=auto with dialog
-  reason: 'Holds the hint ordering whatwg/html#12764 withdrew: the pinned test keeps
-    a hint popover open (data-stay-open=true) as a modal dialog opens inside an auto
-    popover, where HTML "hide popovers until" now runs "hide popover stack until given
-    document, endpoint, Hint" first, whose "Let lastHideIndex be 0 if popoverList
-    does not contain endpoint" hides every hint when the endpoint is an auto popover.
-    Upstream WPT updated the case to data-stay-open=false (2026-08-11, "Update existing
-    tests for popovers reacting to fullscreen & dialog open"); Chrome and Firefox
-    hide the hint.'
-- name: Unrelated hint, target=hint with dialog
-  reason: 'Holds the hint ordering whatwg/html#12764 withdrew: the pinned test keeps
-    an unrelated auto popover open as a modal dialog opens inside a hint popover,
-    where HTML "hide popovers until" now says "If endpointIsHint is true, then set
-    autoEndpoint to document''s hint stack parent. This means, if endpoint is a hint
-    popover, auto popovers are closed, except those that are parent to that hint popover"
-    — the hint here has none, so the auto closes. Upstream WPT updated the case to
-    data-stay-open=false (2026-08-11, "Update existing tests for popovers reacting
-    to fullscreen & dialog open"); Chrome and Firefox close it.'
 html/semantics/scripting-1/the-script-element/json-module/repeated-imports.any.js:
 - name: "[dedicatedworker] An import should always fail if the same specifier/type
     attribute pair failed previously"
@@ -95844,6 +96913,10 @@ service-workers/service-worker/update-recovery.https.html:
     2026-12-30), and the driver with them: the iframe whose worker answers with an
     error fires `load`, where the test has none. CLAUDE.md rule 1, case 4.'
 shadow-dom/accesskey.tentative.html:
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: button element with accesskey in the shadow tree of closed mode
   reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
     neither the tentative accesskey behaviour nor real input injection is modeled.
@@ -98450,11 +99523,13 @@ xhr/sync-xhr-supported-by-permissions-policy.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 xhr/xmlhttprequest-sync-default-permissions-policy.tentative.sub.html:
-- name: "[harness] ERROR"
+- name: permissions policy "sync-xhr" can be disabled in cross-origin iframes using
+    "allow" attribute.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: permissions policy "sync-xhr" can be disabled in same-origin iframes using
+    "allow" attribute.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

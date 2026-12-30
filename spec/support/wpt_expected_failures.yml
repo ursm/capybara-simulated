@@ -32,25 +32,7 @@ IndexedDB/file_support.sub.html:
 # (w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test or
 # the text changes.
 clipboard-apis/async-navigator-clipboard-basics.https.html:
-- navigator.clipboard.write([>1 ClipboardItems]) fails (not implemented)
 - navigator.clipboard.write(image/png DOMString) fails
-# IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" says
-# "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"
-# DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.
-clipboard-apis/async-write-image-read-image.https.html:
-- Verify write error on malformed data [image/png ClipboardItem]
-# IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the
-# constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then
-# throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured
-# 2026-12-24). Re-check when the test or the text changes.
-clipboard-apis/clipboard-item.https.html:
-- ClipboardItem({string, Blob}) succeeds with different types
-- getType(DOMString invalid type) converts DOMString to Blob
-- getType(DOMString invalid type) succeeds with correct output
-- getType(DOMString type) rejects correctly when querying for missing type
-- getType(DOMString valid type) converts DOMString to Blob
-- getType(DOMString valid type) succeeds with correct output
-- types() returns correct values
 clipboard-apis/detached-iframe/write-read-on-detached-iframe.https.html:
 - Verify read and write fail on detached iframe
 - "[harness] TIMEOUT"
@@ -69,22 +51,6 @@ clipboard-apis/idlharness.https.window.js:
   object''s "constructor" property'
 - 'ClipboardChangeEvent interface: existence and properties of interface prototype
   object''s @@unscopables property'
-? clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permissions-policy-attribute-cross-origin-tentative.https.sub.html
-: - Permissions policy "clipboard-read" can be enabled in cross-origin iframe using
-    allow="clipboard-read" attribute
-clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permissions-policy-attribute-tentative.https.sub.html:
-- Permissions policy "clipboard-read" can be enabled in same-origin iframe using allow="clipboard-read"
-  attribute
-? clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permissions-policy-cross-origin-tentative.https.sub.html
-: - Permissions-Policy header clipboard-read=* allows cross-origin iframes.
-? clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-by-permissions-policy-attribute-cross-origin-tentative.https.sub.html
-: - Permissions policy "clipboard-write" can be enabled in cross-origin iframe using
-    allow="clipboard-write" attribute
-? clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-by-permissions-policy-attribute-tentative.https.sub.html
-: - Permissions policy "clipboard-write" can be enabled in same-origin iframe using
-    allow="clipboard-write" attribute
-? clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-by-permissions-policy-cross-origin-tentative.https.sub.html
-: - Permissions-Policy header clipboard-write=* allows cross-origin iframes.
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
 - CSP connect-src url vs WebTransport. Expecting connect-src
 - CSP connect-src url vs WebTransport. Expecting undefined
@@ -600,9 +566,6 @@ css/css-anchor-position/scroll-to-anchored-fixed-000.html:
 - "== css/css-anchor-position/scroll-to-anchored-fixed-000-ref.html"
 css/css-anchor-position/transform-006.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-animations/animate-with-background-color-oklch-002.html:
-- Animate from legacy rgb to color-mix oklch
-- Animate from legacy rgb to oklch
 css/css-animations/animate-with-color-mix-2.html:
 - animate-with-color-mix-2
 css/css-animations/animate-with-color-mix.html:
@@ -612,9 +575,6 @@ css/css-animations/animate-with-color-mix.html:
 - Animate from neutral keyframe with color-mix to legacy rgb
 - Animate from neutral keyframe with color-mix to srgb
 - Animate from srgb to neutral keyframe with color-mix
-css/css-animations/animate-with-relative-color.html:
-- Animate from absolute oklch to relative oklch
-- Animate from color keyword to relative rgb
 css/css-animations/animation-important-002.html:
 - "== css/css-animations/animation-important-002-ref.html"
 css/css-animations/display-interpolation.html:
@@ -1073,8 +1033,8 @@ css/css-conditional/container-queries/container-ident-function.html:
 - Property container-name value '--c ident("--myident" calc(42 * sign(1em - 1px)))'
 - Property container-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
 css/css-conditional/container-queries/container-units-svglength.html:
+- 'CSS Container Queries Test: container-relative units in SVGLength'
 - Can modify value with container-relative units
-- "[harness] ERROR"
 - calc() with container-relative units can be resolved
 - cqi,cqb can be resolved
 - cqmin,cqmax can be resolved
@@ -1121,9 +1081,6 @@ css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multipl
 css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html:
 - Fling gesture scroll is a relative scroll
 - Panning gesture scroll is a relative scroll
-css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wheel-scroll.html:
-- Mouse wheel scroll
-- "[harness] TIMEOUT"
 css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-changing.html:
 - 'Initially snapped to #snapped1, scroll-state() styling #target1'
 - 'scroll-state(snapped) matching #snapped2 while scrolling'
@@ -1169,19 +1126,9 @@ css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 css/css-flexbox/intrinsic-size/row-005.html:
 - ".floating-flexbox 4"
 css/css-flexbox/intrinsic-size/row-008.html:
-- ".min-width-flexbox 10"
-- ".min-width-flexbox 11"
 - ".min-width-flexbox 2"
-- ".min-width-flexbox 3"
-- ".min-width-flexbox 4"
-- ".min-width-flexbox 5"
-- ".min-width-flexbox 6"
-- ".min-width-flexbox 7"
-- ".min-width-flexbox 9"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
-- same heights
-- zero width
 css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
@@ -2181,9 +2128,6 @@ css/css-transforms/perspective-transforms-equivalence.html:
 - "== css/css-transforms/perspective-transforms-equivalence-ref.html"
 css/css-transforms/preserve3d-backface-hit-test-2.html:
 - Hit test back face hidden preserve3d, hittesting
-css/css-transforms/scroll-preserve-3d.html:
-- Element is scrollable over preserve-3d descendant
-- "[harness] TIMEOUT"
 css/css-transforms/transform3d-sorting-006.html:
 - "== css/css-transforms/transform3d-sorting-006-ref.html"
 css/css-transforms/ttwf-css-3d-polygon-cycle.html:
@@ -2199,12 +2143,6 @@ css/css-transitions/animations/animate-with-color-mix.html:
 - Transition from legacy rgb to color-mix
 - Transition from legacy rgba to color-mix with transparency
 - Transition from srgb to color-mix
-css/css-transitions/animations/transition-timing-function.html:
-- Ensure that transition easing functions are properly applied.
-css/css-transitions/disconnected-element-001.html:
-- Transitions are canceled when an element is re-parented
-- Transitions are canceled when an element is re-parented to the same node
-- "[harness] TIMEOUT"
 css/css-transitions/idlharness-2.html:
 - 'Partial dictionary TransitionEventInit: original dictionary defined'
 - 'Partial interface TransitionEvent: original interface defined'
@@ -2216,41 +2154,22 @@ css/css-transitions/parsing/transition-timing-function-computed.html:
 css/css-transitions/parsing/transition-timing-function-valid.html:
 - e.style['transition-timing-function'] = "steps(sibling-index(), jump-none)" should
   set the property value
-css/css-transitions/properties-value-002.html:
-- vertical-align vertical(keyword) / events
-- vertical-align vertical(keyword) / values
 css/css-transitions/properties-value-003.html:
 - background-image image(data) / events
 - background-image image(data) / values
-- background-image image(gradient) / events
-- background-image image(gradient) / values
 - background-image image(url) / events
 - background-image image(url) / values
-- background-size background-size(keyword) / events
-- background-size background-size(keyword) / values
-- display display(block to inline-block) / events
-- display display(block to inline-block) / values
-- display display(static to absolute) / events
-- display display(static to absolute) / values
 - object-view-box object-view-box(inset) / events
 - object-view-box object-view-box(inset) / values
 - object-view-box object-view-box(rect) / events
 - object-view-box object-view-box(rect) / values
 - object-view-box object-view-box(xywh) / events
 - object-view-box object-view-box(xywh) / values
-- position position(absolute to fixed) / events
-- position position(absolute to fixed) / values
-- position position(relative to absolute) / events
-- position position(relative to absolute) / values
-- position position(static to absolute) / events
-- position position(static to absolute) / values
 css/css-transitions/starting-style-adjustment.html:
 - The display property in <legend> @starting-style should be blockified so no transition
   should start
 css/css-transitions/starting-style-size-container.html:
 - Triggered transition from first style update based on up-to-date container query
-css/css-transitions/transition-reparented.html:
-- When an element is reparented, any CSS Transition on it should be cancelled
 css/css-transitions/unregistered-custom-property-transition.html:
 - first value -> unset transition with allow-discrete
 css/css-typed-om/historical.html:
@@ -2957,6 +2876,7 @@ css/css-view-transitions/transition-in-hidden-page.html:
 - A view transition should be skipped when a document becomes hidden while animating
 - A view transition should be skipped when a document becomes hidden while processing
   update callback
+- "[harness] ERROR"
 # The rejection of `ready` is handled where the callback rejected: "Mark as handled transition's ready promise" (CSS View
 # Transitions 1 §7.4), as Firefox 162 has it, where Chrome 159 reports it too.
 css/css-view-transitions/unhandled-rejection.html:
@@ -3118,24 +3038,12 @@ dom/events/relatedTarget.window.js:
 - Reset targets before activation behavior
 - Reset targets on early return
 - Retarget a shadow-tree relatedTarget
-dom/events/scrolling/iframe-chains.html:
-- Wheel scroll in iframe chains to containing element.
-dom/events/scrolling/scroll-cross-origin-iframes.html:
-- Verify sibling cross-origin iframes can wheel-scroll.
-- "[harness] TIMEOUT"
 dom/events/scrolling/scrollend-event-fired-after-snap.html:
 - Tests that scrollend is fired after fling snap animation completion.
 - Tests that scrollend is fired after scroll snap animation completion.
 - "[harness] TIMEOUT"
 dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html:
 - scrollend event fired after load for mandatory snap point
-dom/events/scrolling/scrollend-event-fired-to-document.html:
-- "[harness] ERROR"
-- testing, horizontal
-- testing, vertical
-dom/events/scrolling/scrollend-event-fired-to-window.html:
-- "[harness] TIMEOUT"
-- testing, vertical
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -3156,25 +3064,11 @@ dom/events/scrolling/scrollend-event-for-user-scroll.html:
 - Tests that the target_div gets scrollend event when sending DOWN key to the target.
 - Tests that the target_div gets scrollend event when touch dragging.
 - "[harness] TIMEOUT"
-dom/events/scrolling/wheel-event-transactions-basic.html:
-- The wheel event transactions target may not be a scroll frame
-- 'Wheel events should be captured to one target #1'
-- 'Wheel events should be captured to one target #2'
-dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html:
-- Two separate webdriver action chains should have different wheel event transactions
 dom/events/scrolling/wheel-event-transactions-target-display-change.html:
 - Modify the initial wheel event target to display:contents
 - Modify the initial wheel event target to display:none
-dom/events/scrolling/wheel-event-transactions-target-elements.html:
-- Wheel event transactions target elements
 dom/events/scrolling/wheel-event-transactions-target-move.html:
 - Move the initial wheel event target.
-- "[harness] ERROR"
-dom/events/scrolling/wheel-event-transactions-target-removal.html:
-- Remove the initial wheel event target.
-dom/events/scrolling/wheel-event-transactions-target-resize.html:
-- Resize the initial target and use a passive:false listener
-- Resize the initial target and use a passive:true listener
 dom/idlharness.window.js:
 - Stringification of new XSLTProcessor()
 - XSLTProcessor interface object length
@@ -3225,8 +3119,6 @@ dom/idlharness.window.js:
 dom/nodes/moveBefore/css-transition-trigger.html:
 - Node.moveBefore should trigger CSS transition state (left) if needed
 - "[harness] TIMEOUT"
-dom/nodes/moveBefore/fullscreen-preserve.html:
-- Document#fullscreenElement
 dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
 - "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:
@@ -6761,31 +6653,12 @@ html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
 - Choosing options with value and label attributes.
-# IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside
-# the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that
-# navigates (`assert_equals(getParamValue(iframe, 'n2'), null)`). Current HTML has the outer one replace it: the
-# inner `submit()` plans its navigation first, then the outer submission goes on past "Set form's firing submission
-# events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If
-# the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox
-# 162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.
-html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
-- 'test runTest2 with submitterType: button, callRequestSubmit: false, callSubmit:
-  true, preventDefault: false, passSubmitter: true'
-- 'test runTest2 with submitterType: button, callRequestSubmit: true, callSubmit:
-  true, preventDefault: false, passSubmitter: true'
-- 'test runTest2 with submitterType: input, callRequestSubmit: false, callSubmit:
-  true, preventDefault: false, passSubmitter: true'
-- 'test runTest2 with submitterType: input, callRequestSubmit: true, callSubmit: true,
-  preventDefault: false, passSubmitter: true'
 # IN SCOPE, against the test: it asserts that `document.querySelector(':active')` is the button Space is held on, and
 # says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" be
 # "being activated", and notes ":active also matches flat tree ancestors of elements that are being activated" — so
 # the first match is the `html` element, as under a pointer. Re-check when the test or the text changes.
 html/semantics/forms/the-button-element/active-onblur.html:
 - Buttons should clear :active when the user tabs away from them while holding spacebar.
-html/semantics/forms/the-input-element/color.window.js:
-- "[harness] ERROR"
-- "[harness] no subtests"
 # IN SCOPE, against the test: it asserts that a color input's "#000000", never set, is "" as its type becomes text.
 # Current HTML "update an input element's type" changes the value only where the old state's or the new one's `value`
 # is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which leaves "#000000" a
@@ -6808,7 +6681,6 @@ html/semantics/forms/the-select-element/customizable-select-listbox/customizable
 - Keyboard behavior for base appearance <select size=4>
 - Tabbing and shift+tabbing into base appearance listbox.
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-mouse-behavior.html:
-- 'mouse: input behavior for base appearance <select size=4>'
 - 'touch: input behavior for base appearance <select multiple>'
 - 'touch: input behavior for base appearance <select size=4>'
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-sizing.html:
@@ -6828,6 +6700,7 @@ html/semantics/forms/the-select-element/customizable-select/picker-icon-animatio
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html:
 - UA styles of base appearance ::picker(select)
 - UA styles of base appearance <select>.
+- UA styles of disabled base appearance <select>.
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-ordering.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-base-appearance-ordering-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-button-text-and-icon-clipping.html:
@@ -6865,18 +6738,6 @@ html/semantics/forms/the-select-element/select-multiple-size-1.html:
 - "!= html/semantics/forms/the-select-element/select-multiple-size-1-ref.html"
 html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
 - 'ToggleEvent.source on <details> elements: click details.'
-html/semantics/interactive-elements/the-dialog-element/backdrop-descendant-selector.html:
-- "== html/semantics/interactive-elements/the-dialog-element/backdrop-descendant-selector-ref.html"
-html/semantics/interactive-elements/the-dialog-element/backdrop-dynamic-style-change.html:
-- "== html/semantics/interactive-elements/the-dialog-element/backdrop-dynamic-style-change-ref.html"
-html/semantics/interactive-elements/the-dialog-element/backdrop-in-flow.html:
-- "== html/semantics/interactive-elements/the-dialog-element/backdrop-in-flow-ref.html"
-html/semantics/interactive-elements/the-dialog-element/backdrop-inherits.html:
-- "== html/semantics/interactive-elements/the-dialog-element/backdrop-inherits-ref.html"
-html/semantics/interactive-elements/the-dialog-element/backdrop-stacking-order.html:
-- "== html/semantics/interactive-elements/the-dialog-element/backdrop-stacking-order-ref.html"
-html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html:
-- input image button should return the coordinates
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html:
 - Light dismiss on dialog with touch input with pointer capture.
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html:
@@ -6892,8 +6753,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 # the text changes.
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
 # IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by its
 # listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the pointerdown and,
 # at the pointerup, "Let sameTarget be true if ancestor is document's popover pointerdown target" — null for both,
@@ -6901,8 +6760,6 @@ html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-co
 # or the text changes.
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
-html/semantics/popovers/popover-backdrop-appearance.html:
-- "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
 # IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" expects
 # two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker is not
 # null, "Set oldState to element's popover toggle task tracker's old state" and "Remove element's popover toggle task
@@ -6921,8 +6778,6 @@ html/semantics/popovers/popover-focus-5.html:
   button adjacent to invoker, using popovertargetelement
 html/semantics/popovers/popover-focus-inert-invoker.html:
 - Popover focus navigation with an inert invoker
-html/semantics/popovers/popover-hidden-appearance.html:
-- "== compat/green-ref.html (reference not vendored)"
 # IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of
 # that press. Current HTML "light dismiss open popovers" has no word of a button: "set document's popover pointerdown
 # target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover being open yet,
@@ -6930,8 +6785,6 @@ html/semantics/popovers/popover-hidden-appearance.html:
 # Re-check when the test or the text changes.
 html/semantics/popovers/popover-light-dismiss-contextmenu.html:
 - Popovers should not be light dismissed during contextmenu event.
-html/semantics/popovers/popover-light-dismiss-scroll-within.html:
-- Scrolling within a popover should not close the popover
 html/semantics/popovers/popover-light-dismiss-touch-scroll.html:
 - Popovers should not be light dismissed when scrolling via touch.
 html/semantics/popovers/popover-minimum-role.html:
@@ -6951,12 +6804,7 @@ html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
 html/semantics/popovers/popover-top-layer-nesting-hints.html:
-- Nested auto/hint ancestors, target is auto with fullscreen
 - Unrelated hint, target=auto with fullscreen
-- Unrelated hint, target=hint with fullscreen
-html/semantics/scripting-1/the-script-element/css-module/load-error-events.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/semantics/scripting-1/the-script-element/import-attributes/invalid-import-errors-order.html:
 - Test that the errors order for invalid import declarations is specifier, then attribute
   key, and then type attribute value.
@@ -6968,11 +6816,6 @@ html/semantics/scripting-1/the-script-element/json-module/charset-bom.any.js:
 html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js:
 - Try importing JSON module with MIME type applic,ation/vnd.api+json
 - "[dedicatedworker] Try importing JSON module with MIME type applic,ation/vnd.api+json"
-html/semantics/scripting-1/the-script-element/json-module/load-error-events.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-html/semantics/scripting-1/the-script-element/module/charset-02.html:
-- UTF-8 module script with UTF-8 BOM
 html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-url.sub.html:
 - Relative URL-like from cross origin classic <script> with crossorigin attribute
 - Relative URL-like from cross origin classic <script> without crossorigin attribute
@@ -6988,35 +6831,11 @@ html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html:
 - 'Test for the inline module script error that reports wrong line
 
   '
-html/semantics/scripting-1/the-script-element/module/load-error-events-inline.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-html/semantics/scripting-1/the-script-element/module/load-error-events.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-html/semantics/scripting-1/the-script-element/module/referrer-policy-for-descendants.sub.html:
-- Parent module delivered with `no-referrer-when-downgrade` policy importing a same-origin
-  descendant script.
-- Parent module delivered with `origin-when-cross-origin` policy importing a cross-origin
-  descendant script.
-- Parent module delivered with `origin` policy importing a same-origin descendant
-  script.
-- Parent module delivered with `same-origin` policy importing a same-origin descendant
-  script.
-- Remote parent module delivered with `origin-when-cross-origin` policy importing
-  a cross-origin-to-parent-module descendant script.
-- Remote parent module delivered with `origin-when-cross-origin` policy importing
-  a same-origin-to-parent-module descendant script.
-- Remote parent module delivered with `same-origin` policy importing a same-origin-to-parent-module
-  descendant script.
 html/semantics/scripting-1/the-script-element/text-module/charset-2.html:
 - Text module should be loaded as utf-8 even though document's encoding is windows-1250
 html/semantics/scripting-1/the-script-element/text-module/charset-bom.any.js:
 - "[dedicatedworker] UTF-16BE with BOM should be parsed as UTF-8"
 - "[dedicatedworker] UTF-16LE with BOM should be parsed as UTF-8"
-html/semantics/scripting-1/the-script-element/text-module/load-error-events.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/webappapis/dynamic-markup-insertion/document-write/mutation-observer.html:
 - Mutation observer for async script element
 - Mutation observer for classic script element
@@ -7076,9 +6895,6 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   global
 - Event handler IDL attributes must return a function from the element's document's
   realm
-import-maps/not-overridden/external-script-descendent-with-scope.html:
-- Testing descendent resolution with scopes
-- "[harness] TIMEOUT"
 input-events/input-events-arrow-key-on-number-input-delete-document.html:
 - Number input should not crash and not fire subsequent events when event handler
   removes document
@@ -7096,8 +6912,6 @@ input-events/input-events-spin-button-click-on-number-input-delete-document.html
 # the test or the text changes.
 intersection-observer/clip-path-animation.html:
 - clip-path-animation
-intersection-observer/nested-cross-origin-iframe.sub.html:
-- IntersectionObserver with `implicit root` in a nested cross-origin iframe works
 intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
@@ -7235,10 +7049,13 @@ resource-timing/content-type-minimization.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
 resource-timing/decoded-body-size-compressed.https.html:
-- "[harness] ERROR"
+- decodedBodySize for dictionary-compressed brotli (dcb) resource
+- decodedBodySize for dictionary-compressed zstd (dcz) resource
 resource-timing/encoded-body-size-cached.https.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- encodedBodySize and transferSize for dictionary-compressed (dcb) resource served
+  from cache
+- encodedBodySize and transferSize for dictionary-compressed (dcz) resource served
+  from cache
 resource-timing/entries-for-network-errors.sub.https.html:
 - A ResourceTiming entry should be created for network error of type network error
   for ORB-blocked response
@@ -7521,22 +7338,12 @@ shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html:
   the hit-tested text node is a fallback content and the host has display: inline-block'
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
-shadow-dom/focus/text-selection-with-delegatesFocus-text-control.html:
-- shadow root has selectable text when focus is delegated. Selection goes to text
-  control if it is the delegated focusable area.
 shadow-dom/layout-slot-no-longer-assigned.html:
 - "== shadow-dom/reference/empty.html (both renderings blank)"
 shadow-dom/layout-slot-no-longer-fallback.html:
 - "== shadow-dom/reference/empty.html (both renderings blank)"
 shadow-dom/leaktests/selection.html:
 - selection API should not leak nodes in Shadow DOM.
-shadow-dom/offsetParent-across-shadow-boundaries.html:
-- offsetParent must return the fixed position containing block of a fixed element
-  when the context object is assigned to a slot within a fixed containing block in
-  shadow tree of closed mode
-- offsetParent must return the fixed position containing block of a fixed element
-  when the context object is assigned to a slot within a fixed containing block in
-  shadow tree of open mode
 shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:
@@ -7915,17 +7722,6 @@ svg/types/scripted/SVGGraphicsElement.getBBox-09.html:
 - 'stroked zero-width rect: not rendered, stroke bbox is all zeros'
 svg/types/scripted/SVGGraphicsElement.getBBox-10.html:
 - text with zoom
-svg/types/scripted/SVGGraphicsElement.getScreenCTM.html:
-- "<svg> should give correct screen CTM for transform:scale(0.5) on self"
-- "<svg> should give correct screen CTM for transform:scale(2,1) on ancestor"
-- "<svg> should give correct screen CTM with many forms of offsets on ancestor and
-  self"
-- "<svg> should give correct screen CTM with many forms of offsets on self, and rotated
-  ancestor"
-- "<svg> should give correct screen CTM with many forms of offsets on self, and rotated
-  self"
-- "<svg> should give identity screen CTM with friendly rotations on ancestor and self
-  that add up to 360deg"
 # IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a
 # basis of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is
 # converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).
@@ -7959,8 +7755,11 @@ web-animations/animation-model/animation-types/interpolation-per-property-002.ht
 - list-style uses discrete animation when animating between "inside url("http://localhost/test-1")
   circle" and "outside url("http://localhost/test-2") square" with linear easing
 web-animations/animation-model/keyframe-effects/effect-value-iteration-composite-operation.html:
+- iteration composition of discrete type animation (align-content)
 - iteration composition of incompatible calc-size() bases (accumulation skipped at
   0%, allowed at 50%)
+- iteration composition of incompatible clip rects (accumulation skipped at 0%, allowed
+  at 50%)
 web-animations/idlharness.window.js:
 - 'Animation interface: attribute trigger'
 - 'Animation interface: new Animation() must inherit property "trigger" with the proper
@@ -8056,12 +7855,7 @@ web-animations/interfaces/Animatable/animate-no-browsing-context.html:
 web-animations/interfaces/Animatable/getAnimations-pseudoElement-option-on-view-transition.html:
 - Returns view transition animations with pseudoElement option
 web-animations/interfaces/Animatable/getAnimations.html:
-- Does not return animations with zero playback rate in before phase
 - Returns animations on functional pseudo-element when it is specified
-- Returns animations on pseudo-element when it is specified
-- The legacy Selectors Level 2 single-colon selectors can be used
-- Throws SyntaxError for an empty selector
-- Throws SyntaxError for an invalid pseudo-element selector
 web-animations/interfaces/Animation/style-change-events.html:
 - All property keys are recognized
 - Animation.commitStyles produces expected style change events
@@ -8090,9 +7884,6 @@ web-animations/responsive/animation-on-pseudo-to-display-none.html:
 - display:none via a CSS animation on a pseudo-element does not cancel the animation.
 web-animations/responsive/fontSize.html:
 - Font size initial responsive to style changes
-web-animations/timing-model/animations/reversing-an-animation.html:
-- Reversing when when playbackRate == 0 should preserve the current time and playback
-  rate
 web-animations/timing-model/animations/setting-the-current-time-of-an-animation.html:
 - Validate different value types that can be used to set current time
 web-animations/timing-model/animations/setting-the-start-time-of-an-animation.html:
@@ -8183,6 +7974,3 @@ xhr/responsexml-document-properties.htm:
 - lastModified set to related HTTP header if provided
 xhr/send-authentication-cors-setrequestheader-no-cred.htm:
 - CORS request with setRequestHeader auth to URL NOT accepting Authorization header
-xhr/send-conditional-cors.htm:
-- 304 with appropriate CORS header
-- 304 without appropriate CORS header

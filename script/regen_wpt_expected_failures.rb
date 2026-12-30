@@ -174,6 +174,21 @@ ICONS_REASON =
   'Chrome 159 and Firefox 162 both fetch it after `load`, for their tabs (measured 2026-12-30). Ruled out of scope by the ' \
   'user (CLAUDE.md rule 1, 2026-12-30). That no request is made: spec/link_manifest_spec.rb.'
 ICONS = %r{\A(?:content-security-policy/img-src/icon-blocked|fetch/metadata/generated/element-link-icon)\.}
+COLOUR_ALPHA_REASON =
+  'No engine ships it: the `alpha` attribute of a colour input (HTML §4.10.5.1.14) is in neither Chrome 159 nor Firefox 162 ' \
+  '(`"alpha" in input` is false in both, and the value of `<input type=color alpha value="#ffffff08">` is `#ffffff`; measured ' \
+  '2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit when either ships it.'
+# (…each subtest that sets it: of those of a colour's value, the ones that write it by script set it first)
+COLOUR_ALPHA = %r{
+  \Ahtml/semantics/forms/the-input-element/color(?:-attributes)?\.window\.js\ (?:
+    .*\band\ with\ alpha\ \( |
+    .*\balpha\ \(value\)\z |
+    (?:Setting|Adding)\ alpha\b |
+    Display\ P3\ colors\ can\ be\ out-of-bounds\z |
+    <input\ type=color>:\ alpha\ attribute\z
+  ) |
+  \Ahtml/dom/idlharness\.https\.html\ HTMLInputElement\ interface:\ .*\balpha\b
+}x
 def ruled_out_reason(rel, name = '')
   if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
     MASK_BORDER_REASON
@@ -185,6 +200,8 @@ def ruled_out_reason(rel, name = '')
     WORKLETS_REASON
   elsif rel.match?(ICONS)
     ICONS_REASON
+  elsif "#{rel} #{name}".match?(COLOUR_ALPHA)
+    COLOUR_ALPHA_REASON
   end
 end
 

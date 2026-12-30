@@ -501,6 +501,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "revealFocus", reveal_focus_op);
     crate::dom::register(scope, ns, "showCarets", show_carets_op);
     crate::dom::register(scope, ns, "keyScroll", key_scroll_op);
+    crate::dom::register(scope, ns, "wheelScroll", wheel_scroll_op);
     crate::dom::register(scope, ns, "revealOption", reveal_option_op);
 }
 
@@ -827,6 +828,30 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         SCROLL_LINE | SCROLL_PAGE => relative_move(scope, cid, p, to),
         _ => scroll_move(scope, cid, p, to),
     };
+}
+// __dom.wheelScroll(nid, dx, dy) -> whether anything scrolled: the scroll a wheel turned by (dx, dy) over `nid` makes, as its
+// `wheel` event's default action: of the nearest box out from it a user scrolls along an axis it is turned in, and which has a
+// way to go there.
+fn wheel_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let by = point_arg(scope, &args, 1);
+    let cid = realm_id(scope);
+    if crate::walk_ops::lay_out(scope, cid).is_err() {
+        return;
+    }
+    let arena = realm(scope, cid);
+    let goes = |p: NodeId| {
+        let (at, range, scrolls) = (arena.get(p)?.scroll, scroll_range(arena, p)?, user_scrolls(arena, p));
+        let to = std::array::from_fn(|axis| {
+            let end = (at[axis] + by[axis]).clamp(range[axis][0], range[axis][1]);
+            (scrolls[axis] && end != at[axis]).then_some(end)
+        });
+        (to != [None; 2]).then_some((p, to))
+    };
+    let Some((p, to)) = scrolled_from(arena, id).find_map(goes) else { return rv.set_bool(false) };
+    let to = snapped(arena, p, to, Aim::Way);
+    relative_move(scope, cid, p, to);
+    rv.set_bool(true);
 }
 // __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
 // — the select's scroll alone, no ancestor's (Chrome, Firefox).
