@@ -300,5 +300,16 @@ RSpec.describe 'scroll snapping' do
         expect(session.evaluate_script('told')).to eq(['scroll box', 'scrollend box'])
       end
     end
+
+    # What is scrolled into view in a frame scrolls nothing round a frame that is skipped (Chrome 159, Firefox 162).
+    it 'leaves a box in a closed <details> where a frame in it scrolls something into view' do
+      frame   = '<iframe id=f srcdoc="<div style=height:900px></div><p id=t>t</p>"></iframe>'
+      session = page_of("#{listening}<details id=o>#{box.sub('start"></div>', "start\">#{frame}</div>")}</details>")
+      session.execute_script("f.contentDocument.getElementById('t').scrollIntoView()")
+      session.driver.browser.advance_virtual_clock_ms(100)
+      expect(session.evaluate_script("told.filter((t) => t.endsWith('box'))")).to eq([])
+      expect(session.evaluate_script('f.contentWindow.scrollY')).to be > 0
+      expect(session.evaluate_script('box.scrollTop')).to eq(50)
+    end
   end
 end

@@ -16,7 +16,7 @@ use crate::layout::CLIP_SCROLLS;
 use crate::keys::{SCROLL_ACROSS, SCROLL_FORWARD, SCROLL_LINE, SCROLL_PAGE};
 use crate::scroll_boxes::{relative_move, scroll_holder, scroll_move, user_scrolls};
 use crate::scroll_snap::{snapped, Aim};
-use crate::walk_ops::{lay_out_for, lay_out_realm};
+use crate::walk_ops::{lay_out_for, lay_out_realm, settle_waiting};
 
 // Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
 #[derive(Clone, Copy, PartialEq)]
@@ -480,6 +480,11 @@ fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<
         if by == By::Page && !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
             break;
         }
+        // (…none for a frame in contents its page skips, nor what waited in them moved: Chrome 159, Firefox 162)
+        if Skipped::default().node(realm(scope, outer), container) {
+            break;
+        }
+        settle_waiting(scope, outer, Some(container));
         let plan;
         (plan, target) = planned(scope, outer, |arena| frame_plan(arena, container, rect, aligns));
         if make(scope, outer, plan) {
