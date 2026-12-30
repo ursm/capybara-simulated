@@ -40,6 +40,15 @@ RSpec.describe 'session reset' do
     expect(browser.steps_pending?).to be(false)
   end
 
+  # …and its clock: the blank page's timeline starts with it, whatever reads it first.
+  it "starts the blank page's timeline anew" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><script>setTimeout(() => { document.title = "late"; }, 1200)</script>']] })
+    session.visit('/')
+    expect(session).to have_title('late')
+    session.reset_session!
+    expect(session.evaluate_script('document.timeline.currentTime')).to be < 200
+  end
+
   # …and so do its animations, which the engine that styles the next page ran.
   it 'lets go of the animations the last page had still to run' do
     html = <<~HTML

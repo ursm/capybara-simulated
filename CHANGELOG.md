@@ -114,6 +114,7 @@
 - A transition that takes the place of a canceled one has its `transitionrun` and `transitionstart` after the `cancel`, however soon
   it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
+- `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
 
 ### Canvas
 
