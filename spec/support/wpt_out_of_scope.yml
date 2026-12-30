@@ -29787,15 +29787,6 @@ content-security-policy/embedded-enforcement/subsumption_algorithm-unsafe_inline
     Working Draft untouched since 2018 that only Chromium ships — Firefox and Safari
     never implemented `<iframe csp>` / `Sec-Required-CSP`). Out of scope per CLAUDE.md
     rule 1 ("Unratified specs default OUT"); re-audit if a second engine ships it.'
-content-security-policy/img-src/css-filter-blocked.tentative.html:
-- name: 'Blocked CSS filter: SVG'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 content-security-policy/inheritance/inheritance-from-initiator.sub.html:
 - name: 'blob: Changing contentWindow.location inherits from who changed it (apart
     from javascript:, which keeps target policies, and blob:, which always inherits
@@ -53103,6 +53094,62 @@ css/css-masking/animations/mask-border-width-interpolation.html:
     alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both;
     measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26);
     re-audit when an engine ships it.'
+css/css-masking/clip-path-svg-content/clip-path-content-invisible.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-invalid.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-no-content-001.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-no-content-002.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-no-content-003.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-no-content-004.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
+css/css-masking/clip-path-svg-content/clip-path-recursion-001.svg:
+- name: "== css/css-masking/clip-path-svg-content/reference/clip-path-invisible-ref.svg (both renderings blank)"
+  reason: 'The correct rendering IS blank: the clipping path is empty, and "An empty
+    clipping path will completely clip away the element that had the clip-path
+    property applied" (css-masking-1 §6.1). The
+    runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot
+    tell that from a painter that drew nothing, and no driver fix can ever
+    clear it.'
 css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html:
 - name: "== css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change-ref.html
     (never ready to capture)"
@@ -53111,6 +53158,22 @@ css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-c
     and Firefox 162 does not. Out of scope per CLAUDE.md rule 1 ("Unratified specs
     default OUT"): of level 2 the driver has what both ship, the types, the classes
     and the cross-document transitions; re-audit when a second engine ships it.'
+css/css-masking/clip-path/clip-path-element-userSpaceOnUse-003.html:
+- name: "== css/css-masking/clip-path/reference/clip-path-ref-right-green-ref.html"
+  reason: 'The test has percentages in a `<clipPath>` a box refers to be of the page''s
+    viewport, by css-masking-1 §6.1''s "The contents of the clipPath represent
+    values in the current user coordinate system in place at the time when the
+    clipPath element is referenced". Chrome 159 and Firefox 162 both take them
+    of the viewport of the `<svg>` the `<clipPath>` is in, 300 by 150, as the
+    driver does (measured 2026-12-30). CLAUDE.md rule 1, case 4.'
+css/css-masking/clip-path/clip-path-element-userSpaceOnUse-004.html:
+- name: "== css/css-masking/clip-path/reference/clip-path-ref-bottom-green-ref.html"
+  reason: 'The test has percentages in a `<clipPath>` a box refers to be of the page''s
+    viewport, by css-masking-1 §6.1''s "The contents of the clipPath represent
+    values in the current user coordinate system in place at the time when the
+    clipPath element is referenced". Chrome 159 and Firefox 162 both take them
+    of the viewport of the `<svg>` the `<clipPath>` is in, 300 by 150, as the
+    driver does (measured 2026-12-30). CLAUDE.md rule 1, case 4.'
 css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html:
 - name: "== css/css-masking/clip-path/reference/green-100x100.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -53189,6 +53252,44 @@ css/css-masking/inheritance.sub.html:
     alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both;
     measured 2026-12-26). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-26);
     re-audit when an engine ships it.'
+css/css-masking/mask-image/backdrop-filter-bad-mask-image.html:
+- name: "== about:blank (both renderings blank)"
+  reason: 'The correct rendering IS blank: a box masked by an image that does not load,
+    or has not yet, shows nothing, its backdrop too: that is "an image layer
+    of transparent black" (css-masking-1 §7.1). The runner''s blank-comparison
+    guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter
+    that drew nothing, and no driver fix can ever clear it.'
+css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html:
+- name: "== about:blank (both renderings blank)"
+  reason: 'The correct rendering IS blank: a box masked by an image that does not load,
+    or has not yet, shows nothing, its backdrop too: that is "an image layer
+    of transparent black" (css-masking-1 §7.1). The runner''s blank-comparison
+    guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter
+    that drew nothing, and no driver fix can ever clear it.'
+css/css-masking/mask-image/bad-mask-image-svg.html:
+- name: "== about:blank (both renderings blank)"
+  reason: 'The correct rendering IS blank: masks of images that do not load are "an
+    image layer of transparent black" each (css-masking-1 §7.1). The runner''s
+    blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that
+    from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-masking/mask-image/bad-mask-image.html:
+- name: "== about:blank (both renderings blank)"
+  reason: 'The correct rendering IS blank: masks of images that do not load are "an
+    image layer of transparent black" each (css-masking-1 §7.1). The runner''s
+    blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that
+    from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-masking/mask-image/mask-image-4a.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: a mask that refers to no <mask> is "an image
+    layer of transparent black" (css-masking-1 §7.1). The runner''s
+    blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that
+    from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-masking/mask-image/mask-image-4b.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: a mask that refers to no <mask> is "an image
+    layer of transparent black" (css-masking-1 §7.1). The runner''s
+    blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that
+    from a painter that drew nothing, and no driver fix can ever clear it.'
 css/css-masking/parsing/mask-valid.sub.html:
 - name: e.style['mask'] = "none" should set mask-border-outset
   reason: 'No engine ships it: `mask-border` and its longhands (CSS Masking 1 §7)
@@ -57462,6 +57563,42 @@ css/cssom/adoptedstylesheets-adopt-style.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/filter-effects/backdrop-filter-svg-blur.html:
+- name: "== css/filter-effects/reference/backdrop-filter-svg-blur-ref.html"
+  reason: 'The test has a `backdrop-filter` on an SVG shape, which filter-effects-2 §2
+    applies "to container elements
+    without the defs element and all graphics elements". Chrome 159 and Firefox 162 both draw the shape as with none, as
+    the driver does (measured 2026-12-30). CLAUDE.md rule 1, case 4.'
+css/filter-effects/filter-target-offscreen-below-viewport-001.html:
+- name: "== css/filter-effects/filter-target-offscreen-below-viewport-001-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: what is filtered is wholly below the
+    viewport. The runner''s blank-comparison guard
+    (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that
+    drew nothing, and no driver fix can ever clear it.'
+css/filter-effects/filter-target-offscreen-below-viewport-002.html:
+- name: "== css/filter-effects/filter-target-offscreen-below-viewport-002-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: what is filtered is wholly below the
+    viewport. The runner''s blank-comparison guard
+    (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that
+    drew nothing, and no driver fix can ever clear it.'
+css/filter-effects/filter-target-offscreen-below-viewport-003.html:
+- name: "== css/filter-effects/filter-target-offscreen-below-viewport-003-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: what is filtered is wholly below the
+    viewport. The runner''s blank-comparison guard
+    (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that
+    drew nothing, and no driver fix can ever clear it.'
+css/filter-effects/fixed-pos-filter-clip-001.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: a white box, blurred past the edges, covers
+    the red one. The runner''s blank-comparison guard
+    (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that
+    drew nothing, and no driver fix can ever clear it.'
+css/filter-effects/svg-empty-element-with-filter-001.html:
+- name: "== common/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: an SVG shape of no size is not rendered, its
+    filter neither. The runner''s blank-comparison guard
+    (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that
+    drew nothing, and no driver fix can ever clear it.'
 css/geometry/idlharness.any.js:
 - name: 'DOMMatrix interface: legacy window alias'
   reason: 'The test holds Geometry Interfaces 1''s `LegacyWindowAlias=(SVGMatrix,

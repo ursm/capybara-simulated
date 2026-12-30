@@ -17,9 +17,11 @@ use crate::geometry::{box_style, declared_edges, is_boxless, laid, laid_frags, l
 use crate::intersection::intersect;
 use crate::layout::{CLIP_X, CLIP_Y};
 use crate::paint::edges::{sliced, ClipPieces};
-use crate::svg_geometry::{Outline, Shape, Within};
+use crate::sprites::AskedFor;
+use crate::svg_geometry::{external_reference, own_resource, with_external, Kind, Outline, Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
+use style::values::computed::url::ComputedUrl;
 use style::values::computed::{Appearance, BorderCornerRadius, Length, LengthPercentage, Position};
 use style::values::generics::basic_shape::{self as generic, FillRule, ShapeBox, ShapeGeometryBox as Reference};
 use style::values::generics::position::PositionOrAuto;
@@ -185,13 +187,32 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
             return true;
         }
     }
-    let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    !path_leaves(arena, id, &s, reference, p, |clip| {
-        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
-        let zoom = f64::from(s.effective_zoom.value());
-        let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], &|| [0.0, 0.0, bw / zoom, bh / zoom])
+    let Referring { view, origin: [x0, y0], zoom, bbox } = Referring::of(arena, id, &s, border);
+    !path_leaves(arena, id, &s, |of| reference_of(arena, id, &s, border, view, of), p, &|| bbox, |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - x0) / zoom, (p[1] - y0) / zoom], bbox)
     })
+}
+// How a box refers to a `<clipPath>`: the corner of its user space — its border box's, but a `<foreignObject>`'s its viewport's, which
+// is its `view-box` too — its zoom, and its bounding box there.
+struct Referring {
+    view: Option<[f64; 4]>,
+    origin: [f64; 2],
+    zoom: f64,
+    bbox: [f64; 4],
+}
+impl Referring {
+    fn of(arena: &RealmArena, id: NodeId, s: &ComputedValues, [bx, by, bw, bh]: [f64; 4]) -> Referring {
+        let view = crate::svg_geometry::foreign_viewport(arena, id, [bx, by, bw, bh]);
+        let origin = view.map_or([bx, by], |[x, y, ..]| [x, y]);
+        let zoom = f64::from(s.effective_zoom.value());
+        Referring { view, origin, zoom, bbox: [bx - origin[0], by - origin[1], bw, bh].map(|v| v / zoom) }
+    }
+}
+fn reference_of(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: [f64; 4], view: Option<[f64; 4]>, of: Reference) -> ReferenceBox {
+    match view.filter(|_| of == Reference::ViewBox) {
+        Some(view) => (view, [[0.0; 2]; 4]),
+        None => reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of),
+    }
 }
 
 // Whether `id` has either: most boxes have neither, which the style as the engine lends it says — asked of every ancestor
@@ -239,12 +260,9 @@ fn region_of(arena: &RealmArena, id: NodeId, painted: bool) -> Option<Region> {
 }
 // The region `id`'s `clip-path` leaves, its border box `border`.
 fn clip_path_leaves(arena: &RealmArena, id: NodeId, s: &ComputedValues, border: [f64; 4]) -> Option<Region> {
-    let [bx, by, bw, bh] = border;
-    let reference = |of: Reference| reference_box(s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
-    let zoom = f64::from(s.effective_zoom.value());
-    path_region(arena, id, s, reference, |clip| {
-        crate::svg_geometry::clip_path_region(arena, clip, &|| [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
+    let Referring { view, origin: [x0, y0], zoom, bbox } = Referring::of(arena, id, s, border);
+    path_region(arena, id, s, |of| reference_of(arena, id, s, border, view, of), &|| bbox, |arena, clip, bbox| {
+        crate::svg_geometry::clip_path_region(arena, clip, bbox).map(&|(x, y)| (x * zoom + x0, y * zoom + y0))
     })
 }
 
@@ -363,8 +381,8 @@ fn inset_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], inside: [f64; 4]) -> Re
 pub(crate) fn declared_radii(s: &ComputedValues, [w, h]: [f64; 2], [top, right, bottom, left]: [f64; 4]) -> [[f64; 2]; 4] {
     let b = s.get_border();
     let radius = |c: &BorderCornerRadius, dx: f64, dy: f64| {
-        let [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
-        if rx > 0.0 && ry > 0.0 { [(rx - dx).max(0.0), (ry - dy).max(0.0)] } else { [0.0; 2] }
+        let radius @ [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
+        if rx > 0.0 && ry > 0.0 { outset_radii(radius, [w, h], [-dx, -dy]) } else { [0.0; 2] }
     };
     [
         radius(&b.border_top_left_radius, left, top),
@@ -372,6 +390,18 @@ pub(crate) fn declared_radii(s: &ComputedValues, [w, h]: [f64; 2], [top, right, 
         radius(&b.border_bottom_right_radius, right, bottom),
         radius(&b.border_bottom_left_radius, left, bottom),
     ]
+}
+// The radii of a corner whose edge, of a box of `size`, is moved out by `by` each way — in, where that is negative: the
+// "outset-adjusted border radius" of CSS Borders 4 §3, a small one growing by less than the edge moves.
+pub(crate) fn outset_radii(radii: [f64; 2], size: [f64; 2], by: [f64; 2]) -> [f64; 2] {
+    let coverage = 2.0 * (radii[0] / size[0]).min(radii[1] / size[1]);
+    std::array::from_fn(|k| {
+        let (r, by) = (radii[k], by[k]);
+        if r >= by || coverage > 1.0 {
+            return (r + by).max(0.0);
+        }
+        r + by * (1.0 - (1.0 - r / by).powi(3) * (1.0 - coverage.powi(3)))
+    })
 }
 // The used radii of the corners of a border box of style `s` at `rect`, from the top left clockwise.
 pub(crate) fn border_radii(s: &ComputedValues, rect: [f64; 4]) -> [[f64; 2]; 4] {
@@ -385,22 +415,30 @@ pub(crate) fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2
     corners.map(|c| c.map(|r| r * f))
 }
 
+// What `take` says of the `<clipPath>` `url` names for `id`, whose bounding box is `bbox` — asked only where it is read, but ahead of
+// going to one of another document, which has nothing of this one's at hand.
+fn of_named<R>(arena: &RealmArena, id: NodeId, url: &ComputedUrl, bbox: &dyn Fn() -> [f64; 4], take: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> R) -> Option<R> {
+    const CLIP: Kind = Kind::of(AskedFor::Cors, &["clipPath"]);
+    if external_reference(arena, id, url).is_none() {
+        return own_resource(arena, id, url, CLIP).map(|(clip, _)| take(arena, clip, bbox));
+    }
+    let bbox = bbox();
+    with_external(arena, id, url, CLIP, |arena, _, clip, _| take(arena, clip, &|| bbox))
+}
 // Whether the `clip-path` of `id`, of style `s`, leaves the point `p`, given its reference boxes in the space `p` is in, and
-// whether a `<clipPath>` it names does. A reference to no `<clipPath>` clips nothing (§5).
+// whether a `<clipPath>` it names does, of its bounding box `bbox`. A reference to no `<clipPath>` clips nothing (§5).
 pub(crate) fn path_leaves(
     arena: &RealmArena,
     id: NodeId,
     s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
     p: [f64; 2],
-    holds: impl Fn(NodeId) -> bool,
+    bbox: &dyn Fn() -> [f64; 4],
+    holds: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> bool,
 ) -> bool {
     match &s.get_svg().clip_path {
         ClipPath::None => true,
-        // (…one into another document, which is not fetched, among them)
-        ClipPath::Url(url) => crate::svg_geometry::url_target(arena, id, url)
-            .filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath"))
-            .is_none_or(holds),
+        ClipPath::Url(url) => of_named(arena, id, url, bbox, holds).unwrap_or(true),
         ClipPath::Box(of) => {
             let (rect, corners) = reference(*of);
             Shape::rounded(rect, corners).holds(p, true)
@@ -420,13 +458,12 @@ pub(crate) fn path_region(
     id: NodeId,
     s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
-    region_of: impl Fn(NodeId) -> Region,
+    bbox: &dyn Fn() -> [f64; 4],
+    region_of: impl Fn(&RealmArena, NodeId, &dyn Fn() -> [f64; 4]) -> Region,
 ) -> Option<Region> {
     match &s.get_svg().clip_path {
         ClipPath::None => None,
-        ClipPath::Url(url) => {
-            crate::svg_geometry::url_target(arena, id, url).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
-        }
+        ClipPath::Url(url) => of_named(arena, id, url, bbox, region_of),
         ClipPath::Box(of) => {
             let (rect, corners) = reference(*of);
             Some(Region::Fill(Shape::rounded(rect, corners).rings(), false))
@@ -461,8 +498,10 @@ pub(crate) fn outline(shape: &BasicShape, [w, h]: [f64; 2], at: [f64; 2]) -> (Ou
     let outline = match shape {
         generic::GenericBasicShape::Rect(inset) => {
             let sides = &inset.rect;
-            // (…insets that overlap leave no area)
             let [top, right, bottom, left] = [px(&sides.0, h), px(&sides.1, w), px(&sides.2, h), px(&sides.3, w)];
+            // (…insets that overlap leave no area, and are reduced as corners are for where its edge is: a float's shape has it)
+            let fit = |a: f64, b: f64, side: f64| if a + b > side && a + b > 0.0 { [a, b].map(|v| v * side / (a + b)) } else { [a, b] };
+            let ([left, right], [top, bottom]) = (fit(left, right, w), fit(top, bottom, h));
             let rect = [left, top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
             let radius = |c: &BorderCornerRadius| [px(&c.0.width.0, w), px(&c.0.height.0, h)];
             let round = &inset.round;

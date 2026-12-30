@@ -1597,6 +1597,8 @@ pub(crate) struct RealmState {
     pub(crate) faces: crate::walk::SharedFaces,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
     pub(crate) css_images: std::cell::RefCell<crate::rendered::CssImages>,
+    // …the shapes of its floats (`shape-outside`).
+    pub(crate) float_shapes: std::cell::RefCell<crate::float_shapes::FloatShapes>,
     // …and the resources connecting an element fetched, by initiator and URL (subresources.rs).
     pub(crate) timed_resources: crate::subresources::TimedResources,
     // …the responses still to land of its `<use>`s and its links, and what each `<use>` waits for (subresources.rs).
@@ -2458,6 +2460,7 @@ impl RealmArena {
         self.sheets.reset();
         self.registered_properties.clear();
         *self.css_images.get_mut() = Default::default();
+        *self.float_shapes.get_mut() = Default::default();
         self.timed_resources.clear();
         self.landings = Default::default();
         self.sprites = Default::default();

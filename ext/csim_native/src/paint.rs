@@ -36,6 +36,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::computed_values::float::T as Float;
 use style::properties::ComputedValues;
+use style::values::computed::url::ComputedUrl;
 use style::values::specified::box_::DisplayOutside;
 
 mod background;
@@ -54,7 +55,7 @@ pub(crate) mod text;
 mod widgets;
 pub(crate) use widgets::{part_at, ControlPart};
 
-pub(crate) use images::{content_size, natural_size, Pictures};
+pub(crate) use images::{content_size, masks_svg, natural_size, Opaque, Pictures, ShapePicture};
 
 use effects::isolated_by;
 
@@ -64,6 +65,7 @@ use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NaturalSize, NodeId, RealmArena, AFTER, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER, PICKER_ICON};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
+use crate::svg_geometry::Kind;
 use crate::svg_paint::Source;
 use crate::walk::WalkDisplay;
 
@@ -612,6 +614,10 @@ impl Painter<'_> {
     fn styling_instances<R>(&self, ask: impl FnOnce(&RealmArena) -> R) -> R {
         crate::svg_geometry::with_instance_styles(self.engine, || ask(self.arena))
     }
+    // What `ask` says of the resource `url` names for `el` (svg_geometry.rs `with_resource`), with its document's arena and engine.
+    fn with_resource<R>(&self, el: NodeId, url: &ComputedUrl, of: Kind, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> R) -> Option<R> {
+        self.styling_instances(|arena| crate::svg_geometry::with_resource(arena, el, url, of, |arena, engine, id, _| ask(arena, engine.unwrap_or(self.engine), id)))
+    }
     // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
     fn clip_chain(&self, el: NodeId, at: Option<[f64; 4]>, content: bool) -> Vec<Cmd> {
         let arena = self.arena;
@@ -887,7 +893,7 @@ impl Painter<'_> {
         let scale = crate::canvas::axes_scale(&m.map_or(self.view.map, |m| affine_product(&self.view.map, &m)));
         let brush = match arena.sprites.held.as_ref().and_then(|held| held.get(&el)) {
             Some(held) => images::Brush::image(&held.bitmap, &s, size, scale)?,
-            None => arena.content_image(el, |image| images::source(image)?.0.brush(arena, &s, size, scale))?,
+            None => arena.content_image(el, |image| images::source(image, crate::image_requests::NO_CORS)?.0.brush(arena, &s, size, scale))?,
         };
         let rings = edges::Rounded::square([at[0], at[1], size[0], size[1]]).rings();
         self.list.tiles.push(images::Tile { brush, from: [0.0; 2], scale: [1.0; 2], at, size, step: [None; 2] });
@@ -959,6 +965,8 @@ impl Painter<'_> {
         // (…clipped by its document where its content box is not what `limit` is)
         let inside = clips && (map[1] != 0.0 || map[2] != 0.0);
         let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, self.view.canvas, limit, inside, &at) else { return };
+        // (…None for one of nothing: a picture of that place all the same)
+        objects.extend(document.masks.iter().map(|masked| self.svg_mask(masked).unwrap_or_else(|| (List::default(), masked.rect))));
         // (…its pixels the canvas's: no matrix of its own — nor its overflow's clip, but for its corners, where `limit` is
         // the clip's on whole pixels)
         let rounded = !upright || crate::clip_path::rounded_edges(arena, el).is_some();
@@ -973,7 +981,7 @@ impl Painter<'_> {
         let content = crate::svg_geometry::content_box(arena, el).filter(|b| b[2] > 0.0 && b[3] > 0.0)?;
         let m = self.shown_matrix(el)?;
         let map = affine_product(&self.view.map, &m);
-        let clips = crate::style::primary_style(arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
+        let clips = crate::svg_geometry::clips_content(arena, el);
         let bounds = if clips {
             Some(if map[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content).1 } else { transformed_bounds(&map, content) })
         } else {
@@ -990,7 +998,7 @@ impl Painter<'_> {
         if self.view.surfaces >= 2 * SURFACES_NESTED {
             return None;
         }
-        let clips = crate::style::primary_style(self.arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
+        let clips = crate::svg_geometry::clips_content(self.arena, el);
         let reach = if clips {
             let r = crate::geometry::laid_out_box(self.arena, el)?;
             self.bounds(r, self.shown_matrix(el)?)

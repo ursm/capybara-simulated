@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use crate::casing::{cased_text, text_ends_in_word, Language};
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
+use crate::sprites::AskedFor;
 use crate::style::{primary_style, StyleEngine};
 use crate::subresource_plan::{J_CSS_IMAGE, J_CSS_MASK};
 use crate::walk::WalkDisplay;
@@ -1713,20 +1714,34 @@ fn box_kind(arena: &RealmArena, id: NodeId) -> i32 {
 // order the restyles reached them (the style traversal's, breadth first).
 // (…and the computed URLs it saw last, by identity — every element one declaration styles shares its — kept so no other
 // takes the address: a restyle of many elements under one rule finds them there without hashing the URL)
-// …a mask's a CORS one (CSS Masking 1 §4.1: "potentially CORS-enabled fetch", Anonymous), any other no-cors.
+// …a mask's (CSS Masking 1 §4.1: "potentially CORS-enabled fetch", Anonymous) and a float's shape's (CSS Shapes 1 §6.1: "must use the
+// CORS protocol") CORS ones, any other no-cors — and a URL's of the two two fetches, whose images are two.
 struct Owed {
     id: NodeId,
     url: style::servo_arc::Arc<url::Url>,
-    cors: bool,
+    of: OwedOf,
+}
+enum OwedOf {
+    Image { cors: bool },
+    // …of an SVG document a property names a piece of (`note_css_documents`).
+    Document(AskedFor),
+}
+// What `take_owed_css_images` says one is fetched as: an image by its consumer's kind, or a document as it is asked for.
+pub(crate) enum OwedFetch {
+    Image(u32, &'static str),
+    Document(AskedFor),
 }
 #[derive(Default)]
 pub(crate) struct CssImages {
     owed: Vec<Owed>,
-    seen: std::collections::HashSet<String>,
-    recent: [Option<style::servo_arc::Arc<url::Url>>; 8],
+    seen: [std::collections::HashSet<String>; 2],
+    recent: [Option<(style::servo_arc::Arc<url::Url>, bool)>; 8],
     next_recent: usize,
-    // The elements laid out by the size of an image that has not come, by its URL (content_images.rs).
-    pub(crate) waiting: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>,
+    // The elements laid out by the size of an image that has not come, or beside its shape, by its URL (content_images.rs).
+    pub(crate) waiting: [rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<NodeId>>; 2],
+    // The SVG documents asked for, and the elements that name a piece of each still to come.
+    documents: std::collections::HashSet<crate::sprites::Asked>,
+    pub(crate) naming: rustc_hash::FxHashMap<crate::sprites::Asked, rustc_hash::FxHashSet<NodeId>>,
     // …and what each URL obtained, for the painter to draw (paint/images.rs).
     pub(crate) pictures: crate::paint::Pictures,
 }
@@ -1741,7 +1756,7 @@ impl CssImages {
 
 // A restyle gave element `id` the values `style` — its own, or (`pseudo`) a `::before` / `::after` box's: the images
 // they use, which a browser fetches at the rendering update that renders them — every `url()` image of the computed
-// `background-image`, `cursor`, `list-style-image`, `border-image-source`, `mask-image` and `content` (a `cross-fade()`'s
+// `background-image`, `cursor`, `list-style-image`, `border-image-source`, `mask-image`, `shape-outside` and `content` (a `cross-fade()`'s
 // inputs, an `image-set()`'s selected candidate, no `data:` URL, and no reference to a `<mask>` of its own document), where it generates a box (no restyle reaches a `display: none` element's
 // subtree; a pseudo-element's box is its `content`) — are owed a fetch, those the page has not fetched yet.
 pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedValues, pseudo: bool) {
@@ -1773,6 +1788,7 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
     if style.get_box().clone_display().is_none() || (pseudo && !matches!(content, GenericContent::Items(_))) {
         return;
     }
+    note_css_documents(arena, id, style);
     let mut urls = Vec::new();
     for image in style.get_background().background_image.0.iter() {
         image_urls(image, &mut urls);
@@ -1799,48 +1815,101 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
     for image in style.get_svg().mask_image.0.iter() {
         image_urls(image, &mut urls);
     }
+    let shapes = urls.len();
+    if let style::values::generics::basic_shape::ShapeOutside::Image(image) = &style.get_box().shape_outside {
+        image_urls(image, &mut urls);
+    }
     if urls.is_empty() {
         return;
     }
     let mut images = arena.css_images.borrow_mut();
     for (k, url) in urls.into_iter().enumerate() {
-        if placed.contains(&k) && !images.pictures.has(url.as_str()) {
-            images.waiting.entry(url.as_str().to_owned()).or_default().insert(id);
-        }
         let cors = k >= masks;
-        if cors && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
+        let mode = if cors { crate::image_requests::ANONYMOUS } else { crate::image_requests::NO_CORS };
+        if (placed.contains(&k) || k >= shapes) && !images.pictures.has(mode, url.as_str()) {
+            images.waiting[usize::from(cors)].entry(url.as_str().to_owned()).or_default().insert(id);
+        }
+        if (masks..shapes).contains(&k) && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
             continue;
         }
-        if images.recent.iter().flatten().any(|r| style::servo_arc::Arc::ptr_eq(r, url)) {
+        if images.recent.iter().flatten().any(|(r, asked)| *asked == cors && style::servo_arc::Arc::ptr_eq(r, url)) {
             continue;
         }
         let at = images.next_recent;
-        images.recent[at] = Some(url.clone());
+        images.recent[at] = Some((url.clone(), cors));
         images.next_recent = (at + 1) % images.recent.len();
-        if !images.seen.contains(url.as_str()) {
-            images.seen.insert(url.as_str().to_owned());
-            images.owed.push(Owed { id, url: url.clone(), cors });
+        if !images.seen[usize::from(cors)].contains(url.as_str()) {
+            images.seen[usize::from(cors)].insert(url.as_str().to_owned());
+            images.owed.push(Owed { id, url: url.clone(), of: OwedOf::Image { cors } });
         }
+    }
+}
+// …and the SVG documents its properties name a piece of (sprites.rs) — a `clip-path`'s, a `filter`'s, an `offset-path`'s, an SVG
+// element's paint servers' and markers' — as the text asks for each: a filter's of its own origin alone (`AskedFor`), any other's with
+// CORS; each document once for the page by each, whichever pieces of it are named (Chrome 159 and Firefox 162, 2026-12-30). A
+// mask's is fetched as the image it may be, and a `data:` URL's is there as it is named.
+fn note_css_documents(arena: &RealmArena, id: NodeId, style: &ComputedValues) {
+    use style::values::computed::basic_shape::ClipPath;
+    use style::values::computed::effects::Filter;
+    use style::values::computed::motion::OffsetPathFunction;
+    use style::values::computed::url::UrlOrNone;
+    use style::values::generics::motion::GenericOffsetPath as OffsetPath;
+    use style::values::generics::svg::GenericSVGPaintKind as Paint;
+    let note = |url: &style::values::computed::url::ComputedUrl, asked: AskedFor| {
+        let Some((document, _)) = crate::svg_geometry::external_reference(arena, id, url).filter(|(document, _)| !document.starts_with("data:")) else { return };
+        let mut images = arena.css_images.borrow_mut();
+        let document = (document.to_owned(), asked == AskedFor::Cors);
+        if !arena.has_document(&document) {
+            images.naming.entry(document.clone()).or_default().insert(id);
+        }
+        if images.documents.insert(document) {
+            images.owed.extend(url.url().map(|url| Owed { id, url: url.clone(), of: OwedOf::Document(asked) }));
+        }
+    };
+    let effects = style.get_effects();
+    for filter in effects.filter.0.iter().chain(effects.backdrop_filter.0.iter()) {
+        if let Filter::Url(url) = filter {
+            note(url, AskedFor::SameOrigin);
+        }
+    }
+    if let ClipPath::Url(url) = &style.get_svg().clip_path {
+        note(url, AskedFor::Cors);
+    }
+    if let OffsetPath::OffsetPath { path, .. } = &style.get_box().offset_path {
+        if let OffsetPathFunction::Url(url) = &**path {
+            note(url, AskedFor::Cors);
+        }
+    }
+    let svg = style.get_inherited_svg();
+    let servers = [&svg.fill, &svg.stroke].into_iter().filter_map(|paint| if let Paint::PaintServer(url) = &paint.kind { Some(url) } else { None });
+    let markers = [&svg.marker_start, &svg.marker_mid, &svg.marker_end].into_iter().filter_map(|marker| if let UrlOrNone::Url(url) = marker { Some(url) } else { None });
+    let mut painted = servers.chain(markers).peekable();
+    if painted.peek().is_some() && arena.get(id).is_some_and(crate::svg_geometry::is_svg) {
+        painted.for_each(|url| note(url, AskedFor::Cors));
     }
 }
 
 // The images the rendering update fetches — the page styled as it stands, what its restyles left owed
-// (`note_css_images`), in the order the restyles reached them — each `(kind, initiator, url, referrer)`: the consumer its
-// request is planned for (subresource_plan.rs), its Resource Timing
-// initiator (`body` for a `<body background>` attribute's, which the style engine folds into `background-image` as a
+// (`note_css_images`), in the order the restyles reached them — each `(what, url, referrer)`: the consumer its
+// request is planned for (subresource_plan.rs) and its Resource Timing
+// initiator, an image's (`body` for a `<body background>` attribute's, which the style engine folds into `background-image` as a
 // presentational hint, `css` for every other) and the location of the sheet that declared it, which it is referred by
 // (None for its document: `StyleEngine::image_referrer`). Taken: none is owed after (subresource_obtain.rs
 // `fetchCssImages`).
-pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(u32, &'static str, String, Option<String>)> {
+pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(OwedFetch, String, Option<String>)> {
     let owed = with_engine(scope, |engine, arena, now| {
         engine.flush(arena, now);
         let owed = std::mem::take(&mut arena.css_images.borrow_mut().owed);
         owed.into_iter()
-            .map(|Owed { id, url, cors }| {
+            .map(|Owed { id, url, of }| {
                 let attr = arena.get(id).filter(|n| n.is_html_named("body")).and_then(|n| n.plain_attr("background"));
                 let body = attr.and_then(|bg| engine.resolve_url(bg.trim())).is_some_and(|bg| bg == url.as_str());
                 let referrer = engine.image_referrer(&url).filter(|r| !r.is_empty()).map(str::to_owned);
-                (if cors { J_CSS_MASK } else { J_CSS_IMAGE }, if body { "body" } else { "css" }, url.as_str().to_owned(), referrer)
+                let fetch = match of {
+                    OwedOf::Image { cors } => OwedFetch::Image(if cors { J_CSS_MASK } else { J_CSS_IMAGE }, if body { "body" } else { "css" }),
+                    OwedOf::Document(asked) => OwedFetch::Document(asked),
+                };
+                (fetch, url.as_str().to_owned(), referrer)
             })
             .collect::<Vec<_>>()
     });

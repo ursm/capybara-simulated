@@ -26,7 +26,7 @@ use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, laid_out_box, render_parent};
 use crate::hit_test::Layer;
-use crate::svg_paint::Applied;
+use crate::svg_paint::{Applied, BOX_FILTER};
 
 // How far past the page, each way, a filter's picture goes at most — or as far as the page is long, where that is less.
 pub(super) const PAST: f64 = 2048.0;
@@ -285,12 +285,8 @@ impl Painter<'_> {
     // The functions of a filter — none where it names a `<filter>` that is none: "then the whole filter chain is ignored. No
     // filter is applied to the object" (Filter Effects 1 §5).
     fn functions<'s>(&self, el: NodeId, filter: &'s [Filter]) -> &'s [Filter] {
-        let named = |f: &Filter| !matches!(f, Filter::Url(url) if self.filter_element(el, url).is_none());
+        let named = |f: &Filter| !matches!(f, Filter::Url(url) if self.with_resource(el, url, BOX_FILTER, |_, _, _| ()).is_none());
         if filter.iter().all(named) { filter } else { &[] }
-    }
-    fn filter_element(&self, el: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
-        let id = self.styling_instances(|arena| crate::svg_geometry::url_target(arena, el, url))?;
-        self.arena.get(id).filter(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "filter").map(|_| id)
     }
     // What the filter of the group of `el` makes of ink in the rectangle `ink` of the canvas can reach.
     pub(super) fn spread_by(&self, el: NodeId, ink: [f64; 4]) -> [f64; 4] {
@@ -409,8 +405,8 @@ impl Painter<'_> {
             // (…a `<filter>`, which can move what it draws anywhere in its region)
             Filter::Url(url) => {
                 let applied = of.applied([0.0; 2], [0.0; 2]);
-                let region = self.filter_element(of.el, url).and_then(|filter| crate::svg_paint::filter_region(self.arena, filter, &applied));
-                region.map_or(r, |region| around(r, transformed_bounds(&applied.map, region)))
+                let region = self.with_resource(of.el, url, BOX_FILTER, |arena, _, filter| crate::svg_paint::filter_region(arena, filter, &applied));
+                region.flatten().map_or(r, |region| around(r, transformed_bounds(&applied.map, region)))
             }
             _ => r,
         }
@@ -428,15 +424,18 @@ impl Painter<'_> {
         [left, top, right - left, bottom - top]
     }
     // The steps of a filter on a picture of the rectangle `rect` of the canvas.
-    fn steps(&self, of: &Subject<'_>, filter: &[Filter], rect: [f64; 4], srgb: bool) -> Vec<Step> {
-        filter.iter().filter_map(|f| self.step(of, f, rect, srgb)).collect()
+    fn steps(&self, of: &Subject<'_>, filter: &[Filter], rect: [f64; 4], behind: bool) -> Vec<Step> {
+        filter.iter().filter_map(|f| self.step(of, f, rect, behind)).collect()
     }
     // …each function's as the equivalent `<filter>` has it (Filter Effects 1 §6.1, §13.1), in sRGB; a `<filter>`'s in the space
-    // its primitives name, or in that too (`srgb`).
-    fn step(&self, of: &Subject<'_>, f: &Filter, [left, top, w, h]: [f64; 4], srgb: bool) -> Option<Step> {
+    // its primitives name, or in that too for what is `behind` a box.
+    fn step(&self, of: &Subject<'_>, f: &Filter, [left, top, w, h]: [f64; 4], behind: bool) -> Option<Step> {
         let Filter::Url(url) = f else { return function_step(f, &of.map, &of.s.clone_color()) };
-        let filter = self.filter_element(of.el, url).filter(|&filter| !crate::svg_paint::undone(self.arena, filter))?;
-        Some(Step::Svg(crate::svg_paint::filter_document(self.arena, self.engine, &of.applied([left, top], [w, h]), filter, srgb)?))
+        let applied = of.applied([left, top], [w, h]);
+        let document = self.with_resource(of.el, url, BOX_FILTER, |arena, engine, filter| {
+            (!crate::svg_paint::undone(arena, filter)).then(|| crate::svg_paint::filter_document(arena, engine, &applied, filter, behind)).flatten()
+        });
+        document.flatten().map(Step::Svg)
     }
 
     // What the `backdrop-filter` of `of` shows, for the picture of the box's group: what is behind its border edge — as far as

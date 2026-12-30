@@ -361,7 +361,8 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
         Step::Imports => match crate::sheet_fetch::imports_land(scope, cid, host, el)? {
             crate::sheet_fetch::TreeLanded::Next(due) => queue_imports(scope, cid, el, due, blocking, steps),
             crate::sheet_fetch::TreeLanded::Done(ok) => {
-                if connected(scope) {
+                // (…none of an owner another document has now, whose own load it is: Chrome and Firefox)
+                if connected(scope) && realm(scope, cid).get(el).is_some_and(|n| n.realm == cid) {
                     steps.push(Action::Rebuild);
                     steps.push(Action::Fire(el, ok));
                 }

@@ -228,8 +228,8 @@ impl ImageRequest {
 // drop an entry at any time: past `AVAILABLE_IMAGES_BYTES` of decoded pixels, every one goes.
 // (…by realm and mode, then URL: a lookup by a `str`, never a copy of a `data:` URL that may be megabytes)
 pub(crate) type Mode = u8;
-const NO_CORS: Mode = 0;
-const ANONYMOUS: Mode = 1;
+pub(crate) const NO_CORS: Mode = 0;
+pub(crate) const ANONYMOUS: Mode = 1;
 const USE_CREDENTIALS: Mode = 2;
 #[derive(Default)]
 pub(crate) struct AvailableImages {
@@ -841,15 +841,15 @@ pub(crate) fn share_with_css(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: M
         return false;
     }
     if let Some(data) = data {
-        show_in_css(scope, cid, url.to_owned(), &data);
+        show_in_css(scope, cid, mode, url.to_owned(), &data);
     } else if let Some(coming) = coming.and_then(|coming| crate::dom::realm(scope, cid).coming_images.all.get_mut(&coming)) {
         coming.css = true;
     }
     true
 }
-fn show_in_css(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, data: &Data) {
+fn show_in_css(scope: &mut v8::PinScope<'_, '_>, cid: i32, mode: Mode, url: String, data: &Data) {
     let bitmap = data.bitmap(scope);
-    crate::dom::realm(scope, cid).css_image_obtained(url, |pictures, url| pictures.had(url, bitmap));
+    crate::dom::realm(scope, cid).css_image_obtained(mode, url, |pictures, url| pictures.had(mode, url, bitmap));
 }
 // …the `src` of the `<img>` `id` in document `doc`, which uses a `srcset` or a `<picture>`, taken from the list of available
 // images where it is there and is the source it selects: whether it was.
@@ -1423,7 +1423,7 @@ fn settle_coming(scope: &mut v8::PinScope<'_, '_>, coming: u32) -> Result<(), cr
     }
     if let Some((Landed::Image(data), _)) = landed {
         if css {
-            show_in_css(scope, realm, url.clone(), &data);
+            show_in_css(scope, realm, mode, url.clone(), &data);
         }
         obtained(scope, realm, mode, url, data);
     }

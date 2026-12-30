@@ -9,6 +9,7 @@ use style::values::computed::Image;
 use style::values::generics::counters::{GenericContent, GenericContentItem};
 
 use crate::dom::{NaturalSize, NodeData, NodeId, RealmArena, IMAGE};
+use crate::image_requests::{Mode, NO_CORS};
 
 // The tag HTML's rendering rules know such a box by.
 pub(crate) const TAG: &str = "::image";
@@ -109,13 +110,23 @@ impl RealmArena {
         };
         self.list_image_size(id).map(|[_, h]| h).or_else(content).unwrap_or(0.0)
     }
-    // The image `url` names obtained, as `keep` keeps it among the painter's: what waited for it to know its size laid out
+    // The image `url` names obtained under the CORS mode `mode`, as `keep` keeps it among the painter's: what waited for it to know its size laid out
     // again.
-    pub(crate) fn css_image_obtained(&mut self, url: String, keep: impl FnOnce(&mut crate::paint::Pictures, String)) {
+    pub(crate) fn css_image_obtained(&mut self, mode: Mode, url: String, keep: impl FnOnce(&mut crate::paint::Pictures, String)) {
         let images = self.css_images.get_mut();
-        let waiting = images.waiting.remove(&url).unwrap_or_default();
-        keep(&mut images.pictures, url);
-        for id in waiting {
+        let waiting = images.waiting[usize::from(mode != NO_CORS)].remove(&url).unwrap_or_default();
+        // (…a mask's of a document it names a piece of that one's too: sprites.rs)
+        let document = (mode != NO_CORS).then(|| url.split_once('#').map(|(document, _)| (document.to_owned(), true))).flatten();
+        keep(&mut images.pictures, url.clone());
+        let source = document.and_then(|document| Some((document, images.pictures.source(mode, &url)?)));
+        self.restyled_by_image(waiting);
+        if let Some((document, source)) = source {
+            self.sprite_obtained(document, &source);
+        }
+    }
+    // What `ids` are laid out and drawn by has come.
+    pub(crate) fn restyled_by_image(&mut self, ids: impl IntoIterator<Item = NodeId>) {
+        for id in ids {
             if self.get(id).is_some() {
                 self.note_restyled(id);
                 self.note_state_changed();

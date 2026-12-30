@@ -209,6 +209,11 @@ impl Styled {
         engine.set_sheets(doc, &ids.iter().filter_map(|&id| arena.sheets.get(id)).collect::<Vec<_>>());
         Styled { arena, engine, root, foreign: found.foreign, faces: None }
     }
+    // Its viewport units those of a viewport of `size`, its media queries still of its own.
+    pub(crate) fn size_viewport_units(&mut self, size: [f64; 2]) {
+        self.engine.size_viewport_units(size);
+        self.arena.window_viewport.set(size, true);
+    }
     // What `ask` answers of it as it is styled — and again once a face it went without is told (font_resolve.rs
     // `with_style_faces`, a page's).
     pub(crate) fn with_faces<R>(&mut self, ask: impl Fn(&RealmArena, &StyleEngine, NodeId) -> R) -> R {

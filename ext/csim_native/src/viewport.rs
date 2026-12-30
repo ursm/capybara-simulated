@@ -52,7 +52,7 @@ impl Viewport {
     }
     // The driver moved a top-level window — or, `loading`, gave the size its document is loaded into, which is no resize
     // of it: its resize steps take their first size from there.
-    fn set(&mut self, size: [f64; 2], loading: bool) {
+    pub(crate) fn set(&mut self, size: [f64; 2], loading: bool) {
         if !loading {
             self.hold_baseline();
             self.moved |= size != self.size();

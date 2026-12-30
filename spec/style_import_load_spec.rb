@@ -165,4 +165,26 @@ RSpec.describe 'a style block waiting on its @imports' do
     poll_until { s.evaluate_script('done') == 3 }
     expect([fetched.count('/i.css'), s.evaluate_script("getComputedStyle(document.querySelector('p')).order")]).to eq([2, '7'])
   end
+
+  # (…its new document's own load of it, the old one's over: Chrome 159 and Firefox 162)
+  it 'fires one load where it is moved into a frame with an @import under way' do
+    s = simulated_session(app).tap {|session| session.visit '/' }
+    s.evaluate_async_script(<<~JS)
+      const frame = Object.assign(document.createElement('iframe'), {srcdoc: '<p>x', onload: () => arguments[0]()});
+      window.frame = frame;
+      document.body.append(frame);
+    JS
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], style = document.createElement('style');
+      let loads = 0;
+      style.textContent = "@import '/b.css?slow';";
+      style.onload = () => { loads++; };
+      document.head.append(style);
+      setTimeout(() => {
+        frame.contentDocument.head.append(style);
+        setTimeout(() => done([loads, getComputedStyle(frame.contentDocument.querySelector('p')).color]), 2500);
+      }, 100);
+    JS
+    expect(got).to eq([1, 'rgb(1, 2, 3)'])
+  end
 end

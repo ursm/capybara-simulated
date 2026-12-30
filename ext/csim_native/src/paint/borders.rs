@@ -17,6 +17,7 @@ use super::images::{source, Tile};
 use super::{around, grown, half_plane, Cmd, Painter, Region};
 use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
+use crate::image_requests::NO_CORS;
 
 // Four sides — top, right, bottom, left — between an edge and the one their widths inside it.
 pub(super) struct Sides {
@@ -324,7 +325,7 @@ impl Painter<'_> {
     // or repeated between them. False for one with no image to draw, whose borders are drawn in its place.
     fn paint_border_image(&mut self, s: &ComputedValues, piece: &Piece, map: &[f64; 6]) -> bool {
         let b = s.get_border();
-        let Some((source, density)) = source(&b.border_image_source) else { return false };
+        let Some((source, density)) = source(&b.border_image_source, NO_CORS) else { return false };
         let Some(natural) = source.natural(self.arena, density) else { return false };
         let border = piece.border;
         let out = image_outset(s, border);

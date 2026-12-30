@@ -24,9 +24,26 @@
 - An image or an inline-block that leaves the ellipsis no room is hidden by it, the lines of a vertical block have one, so has a line
   whose padding alone goes past its box, and `text-overflow` takes two values, one for each side.
 - The option a drop-down shows with `text-align: right` is beside its arrow, not under it.
+- **`url(file.svg#id)` names a filter, a clip, a mask, a marker, a gradient or a pattern of another file**, and an `offset-path` a shape
+  of one, where only the page's own were found. The file is fetched once, the page's `load` waits for it, and a click goes by the clip.
+- **An SVG element is masked by an image or a gradient** (`mask-image`, with its position, size, repeat, boxes and compositing), where
+  only a `<mask>` masked it.
+- A filter is applied to a hidden SVG element and an empty `<g>`, and to a box though its `<filter>` is in an `<svg>` that is
+  `display: none`.
+- `feMorphology`, `feConvolveMatrix` (its `bias`, a `divisor` of 0), a negative `feDisplacementMap`, an `feOffset` with a subregion and
+  `primitiveUnits="objectBoundingBox"` draw what browsers draw; a `feDisplacementMap` by the page's own pixels does nothing.
+- A `<clipPath>` with a clipped child among several, one on a shape with markers or a `<foreignObject>`, and a basic shape on an SVG
+  element (of its stroke box) clip where browsers do.
+- An SVG `<pattern>` of an enormous tile no longer ends the process.
+- A web font used only by the text of a `<clipPath>`, a `<mask>`, a `<pattern>` or a `<marker>` is loaded.
+- An SVG file shown as the page is clipped to its `width` and `height`.
 
 ### Layout
 
+- **The lines beside a float go round its `shape-outside`** — a basic shape, `margin-box` and the other boxes with their rounded
+  corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its `shape-margin`; they went round its box.
+  The image is asked for with CORS, and the page's `load` waits for it.
+- A line that comes out taller than its text, with an image in it, and is so beside another float is narrowed by that float too.
 - **Ruby is laid out**: the `<rt>` of a `<ruby>` is over its base, small, and not in the line after it — paired with it, making room
   in its line, on the side `ruby-position` says, spread by `ruby-align` and hanging over the text beside it by `ruby-overhang` — so
   is what is written with `<rb>`, `<rtc>` or the `ruby` displays. A click on an annotation, its boxes and its carets are where it is
@@ -106,6 +123,7 @@
   first, in every window of the session. What is left of a test's `sleep` passes on the page it leads to.
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
+- A `<style>` moved into a frame with an `@import` under way fires one `load`, not two.
 
 ### Network
 

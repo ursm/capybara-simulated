@@ -219,6 +219,7 @@ mod multipart;
 mod mutation;
 mod mutation_observers;
 mod foreign_observations;
+mod float_shapes;
 mod frame_navigation;
 mod color_scheme;
 mod frame_response;
