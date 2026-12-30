@@ -4,6 +4,7 @@
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{dom, realm, realm_id, register, NodeId, RealmArena, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
 use crate::font_files::Terminated;
+use crate::skipped_scrollers::Waiting;
 use crate::walk::{self, Basis, Face, Outcome};
 use crate::walk_reuse;
 
@@ -82,7 +83,7 @@ pub(crate) fn lay_out_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     settle_waiting(scope, cid, Some(id));
     Ok(())
 }
-// …and the scrollers in such contents moved that waited for it: with `read`, or, asked of no node, those shown by now
+// …and the scrollers in such contents settled that waited for it: with `read`, or, asked of no node, those shown by now
 // (skipped_scrollers.rs).
 pub(crate) fn settle_waiting(scope: &mut v8::PinScope<'_, '_>, cid: i32, read: Option<NodeId>) {
     let arena = realm(scope, cid);
@@ -95,6 +96,11 @@ pub(crate) fn settle_waiting(scope: &mut v8::PinScope<'_, '_>, cid: i32, read: O
         None => waiting.shown(arena),
     };
     arena.waiting_scrollers = waiting;
+    if ready.is_empty() {
+        return;
+    }
+    arena.note_observers();
+    crate::geometry::clamp_scrolls(arena, &ready);
     for (scroller, to) in crate::scroll_anchoring::adjust_waiting(arena, &ready) {
         crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
     }
@@ -144,17 +150,20 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
 // it did before — but those nobody sees, which wait (skipped_scrollers.rs).
 fn settle_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, rested: &[crate::scroll_snap::Rest]) {
     let arena = realm(scope, cid);
+    let waiting = Waiting::of(arena);
+    let waited = std::mem::replace(&mut arena.waiting_scrollers, waiting);
+    if waited.any_far() != arena.waiting_scrollers.any_far() {
+        arena.note_observers();
+    }
     crate::geometry::reclamp_scrolls(arena);
-    let (waited, mut waiting) = (std::mem::take(&mut arena.waiting_scrollers), Default::default());
-    for (scroller, to) in crate::scroll_anchoring::adjust(arena, &mut waiting) {
+    for (scroller, to) in crate::scroll_anchoring::adjust(arena) {
         crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
     }
     if realm(scope, cid).scroll_snaps.any() {
-        for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), rested, &waited, &mut waiting) {
+        for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), rested, &waited) {
             crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
         }
     }
-    realm(scope, cid).waiting_scrollers = waiting;
 }
 fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     while !settles(scope, cid, paints)? {}

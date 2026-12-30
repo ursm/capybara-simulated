@@ -236,5 +236,44 @@ RSpec.describe 'scroll anchoring' do
       step ''
       expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
     end
+
+    # Laid out once, as it opens, it has one change to its content: with a margin of the anchor's among it, none to adjust for.
+    it 'leaves out an adjustment suppressed while it was closed' do
+      step "s.children[1].style.marginTop = '5px'; beside.offsetTop"
+      step "a.style.height = '150px'; beside.offsetTop"
+      step 'd.open = true; beside.offsetTop'
+      expect(session.evaluate_script('s.scrollTop')).to eq(150)
+    end
+
+    it 'is where it was after its content was gone and back' do
+      step "s.style.overflowAnchor = 'none'; rows = [...s.children]; s.replaceChildren(); beside.offsetTop"
+      step 's.append(...rows); beside.offsetTop'
+      step 'd.open = true; beside.offsetTop'
+      expect(session.evaluate_script('s.scrollTop')).to eq(150)
+    end
+  end
+
+  # …and in a `content-visibility: auto` box far away, by the rendering update that shows it: no script reads a thing.
+  it 'adjusts a scroller as the page is scrolled to it' do
+    session = simulated_session(page_app(<<~HTML))
+      <p id="beside">beside</p>
+      <div style="height:3000px"></div>
+      <div style="content-visibility:auto;contain-intrinsic-size:auto 100px">
+        <div id="s" style="height:100px;overflow:auto"><div id="a" class="row"></div><div class="row"></div><div class="row"></div></div>
+      </div>
+      <script>
+        seen = [];
+        for (const type of ['scroll', 'scrollend']) s.addEventListener(type, () => seen.push(type));
+      </script>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = 150', "seen.length = 0; a.style.height = '130px'; beside.offsetTop", 'scrollTo(0, 3000)'].each do |script|
+      expect(session.evaluate_script('seen')).to eq([])
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+      session.execute_script('seen.length = 0') if script.start_with?('s.')
+    end
+    expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
+    expect(session.evaluate_script('s.scrollTop')).to eq(180)
   end
 end

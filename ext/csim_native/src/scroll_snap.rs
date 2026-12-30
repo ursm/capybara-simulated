@@ -16,7 +16,7 @@ use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, flat_inclusive_ancestor, is_fixed, laid, scroll_range, scrolled_by};
 use crate::layout::CLIP_SCROLLS;
 use crate::scroll_into_view::{box_in, grown, scroll_margin, viewing_region};
-use crate::skipped_scrollers::{Hiders, Waiting};
+use crate::skipped_scrollers::Waiting;
 use crate::walk::{flow_sides, Side};
 
 // The snap containers of the last layout, with how each snaps, and its snap areas, with how each asks to be aligned — read
@@ -50,6 +50,9 @@ impl ScrollSnaps {
     }
     pub(crate) fn any(&self) -> bool {
         !self.containers.is_empty()
+    }
+    pub(crate) fn containers(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.containers.iter().map(|&(p, _)| p)
     }
 }
 
@@ -395,16 +398,14 @@ pub(crate) fn rests(arena: &RealmArena) -> Vec<Rest> {
 }
 // …and after it, the offset each moves to: where that area is aligned now — or, where it is gone or there was none, where a
 // scroll to where the container is would end, content first laid out among it. One the layout left as it was stays, at a
-// place a proximity container does not snap from as well. One nobody sees goes to `waiting`, and one that
-// waited since the last layout starts over.
-pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest], waited: &Waiting, waiting: &mut Waiting) -> Vec<(NodeId, [f64; 2])> {
-    let (waited, mut hiders) = (waited.scrollers(), Hiders::default());
+// place a proximity container does not snap from as well. One nobody sees waits (skipped_scrollers.rs),
+// and one that `waited` since the last layout starts over.
+pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest], waited: &Waiting) -> Vec<(NodeId, [f64; 2])> {
     let moved = |(p, c): (NodeId, Container)| {
-        if let Some(hider) = hiders.of(arena, p) {
-            waiting.wait(p, hider);
+        if arena.waiting_scrollers.holds(p) {
             return None;
         }
-        let rest = rested.iter().find(|r| r.of == p).filter(|_| !waited.contains(&p));
+        let rest = rested.iter().find(|r| r.of == p).filter(|_| !waited.holds(p));
         if rest.is_some_and(|r| arena.get(p).is_some_and(|n| r.at == n.scroll) && r.was == c) {
             return None;
         }

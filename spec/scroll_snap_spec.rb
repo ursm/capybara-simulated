@@ -277,5 +277,18 @@ RSpec.describe 'scroll snapping' do
         expect(session.evaluate_script('box.scrollTop')).to eq(50)
       end
     end
+
+    # …and nothing is done to one there meanwhile: its content gone and back, it is where it was, with no scroll told
+    # (Chrome 159, Firefox 162).
+    it 'keeps the place of a box whose content is gone and back while nobody sees it' do
+      session = page_of("#{listening}<p id=p>beside</p><details id=o open>#{box}</details>")
+      step    = ->(script) { session.execute_script(script); session.driver.browser.advance_virtual_clock_ms(100) }
+      step.('box.scrollTop = 170')
+      step.('o.open = false')
+      step.('told.length = 0; slides = [...box.children]; box.replaceChildren(); p.offsetHeight')
+      step.('box.append(...slides); p.offsetHeight')
+      step.('o.open = true')
+      expect(session.evaluate_script('[told.length, box.scrollTop]')).to eq([0, 50])
+    end
   end
 end

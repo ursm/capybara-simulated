@@ -635,10 +635,16 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
 // Every scroll offset the page holds, clamped to the range its box has now — a scroller whose content shrank shows its
 // end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one whose box has none now kept as it is,
 // for the box it gets back (Chrome and Firefox: a scroller made `display: none`, a table or `overflow: visible`, and a
-// scroller again, is where it was), as is one whose contents are skipped (Firefox; Chrome has none to show meanwhile).
+// scroller again, is where it was), as is one whose contents are skipped (Firefox; Chrome has none to show meanwhile), and
+// one nobody sees, until it is (skipped_scrollers.rs).
 pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
+    let seen: Vec<_> = arena.scrolled_nodes.iter().copied().filter(|&id| !arena.waiting_scrollers.holds(id)).collect();
+    clamp_scrolls(arena, &seen);
+}
+// …those of `scrollers`.
+pub(crate) fn clamp_scrolls(arena: &mut RealmArena, scrollers: &[NodeId]) {
     let mut moved = false;
-    for id in arena.scrolled_nodes.clone() {
+    for &id in scrollers {
         if !has_offset(arena, id) || crate::rendered::skips(arena, id) {
             continue;
         }

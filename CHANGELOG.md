@@ -164,6 +164,7 @@
 - **A scroll container that snaps as it is laid out fires `scroll` and `scrollend`** — as the page loads, as its slides are inserted or
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
+  Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
 
 ### Navigation
 

@@ -1,9 +1,9 @@
-// The scrollers whose move waits: a snap container to be brought back to its snap position (scroll_snap.rs), a scroller to
-// be adjusted by its anchor (scroll_anchoring.rs), in contents nobody sees — skipped ones (a closed `<details>`'s, a
-// `content-visibility: hidden` box's), or a `content-visibility: auto` box's far from the viewport. Chrome and Firefox lay
-// those out, and move what is in them, as they are shown, or as a script asks for the geometry of something in them; the
-// layout here has them all along, so what it would move is kept until then. (Firefox 162 drops the adjustment of an anchor in
-// a closed `<details>`, where Chrome 159 makes it as it opens.)
+// The scrollers in contents nobody sees — skipped ones (a closed `<details>`'s, a `content-visibility: hidden` box's), or a
+// `content-visibility: auto` box's far from the viewport. Chrome and Firefox lay those out as they are shown, or as a script
+// asks for the geometry of something in them; the layout here has them all along, so what it would do to a scroller there
+// waits until then: the clamp of its offset to its range (geometry.rs `clamp_scrolls`), its adjustment by its anchor
+// (scroll_anchoring.rs) and the way back to its snap position (scroll_snap.rs), by the last of the layouts it waited
+// through. (Firefox 162 drops the adjustment of an anchor in a closed `<details>`, where Chrome 159 makes it as it opens.)
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::content_visibility::T as ContentVisibility;
@@ -11,22 +11,46 @@ use style::computed_values::content_visibility::T as ContentVisibility;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{flat_inclusive_ancestor, flat_parent, rendered_box};
 
-// …of a realm's last layout, each with the innermost box that hides it.
+// …of a realm's last layout, each with the innermost box that hides it: those scrolled, and the snap containers.
 #[derive(Default)]
 pub(crate) struct Waiting {
     scrollers: Vec<(NodeId, NodeId)>,
+    held: FxHashSet<NodeId>,
     hiders: FxHashSet<NodeId>,
+    // Whether any is hidden for being far away alone, which a scroll may bring into sight with nothing laid out anew.
+    far: bool,
 }
 impl Waiting {
-    pub(crate) fn wait(&mut self, scroller: NodeId, hider: NodeId) {
-        self.scrollers.push((scroller, hider));
-        self.hiders.insert(hider);
+    pub(crate) fn of(arena: &RealmArena) -> Waiting {
+        let mut waiting = Waiting::default();
+        waiting.hidden_of(arena, arena.scrolled_nodes.iter().copied().chain(arena.scroll_snaps.containers()));
+        waiting
+    }
+    // `scrollers` that are hidden made to wait, once each, and the others told.
+    fn hidden_of(&mut self, arena: &RealmArena, scrollers: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
+        let mut hiders = Hiders::default();
+        let mut shown = Vec::new();
+        for scroller in scrollers {
+            match hiders.of(arena, scroller) {
+                None => shown.push(scroller),
+                Some(hider) => {
+                    if self.held.insert(scroller) {
+                        self.scrollers.push((scroller, hider));
+                        self.far |= self.hiders.insert(hider) && !crate::rendered::skips(arena, hider);
+                    }
+                }
+            }
+        }
+        shown
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.scrollers.is_empty()
     }
-    pub(crate) fn scrollers(&self) -> FxHashSet<NodeId> {
-        self.scrollers.iter().map(|&(scroller, _)| scroller).collect()
+    pub(crate) fn any_far(&self) -> bool {
+        self.far
+    }
+    pub(crate) fn holds(&self, scroller: NodeId) -> bool {
+        self.held.contains(&scroller)
     }
     // Those that wait no more as something of `read`'s geometry is asked for: in the contents `read` is in too. Asked at every
     // read, so by what is around `read` alone.
@@ -39,27 +63,24 @@ impl Waiting {
         if asked.is_empty() {
             return Vec::new();
         }
-        self.scrollers.extract_if(.., |(_, hider)| asked.contains(hider)).map(|(scroller, _)| scroller).collect()
+        let read: Vec<_> = self.scrollers.extract_if(.., |(_, hider)| asked.contains(hider)).map(|(scroller, _)| scroller).collect();
+        for scroller in &read {
+            self.held.remove(scroller);
+        }
+        read
     }
     // …and those shown by now.
     pub(crate) fn shown(&mut self, arena: &RealmArena) -> Vec<NodeId> {
-        let mut hiders = Hiders::default();
-        let mut shown = Vec::new();
-        for (scroller, _) in std::mem::take(self).scrollers {
-            match hiders.of(arena, scroller) {
-                Some(hider) => self.wait(scroller, hider),
-                None => shown.push(scroller),
-            }
-        }
-        shown
+        let waited = std::mem::take(self).scrollers;
+        self.hidden_of(arena, waited.into_iter().map(|(scroller, _)| scroller))
     }
 }
 
 // The innermost box that hides each node asked of, if any does, the answers kept for what is around several.
 #[derive(Default)]
-pub(crate) struct Hiders(FxHashMap<NodeId, Option<NodeId>>);
+struct Hiders(FxHashMap<NodeId, Option<NodeId>>);
 impl Hiders {
-    pub(crate) fn of(&mut self, arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    fn of(&mut self, arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         let mut passed = Vec::new();
         let mut at = flat_parent(arena, id);
         let hider = loop {
