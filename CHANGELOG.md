@@ -109,6 +109,7 @@
 - The rules a constructed style sheet had are out of it (`parentStyleSheet` null) as soon as `replaceSync()` returns.
 - `getTiming().easing` of a CSS transition is its `transition-timing-function`, `ease` by default, and its keyframes are `linear`:
   they were the other way round.
+- `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
 
 ### Canvas
 

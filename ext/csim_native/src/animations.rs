@@ -1284,12 +1284,14 @@ impl Animations {
         }
         match previous_state {
             PlayState::Idle | PlayState::Paused => self.apply_pending_playback_rate(id),
-            _ if current.is_none() => self.apply_pending_playback_rate(id),
+            // (…running on no timeline, that is: one whose document is gone plays, and stays pending — Chrome and Firefox)
+            _ if current.is_none() && self.animations[&id].timeline.is_none() => self.apply_pending_playback_rate(id),
             PlayState::Finished => {
                 let a = self.animations.get_mut(&id).unwrap();
+                // (…as it was where its document, and with it its timeline, is gone: finished still, as in Chrome and Firefox)
                 a.start_time = match (unconstrained, timeline) {
                     (Some(u), Some(t)) if rate != 0.0 => Some(t - u / rate),
-                    (_, t) => t,
+                    (_, t) => t.or(a.start_time),
                 };
                 self.apply_pending_playback_rate(id);
                 self.update_finished_state(id, false, false);

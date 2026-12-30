@@ -581,6 +581,25 @@ RSpec.describe 'Web Animations' do
       end
     end
 
+    # …whose playback rate waits for a timeline to be ready with: pending, and the old rate's till then — where
+    # web-animations-1 §4.4.15.2 has it applied at once "if animation's current time is unresolved" — but at once of one that
+    # was over, or that has no timeline at all: Chrome 159, Firefox 162 (of no timeline Firefox and the text; Chrome waits).
+    it 'waits to change the rate of one that ran' do
+      s = page('<iframe id="f" srcdoc="<!DOCTYPE html><p id=p>p"></iframe>')
+      s.within_frame('f') { s.find('#p') }
+      got = s.evaluate_async_script(<<~JS)
+        (async (done) => {
+          const p = f.contentDocument.getElementById('p'), [running, over, none] = [1, 2, 3].map(() => p.animate({opacity: [0, 1]}, 60000));
+          await Promise.all([running.ready, over.ready, none.ready]);
+          over.finish();
+          none.timeline = null;
+          f.remove();
+          done([running, over, none].map((a) => (a.updatePlaybackRate(2), [a.playState, a.pending, a.playbackRate])));
+        })(arguments[0])
+      JS
+      expect(got).to eq([['running', true, 1], ['finished', false, 2], ['running', false, 2]])
+    end
+
     # …one of a playback rate of 0 listed while it is active, as before, and one of an element taken out before the frame was
     # over as it was: Chrome 159, Firefox 162.
     it 'is listed by the phase it stands still in, and is over where its element was taken out first' do
