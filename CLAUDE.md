@@ -72,8 +72,9 @@ driver bug) only when one of these holds:
    versions they were measured in. A test both fail in different ways, or
    for want of the feature, is in scope as any other, unless the user has ruled
    that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
-   `VideoTrack(List)` and text tracks out of a media file (2026-12-27), none of
-   which either ships.
+   `VideoTrack(List)` and text tracks out of a media file (2026-12-27); layout and
+   animation worklets (2026-12-30), none of which either ships; and paint
+   worklets (2026-12-30), Chrome's alone.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
@@ -778,6 +779,8 @@ removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 By the second, determinism: no page the HTTP cache has from before a session's
 `reset!` answers a navigation after it, where both show it again
 (`navigation_http_cache_spec.rb`; 2026-12-26).
+And for what a test has no use of: a `<link rel=icon>` and `/favicon.ico` are not fetched, where both engines fetch them after `load`
+for their tabs; HTML names no time to, and the app would only have more requests to answer (`link_manifest_spec.rb`; 2026-12-30).
 
 ## 2. No library-shaped hacks
 

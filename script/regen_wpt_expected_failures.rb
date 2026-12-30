@@ -140,8 +140,9 @@ def proposal_reason(rel)
   PROPOSAL_OUT[rel] || PROPOSAL_OUT.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
 end
 
-# A feature of a stable spec that NO engine ships, ruled out of scope by the user: a test of it says nothing of what a page
-# does in a browser. Routed by the name of the file or, in a file that asks about others too, of the subtest.
+# What the user has ruled out of scope: a feature that no engine ships, or one alone, a test of which says nothing of what a
+# page does in browsers, and a request a test has no use for. Routed by the name of the file or, in a file that asks about
+# others too, of the subtest.
 MASK_BORDER_REASON =
   'No engine ships it: `mask-border` and its longhands (CSS Masking 1 §7) are supported by neither Chrome 159 (which has ' \
   'its own `-webkit-mask-box-image` alone) nor Firefox 162 (`CSS.supports("mask-border", "initial")` is false in both; ' \
@@ -154,13 +155,36 @@ MEDIA_TRACKS_REASON =
 MEDIA_TRACKS = /\b(?:AudioTrack|VideoTrack|audioTracks|videoTracks|DataCue)|-inband\.html\b/
 ELEMENT_TRANSITION_MEMBERS_REASON = VIEW_TRANSITIONS_CHROME.call('the element-scoped transitions\' members and `waitUntil()`')
 ELEMENT_TRANSITION_MEMBERS = /\bwaitUntil\(|"?\btransitionRoot\b|\AElement interface: /
-def unshipped_reason(rel, name = '')
+WORKLETS_REASON =
+  'Two engines do not ship it: `CSS.layoutWorklet` (CSS Layout API 1) and `CSS.animationWorklet` (CSS Animation Worklet 1) ' \
+  'are there in neither Chrome 159 nor Firefox 162, `CSS.paintWorklet` (CSS Painting API 1) in Chrome alone (measured ' \
+  '2026-12-30). Ruled out of scope by the user (CLAUDE.md rule 1, 2026-12-30); re-audit when a second engine ships it.'
+# (…two of them ask of a worklet, whichever, by the paint worklet)
+WORKLETS = %r{
+  /worklet-(?:animation|layout|paint)(?:-import-data)?\.https\.html\z |
+  \A(?:
+    fetch/metadata/paint-worklet |
+    resource-timing/worklet-rt-entries |
+    html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet
+  )\.https\.html\z
+}x
+ICONS_REASON =
+  'The test asks for a fetch the spec does not: HTML has an icon be what "should be used by the user agent when ' \
+  'representing the page in the user interface", and names no time to fetch it; the driver has no such interface. ' \
+  'Chrome 159 and Firefox 162 both fetch it after `load`, for their tabs (measured 2026-12-30). Ruled out of scope by the ' \
+  'user (CLAUDE.md rule 1, 2026-12-30). That no request is made: spec/link_manifest_spec.rb.'
+ICONS = %r{\A(?:content-security-policy/img-src/icon-blocked|fetch/metadata/generated/element-link-icon)\.}
+def ruled_out_reason(rel, name = '')
   if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
     MASK_BORDER_REASON
   elsif rel.start_with?('html/') && "#{rel} #{name}".match?(MEDIA_TRACKS)
     MEDIA_TRACKS_REASON
   elsif rel == 'css/css-view-transitions/idlharness.html' && name.match?(ELEMENT_TRANSITION_MEMBERS)
     ELEMENT_TRANSITION_MEMBERS_REASON
+  elsif rel.match?(WORKLETS)
+    WORKLETS_REASON
+  elsif rel.match?(ICONS)
+    ICONS_REASON
   end
 end
 
@@ -330,7 +354,7 @@ def record_harness_error(rel, out_existing, in_map, out_map)
   reason = if kept && !kept.empty? then kept.shift.to_s
            elsif tentative_path?(rel) then TENTATIVE_REASON
            elsif print_path?(rel) then PRINT_REASON
-           else WICG_OUT[rel] || proposal_reason(rel) || unshipped_reason(rel)
+           else WICG_OUT[rel] || proposal_reason(rel) || ruled_out_reason(rel)
            end
   if reason
     out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason }]
@@ -372,7 +396,7 @@ files.each do |rel|
         out_list << { 'name' => name, 'reason' => WICG_OUT[rel] }
       elsif (reason = proposal_reason(rel))
         out_list << { 'name' => name, 'reason' => reason }
-      elsif (reason = unshipped_reason(rel, name))
+      elsif (reason = ruled_out_reason(rel, name))
         out_list << { 'name' => name, 'reason' => reason }
       else
         in_list << name
