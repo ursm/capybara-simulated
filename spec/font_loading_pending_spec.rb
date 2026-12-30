@@ -49,7 +49,8 @@ RSpec.describe 'web fonts loading in parallel' do
     <<~HTML
       <!DOCTYPE html><meta charset="utf-8"><script>
         window.L = [];
-        var t = function () { return Math.round(performance.now() / 50) * 50; };
+        // (…the time on the document's timeline, the virtual clock's, which no script's real time moves)
+        var t = function () { return Math.round(document.timeline.currentTime / 50) * 50; };
         var w = function () { return document.getElementById('s').getBoundingClientRect().width; };
         addEventListener('DOMContentLoaded', function () { L.push('dcl@' + t()); });
         addEventListener('load', function () { L.push('load@' + t() + ':' + w() + ':' + document.fonts.status); });

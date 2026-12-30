@@ -261,11 +261,13 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       session = controlled_session
       session.visit '/spin'
       expect(session.text).to eq('page')
+      # (…a guard of 30 s from here, so waiting one out again is told from none on a machine of any speed)
+      stub_const('Capybara::Simulated::Browser::WORKER_ANSWER_GUARD', 30.0)
       began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       session.visit '/other'
       session.visit '/spin'
       expect(session.text).to eq('page')
-      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 0.25
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 15
     end
 
     it "doesn't take a worker waiting on the network for one" do
@@ -376,9 +378,9 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       JS
     }
 
-    # (…the guard 5 s here, so "at once" is told from waiting it out on a machine of any speed: it took 0.1 s)
+    # (…the guard 30 s here, so "at once" is told from waiting it out on a machine of any speed: it took 0.1 s)
     it 'gives up on a stalled handler at once while a job waits behind an Install no step takes, and keeps the worker' do
-      stub_const('Capybara::Simulated::Browser::WORKER_ANSWER_GUARD', 5.0)
+      stub_const('Capybara::Simulated::Browser::WORKER_ANSWER_GUARD', 30.0)
       version = 0
       scripts['/sw.js'] = lambda {
         version += 1
@@ -398,7 +400,7 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       session.visit '/never'
       expect(session.text).to eq('page')
-      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 2.5
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 15
       session.visit '/plain'
       expect(session.text).to start_with('plain ')
     end

@@ -670,6 +670,15 @@ pub(crate) fn timer_times(d: &mut Dom, cid: i32, timeout: f64) -> (f64, f64) {
     let lead = if read.clock.worker { read.worker_lead() } else { d.arena.event_loop.now() - d.arena.event_loop.clock };
     (at, lead)
 }
+// …and the time on realm `cid`'s clock a task is queued at now (timers.rs `Timer::ready`), which opens no turn — none for a
+// realm whose clock has yet to begin.
+pub(crate) fn queued_at(d: &mut Dom, cid: i32) -> f64 {
+    if d.arena.realm_state(cid).and_then(|s| s.time_origin).is_none() {
+        return f64::INFINITY;
+    }
+    let mut read = read(d, cid, false);
+    read.epoch + read.hr_now()
+}
 
 // __dom.caughtUp(date, ahead, held, idle) — a worker caught up with its window's own time `date`, `ahead` the virtual time
 // its step is still to move it by, which `date` already stands for — moved by it now where it has nothing to run (`idle`)

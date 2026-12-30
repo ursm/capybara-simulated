@@ -18,11 +18,11 @@ RSpec.describe 'a script fetch that joins one under way' do
         [200, {'content-type' => 'text/javascript'}, ['']]
       else
         # (…an `async` fetch of /b.js begun at its end tag, a blocking one 100 ms later, written — no preload scanner's
-        # dating it)
+        # dating it; the time on the document's timeline, the virtual clock's, which no script's real time moves)
         [200, {'content-type' => 'text/html'}, [<<~HTML]]
-          <!DOCTYPE html><meta charset=utf-8><title>t</title><script>window.t0 = Date.now()</script>
+          <!DOCTYPE html><meta charset=utf-8><title>t</title><script>window.t0 = document.timeline.currentTime</script>
           <script async src="/b.js"></script><script src="/w.js"></script>
-          <script>document.write('<script src="/b.js"><\\/script>')</script><script>window.dt = Date.now() - t0</script>
+          <script>document.write('<script src="/b.js"><\\/script>')</script><script>window.dt = document.timeline.currentTime - t0</script>
         HTML
       end
     }

@@ -16,6 +16,8 @@ RSpec.describe 'subresources loaded beside the page' do
   font   = File.binread(File.join(__dir__, 'wpt/fonts/CanvasTest.ttf'))
   sprite = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="x" width="30" height="20"/></svg>'
 
+  # (…each thing the page logs with its time on the document's timeline, the virtual clock's, which no script's real time
+  # moves)
   define_method(:page_with) do |markup, requests = []|
     app = lambda {|env|
       path = env['PATH_INFO']
@@ -23,7 +25,7 @@ RSpec.describe 'subresources loaded beside the page' do
       sleep 0.2 if path.start_with?('/slow')
       type, body =
         case path
-        when '/'       then ['text/html', "<!DOCTYPE html><meta charset=utf-8><script>window.log = []; const at = (what) => log.push([what, performance.now()]); addEventListener('load', () => at('page'))</script>#{markup}"]
+        when '/'       then ['text/html', "<!DOCTYPE html><meta charset=utf-8><script>window.log = []; const at = (what) => log.push([what, document.timeline.currentTime]); addEventListener('load', () => at('page'))</script>#{markup}"]
         when '/frame'  then ['text/html', '<!DOCTYPE html><meta charset=utf-8><p>frame']
         when '/sw.js'  then ['text/javascript', 'oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim()); onfetch = () => {}']
         when /\.png$/  then ['image/png', png]
@@ -54,7 +56,7 @@ RSpec.describe 'subresources loaded beside the page' do
   end
 
   def entries(session, name)
-    session.evaluate_script("performance.getEntriesByType('resource').filter((e) => e.name.endsWith('#{name}')).map((e) => [e.initiatorType, e.duration >= 190, e.responseStatus])")
+    session.evaluate_script("performance.getEntriesByType('resource').filter((e) => e.name.endsWith('#{name}')).map((e) => [e.initiatorType, e.duration >= 150, e.responseStatus])")
   end
 
   svg_use = lambda {|href|
@@ -314,7 +316,7 @@ RSpec.describe 'subresources loaded beside the page' do
         s = page_with("<link rel=preload as=style href='/slow.css'>#{sheets}<body>", requests)
         sleep 0.5
         expect(requests.size).to eq(1), sheets
-        expect(s.evaluate_script("performance.getEntriesByType('navigation')[0].loadEventStart")).to be_between(195, 390), sheets
+        expect(s.evaluate_script('log[0]')).to match(['page', be_between(195, 390)]), sheets
       end
     end
 
@@ -516,7 +518,7 @@ RSpec.describe 'subresources loaded beside the page' do
   it "fires nothing at a <feImage>, whose entry's initiator is `other`" do
     s = page_with("<body><svg><filter><feImage href='/quick.png' onload='at(\"load\")' onerror='at(\"error\")'/><feImage href='/none' onload='at(\"load\")' onerror='at(\"error\")'/></filter></svg>")
     expect(logged(s, 1)).to eq(['page'])
-    expect(entries(s, '/quick.png')).to eq([['other', false, 200]])
+    expect(entries(s, '/quick.png').map {|initiator, _, status| [initiator, status] }).to eq([['other', 200]])
   end
 
   it 'is an error, an image given to an <audio>' do

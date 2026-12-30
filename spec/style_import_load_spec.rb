@@ -85,13 +85,14 @@ RSpec.describe 'a style block waiting on its @imports' do
     fetched.clear
     s.execute_script(<<~JS)
       window.waited = null;
-      const link = document.createElement('link'), at = performance.now();
+      const link = document.createElement('link'), at = document.timeline.currentTime;
       link.rel = 'stylesheet';
       link.href = '/c.css?3';
-      link.onload = () => { window.waited = Math.round(performance.now() - at); };
+      link.onload = () => { window.waited = Math.round(document.timeline.currentTime - at); };
       document.head.append(link);
     JS
-    # (…its page's own script time on top, which a loaded machine stretches: 311 – 330 in 19 of 32 loaded runs)
+    # (…on the document's timeline, the virtual clock's: `performance.now()` has its page's own script time on top, which a
+    # loaded machine stretches)
     expect(poll_until { s.evaluate_script('window.waited') }).to be_between(295, 400)
     expect(fetched).to eq(%w[3 2 1])
   end

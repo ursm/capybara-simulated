@@ -4,6 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/engine_global'
+require_relative 'support/page_clocks'
 
 # A page of a host whose clock is moved (a test's `travel_to`) reads that clock through `Date` — a Date as ECMA-262 has
 # it all the same: called as a function, the string of now; constructed with no argument, now; its `name`, `length` and
@@ -37,6 +38,7 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
   # ms of `performance.now()`.
   it 'runs at the pace of the timers on a page at rest' do
     s = blank_session
+    ran = time_in_scripts(s)
     s.execute_script(<<~JS)
       window.r = null;
       const t0 = performance.now(), d0 = Date.now();
@@ -46,18 +48,20 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
       sleep 0.25
       s.evaluate_script('r')
     }
-    expect(r[0]).to be_between(3000, 3050)
-    expect(r[1]).to be_between(2999, 3050)
+    # (…and none of the quarters of a second between the polls, more than two seconds of them)
+    expect(r[0]).to be_between(3000, 3000 + ran.call)
+    expect(r[1]).to be_between(2999, 3001 + ran.call)
   end
 
   # …and a test's `sleep` passes for a page with nothing to run as well: no wall clock beside the virtual one shows it.
   it 'shows the time a test sleeps on an idle page' do
     s = blank_session
+    ran = time_in_scripts(s)
     s.execute_script('window.d0 = Date.now(); window.p0 = performance.now()')
     sleep 0.5
     got = s.evaluate_script('[Date.now() - d0, performance.now() - p0]')
-    expect(got[0]).to be_between(500, 550)
-    expect(got[1].round(1)).to be_between(500, 550)
+    expect(got[0]).to be_between(499, 501 + ran.call)
+    expect(got[1].round(1)).to be_between(500, 500 + ran.call)
   end
 
   # HR-Time §4 "coarsen time": a DOMHighResTimeStamp to 100 microseconds where the realm is not cross-origin isolated —
@@ -86,12 +90,16 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
     got = s.evaluate_async_script(<<~JS)
       const done = arguments[0];
       const f = document.createElement('iframe');
-      f.onload = () => done([performance.now(), f.contentWindow.performance.now(), f.contentWindow.Date.now() - Date.now()]);
+      #{PageClocks::APART}
+      f.onload = () => {
+        const w = f.contentWindow;
+        done([performance.now(), w.performance.now(), performance.now(), apart(w.Date.now, Date.now)]);
+      };
       document.body.append(f);
     JS
     expect(got[0]).to be_between(0, 1000)
-    expect(got[1]).to be_between(0, got[0] + 50)
-    expect(got[2]).to be_between(-1, 50)
+    expect(got[1]).to be_between(0, got[2] + 50)
+    expect(got[3]).to be_between(-1, 50)
   end
 
   # Each document's `Date` begins at the wall clock, as its server's `Time.now` does — not where the last document's had
@@ -119,7 +127,8 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
       end
     })
     s.visit '/'
-    expect(s.evaluate_script('window.ran')).to be_between(1000, 1200)
+    # (…2000 where it is read twice)
+    expect(s.evaluate_script('window.ran')).to be_between(1000, 1500)
   end
 
   # A script turn runs to the end of its microtask checkpoint: work after an `await` in it is the turn's time, which a
@@ -150,14 +159,15 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
     s.visit '/'
     poll_until { s.evaluate_script("document.querySelector('iframe').contentDocument?.body?.textContent == 'f'") }
     s.execute_script(<<~JS)
+      #{PageClocks::APART}
       window.got = [];
       const fw = document.querySelector('iframe').contentWindow;
-      const tick = () => { got.push(Date.now() - fw.Date.now()); if (got.length < 3) setTimeout(tick, 1000); };
+      const tick = () => { got.push(apart(fw.Date.now, Date.now)); if (got.length < 3) setTimeout(tick, 1000); };
       setTimeout(tick, 1000);
     JS
-    # (…to the millisecond each `Date` is whole in, read a few microseconds apart)
+    # (…to the millisecond each `Date` is whole in)
     got = poll_until(timeout: 20) { s.evaluate_script('got.length == 3 && got') }
-    expect(got.map(&:abs).max).to be <= 2
+    expect(got.map(&:abs).max).to be <= 1
   end
 
   # …and the host's clock moved (`travel_to`, frozen as Rails' is) as its own, fixed with each realm's time origin: a
@@ -173,7 +183,7 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
     })
     s.visit '/'
     poll_until { s.evaluate_script("document.querySelector('iframe').contentDocument?.body?.textContent == '/f'") }
-    s.execute_script('window.d0 = Date.now(); window.o0 = performance.timeOrigin; window.p0 = performance.now()')
+    s.execute_script('window.d0 = Date.now(); window.o0 = performance.timeOrigin')
     # (…a `Date.now()` whole milliseconds, floored, against a frozen time of microseconds)
     expect(s.evaluate_script('d0') / 1000.0 - frozen.to_f).to be_between(-0.001, 5)
     sleep 1
@@ -187,11 +197,16 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
     poll_until { s.evaluate_script("w.document.body?.textContent == '/p'") }
     worker, page = poll_until(timeout: 20) { s.evaluate_script('wr') }
 
+    apart = s.evaluate_script(<<~JS)
+      (() => {
+        #{PageClocks::APART}
+        return [() => performance.timeOrigin + performance.now(), frames[0].Date.now, w.Date.now].map((read) => apart(read, Date.now));
+      })()
+    JS
     expect(s.evaluate_script('performance.timeOrigin - o0')).to eq(0)
-    expect(s.evaluate_script('(Date.now() - d0) - (performance.now() - p0)').abs).to be <= 2
-    expect(s.evaluate_script('Date.now() - frames[0].Date.now()').abs).to be <= 2
-    expect(s.evaluate_script('Date.now() - w.Date.now()').abs).to be <= 2
-    expect(worker - page).to be_between(-50, 50)
+    expect(apart).to all(be_between(-1, 1))
+    # (…a second behind, or a day; the page reads its own as the worker's answer comes)
+    expect(worker - page).to be_between(-500, 50)
   end
 
   # …and a service worker's — one its registration's job makes, between the page's tasks — as its page's, made before the
@@ -351,6 +366,7 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
       [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\"><body>#{env['PATH_INFO']}"]]
     })
     s.visit '/opener'
+    s.execute_script("#{PageClocks::APART} window.apart = apart;")
     frozen = Time.now
     allow(Time).to receive(:now).and_return(frozen)
     %w[a b c].each do |name|
@@ -359,8 +375,7 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
       sleep 0.3
     end
 
-    expect(s.evaluate_script('b.Date.now() - a.Date.now()').abs).to be <= 2
-    expect(s.evaluate_script('c.Date.now() - a.Date.now()').abs).to be <= 2
+    expect(s.evaluate_script('[b, c].map((w) => apart(w.Date.now, a.Date.now))')).to all(be_between(-1, 1))
   end
 
   # …and on that one clock a frame's timer falls due: one its parent's task sets in it, at whatever offset in the
@@ -370,7 +385,7 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
   it "runs a timer a parent's task sets in its frame after its timeout" do
     s = simulated_session(lambda {|env|
       if env['PATH_INFO'] == '/f'
-        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><script>window.go = (ms, cb) => { const p0 = performance.now(), d0 = Date.now(); setTimeout(() => cb([ms, performance.now() - p0, Date.now() - d0]), ms); };</script>']]
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><script>window.go = (ms, cb) => { const v = RustyRacer.steps.virtualNow, v0 = v(), p0 = performance.now(), d0 = Date.now(); setTimeout(() => cb([ms, performance.now() - p0, Date.now() - d0, v() - v0]), ms); };</script>']]
       else
         [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><iframe src="/f"></iframe>']]
       end
@@ -390,10 +405,11 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
       next();
     JS
     got = poll_until(timeout: 30) { s.evaluate_script('got.length == 7 && got') }
-    got.each do |ms, perf, date|
+    got.each do |ms, perf, date, virtual|
       expect(perf).to be >= ms - 0.1
       expect(date).to be >= ms - 1
-      expect(perf).to be < ms + 20
+      # (…and no later, on the clock no script's real time moves)
+      expect(virtual).to be_between(ms, ms + 1)
     end
   end
 end

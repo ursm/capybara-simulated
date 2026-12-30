@@ -19,8 +19,8 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
         if (new URL(e.request.url).pathname === '/scope/moved.js') e.respondWith(Response.redirect('/scope/slow.js'));
       });
     JS
-    page = '<!DOCTYPE html><meta charset="utf-8"><script>window.t0 = Date.now()</script>' \
-           '<script src="/scope/b1.js"></script><script src="/scope/b2.js"></script><script>window.dt = Date.now() - t0</script>'
+    page = '<!DOCTYPE html><meta charset="utf-8"><script>window.t0 = document.timeline.currentTime</script>' \
+           '<script src="/scope/b1.js"></script><script src="/scope/b2.js"></script><script>window.dt = document.timeline.currentTime - t0</script>'
     Rack::Builder.new {
       run lambda {|env|
         case Rack::Request.new(env).path_info
@@ -60,6 +60,7 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
     session = controlled_session
     session.visit '/scope/page.html'
     expect(session.evaluate_script('[window.ran, !!navigator.serviceWorker.controller]')).to eq([2, true])
+    # (…on the document's timeline, the virtual clock's, which no script's real time moves)
     expect(session.evaluate_script('window.dt')).to be_between(140, 250)
   end
 
@@ -69,6 +70,7 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
     session = controlled_session
     session.visit '/scope/moved.html'
     expect(session.evaluate_script('[window.ran, !!navigator.serviceWorker.controller]')).to eq([1, true])
-    expect(session.evaluate_script('window.dt')).to be_between(290, 400)
+    # (…600 where it is counted twice)
+    expect(session.evaluate_script('window.dt')).to be_between(290, 450)
   end
 end

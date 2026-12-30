@@ -2,6 +2,7 @@ require 'capybara/simulated'
 require 'cgi'
 require 'digest'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # Content Security Policy (CSP Level 3): a document's policies — a header's, a report-only header's, a
 # `<meta http-equiv>`'s from its insertion — govern the scripts it runs, the handlers it compiles, the strings it
@@ -778,8 +779,10 @@ RSpec.describe 'Content Security Policy' do
     # A page of `body` under `headers`, its log as `page_log`'s and, by a worker's name, what each it made by
     # `make(name, url, options)` posted — a violation in its global with its document URL and whether that global is its target —
     # or its `error`. A script at `/ping.js` posts `ping`; one at another path `scripts` gives as
-    # `{path => [headers, source]}`, `VIOLATIONS` in it the listener that posts them.
-    def worker_log(body, headers = {}, scripts = {})
+    # `{path => [headers, source]}`, `VIOLATIONS` in it the listener that posts them. Taken 300 ms after it has the `entries`
+    # it is to have, for any more: a window's step waits a second of real time for a worker at its script, which one of
+    # several on a loaded machine takes longer than.
+    def worker_log(body, headers = {}, scripts = {}, entries:)
       listener = <<~JS
         addEventListener('securitypolicyviolation', (e) => {
           postMessage(['violation', e.blockedURI, e.effectiveDirective, e.disposition, e.documentURI, e.target === self].join(':'));
@@ -813,6 +816,7 @@ RSpec.describe 'Content Security Policy' do
       }
       session = simulated_session(app)
       session.visit '/'
+      poll_until { session.evaluate_script('log.length') >= entries }
       session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 300)')
     end
 
@@ -825,7 +829,7 @@ RSpec.describe 'Content Security Policy' do
           new SharedWorker('/ping.js').onerror = () => log.push('shared error');
         </script>
       HTML
-      log = worker_log(body, 'content-security-policy' => "worker-src 'none'")
+      log = worker_log(body, {'content-security-policy' => "worker-src 'none'"}, entries: 8)
       expect(log).to contain_exactly(
         'violation:/ping.js:worker-src:enforce', 'violation:data:worker-src:enforce', 'violation:blob:worker-src:enforce', 'violation:/ping.js:worker-src:enforce',
         'own error', 'data error', 'blob error', 'shared error'
@@ -833,24 +837,24 @@ RSpec.describe 'Content Security Policy' do
       expect(log.index('violation:/ping.js:worker-src:enforce')).to be < log.index('own error')
 
       # (…child-src stands for a worker-src it has none of)
-      log = worker_log(%(<script>make('own', '/ping.js'); make('data', 'data:text/javascript,postMessage("ping")')</script>), 'content-security-policy' => "child-src 'self'")
+      log = worker_log(%(<script>make('own', '/ping.js'); make('data', 'data:text/javascript,postMessage("ping")')</script>), {'content-security-policy' => "child-src 'self'"}, entries: 3)
       expect(log).to contain_exactly('own ping', 'violation:data:worker-src:enforce', 'data error')
     end
 
     it "asks script-src of a worker's script as of a script, where it stands for worker-src" do
       probe = %(<script nonce="n0">make('own', '/ping.js')</script>)
-      expect(worker_log(probe, 'content-security-policy' => "script-src 'nonce-n0'")).to eq(['violation:/ping.js:worker-src:enforce', 'own error'])
-      expect(worker_log(probe, 'content-security-policy' => "script-src 'nonce-n0' 'strict-dynamic'")).to eq(['own ping'])
+      expect(worker_log(probe, {'content-security-policy' => "script-src 'nonce-n0'"}, entries: 2)).to eq(['violation:/ping.js:worker-src:enforce', 'own error'])
+      expect(worker_log(probe, {'content-security-policy' => "script-src 'nonce-n0' 'strict-dynamic'"}, entries: 1)).to eq(['own ping'])
     end
 
     # (…the draft reads 'strict-dynamic' of a script-src alone here, under an open issue, w3c/webappsec-csp#609)
     it "starts what 'strict-dynamic' allows, whichever directive governs a worker" do
       body = %(<script nonce="n0">make('worker', '/ping.js'); make('module', '/ping.js', {type: 'module'}); make('data', 'data:text/javascript,postMessage("ping")');</script>)
       ["script-src 'nonce-n0'; worker-src", "script-src 'nonce-n0'; child-src", "script-src 'nonce-n0'", "default-src 'nonce-n0'"].each do |directive|
-        expect(worker_log(body, 'content-security-policy' => "#{directive} 'strict-dynamic'")).to contain_exactly('worker ping', 'module ping', 'data ping'), directive
+        expect(worker_log(body, {'content-security-policy' => "#{directive} 'strict-dynamic'"}, entries: 3)).to contain_exactly('worker ping', 'module ping', 'data ping'), directive
       end
       ["script-src 'nonce-n0'; default-src 'strict-dynamic'", "script-src 'nonce-n0' 'strict-dynamic'; child-src 'none'"].each do |policy|
-        log = worker_log(body, 'content-security-policy' => policy)
+        log = worker_log(body, {'content-security-policy' => policy}, entries: 6)
         expect(log.grep(/\Aviolation/)).to contain_exactly(*['violation:/ping.js:worker-src:enforce'] * 2, 'violation:data:worker-src:enforce'), policy
         expect(log.grep(/ping\z/)).to eq([]), policy
       end
@@ -871,7 +875,7 @@ RSpec.describe 'Content Security Policy' do
         '/reported.js' => [{'content-security-policy-report-only' => "connect-src 'none'"}, source],
         '/imported.js' => [{}, 'postMessage("imported")']
       }
-      log = worker_log(<<~HTML, {'content-security-policy' => "connect-src 'none'; script-src 'self' 'unsafe-inline'"}, scripts)
+      log = worker_log(<<~HTML, {'content-security-policy' => "connect-src 'none'; script-src 'self' 'unsafe-inline'"}, scripts, entries: 16)
         <script>make('bound', '/bound.js'); make('free', '/free.js'); make('reported', '/reported.js');</script>
       HTML
       bound = ->(blocked, directive) { "bound violation:#{blocked}:#{directive}:enforce:http://www.example.com/bound.js:true" }
@@ -885,7 +889,7 @@ RSpec.describe 'Content Security Policy' do
 
     # (…its violations' document URL its creator's in Firefox)
     it "governs a blob: or a data: worker's global by its creator's policies" do
-      log = worker_log(<<~HTML, 'content-security-policy' => "connect-src 'none'; worker-src blob: data:")
+      log = worker_log(<<~HTML, {'content-security-policy' => "connect-src 'none'; worker-src blob: data:"}, entries: 4)
         <script>
           const source = violations + 'fetch("http://www.example.com/fetch").catch((e) => postMessage("fetch " + e.name));';
           make('blob', URL.createObjectURL(new Blob([source])));
@@ -907,12 +911,12 @@ RSpec.describe 'Content Security Policy' do
         '/dynamic.js' => [{'content-security-policy' => "script-src 'self'"}, "VIOLATIONS import('#{other}').catch((e) => postMessage(e.name));"]
       }
       body = %(<script>make('static', '/static.js', {type: 'module'}); make('dynamic', '/dynamic.js', {type: 'module'});</script>)
-      log  = worker_log(body, {'content-security-policy' => "worker-src 'self'"}, scripts)
+      log  = worker_log(body, {'content-security-policy' => "worker-src 'self'"}, scripts, entries: 4)
       expect(log).to contain_exactly(
         "violation:#{other}:worker-src:enforce", 'static error',
         "dynamic violation:#{other}:script-src-elem:enforce:http://www.example.com/dynamic.js:true", 'dynamic TypeError'
       )
-      expect(worker_log(body, {'content-security-policy' => "worker-src 'self' http://other.example.com"}, scripts)).to include('static ping')
+      expect(worker_log(body, {'content-security-policy' => "worker-src 'self' http://other.example.com"}, scripts, entries: 3)).to include('static ping')
     end
 
     it "registers no service worker its client's worker-src doesn't match" do

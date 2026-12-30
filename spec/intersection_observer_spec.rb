@@ -162,11 +162,12 @@ RSpec.describe 'IntersectionObserver', engine_global: true do
     s = session
     s.execute_script(<<~JS)
       window.__at = [];
-      new IntersectionObserver((es) => { for (const e of es) window.__at.push([e.isIntersecting, e.time]); }).observe(document.getElementById('below'));
+      new IntersectionObserver((es) => { for (const e of es) window.__at.push([e.isIntersecting, document.timeline.currentTime]); }).observe(document.getElementById('below'));
     JS
     pump(s)
     below = s.find('#below')
-    before = s.evaluate_script('performance.now()')
+    # (…on the document's timeline, the virtual clock's, which no script's real time moves)
+    before = s.evaluate_script('document.timeline.currentTime')
     s.scroll_to(below)
     at = s.evaluate_script('window.__at')
     expect(at.map(&:first)).to eq([false, true])
