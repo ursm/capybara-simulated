@@ -822,7 +822,11 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let mut to = [None; 2];
     to[axis] = Some(end);
     let to = snapped(arena, p, to, Aim::Way);
-    relative_move(scope, cid, p, to);
+    // (…to an end, a place, and no scroll by some way: css-conditional-5's `scrolled`)
+    match how & 3 {
+        SCROLL_LINE | SCROLL_PAGE => relative_move(scope, cid, p, to),
+        _ => scroll_move(scope, cid, p, to),
+    };
 }
 // __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
 // — the select's scroll alone, no ancestor's (Chrome, Firefox).

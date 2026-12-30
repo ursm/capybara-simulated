@@ -1474,6 +1474,8 @@ pub(crate) struct RealmState {
     // The generations its document was last laid out as of (walk_ops.rs `laid_out`), none where it is to be laid out
     // whatever they are — how often it was — and whether each layout is checked against one that reuses nothing.
     pub(crate) laid_out_at: Option<[u32; 3]>,
+    // …and whether a question asked of the arena is to be put again once it is laid out (rendered.rs `with_engine_in`).
+    pub(crate) layout_asked: std::cell::Cell<bool>,
     pub(crate) layout_counts: crate::walk_ops::LayoutCounts,
     pub(crate) verify_layout_reuse: bool,
     // Moves with every write to the realm's nodes that can change an element's STATE (`:checked`, `:focus`, `:valid`, `:default`, …): a

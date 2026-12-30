@@ -53,7 +53,7 @@ fn is_auto(v: f64) -> bool {
 //   or not at all (`exceeds`): six floats of `width: 16.67%` are one row of 300px, and seven of 14.29% are two. The room is the
 //   nearest of them, as Firefox has it: a script writes a row the width its boxes came to in those digits too.
 // Both as Chrome has them, whose unit this is; Firefox rounds each length to the nearest of its own.
-const LAYOUT_UNIT: f64 = 1.0 / 64.0;
+pub(crate) const LAYOUT_UNIT: f64 = 1.0 / 64.0;
 // A sum's own rounding, in units: no part of a size.
 const UNIT_SLOP: f64 = 1e-4;
 fn units_up(v: f64) -> f64 {

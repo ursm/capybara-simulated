@@ -112,6 +112,8 @@
   control or an editing host it moves there, with `beforeinput` and `input` of `deleteByDrag` and `insertFromDrop` — or is copied, from
   another document or from a page's plain text. What a script's `dragstart` listener put in the drag's data is inserted likewise.
 - A closing window's `blur` listener that calls `focus()` no longer brings the focus back to it.
+- **A box that scrolls takes the focus without a `tabindex`**: by `focus()`, by `autofocus`, as a dialog opens, and by Tab where
+  nothing in it does — its keys scroll it then — but not by a click.
 - A click in a frame that is scrolled out of view brings the frame into view in the page round it.
 
 ### Navigation

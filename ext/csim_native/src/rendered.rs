@@ -1951,8 +1951,19 @@ pub(crate) fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: i
     let cid = crate::dom::dom(scope).arena.get(el).map(|n| n.realm)?;
     Some(with_engine_in(scope, cid, ask))
 }
-// …of realm `cid`, whichever realm's op asks.
+// …of realm `cid`, whichever realm's op asks — again on a layout, where what it found is the layout's to say
+// (`RealmState::layout_asked`).
 pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut ask: impl FnMut(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+    let answer = ask_once(scope, cid, &mut ask);
+    let asked = |scope: &mut v8::PinScope<'_, '_>| crate::dom::dom(scope).arena.enter_known(cid).is_some_and(|arena| arena.layout_asked.take());
+    if !asked(scope) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return answer;
+    }
+    let answer = ask_once(scope, cid, &mut ask);
+    asked(scope);
+    answer
+}
+fn ask_once<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: &mut impl FnMut(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
     let now = crate::dom::dom(scope).arena.timeline_time(cid);
     let mut answer = None;
     crate::dom::style_op(scope, cid, |scope| {
