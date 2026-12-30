@@ -167,6 +167,10 @@ pub(crate) struct MousePointer {
     point: (f64, f64),
     // …and where that is in the outermost document around, by that one's realm: where a still pointer stays (`still_op`).
     place: Option<(i32, [f64; 2])>,
+    // …where that was as the pointer last moved, and how far its move being played took it from there (`movementX` /
+    // `movementY`: Pointer Lock): 0 of the first there is.
+    moved_to: Option<(i32, [f64; 2])>,
+    movement: [f64; 2],
     press_point: (f64, f64),
     press_cid: i32,
     // The elements the primary button's press was in as it was made, innermost first — in the flat tree: what is slotted
@@ -416,6 +420,15 @@ fn button_bit(button: u32) -> u32 {
 }
 
 impl MousePointer {
+    // The pointer moved to `place`: by how far, in whole pixels, as the events' screen coordinates are — of the same page's
+    // viewport.
+    fn note_movement(&mut self) {
+        let before = std::mem::replace(&mut self.moved_to, self.place);
+        self.movement = match (before, self.place) {
+            (Some((was, from)), Some((is, to))) if was == is => [0, 1].map(|axis| to[axis].floor() - from[axis].floor()),
+            _ => [0.0; 2],
+        };
+    }
     fn fire(&mut self, ty: &'static str, target: NodeId, related: Option<NodeId>, button: i32, detail: u32, when: When) {
         let pointer = !ty.starts_with("mouse") && ty != "dblclick";
         let buttons = self.buttons;
@@ -1340,8 +1353,13 @@ fn fire_value<'s>(scope: &mut v8::PinScope<'s, '_>, f: Fire) -> v8::Local<'s, v8
     let ty = v8::String::new_from_one_byte(scope, f.ty.as_bytes(), v8::NewStringType::Internalized).unwrap().into();
     let target = crate::dom::node_value(scope, Some(f.target));
     let related = crate::dom::node_value(scope, f.related);
-    let numbers = [f.button as f64, f.buttons as f64, f.detail as f64, pressure, flags as f64].map(|n| v8::Number::new(scope, n).into());
-    let all: [v8::Local<v8::Value>; 9] = [kind, ty, target, related, numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]];
+    let numbers: [v8::Local<v8::Value>; 5] = [f.button as f64, f.buttons as f64, f.detail as f64, pressure, flags as f64].map(|n| v8::Number::new(scope, n).into());
+    let mut all: Vec<v8::Local<v8::Value>> = vec![kind, ty, target, related];
+    all.extend(numbers);
+    // (…a move's alone: "zero for all mouse events except `mousemove` and `pointermove`")
+    if matches!(f.ty, "pointermove" | "mousemove") {
+        all.extend(crate::dom::dom(scope).mouse.movement.map(|n| -> v8::Local<v8::Value> { v8::Number::new(scope, n).into() }));
+    }
     v8::Array::new_with_elements(scope, &all).into()
 }
 
@@ -1614,7 +1632,11 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     if phases & (MOVE | PRESS | RELEASE) != 0 && phases & (INTO_FRAME | STILL) == 0 {
         let place = in_page(scope, cid, point.into());
-        crate::dom::dom(scope).mouse.place = place.or(Some((cid, point.into())));
+        let mouse = &mut crate::dom::dom(scope).mouse;
+        mouse.place = place.or(Some((cid, point.into())));
+        if phases & MOVE != 0 {
+            mouse.note_movement();
+        }
     }
     answer_next(scope, rv);
 }

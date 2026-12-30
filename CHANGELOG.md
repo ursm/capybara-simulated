@@ -117,6 +117,10 @@
 
 ### Input
 
+- **`offsetX` and `offsetY` of a click or any mouse event are whole numbers**, as in Chrome and Firefox, where the target lies at a
+  fraction of a pixel, and so are its `pageX`, `pageY` and an `<input type="image">`'s coordinates. They are in the element's own
+  space, its transforms undone, and go on being so after the event.
+- `movementX` and `movementY` of a `pointermove` and a `mousemove`; both were 0.
 - **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
   gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
   frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
