@@ -82,6 +82,7 @@
 - `moveBefore()` keeps the scroll offsets of what it moves.
 - A registered property refuses an initial value in container units (`cqw`), as in Chrome.
 - The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
+- A container query on an `attr()` whose attributes hold each other no longer ends the process.
 
 ### Canvas
 
