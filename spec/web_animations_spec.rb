@@ -474,4 +474,18 @@ RSpec.describe 'Web Animations' do
       })()
     JS
   end
+
+  it 'keeps an animation of a page that has gone away from the next page\'s' do
+    pages = {
+      '/a' => '<p id="p">a</p><script>made = p.animate({opacity: [0, 1]}, 60000); open("/pop")</script>',
+      '/b' => '<p id="p">b</p><script>made = p.animate({opacity: [0, 1]}, 60000)</script>'
+    }
+    s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{pages[env['PATH_INFO']]}"]] })
+    s.visit '/a'
+    popup = s.windows.last
+    s.within_window(popup) { s.execute_script('held = opener.made') }
+    s.visit '/b'
+    s.within_window(popup) { s.execute_script('held.cancel()') }
+    expect(s.evaluate_script('[made.playState, document.getAnimations().length]')).to eq(['running', 1])
+  end
 end

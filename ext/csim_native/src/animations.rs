@@ -479,6 +479,7 @@ pub(crate) struct Animations {
     // update's own style update's, made after its animation frame callbacks in a browser, which runs no such flush there
     // (`Css::fresh`).
     pub(crate) in_update: bool,
+    // The ids last handed out.
     next_animation: AnimationId,
     next_effect: EffectId,
     next_sequence: u64,
@@ -505,6 +506,11 @@ pub(crate) struct Animations {
 }
 
 impl Animations {
+    // The next page's model: afresh, but with ids of its own, for a window this one's page opened may hold an Animation of
+    // it yet, which would act on the next page's of the same id.
+    pub(crate) fn succeeded(self) -> Animations {
+        Animations { next_animation: self.next_animation, next_effect: self.next_effect, ..Animations::default() }
+    }
     pub(crate) fn new_effect(&mut self, timing: EffectTiming) -> EffectId {
         self.next_effect += 1;
         let effect = Effect {

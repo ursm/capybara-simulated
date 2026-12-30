@@ -989,7 +989,7 @@ impl StyleEngine {
     // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
     pub(crate) fn reset(&mut self) {
         self.doc = None;
-        self.web_animations = waapi::Animations::default();
+        self.web_animations = std::mem::take(&mut self.web_animations).succeeded();
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
