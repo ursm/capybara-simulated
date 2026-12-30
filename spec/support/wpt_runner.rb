@@ -1222,26 +1222,10 @@ module WptRunner
   VENDORED_TEST_FILES = vendored_list('test files')
   TREES               = "{#{VENDORED_TREES.join(',')}}"
 
-  # `.any.js` / `.window.js` trees safe to scan: url/ + encoding/ + the html/
-  # event-loop oracle + xhr/ + html/dom/ + html/semantics/forms/ + atob/
-  # structured-clone + the fetch/ request slice (api/data-urls/h1-parsing) +
-  # service-workers/ (swept crasher- and hang-free 2026-10-15 save cache-abort, which
-  # streams an unbounded body and is on the skip list) — each was
-  # swept per-file with a hang timeout and found crasher-free (xhr 86, html/dom+forms
-  # 26, fetch+atob+structured-clone 145: 0 hangs). The top-level dom/ tree's 34
-  # `.any.js`/`.window.js` (abort / events / nodes / traversal) were swept per-file
-  # under a hard `timeout -s KILL` and found crasher-free — the earlier
-  # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
-  # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,navigation-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,compression,storage,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer,reporting,svg,webvtt/api}'
-  # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
-  JS_TREES[1..-2].split(',').each do |tree|
-    raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
-  end
-  # (…and each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
+  # (…each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
   # dropped without a word, one inside a tree run twice)
   VENDORED_TEST_FILES.each do |rel|
-    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht|svg)\z/)
+    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht|xml|svg)\z/)
     raise "WPT_VERSION's test files name #{rel}, which a vendored tree holds" if VENDORED_TREES.any? {|v| rel.start_with?("#{v}/") }
   end
 
@@ -1254,7 +1238,7 @@ module WptRunner
   # a harness file reports its own subtests, a reftest is judged by its rendering, a
   # crashtest by getting there.
   def candidate_files
-    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
+    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,xml,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
       # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
       reference_or_manual?(rel) ||
         (rel.split('/') & %w[support resources reftest reference tools]).any? ||
@@ -1304,10 +1288,9 @@ module WptRunner
   end
 
   # `.any.js` / `.window.js` multi-global tests (run via the synthesized wrapper of each of their globals, see `app` /
-  # `any_js_wrapper` / `any_js_worker_page`) and `.worker.js` dedicated-worker tests (`worker_js_page`); scope =
-  # JS_TREES.
+  # `any_js_wrapper` / `any_js_worker_page`) and `.worker.js` dedicated-worker tests (`worker_js_page`).
   def js_files
-    @js_files ||= Dir.glob("#{JS_TREES}/**/*.{any,window,worker}.js", base: ROOT).reject {|rel|
+    @js_files ||= Dir.glob("#{TREES}/**/*.{any,window,worker}.js", base: ROOT).reject {|rel|
       (rel.split('/') & %w[support resources tools]).any? || skipped?(rel)
     }
   end
