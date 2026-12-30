@@ -598,11 +598,16 @@ impl Zoom {
 }
 
 // The map from the user space an outer `<svg>` establishes for its content to its content box, `w` by `h`: its `viewBox`'s
-// under its effective zoom; and the size of the viewport in that user space.
+// magnified and panned as a script has it (`currentScale`, `currentTranslate`), under its effective zoom; and the size of the
+// viewport in that user space.
 pub(crate) fn root_map(arena: &RealmArena, svg: NodeId, w: f64, h: f64) -> Option<Space> {
+    root_map_under(arena, svg, w, h, arena.svg_views.get(&svg).unwrap_or(&IDENTITY))
+}
+fn root_map_under(arena: &RealmArena, svg: NodeId, w: f64, h: f64, view: &Affine) -> Option<Space> {
     let zoom = zoom_of(style(arena, svg).as_deref());
     let (m, vp) = viewbox_map(arena.get(svg)?, w / zoom, h / zoom);
-    Some((then(&scaling(zoom), &m), vp))
+    // (…moved by px of the page, whatever its `zoom`: Chrome)
+    Some((then(&then(view, &scaling(zoom)), &m), vp))
 }
 // The outer `<svg>`'s content box in viewport coordinates — its layout box less its borders and padding.
 pub(crate) fn content_box(arena: &RealmArena, svg: NodeId) -> Option<[f64; 4]> {
@@ -2672,9 +2677,16 @@ fn placed_by(arena: &RealmArena, id: NodeId, zoom: Zoom, start: impl Fn(NodeId) 
     Some((m, outer, vp))
 }
 // …for a CTM, in an `<svg>` with no box too: that one's content where it is, a percentage of its `viewBox`, else of the size
-// its attributes give it (Firefox).
-fn located(arena: &RealmArena, id: NodeId) -> Option<(Affine, NodeId, [f64; 2])> {
-    placed_by(arena, id, Zoom::Dom, |outer| content_map(arena, outer).or_else(|| unplaced(arena, outer)))
+// its attributes give it (Firefox) — `magnified` and panned as a script has it, or not.
+fn located(arena: &RealmArena, id: NodeId, magnified: bool) -> Option<(Affine, NodeId, [f64; 2])> {
+    let content = |outer| {
+        if magnified {
+            return content_map(arena, outer);
+        }
+        let [_, _, w, h] = content_box_in(arena, outer, Frame::Page)?;
+        root_map_under(arena, outer, w, h, &IDENTITY)
+    };
+    placed_by(arena, id, Zoom::Dom, |outer| content(outer).or_else(|| unplaced(arena, outer)))
 }
 fn unplaced(arena: &RealmArena, outer: NodeId) -> Option<Space> {
     let n = arena.get(outer)?;
@@ -2712,9 +2724,9 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
 // transform of it and its ancestors on the way (the affine part a perspective leaves, taken at its origin and its two
 // unit points) — as `[a, b, c, d, e, f]`; of an
 // element with no box its transform none of it (`has_box`). An outer `<svg>`'s own maps its `viewBox` (Chrome; Firefox's getCTM the identity). `getCTM()`'s lengths are
-// unzoomed, `getScreenCTM()`'s the viewport's (CSS Viewport 1 §4.1; Chrome, where Firefox's is no map to it).
+// unzoomed, and its map has none of a script's `currentScale` and `currentTranslate` (Chrome); `getScreenCTM()`'s the viewport's (CSS Viewport 1 §4.1; Chrome, where Firefox's is no map to it).
 pub(crate) fn ctm(arena: &RealmArena, id: NodeId, screen: bool) -> Affine {
-    let Some((m, outer, _)) = located(arena, id) else { return IDENTITY };
+    let Some((m, outer, _)) = located(arena, id, screen) else { return IDENTITY };
     if !screen {
         let unzoomed = || then(&scaling(1.0 / zoom_of(style(arena, outer).as_deref())), &m);
         return nearest_viewport_map(arena, id, outer).unwrap_or_else(unzoomed);
@@ -2749,7 +2761,7 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
         at = n.parent;
     };
     let vn = arena.get(viewport)?;
-    let (_, _, vp) = located(arena, vn.parent?)?;
+    let (_, _, vp) = located(arena, vn.parent?, false)?;
     let start = content_space(arena, vn, style(arena, viewport).as_deref(), (IDENTITY, vp));
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }
@@ -2979,6 +2991,7 @@ pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> 
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "svgIsOutermost", is_outermost_op);
+    crate::dom::register(scope, ns, "svgSetView", set_view_op);
     crate::dom::register(scope, ns, "svgBBox", bbox_op);
     crate::dom::register(scope, ns, "svgCTM", ctm_op);
     crate::dom::register(scope, ns, "svgPointIn", point_in_op);
@@ -2998,6 +3011,16 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let arena = &crate::dom::dom(scope).arena;
     let parent = arena.parent_of(svg).and_then(|p| arena.get(p));
     rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
+}
+
+// __dom.svgSetView(svgNid, scale, x, y): the document's magnification and panning transform (SVG 2 §5.13.2), which its content has
+// as long as it is an outermost `<svg>`.
+fn set_view_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(svg) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let [scale, x, y] = [1, 2, 3].map(|k| args.get(k).number_value(scope).unwrap_or(0.0));
+    let arena = &mut crate::dom::dom(scope).arena;
+    arena.svg_views.insert(svg, [scale, 0.0, 0.0, scale, x, y]);
+    arena.stamp_change(svg);
 }
 
 // What `ask` measures of the realm the op works in — of `cid` — the clones of a `<use>` styled as in its instance

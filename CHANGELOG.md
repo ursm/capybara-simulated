@@ -34,6 +34,7 @@
   `primitiveUnits="objectBoundingBox"` draw what browsers draw; a `feDisplacementMap` by the page's own pixels does nothing.
 - A `<clipPath>` with a clipped child among several, one on a shape with markers or a `<foreignObject>`, and a basic shape on an SVG
   element (of its stroke box) clip where browsers do.
+- `currentScale` and `currentTranslate` magnify and pan an `<svg>`, in its elements' boxes and in where a click lands too.
 - An SVG `<pattern>` of an enormous tile no longer ends the process.
 - A web font used only by the text of a `<clipPath>`, a `<mask>`, a `<pattern>` or a `<marker>` is loaded.
 - An SVG file shown as the page is clipped to its `width` and `height`.
