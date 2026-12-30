@@ -247,7 +247,12 @@ impl Frame {
 pub(crate) struct Area {
     width: f64,
     held: Extents,
+    // What `between` last answered, the latest first: every word of a line asks of the same space, and so do the lines of the next
+    // layout.
+    answered: RefCell<Vec<([u64; 2], Option<[f64; 2]>)>>,
 }
+// The most answers an area keeps: as many as the few lines beside a float ask for, each at its height as guessed and as it is.
+const MOST_ANSWERED: usize = 8;
 enum Extents {
     // The edges of a shape, from the highest top down, each with how far down it and those before it go, and how far round them it
     // reaches.
@@ -264,6 +269,12 @@ impl Area {
                     .iter()
                     .flat_map(|ring| (0..ring.len()).map(|k| [frame.point(ring[k]), frame.point(ring[(k + 1) % ring.len()])]))
                     .collect();
+                // (…of a shape with any area, what runs level goes no further than the edges beside it — unless it goes there and back, and
+                // holds none)
+                let level = |[a, b]: &[[f64; 2]; 2]| a[1] == b[1];
+                if !edges.iter().all(level) {
+                    edges.retain(|edge| !level(edge));
+                }
                 edges.sort_by(|a, b| top_of(a).total_cmp(&top_of(b)));
                 let mut down = f64::NEG_INFINITY;
                 let edges: Vec<_> = edges
@@ -280,10 +291,19 @@ impl Area {
             }
             Held::Pixels(pixels, at, size) => rows(&pixels, frame, at, size, grown)?,
         };
-        Some(Area { width: frame.logical()[0], held })
+        Some(Area { width: frame.logical()[0], held, answered: RefCell::default() })
     }
     // From where to where it holds any of the lines' space between `top` and `bottom`: None for nothing.
     pub(crate) fn between(&self, top: f64, bottom: f64) -> Option<[f64; 2]> {
+        let asked = [top, bottom].map(f64::to_bits);
+        let answered = &mut *self.answered.borrow_mut();
+        let known = answered.iter().position(|(of, _)| *of == asked);
+        let answer = known.map_or_else(|| (asked, self.measured(top, bottom)), |at| answered.remove(at));
+        answered.truncate(MOST_ANSWERED - 1);
+        answered.insert(0, answer);
+        answer.1
+    }
+    fn measured(&self, top: f64, bottom: f64) -> Option<[f64; 2]> {
         let [left, right] = match &self.held {
             Extents::Edges(edges, grown) => {
                 let from = edges.partition_point(|&(_, down)| down < top - grown);
@@ -297,7 +317,8 @@ impl Area {
                 rows.get(from..to).unwrap_or_default().iter().copied().fold([f64::INFINITY, f64::NEG_INFINITY], meet)
             }
         };
-        (left <= right && right > 0.0 && left < self.width).then(|| [left.max(0.0), right.min(self.width)])
+        // (…one all past an edge of the margin box goes to that edge: Chrome and Firefox, where clipped to the box it holds nothing)
+        (left <= right).then(|| [left, right].map(|x| x.clamp(0.0, self.width)))
     }
 }
 fn top_of([a, b]: &[[f64; 2]; 2]) -> f64 {
@@ -311,7 +332,8 @@ fn meet([l, r]: [f64; 2], [left, right]: [f64; 2]) -> [f64; 2] {
 fn reach([a, b]: [[f64; 2]; 2], grown: f64, top: f64, bottom: f64) -> Option<[f64; 2]> {
     let ([x0, y0], [x1, y1]) = if a[1] <= b[1] { (a, b) } else { (b, a) };
     let slope = if y1 > y0 { (x1 - x0) / (y1 - y0) } else { 0.0 };
-    let at = |y: f64| x0 + (y - y0) * slope;
+    // (…its lower end to the bit)
+    let at = |y: f64| if y == y1 { x1 } else { x0 + (y - y0) * slope };
     let mut out = [f64::INFINITY, f64::NEG_INFINITY];
     // (…where the edge itself is beside the line, and not only touches it)
     let (from, to) = (y0.max(top), y1.min(bottom));
