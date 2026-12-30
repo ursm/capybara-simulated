@@ -221,7 +221,7 @@ fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         }
         (PersistedState::Value(value), PersistedState::Value(_)) => {
             let Some(n) = arena.get(control) else { return };
-            let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+            let colour = |v: &str, attrs: &crate::input_value::Attrs<'_>| crate::input_value::colour_value(engine, arena, v, attrs);
             let old = arena.relevant_value_with(n, &colour);
             let next = if n.is_html_named("textarea") {
                 crate::validity::normalize_newlines(value.iter().copied())

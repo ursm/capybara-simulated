@@ -168,7 +168,7 @@ fn idl_value(arena: &RealmArena, engine: Option<&crate::style::StyleEngine>, id:
     if !n.is_html() {
         return Some(Answer::text(""));
     }
-    let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+    let colour = |v: &str, attrs: &crate::input_value::Attrs<'_>| crate::input_value::colour_value(engine, arena, v, attrs);
     Some(match &*n.local_name {
         "input" => Answer::Text(arena.input_value(n, n.input_type(), &colour)?),
         "textarea" => Answer::units(arena.relevant_value_with(n, &colour)),

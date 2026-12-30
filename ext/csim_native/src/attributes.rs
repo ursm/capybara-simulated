@@ -560,7 +560,7 @@ fn change(
     let input_type_change = (plain && local == "type" && n.is_html_named("input")).then(|| (n.input_type(), arena.selection_applies(n, false)));
     // (…and its value as the attributes its sanitization reads besides make it, before one of them changes)
     let sanitizes = plain
-        && matches!(local.as_str(), "min" | "max" | "step" | "multiple")
+        && matches!(local.as_str(), "min" | "max" | "step" | "multiple" | "colorspace")
         && old.as_deref() != value
         && n.is_html_named("input")
         && value_mode(n.input_type()) == ValueMode::Value;
@@ -859,25 +859,29 @@ fn sanitized_value(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, ty: O
     let d = crate::dom::dom(scope);
     let arena: &RealmArena = d.arena.enter(cid);
     let engine = d.styles.get(&cid);
-    let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+    let colour = |v: &str, attrs: &crate::input_value::Attrs<'_>| crate::input_value::colour_value(engine, arena, v, attrs);
     let n = arena.get(id)?;
     let raw = units.map_or_else(|| arena.raw_value_units(n), <[u16]>::to_vec);
     Some(crate::input_value::sanitize_units(ty.unwrap_or(n.input_type()), &raw, &crate::input_value::Attrs::of(n), &colour))
 }
 // An attribute the value sanitization of the input `id` reads besides its value changed — a range's `min`, `max` or
-// `step`, an e-mail input's `multiple` — and its value, `before` as it was under the old one, sanitized again: kept
+// `step`, an e-mail input's `multiple`, a colour's `colorspace` — and its value, `before` as it was under the old one, sanitized again: kept
 // where it is what the new attributes make of its own value anyway, else written as its live value — still a clean one
 // where it was. HTML: "When the multiple attribute is set or removed, the user agent must run the value sanitization
 // algorithm"; a range "suffering from an underflow" must "set the element's value to" the minimum, from an overflow to
 // the maximum, from a step mismatch "round the element's value to the nearest number for which the element would not
 // suffer from a step mismatch" — a value set so, not one read so: a `max` that comes back up finds the value it clamped
-// (Chrome and Firefox, measured 2026-12-21), where reading it again from its attribute did not.
+// (Chrome and Firefox, measured 2026-12-21), where reading it again from its attribute did not — but a clean
+// colour's, which HTML's "update a color well control color" reads from its attribute, what sRGB had clipped of it back.
 fn sanitize_again(scope: &mut v8::PinScope<'_, '_>, cid: i32, element: v8::Local<'_, v8::Value>, id: NodeId, before: Vec<u16>) {
+    let clean = realm(scope, cid).get(id).is_some_and(|n| n.value.is_none() || n.state & STATE_CLEAN_VALUE != 0);
+    if clean && realm(scope, cid).get(id).is_some_and(|n| n.input_type() == "color") {
+        return clear_live_value(scope, cid, element, id);
+    }
     let (Some(value), Some(own)) = (sanitized_value(scope, cid, id, None, Some(&before)), sanitized_value(scope, cid, id, None, None)) else { return };
     if value == own {
         return;
     }
-    let clean = realm(scope, cid).get(id).is_some_and(|n| n.value.is_none() || n.state & STATE_CLEAN_VALUE != 0);
     if realm(scope, cid).write_live_value(id, Some(value.into_boxed_slice())) {
         crate::node_handle::forget_live_value(scope, element);
         realm(scope, cid).note_state_changed();

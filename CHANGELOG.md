@@ -121,6 +121,8 @@
   fraction of a pixel, and so are its `pageX`, `pageY` and an `<input type="image">`'s coordinates. They are in the element's own
   space, its transforms undone, and go on being so after the event.
 - `movementX` and `movementY` of a `pointermove` and a `mousemove`; both were 0.
+- `<input type="color">` has the `colorspace` attribute, as HTML and Firefox have it: the value is a `color(display-p3 …)` in the
+  Display P3 space, which Chrome 159 has not. `HTMLInputElement` has no `alpha`, as neither browser has one.
 - `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with
   a `DataError`. The Blob of a `web` format has its type with the prefix, and `ClipboardItem.supports()` takes no type with
   parameters or capitals.

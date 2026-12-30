@@ -30,7 +30,7 @@ impl RealmArena {
         submitter: Option<NodeId>,
         at: (i32, i32),
         encoding: &[u16],
-        colour: &dyn Fn(&str) -> String,
+        colour: &dyn Fn(&str, &crate::input_value::Attrs<'_>) -> String,
     ) -> Vec<Entry> {
         let mut out = Vec::new();
         for field in self.form_submittables(form, submitter) {
@@ -363,7 +363,7 @@ fn form_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         let d = crate::dom::dom(scope);
         let arena: &RealmArena = d.arena.enter(cid);
         let engine = d.styles.get(&cid);
-        let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+        let colour = |v: &str, attrs: &crate::input_value::Attrs<'_>| crate::input_value::colour_value(engine, arena, v, attrs);
         arena.entry_list(form, submitter, at, &encoding, &colour)
     };
     let (mut flat, mut nodes): (Vec<v8::Local<'_, v8::Value>>, Vec<NodeId>) = (Vec::new(), Vec::new());

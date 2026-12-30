@@ -103,11 +103,11 @@ impl RealmArena {
 
     // `n`'s relevant value.
     pub(crate) fn relevant_value(&self, n: &NodeData) -> Vec<u16> {
-        self.relevant_value_with(n, &|v| v.to_string())
+        self.relevant_value_with(n, &|v, _| v.to_string())
     }
     // …a colour field's sanitized by `colour` (input_value.rs `colour_value`: the style engine's), where the answer is
     // its value and not a text selection's offsets, which no colour field has.
-    pub(crate) fn relevant_value_with(&self, n: &NodeData, colour: &dyn Fn(&str) -> String) -> Vec<u16> {
+    pub(crate) fn relevant_value_with(&self, n: &NodeData, colour: &dyn Fn(&str, &crate::input_value::Attrs<'_>) -> String) -> Vec<u16> {
         if n.value.is_some() || !n.is_html_named("input") {
             return self.raw_value_units(n);
         }
@@ -544,7 +544,7 @@ fn relevant_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             let d = crate::dom::dom(scope);
             let arena: &crate::dom::RealmArena = d.arena.enter(cid);
             let engine = d.styles.get(&cid);
-            let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+            let colour = |v: &str, attrs: &crate::input_value::Attrs<'_>| crate::input_value::colour_value(engine, arena, v, attrs);
             arena.get(id).map(|n| arena.relevant_value_with(n, &colour)).unwrap_or_default()
         }
         _ => Vec::new(),
