@@ -32,6 +32,11 @@ def web_socket_transfer_data(request):
             elif action == "purge":
              value = stash.take(key=key, path=path)
              response_data = json.dumps({"status": "success", "result": value})
+            elif action == "check-scheme":
+              stash.take(key=key, path=path)
+              if request.is_https():
+                  stash.put(key=key, value="upgraded", path=path)
+              response_data = json.dumps({"status": "success", "result": key})
             elif action == "take":
               value = stash.take(key=key, path=path)
               if value is None:

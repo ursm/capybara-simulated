@@ -36,3 +36,60 @@
               assert_equals(readerAbort.readyState, readerAbort.DONE);
             });
       }, "Aborting after read");
+
+    promise_test(t => {
+        var reader = new FileReader();
+
+        var eventWatcher = new EventWatcher(t, reader,
+            ['abort', 'loadstart', 'loadend', 'error', 'load']);
+
+        // First read: run to completion so the reader reaches the DONE state.
+        reader.readAsText(new Blob(["first read"]));
+        return eventWatcher.wait_for('loadstart')
+          .then(() => eventWatcher.wait_for('load'))
+          .then(() => eventWatcher.wait_for('loadend'))
+          .then(() => {
+              assert_equals(reader.readyState, reader.DONE);
+
+              // Reuse the same reader for a second read and abort it while it is
+              // still LOADING. 'abort' and 'loadend' are dispatched synchronously,
+              // so call wait_for before calling abort.
+              reader.readAsText(new Blob(["second read"]));
+              assert_equals(reader.readyState, reader.LOADING);
+              var nextEvent = eventWatcher.wait_for(['abort', 'loadend']);
+              reader.abort();
+              return nextEvent;
+            })
+          .then(() => {
+              assert_equals(reader.result, null);
+              assert_equals(reader.readyState, reader.DONE);
+            });
+      }, "Aborting a reused reader after a previous read completed");
+
+    promise_test(t => {
+      var reader = new FileReader();
+      var events = [];
+
+      return new Promise(resolve => {
+        reader.addEventListener('loadstart', t.step_func(() => {
+          events.push('loadstart');
+          reader.abort();
+        }));
+        reader.addEventListener('abort', t.step_func(() => {
+          events.push('abort');
+        }));
+        reader.addEventListener('loadend', t.step_func(() => {
+          events.push('loadend');
+          assert_array_equals(events, ['loadstart', 'abort', 'loadend']);
+          assert_equals(reader.readyState, reader.DONE);
+          assert_equals(reader.result, null);
+          resolve();
+        }));
+        reader.addEventListener('load',
+                                t.unreached_func('load should not fire'));
+        reader.addEventListener('error',
+                                t.unreached_func('error should not fire'));
+
+        reader.readAsText(new Blob(['test abort in loadstart']));
+      });
+    }, 'Aborting synchronously in loadstart');
