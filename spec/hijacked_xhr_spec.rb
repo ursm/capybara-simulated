@@ -164,31 +164,6 @@ RSpec.describe 'a hijacked XHR' do
     open&.pop(timeout: 0)&.close
   end
 
-  # A long poll held open — answered only when something is published, which may be never — is waited on as a page's own
-  # timers are, under the idle gate (Browser#polling?): a matcher bound to fail does not wait out its whole wait for it.
-  it 'does not hold a failing matcher for a long poll that stays open' do
-    page = <<~HTML
-      <!DOCTYPE html><meta charset=utf-8><script>
-        const x = new XMLHttpRequest();
-        x.open('GET', '/poll');
-        x.send();
-      </script>
-    HTML
-    held = Queue.new
-    hold = lambda {|env|
-      next [200, {'content-type' => 'text/html'}, [page]] if env['PATH_INFO'] == '/'
-
-      held << env['rack.hijack'].call
-      [-1, {}, []]
-    }
-    session = simulated_session(hold).tap {|s| s.visit '/' }
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    expect(session).not_to have_css('#never', wait: 12)
-    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 8
-  ensure
-    held&.pop(timeout: 0)&.close
-  end
-
   # Rack's partial hijack: a `rack.hijack` header that is called with the connection once the head is out.
   it 'has the body an app writes by a rack.hijack header' do
     session = simulated_session(lambda {|env|

@@ -209,6 +209,13 @@
 
 ### Network
 
+- **A wait is as long as it was given while a WebSocket, an `EventSource` or a long poll is open**, a worker's too: `has_css?`,
+  `find` and the rest gave up after 0.1 to 3 s where the page was silent meanwhile, and a broadcast that came later was missed.
+  One that is to fail takes its whole time on such a page, as in a browser; a page with nothing open still answers at once. So
+  does a wait go on while the page polls its server on a timer.
+- In such a wait the page's clock goes no more than a second ahead of the real one: Action Cable's client took its connection for
+  dead, and reconnected, several times in a wait of 3 s, missing what was broadcast in between.
+- A `WebSocket` the app answers with a 404, or any response but the upgrade, fires `error` and `close`; it stayed connecting.
 - A page's `fetch()` may be a long poll (`rack.hijack`), as an `XMLHttpRequest` may; the app was offered nothing to take. A long poll is
   closed as its page is left or its frame removed. A `rack.hijack` response header is called with the connection, whose body was empty.
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
