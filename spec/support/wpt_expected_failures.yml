@@ -1113,23 +1113,8 @@ css/css-conditional/container-queries/inline-size-bfc-floats.html:
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 399x after padding is applied. #second is removed from the rendering"
 - "#container width 400px after padding is applied. #second is removed from the rendering"
-css/css-conditional/container-queries/pseudo-elements-008.html:
-- Originating element container  for ::highlight
 css/css-conditional/container-queries/pseudo-elements-009.html:
 - "== css/css-conditional/container-queries/pseudo-elements-009-ref.html"
-css/css-conditional/container-queries/pseudo-elements-010.html:
-- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html (never ready
-  to capture)"
-css/css-conditional/container-queries/pseudo-elements-011.html:
-- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html"
-css/css-conditional/container-queries/pseudo-elements-012.html:
-- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html (never ready
-  to capture)"
-css/css-conditional/container-queries/pseudo-elements-013.html:
-- Initial text-decoration-thickness for highlight pseudo
-- text-decoration-thickness for highlight pseudo depending on container
-- text-decoration-thickness for highlight pseudo depending on container only defined
-  in a query
 css/css-conditional/container-queries/query-content-box.html:
 - Size queries with border-box sizing and overflow:scroll
 - Size queries with border-box sizing and scrollbar-gutter:stable
@@ -1142,15 +1127,9 @@ css/css-conditional/container-queries/scroll-state/scroll-state-query-with-var.h
 - Matching --match-registered
 - Matching --match-unknown-fallback
 - Matching --match-unregistered
-css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-arrow-key-scroll.html:
-- Arrow key press scroll
 css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multiple-scrollers.html:
 - User scroll caused programmatic relative scroll
 - "[harness] TIMEOUT"
-css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-pu-pd-scroll.html:
-- PageUp key scroll
-css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-spacebar-scroll.html:
-- Spacebar scroll
 css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html:
 - Fling gesture scroll is a relative scroll
 - Panning gesture scroll is a relative scroll
@@ -1338,6 +1317,24 @@ css/css-grid/grid-layout-properties.html:
 - grid-template.<line-names>
 - grid-template.<string>+
 - grid-template.<string><track-size>+
+css/css-highlight-api/painting/css-target-text-decoration-001.html:
+- "== css/css-highlight-api/painting/css-target-text-decoration-001-ref.html"
+css/css-highlight-api/painting/custom-highlight-font-metrics-003.html:
+- "== css/css-highlight-api/painting/custom-highlight-font-metrics-003-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-020.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-020-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-021.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-021-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-below-grammar.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-below-grammar-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-below-target-text.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-below-target-text-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-line-wrap-001.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-line-wrap-001-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-staticrange-002.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-001-ref.html"
+css/css-highlight-api/painting/custom-highlight-painting-vertical-writing-mode-001.html:
+- "== css/css-highlight-api/painting/custom-highlight-painting-vertical-writing-mode-001-ref.html"
 css/css-masking/animations/clip-composition.html:
 - 'Compositing CSS Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (-1)
@@ -1357,10 +1354,6 @@ css/css-masking/animations/clip-composition.html:
 - 'Compositing Web Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (0.25)
   should be [rect(100px auto auto 100px)]'
-css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-001.svg:
-- "== css/css-masking/clip-path-svg-content/reference/mask-nested-clip-path-001-ref.svg"
-css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg:
-- "== css/css-masking/clip-path-svg-content/reference/mask-nested-clip-path-001-ref.svg"
 css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html:
 - "== css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil-ref.html"
 css/css-masking/clip-path/animations/clip-path-transition-allow-discrete-shape.html:
@@ -1385,10 +1378,6 @@ css/css-masking/clip-path/clip-path-viewBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
 css/css-masking/mask-image/mask-image-ib-split-2.html:
 - "== css/css-masking/mask-image/reference/mask-image-ib-split-2-ref.html"
-css/css-masking/mask-image/mask-image-ib-split.html:
-- "== css/css-masking/mask-image/reference/mask-image-ib-split-ref.html"
-css/css-masking/mask-image/mask-image-url-image-hash.html:
-- "== css/css-masking/mask-image/reference/mask-image-ref.html"
 css/css-masking/mask-image/mask-mode-to-mask-type-svg.html:
 - "== css/css-masking/mask-image/mask-mode-to-mask-type-ref.html"
 css/css-masking/mask-image/mask-mode-to-mask-type.html:
@@ -2124,7 +2113,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - '"::part(mypart)::spelling-error" should be a valid selector'
 - '"::part(mypart)::target-text" should be a valid selector'
 - computed style for ::part()::grammar-error
-- computed style for ::part()::highlight(myhighlight)
 - computed style for ::part()::search-text
 - computed style for ::part()::spelling-error
 - computed style for ::part()::target-text
@@ -3025,17 +3013,8 @@ css/cssom/getComputedStyle-detached-subtree.html:
   none) from iframe''s window'
 css/cssom/getComputedStyle-pseudo-picker.html:
 - "::picker(select) on non-select element with no rules resolves the style"
-css/cssom/getComputedStyle-pseudo-with-argument.html:
-- |-
-  This pseudo-element should parse: ::highlight(
-  name
-- 'This pseudo-element should parse: ::highlight( n\61me )'
-- 'This pseudo-element should parse: ::highlight( name '
-- "This pseudo-element should parse: ::highlight(name\t"
-- 'This pseudo-element should parse: ::highlight(name)'
 css/cssom/getComputedStyle-pseudo.html:
 - 'Unknown pseudo-element with a known identifier: grammar-error'
-- 'Unknown pseudo-element with a known identifier: highlight(name)'
 - 'Unknown pseudo-element with a known identifier: spelling-error'
 css/cssom/getComputedStyle-resolved-min-size-auto.html:
 - Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
@@ -6994,8 +6973,7 @@ html/semantics/forms/the-select-element/customizable-select/select-optgroup-lege
 html/semantics/forms/the-select-element/customizable-select/select-picker-exit-animation.html:
 - Top layer exit animations should work on ::picker(select) just like a popover.
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight-ref.html
-  (never ready to capture)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html:
@@ -7618,8 +7596,6 @@ service-workers/service-worker/skip-waiting-installed.https.html:
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
-service-workers/service-worker/svg-target-reftest.https.html:
-- "== service-workers/service-worker/resources/svg-target-reftest-001.html"
 service-workers/service-worker/unregister-immediately-during-extendable-events.https.html:
 - Clear-Site-Data must fail pending subresource fetch events.
 - "[harness] TIMEOUT"
@@ -7663,12 +7639,6 @@ shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html:
 - 'document.elementsFromPoint must return the shadow host and its ancestors and shadowRoot.elementsFromPoint
   must return the slot parent of the fallback text and its non-shadow ancestors when
   the hit-tested text node is a fallback content and the host has display: inline-block'
-shadow-dom/HighlightRegistry-highlightsFromPoint.html:
-- CSS.highlights.highlightsFromPoint() doesn't return Highlights that are not painted
-  at the given coordinates even when they fall inside the Highlights' ranges
-- CSS.highlights.highlightsFromPoint() handles slotted light DOM content correctly.
-- CSS.highlights.highlightsFromPoint() returns Highlights present at a given point
-  inside a shadow tree in the right order.
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
 shadow-dom/focus/text-selection-with-delegatesFocus-text-control.html:
