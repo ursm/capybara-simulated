@@ -44,4 +44,24 @@ RSpec.describe 'a manifest link', :https do
       true
     ])
   end
+
+  # (…nor for an icon, which a browser shows in its tab: Chrome 159 and Firefox 162 both fetch one after `load`, and
+  # `/favicon.ico` for a page that names none, which HTML leaves to the user agent)
+  it 'is no more fetched than an icon, named or not' do
+    requested = []
+    app = lambda {|env|
+      requested << env['PATH_INFO']
+      next [200, {'content-type' => 'image/png'}, ['']] unless %w[/ /bare].include?(env['PATH_INFO'])
+
+      icons = '<link rel=icon href="/icon.png"><link rel="shortcut icon" href="/shortcut.ico">' if env['PATH_INFO'] == '/'
+      [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8>#{icons}<p>page"]]
+    }
+    s = simulated_session(app)
+    %w[/ /bare].each do |path|
+      s.visit path
+      # (…a barrier: a request made well after `load`)
+      s.evaluate_async_script("setTimeout(() => fetch('/barrier').then(() => arguments[0]()), 200)")
+    end
+    expect(requested).to eq(%w[/ /barrier /bare /barrier])
+  end
 end
