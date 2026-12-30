@@ -12811,10 +12811,6 @@ html/semantics/scripting-1/the-script-element/json-module/charset-bom.any.js:
 html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js:
 - Try importing JSON module with MIME type applic,ation/vnd.api+json
 - "[dedicatedworker] Try importing JSON module with MIME type applic,ation/vnd.api+json"
-html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-url.sub.html:
-- Relative URL-like from cross origin classic <script> with crossorigin attribute
-- Relative URL-like from cross origin classic <script> without crossorigin attribute
-- Relative URL-like from same origin classic <script>
 html/semantics/scripting-1/the-script-element/module/dynamic-import/concurrent-failed-imports.any.js:
 - "[dedicatedworker] A joined import is notified with its own fetch result even if
   a sibling's rejection handler re-imports the same specifier"

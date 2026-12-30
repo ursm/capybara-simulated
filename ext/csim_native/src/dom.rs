@@ -1234,6 +1234,9 @@ pub(crate) struct RealmArena {
     // The line of its document the text of each script and style the parser made begins on (html_parse.rs `OP_TEXT_LINE`),
     // a script's until it runs (script.rs `scriptEnter`).
     pub(crate) text_lines: rustc_hash::FxHashMap<NodeId, u32>,
+    // The base URL of each classic script fetched that is not the URL its element names — its response's, a redirect's end
+    // — until it runs (subresource_obtain.rs `classic_answer`, module_map.rs `classic_referring`).
+    pub(crate) script_bases: rustc_hash::FxHashMap<NodeId, String>,
     // Each script element's script text, where a policy of the isolate's has come to require Trusted Types — none kept
     // before one does (trusted_types.rs).
     pub(crate) script_texts: Option<rustc_hash::FxHashMap<NodeId, Vec<u16>>>,
@@ -2022,6 +2025,7 @@ impl RealmArena {
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
         self.text_lines.retain(|id, _| live(slots, id));
+        self.script_bases.retain(|id, _| live(slots, id));
         if let Some(texts) = &mut self.script_texts {
             texts.retain(|id, _| live(slots, id));
         }
@@ -2369,6 +2373,9 @@ impl RealmArena {
         }
         if !self.text_lines.is_empty() {
             self.text_lines.remove(&id);
+        }
+        if !self.script_bases.is_empty() {
+            self.script_bases.remove(&id);
         }
         if let Some(texts) = &mut self.script_texts {
             texts.remove(&id);

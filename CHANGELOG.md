@@ -234,6 +234,8 @@
 - A script or a style sheet a service worker is busy with loads as much later on the page's clock, as an image does.
 - A worker's message comes after what the page was to run before it — its timers, a message of its own — however long the page's
   scripts ran meanwhile: a page busy for 80 ms after setting a zero timer, or one of 100 ms, took a message sent at 30 or 150 first.
+- **A redirected script's `import('./x.js')` resolves against where the redirect led**, which is the import's `Referer` too, and one of a
+  script of another origin, loaded without CORS, resolves no relative URL. They went by the script's `src`.
 - A request let go of before its response — by `window.stop()`, or an image given another `src` — has its Resource Timing entry.
 - So has a style sheet's import, a CSS image, and an image a service worker was asked for.
 - **A `<video poster>` loads as an image does**, and the document an SVG `<use>` references beside the page: the page's timers run while
