@@ -49,6 +49,33 @@ RSpec.describe 'import map registration' do
     expect(got).to eq(42)
   end
 
+  # An entry of a later map that would change how a specifier already resolved resolves is dropped: one of its very key, or
+  # of a prefix of it — and no other. HTML's text has a top-level one go "if specifier starts with record's specifier", which
+  # drops `pkg/xy` and keeps `pkg/`; Chrome 159 and Firefox 162 both give what is here.
+  it 'merges a later map past the specifiers already resolved' do
+    got = session.evaluate_async_script(<<~JS)
+      const map = (imports) => {
+        const s = document.createElement('script');
+        s.type = 'importmap';
+        s.textContent = JSON.stringify({imports});
+        document.head.append(s);
+      };
+      window.done = arguments[0];
+      map({'pkg/x': '/m.js', 'bb/': '/bb/'});
+      import('pkg/x').then(() => {
+        const s = document.createElement('script');
+        s.type = 'module';
+        s.textContent = `
+          const at = (s) => { try { return new URL(import.meta.resolve(s)).pathname } catch (e) { return e.name } };
+          const first = at('bb/1');
+          (${map})({'pkg/': '/p1/', 'pkg/xy': '/xy', 'bb/1': '/b1', 'bb/2': '/b2', 'bb/1/': '/b3/'});
+          done([first, ...['pkg/y', 'pkg/xy', 'bb/1', 'bb/2', 'bb/1/1'].map(at)]);`;
+        document.head.append(s);
+      });
+    JS
+    expect(got).to eq(['/bb/1', 'TypeError', '/xy', '/bb/1', '/b2', '/b3/1'])
+  end
+
   # The XML parser prepares no script at its end tag here: the after-parse pass registers its import maps in tree order
   # with its parser-blocking scripts, before the scripts after them run.
   it "registers an XML document's map before its later scripts run" do

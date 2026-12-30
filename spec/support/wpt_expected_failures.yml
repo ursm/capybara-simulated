@@ -7120,15 +7120,9 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   global
 - Event handler IDL attributes must return a function from the element's document's
   realm
-import-maps/multiple-import-maps/already-resolved-dropped.html:
-- Rules for already resolved modules are dropped
-import-maps/not-overridden/dynamic.html:
-- Resolution after import map should not be redefined
 import-maps/not-overridden/external-script-descendent-with-scope.html:
 - Testing descendent resolution with scopes
 - "[harness] TIMEOUT"
-import-maps/not-overridden/prefix.html:
-- Prefix resolution after import map should not be redefined
 input-events/input-events-arrow-key-on-number-input-delete-document.html:
 - Number input should not crash and not fire subsequent events when event handler
   removes document

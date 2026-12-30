@@ -142,6 +142,7 @@
 - **`first-paint` and `first-contentful-paint` are there** for a page that asks for them (`performance.getEntriesByType('paint')`, a
   `PerformanceObserver`).
 - An `<iframe>` moved from a frame into the page, and navigated by the frame's own script, holds the `load` of the page it is in.
+- An import map that comes later changes nothing a module resolved already.
 
 ### Network
 
