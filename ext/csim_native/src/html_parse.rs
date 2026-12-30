@@ -1082,9 +1082,9 @@ fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         let ahead_of_body = before_body && body.is_none_or(|body| !arena.shadow_including_inclusive_ancestor(body, el));
         if blocks {
             crate::script_lists::sheet_begins(arena, cid, el);
-            if ahead_of_body {
-                arena.block_rendering(cid, el, true);
-            }
+        }
+        if ahead_of_body {
+            arena.sheet_owner_parsed(cid, el, blocks);
         }
         crate::render_blocking::process_expect(scope, cid, el, ahead_of_body);
         if crate::link_loads::preload_inserted(scope, cid, host, el).is_err() {

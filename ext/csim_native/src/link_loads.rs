@@ -176,7 +176,7 @@ pub(crate) fn header_link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host
     link_begin(scope, cid, host, el, false, Some(held), steps)
 }
 fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, mut held: Option<Held>, steps: &mut Vec<Action>) -> Result<(), Terminated> {
-    realm(scope, cid).unblock_rendering_if_over(cid, el);
+    realm(scope, cid).load_begins(cid, el);
     // (…what it prefetched before given up, or left to the links that wait for it too)
     match loads_of(realm(scope, cid), cid).and_then(|loads| loads.leave_prefetch(el)) {
         Some(next) => crate::subresource_obtain::prefetch_passed(realm(scope, cid), el, next),
@@ -349,7 +349,7 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(n) = arena.get_mut_quietly(el).filter(|n| n.element_flags & STYLE_LOAD_FIRED == 0 && crate::sheet_owners::style_is_css(n)) else { return Ok(()) };
     n.element_flags |= STYLE_LOAD_FIRED;
-    arena.unblock_rendering_if_over(cid, el);
+    arena.load_begins(cid, el);
     // (…refused as it is updated, whatever reads its sheet first)
     crate::sheet_fetch::sheet_refused(scope, cid, el, None);
     let due = crate::sheet_feed::imports_due(scope, cid, host, el)?;

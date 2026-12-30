@@ -74,6 +74,20 @@ RSpec.describe 'render blocking' do
       expect(relogged(after: "k.href = '/slower.css'").index('frame')).to be > 1
     end
 
+    # …whatever it had to load as the parser put it in: it is "implicitly potentially render-blocking" by "created by its node
+    # document's parser" alone. (…a `<style>` in Chrome 159 too; and a `media` that comes to match is no time to fetch it again, so
+    # none to hold the page: Chrome's, Firefox 162 holds)
+    it 'is rendered after the first sheet a script gives it ahead of the body' do
+      sheet = ->(owner, script) { log_of("#{owner}<script>#{script}</script><body>text") }
+      told  = %(onload="log.push('sheet')")
+
+      # (…its first `load` that of a sheet of nothing)
+      expect(sheet.call(%(<style id="k" #{told}></style>), "k.textContent = '@import url(/slow.css);'")).to              start_with('sheet', 'sheet')
+      expect(sheet.call(%(<link id="k" rel="stylesheet" disabled href="/slow.css" #{told}>), 'k.disabled = false')).to   start_with('sheet')
+      expect(sheet.call(%(<link id="k" rel="stylesheet" #{told}>), "k.href = '/slow.css'")).to                           start_with('sheet')
+      expect(sheet.call(%(<link id="k" rel="stylesheet" media="print" href="/slow.css" #{told}>), "k.media = 'all'")).to start_with('frame')
+    end
+
     # HTML's steps for the first, "it has become appropriate to fetch it again", return ahead of "unblock rendering": the element
     # is in the set until the second is in. (…Firefox 162; Chrome 159 lets go of it)
     it 'is rendered after what it loads as the first is under way' do
@@ -209,6 +223,27 @@ RSpec.describe 'render blocking' do
     entries = session.evaluate_script("performance.getEntriesByType('resource').map((e) => [new URL(e.name).pathname, e.renderBlockingStatus])").to_h
     expect(entries.select {|_, status| status == 'blocking' }.keys).to contain_exactly('/head.css', '/import.css', '/head.js', '/asked.js', '/asked_module.js')
     expect(entries.size).to                                            eq(10)
+  end
+
+  # "If el is currently render-blocking, then set request's render-blocking to true", as its fetch begins.
+  it 'tells so of an element taken out before its response, put back or not' do
+    entries = lambda {|script|
+      page    = %(<!DOCTYPE html><script>setTimeout(() => { #{script} }, 50)</script><link id="sheet" rel="stylesheet" href="/slow.css"><script id="script" async blocking="render" src="/slow.js"></script><body>text)
+      session = simulated_session(lambda {|env|
+        next [200, {'content-type' => 'text/html'}, [page]] if env['PATH_INFO'] == '/'
+
+        sleep 0.2
+        [200, {'content-type' => env['PATH_INFO'].end_with?('.js') ? 'text/javascript' : 'text/css'}, ['']]
+      })
+      session.visit '/'
+      poll_until {
+        found = session.evaluate_script("performance.getEntriesByType('resource').map((e) => e.renderBlockingStatus)")
+        found if found.size == 2
+      }
+    }
+
+    expect(entries.call('sheet.remove(); script.remove()')).to                               eq(%w[blocking blocking])
+    expect(entries.call('const link = sheet; link.remove(); document.head.append(link)')).to eq(%w[blocking blocking])
   end
 
   # (HTML: a document is render-blocked while it "allows adding render-blocking elements", which it does whenever "the body

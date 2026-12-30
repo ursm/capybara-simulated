@@ -13,7 +13,7 @@ use crate::token_list::{link_types, LINK_ALTERNATE};
 // A realm's document's render-blocking element set (`RealmState::render_blocking`).
 #[derive(Default)]
 pub(crate) struct RenderBlocking {
-    // Those put in for a resource, a sheet's owner or a script…
+    // Those put in for a resource, a sheet's owner or a script, and the sheet owners a load may yet put in…
     pending: Vec<Pending>,
     // …and the expect links, each with the fragment it names, as it stands and decoded.
     expects: Vec<(NodeId, Vec<String>)>,
@@ -25,8 +25,10 @@ struct Pending {
     el: NodeId,
     // Whether it blocks rendering whatever its `blocking` says (HTML "implicitly potentially render-blocking").
     implied: bool,
-    // Whether it is in the set still: what it was put in for is not over, nor was it taken out of the document since.
+    // Whether it is in the set still: what it was put in for is not over, nor was it taken out of the document since…
     blocks: bool,
+    // …and whether it was as its request was made: that one's "render-blocking".
+    requested: bool,
 }
 
 // Whether `el`'s blocking tokens have `render` (HTML §2.5.8).
@@ -96,8 +98,17 @@ impl RealmArena {
         }
         let Some(blocking) = self.realm_state_mut(cid).map(|s| &mut s.render_blocking) else { return };
         match blocking.pending.iter_mut().find(|p| p.el == el) {
-            Some(p) => p.blocks = true,
-            None => blocking.pending.push(Pending { el, implied, blocks: true }),
+            Some(p) => (p.blocks, p.requested) = (true, true),
+            None => blocking.pending.push(Pending { el, implied, blocks: true, requested: true }),
+        }
+    }
+    // The style sheet owner `el` the parser of realm `cid`'s document put in ahead of its body: in the set where its sheet is under
+    // way (`blocks`), and where a load of it before the body is there puts it (`sheet_under_way`).
+    pub(crate) fn sheet_owner_parsed(&mut self, cid: i32, el: NodeId, blocks: bool) {
+        if blocks {
+            self.block_rendering(cid, el, true);
+        } else if let Some(state) = self.realm_state_mut(cid) {
+            state.render_blocking.pending.push(Pending { el, implied: true, blocks: false, requested: false });
         }
     }
     // HTML "unblock rendering" on `el`: its style sheet in — no later one of it holds a page that has its body.
@@ -106,10 +117,12 @@ impl RealmArena {
             state.render_blocking.unblock(|e| e == el);
         }
     }
-    // …on `el`, a load of it beginning, where the one before is over.
-    pub(crate) fn unblock_rendering_if_over(&mut self, cid: i32, el: NodeId) {
-        if self.realm_state(cid).is_some_and(|s| !under_way(s, el)) {
-            self.unblock_rendering(cid, el);
+    // …on `el`, a load of it beginning, where the one before is over: its request is render-blocking only as `el` is put in the set
+    // for it. (…one under way goes on with the request made for it, where its URL is the same)
+    pub(crate) fn load_begins(&mut self, cid: i32, el: NodeId) {
+        let Some(s) = self.realm_state_mut(cid).filter(|s| !under_way(s, el)) else { return };
+        if let Some(p) = s.render_blocking.pending.iter_mut().find(|p| p.el == el) {
+            (p.blocks, p.requested) = (false, false);
         }
     }
     // …on each element of the subtree `root`, just taken out of realm `cid`'s document ("whenever a render-blocking element
@@ -125,13 +138,13 @@ impl RealmArena {
     fn implied_to_block(&self, cid: i32, el: NodeId) -> bool {
         self.realm_state(cid).is_some_and(|s| s.render_blocking.pending.iter().any(|p| p.el == el && p.implied))
     }
-    // Whether the page is rendered for the first time after what `el`, or a module script of `url`, was put in the set for: its
-    // request's "render-blocking", which its Resource Timing entry tells as it is filed ("If el is currently render-blocking,
-    // then set request's render-blocking to true" — so not a `blocking=render` past the body's start, nor a preload a blocking
-    // sheet takes, both of which Chrome 159 says of; Firefox 162 has no entry blocking at all).
+    // Whether the request made for `el`, or for a module script of `url`, is "render-blocking", which its Resource Timing entry
+    // tells: "If el is currently render-blocking, then set request's render-blocking to true" as it is made, whatever becomes of
+    // `el` before its response — so not a `blocking=render` past the body's start, nor a preload a blocking sheet takes, both of
+    // which Chrome 159 says of (Firefox 162 has no entry blocking at all).
     pub(crate) fn blocks_rendering(&mut self, cid: i32, el: Option<NodeId>, url: &str) -> bool {
-        let Some(doc) = self.realm_document(cid).filter(|&doc| !self.document_states.lifecycle(doc).revealed) else { return false };
-        let pending: Vec<NodeId> = self.realm_state(cid).map(|s| s.render_blocking.pending.iter().filter(|p| p.blocks).map(|p| p.el).collect()).unwrap_or_default();
+        let Some(doc) = self.realm_document(cid) else { return false };
+        let pending: Vec<NodeId> = self.realm_state(cid).map(|s| s.render_blocking.pending.iter().filter(|p| p.requested).map(|p| p.el).collect()).unwrap_or_default();
         if el.is_some() {
             return el.is_some_and(|el| pending.contains(&el));
         }
