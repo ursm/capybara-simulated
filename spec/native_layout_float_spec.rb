@@ -913,4 +913,25 @@ RSpec.describe 'native layout float' do
         [[0, 0, 50, 31]]
     )
   end
+
+  # A float in the middle of a word narrows the line the word is on, and one the word no longer fits takes the word and the
+  # float down with it: the break falls before the word, or the line drops below the float in its way. Chrome and Firefox.
+  it 'takes a float down with the word it is in' do
+    float = ->(style) { %(<b style="display:block;float:left;#{style}"></b>) }
+    page  = ->(content, style = '') { %(<div style="overflow:hidden;width:200px;font:16px/20px monospace;#{style}">#{content}</div>) }
+    m     = '<i class="m" style="font-style:normal">'
+
+    expect_boxes(
+      # (…the word's two halves; it stays where it fits beside the float)
+      page.call("aaaa bbbb #{m}xo</i>#{float.call('width:70px;height:30px')}#{m}words</i> dd")                                          => [[70, 19, 19, 22], [89, 19, 48, 22]],
+      page.call("aa #{m}xo</i>#{float.call('width:70px;height:30px')}#{m}words</i> dd")                                                 => [[99, -1, 19, 22], [118, -1, 48, 22]],
+      # (…a right one, one of no height, and one the next line has no room for)
+      page.call("aaaa bbbb #{m}xo</i>#{float.call('float:right;width:70px;height:30px')}#{m}words</i> dd")                              => [[0, 19, 19, 22], [19, 19, 48, 22]],
+      page.call("aaaa bbbb #{m}xo</i>#{float.call('width:70px;height:0')}#{m}words</i> dd")                                             => [[96, -1, 19, 22], [115, -1, 48, 22]],
+      page.call("a#{float.call('float:right;width:110px;height:30px')}a #{m}words</i>#{float.call('width:30px;height:9px')}#{m}xo</i>") => [[30, 29, 48, 22], [78, 29, 19, 22]],
+      # (…before an image, which leaves the word, and in text that keeps its spaces)
+      page.call("aaaa bbbb #{m}xo</i>#{float.call('width:70px;height:30px')}<img class=m style=\"width:48px;height:9px\">")             => [[166, -1, 19, 22], [70, 27, 48, 9]],
+      page.call("aaaa bbbb #{m}xo</i>#{float.call('width:70px;height:30px')}#{m}words</i> dd", 'white-space:pre-wrap')                  => [[70, 19, 19, 22], [89, 19, 48, 22]]
+    )
+  end
 end

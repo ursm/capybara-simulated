@@ -30,6 +30,33 @@ const FOCUSABLE_TAGS: [&str; 10] = ["input", "textarea", "select", "button", "if
 // `<details>`'s content) and not `visibility: hidden`, whose boxes "cannot receive focus" (CSS Display 3 §4; Chrome and
 // Firefox, measured).
 pub(crate) fn focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
+    click_focusable(engine, arena, id, now) || scrollable_region(engine, arena, id, now)
+}
+// …or the scrollable region of an element, which `focus()` and the keyboard focus but no press does: one its user scrolls,
+// with something in it past its edge, by however little — but a text area's or a list box's own, which takes the focus as the
+// control or, disabled, not at all (Chrome and Firefox, where HTML §6.6.2 has the scrollable regions "of elements that are being
+// rendered and are not inert"; of a disabled button or fieldset Firefox does as HTML says, Chrome not). Asked of a layout: with none that is current it answers no and asks for
+// one, on which the question is put again (rendered.rs `with_engine_in`).
+fn scrollable_region(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
+    let laid_out = crate::walk_ops::laid_out(arena);
+    if arena.get(id).is_none_or(|n| n.is_html_named("textarea") || n.is_html_named("select")) {
+        return false;
+    }
+    if laid_out && !arena.get(id).and_then(|n| crate::geometry::laid(arena, n)).is_some_and(|b| b.clip & crate::layout::CLIP_SCROLLS != 0) {
+        return false;
+    }
+    engine.flush(arena, now);
+    let scrolls = crate::scroll_boxes::user_scrolls(arena, id);
+    if scrolls == [false; 2] || arena.is_inert(id) || arena.layout_root == Some(id) || !crate::rendered::rendered(engine, arena, id, false, true, None, now) {
+        return false;
+    }
+    if !laid_out {
+        arena.layout_asked.set(true);
+        return false;
+    }
+    std::iter::zip(scrolls, crate::geometry::overflows_port(arena, id)).any(|(scrolls, overflows)| scrolls && overflows)
+}
+fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
     let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
     if arena.is_actually_disabled(id) || !candidate(arena, id, n) || arena.is_inert(id) {
         return false;
@@ -267,10 +294,32 @@ impl Navigator<'_> {
                 stack.extend(self.arena.get(el).map(|n| n.children.to_vec()).unwrap_or_default().into_iter().rev());
             }
         }
+        self.leave_out_regions(&mut tree);
         let mut order: Vec<usize> = (0..tree.len()).filter(|&i| tree[i].group > 0).collect();
         order.sort_by_key(|&i| tree[i].group);
         order.extend((0..tree.len()).filter(|&i| tree[i].group <= 0));
         Scope { owner, tree, order }
+    }
+}
+
+impl Navigator<'_> {
+    // A scrollable region is a stop only where nothing in it is one: its keys scroll it from there too (Chrome; Firefox stops
+    // at each. HTML leaves it to the platform's conventions).
+    fn leave_out_regions(&self, tree: &mut Vec<Item>) {
+        let region = |it: &Item| it.stop() && self.arena.get(it.el).is_some_and(|n| !candidate(self.arena, it.el, n));
+        for i in (0..tree.len()).rev().filter(|&i| region(&tree[i])).collect::<Vec<_>>() {
+            let el = tree[i].el;
+            let within = |it: &&Item| self.arena.is_inclusive_ancestor(el, it.el);
+            let own = tree[i].entered().is_some_and(|s| s.edge(false).is_some());
+            if own {
+                tree[i].kind = Kind::Owner;
+            } else if tree[i + 1..].iter().take_while(within).any(|it| it.included && (it.stop() || it.entered().is_some_and(|s| s.edge(false).is_some()))) {
+                tree.remove(i);
+            }
+        }
+        for (i, it) in tree.iter_mut().enumerate() {
+            it.tree_pos = i;
+        }
     }
 }
 
@@ -514,13 +563,13 @@ pub(crate) fn focus_target(engine: &mut StyleEngine, arena: &RealmArena, mut id:
 pub(crate) fn press_target(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Option<NodeId> {
     std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n))
         .take_while(|&n| arena.is_element(n))
-        .find(|&n| focusable(engine, arena, n, now) || delegating_root(arena, n).is_some())
+        .find(|&n| click_focusable(engine, arena, n, now) || delegating_root(arena, n).is_some())
 }
 
 // HTML "get the focusable area" for a shadow host whose shadow root delegates focus — what its focusing steps focus,
 // being no focusable area itself: the focused element, where it is under the host (a slotted node's, or one in a nested
 // tree, keeps focus), else the host's focus delegate. (The other focusable areas an element stands for — an image map's
-// shape, a scrollable region, a navigable's document — are not asked here.) None for any other element.
+// shape, a navigable's document — are not asked here.) None for any other element.
 pub(crate) fn focusable_area(engine: &mut StyleEngine, arena: &RealmArena, host: NodeId, now: f64) -> Option<NodeId> {
     delegating_root(arena, host)?;
     match arena.focus.filter(|&f| arena.shadow_including_ancestor(host, f)) {
@@ -723,11 +772,10 @@ pub(crate) fn dialog_focus_restore(arena: &mut RealmArena, dialog: NodeId, was_m
 // Firefox) — the realm of the element focus goes to, and the element. None past the end of the top-level document's: the
 // user agent's own controls take focus (`next`).
 pub(crate) fn focus_navigation(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, mut current: Option<NodeId>, reverse: bool) -> Option<(i32, NodeId)> {
-    let now = crate::dom::dom(scope).arena.timeline_time(cid);
     let mut from_start = current.is_none();
     loop {
-        if let Some(el) = sequential_next(scope, now, cid, current, from_start, reverse) {
-            return Some(navigate_into(scope, now, cid, el, reverse));
+        if let Some(el) = sequential_next(scope, cid, current, from_start, reverse) {
+            return Some(navigate_into(scope, cid, el, reverse));
         }
         let arena = &crate::dom::dom(scope).arena;
         let container = arena.live_container(cid).filter(|&c| arena.frame_realm(c) == Some(cid))?;
@@ -739,10 +787,10 @@ pub(crate) fn focus_navigation(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, m
 // …to `el` of realm `cid`: where it is a container, into its document, to the first (last) element there — and to the
 // container itself, its document's viewport, where that has none (Chrome and Firefox, WPT chrome-object-tab-focus-bug;
 // HTML's search goes on past such a container).
-fn navigate_into(scope: &mut v8::PinScope<'_, '_>, now: f64, cid: i32, el: NodeId, reverse: bool) -> (i32, NodeId) {
+fn navigate_into(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, reverse: bool) -> (i32, NodeId) {
     let Some(child) = child_document_realm(&crate::dom::dom(scope).arena, el) else { return (cid, el) };
-    match sequential_next(scope, now, child, None, false, reverse) {
-        Some(first) => navigate_into(scope, now, child, first, reverse),
+    match sequential_next(scope, child, None, false, reverse) {
+        Some(first) => navigate_into(scope, child, first, reverse),
         None => (cid, el),
     }
 }
@@ -752,15 +800,11 @@ pub(crate) fn child_document_realm(arena: &RealmArena, el: NodeId) -> Option<i32
 }
 // `next` in realm `cid`'s document by its own style engine — from `current`, or, with none, from its starting point where
 // `from_start` and it is in the document yet, else from its start.
-fn sequential_next(scope: &mut v8::PinScope<'_, '_>, now: f64, cid: i32, current: Option<NodeId>, from_start: bool, reverse: bool) -> Option<NodeId> {
-    let mut found = None;
-    crate::dom::style_op(scope, cid, |scope| {
-        let d = crate::dom::dom(scope);
-        let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-        let Some(doc) = arena.realm_document(cid) else { return };
+fn sequential_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, current: Option<NodeId>, from_start: bool, reverse: bool) -> Option<NodeId> {
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let doc = arena.realm_document(cid)?;
         let start = from_start.then(|| arena.focus_start.filter(|s| arena.shadow_including_root(s.anchor()) == doc)).flatten();
-        found = on_deep_stack(|| next(engine, arena, doc, current.map(StartingPoint::Node).or(start), reverse, now));
-        engine.take_verify_failures();
-    });
-    found
+        on_deep_stack(|| next(engine, arena, doc, current.map(StartingPoint::Node).or(start), reverse, now))
+    })
+    .flatten()
 }

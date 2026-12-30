@@ -768,6 +768,8 @@ Firefox 162, but for those that give a date:
 - Percentages in what a `<clipPath>` or a `<mask>` holds are of the viewport of the `<svg>` it is in, where css-masking-1 §6.1 has the
   user coordinate system of the element referring to it; and the viewport of a file `url(file.svg#id)` names has no size for its
   media queries and the `vw` in it (`svg_external_resources_spec.rb`; 2026-12-29).
+- A disabled `<textarea>` or list box that scrolls takes no focus, where HTML has "the scrollable regions of elements that are being
+  rendered and are not inert" focusable (`focus_spec.rb`; 2026-12-30).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

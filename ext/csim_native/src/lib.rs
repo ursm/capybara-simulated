@@ -116,6 +116,7 @@ mod geolocation;
 mod gvl;
 mod geometry;
 // HTML's presentational hints: the declarations an element's attributes add to the cascade.
+mod highlights;
 mod hints;
 mod hit_test;
 // What the driver reads of an element for Capybara (`node[name]`, `node.value`), off the arena.
@@ -285,6 +286,7 @@ mod svg_text;
 mod svg_text_layout;
 mod svg_timelines;
 mod svg_values;
+mod svg_view;
 mod tables;
 mod attributes;
 mod selected_content;

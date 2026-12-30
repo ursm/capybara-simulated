@@ -597,7 +597,7 @@ pub(crate) fn text_between(arena: &RealmArena, start: (NodeId, u32), end: (NodeI
 
 // What the range from `s` to `e` selects, as CSSOM View's range rects take it — in tree order, each element it contains
 // whose parent it does not, and each Text node it contains or partially contains, with the offsets of its part.
-enum Selected {
+pub(crate) enum Selected {
     Element(NodeId),
     Text(NodeId, u32, u32),
 }
@@ -620,7 +620,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
         },
     };
     let mut whole: Option<NodeId> = None;
-    use std::cmp::Ordering::*;
+    use std::cmp::Ordering::Less;
     while let Some(n) = cur {
         // (…into the end node too: its children before the end offset are in it)
         if compare(arena, Boundary { node: n, offset: 0 }, e) != Some(Less) {
@@ -630,7 +630,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
             break;
         }
         let len = arena.get(n).map_or(0, |d| if d.kind == crate::dom::NodeKind::Text { d.data.len() } else { d.children.len() }) as u32;
-        if compare(arena, Boundary { node: n, offset: len }, e) != Some(Greater) {
+        if compare(arena, Boundary { node: n, offset: len }, e) == Some(Less) {
             match text_len(n) {
                 Some(len) => out.push(Selected::Text(n, 0, len)),
                 None if arena.is_element(n) && !whole.is_some_and(|w| arena.is_inclusive_ancestor(w, n)) => {
@@ -655,21 +655,27 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
 fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
     let cid = realm_id(scope);
-    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| {
-        let mut rects: Vec<f64> = Vec::new();
-        for part in selected(arena, s, e) {
-            match part {
-                Selected::Element(el) => rects.extend(crate::geometry::client_rects(arena, el).unwrap_or_default().concat()),
-                Selected::Text(t, from, to) => {
-                    let drawn = crate::svg_text::text_rects(arena, t, from, to);
-                    rects.extend(drawn.unwrap_or_else(|| arena.text_rects(g, t, from, to)).concat());
-                }
-            }
-        }
-        rects
-    }).unwrap_or_default();
+    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, s, e).concat()).unwrap_or_default();
     let rects = if args.get(1).boolean_value(scope) { bounding_rect(&rects).to_vec() } else { rects };
     rv.set(crate::dom::f64_array(scope, &rects).into());
+}
+// …between two points, the first of them not after the second, by the text geometry `g`.
+fn rects_of(arena: &RealmArena, g: &crate::text_geometry::TextView, s: Boundary, e: Boundary) -> Vec<[f64; 4]> {
+    let mut rects = Vec::new();
+    for part in selected(arena, s, e) {
+        rects.extend(match part {
+            Selected::Element(el) => crate::geometry::client_rects(arena, el).unwrap_or_default(),
+            Selected::Text(t, from, to) => crate::svg_text::text_rects(arena, t, from, to).unwrap_or_else(|| arena.text_rects(g, t, from, to)),
+        });
+    }
+    rects
+}
+pub(crate) fn rects_between(arena: &RealmArena, g: &crate::text_geometry::TextView, (s, so): (NodeId, u32), (e, eo): (NodeId, u32)) -> Vec<[f64; 4]> {
+    rects_of(arena, g, Boundary { node: s, offset: so }, Boundary { node: e, offset: eo })
+}
+// …and what they select.
+pub(crate) fn selected_between(arena: &RealmArena, (s, so): (NodeId, u32), (e, eo): (NodeId, u32)) -> Vec<Selected> {
+    selected(arena, Boundary { node: s, offset: so }, Boundary { node: e, offset: eo })
 }
 // The smallest rect around those of `rects` (`[x, y, width, height, …]`) neither zero wide nor zero tall, or where every
 // one is, the first — a collapsed range's caret — or, for none, the empty one at the origin (CSSOM View §6.1).

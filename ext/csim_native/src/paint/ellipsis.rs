@@ -228,6 +228,7 @@ impl Painter<'_> {
                 let steps = if steps.is_empty() { Vec::new() } else { steps[3 * first..][..3 * text[run].chars().count()].to_vec() };
                 let wide = room_of(font, &units, &steps);
                 let mut row = vec![0.0; ROW];
+                row[18] = -1.0;
                 [row[0], row[2], row[3], row[5], row[6], row[9]] = [x, line.baseline + drop, wide, line.block.to_f64(), drawn_in, f64::from(u8::from(rtl))];
                 row[10..16].copy_from_slice(&line.turn);
                 cuts.marks.push(((row, units, steps), with));
@@ -341,12 +342,14 @@ impl CutLine {
         }
         let mut cut = r.to_vec();
         (cut[0], cut[3]) = (if self.rtl { r[0] + r[3] - shown[1] } else { r[0] + shown[0] }, shown[1] - shown[0]);
-        Some(((cut, text[among(first, last)].to_vec(), steps_in(among(first, last)).to_vec()), shown))
+        let units = among(first, last);
+        (cut[19], cut[20]) = (r[19] + units.start as f64, r[19] + units.end as f64);
+        Some(((cut, text[units].to_vec(), steps_in(among(first, last)).to_vec()), shown))
     }
 }
 
 impl Painted {
-    fn steps_of(&self, row: usize) -> &[f64] {
+    pub(super) fn steps_of(&self, row: usize) -> &[f64] {
         let r = self.row(row);
         &self.steps[r[7] as usize..][..3 * r[8] as usize]
     }

@@ -164,4 +164,15 @@ RSpec.describe 'Scroll boxes' do
     JS
     expect(boxless).to eq([2, 2])
   end
+
+  # A box as wide as what is in it, to a fraction of a pixel, scrolls nowhere: `scrollWidth` rounds up what fits. Chrome and
+  # Firefox.
+  it 'scrolls nowhere a box its content fits exactly' do
+    session = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><div id=s style="overflow:auto;width:302.59375px;height:20.4px"><div style="width:302.59375px;height:20.4px"></div></div>']]
+    })
+    session.visit '/'
+    got = session.evaluate_script('(() => { const s = document.getElementById("s"); s.scrollLeft = s.scrollTop = 5; return [s.scrollLeft, s.scrollTop]; })()')
+    expect(got).to eq([0, 0])
+  end
 end

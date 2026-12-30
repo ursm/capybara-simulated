@@ -516,4 +516,27 @@ RSpec.describe 'container queries' do
     JS
     expect(got).to eq([1, 5, 1])
   end
+
+  # A value that substitutes what holds itself is invalid, and the query false, where the process ended: `attr()` reads an
+  # attribute as it is written, with no cycle of properties to meet. Chrome (Firefox has no typed `attr()`).
+  it 'answers a query whose attributes hold each other' do
+    session = visit(
+      '#c { container-type: size; width: 300px; height: 200px; --x: 1; --0: 1; ' \
+      "#{(1..2000).map {|n| "--#{n}: var(--#{n - 1});" }.join} } " \
+      '@container style(--x = attr(data-own type(*))) { #t { --own: 1 } } ' \
+      '@container style(--x = attr(data-a type(*))) { #t { --two: 1 } } ' \
+      '@container ((width > 0) and (attr(data-query type(*)))) { #t { --query: 1 } } ' \
+      '@container style(--x = attr(data-c type(*))) { #t { --chain: 1 } } ' \
+      '@container style(--2000 = 1) { #t { --long: 1 } }',
+      '<div id=c data-own="attr(data-own type(*))" data-a="attr(data-b type(*))" data-b="attr(data-a type(*))" ' \
+      'data-query="(attr(data-query type(*)))" data-c="attr(data-d type(*))" data-d=1><p id=t>t</p></div>'
+    )
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const style = getComputedStyle(document.getElementById('t'));
+        return ['--own', '--two', '--query', '--chain', '--long'].map((name) => style.getPropertyValue(name));
+      })()
+    JS
+    expect(got).to eq(['', '', '', '1', '1'])
+  end
 end
