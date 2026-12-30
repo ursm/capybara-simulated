@@ -401,10 +401,12 @@ const TREES = [
                                        // `as` destinations and matching, `onload` / `onerror` and Link headers.
   'fetch/http-cache',                  // the HTTP cache (RFC 9111): freshness, validation, Vary, invalidation —
                                        // what the driver's cache keeps and reuses across a session's loads.
+  'trusted-types',                     // Trusted Types: policies, the default policy, the sinks' enforcement and its violations.
   'content-security-policy',           // CSP: the fetch, document and navigation directives, script and style, their
                                        // violation events and the delivery of their reports.
   'reporting',                         // the Reporting API: `Reporting-Endpoints`, ReportingObserver, and the report
                                        // collector (resources/report.py) the CSP and Fetch Metadata tests read theirs of.
+  'paint-timing',                      // Paint Timing: the `first-paint` and `first-contentful-paint` entries, what is content.
   'x-frame-options',                   // X-Frame-Options (HTML §7.7): which documents may frame a response.
 ];
 
@@ -487,6 +489,7 @@ const SUPPORT_FILES = [
   // dom/nodes/insertion-removing-steps' meta-referrer test reads the Referer its fetches carried through this echo
   // handler, from a tree we don't vendor (its other tests are of base URLs).
   'html/infrastructure/urls/terminology-0/resources/echo-referrer-text.py',
+  'loading/resources/dummy.js',        // what html/dom/render-blocking's written scripts keep the parser waiting for
   'pointerevents/pointerevent_support.js',
   'html/cross-origin-embedder-policy/credentialless/resources/common.js',
   'html/cross-origin-embedder-policy/resources/script-factory.js',

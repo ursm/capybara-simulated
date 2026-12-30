@@ -2,7 +2,7 @@
 // (header-delivered, report-only, meta-added policies) and the checks made against it: a request's ("should request be
 // blocked", §4.1), an element's inline behavior's (§4.2.3), a `javascript:` navigation's and a form submission's (§4.2.4),
 // the documents that would frame a response's (frame-ancestors, §6.4.2), a `<base>`'s (§6.3.1), a string compiled to code
-// (§4.4). What a check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the
+// (§4.4), a string at a Trusted Types sink and a Trusted Types policy's creation (trusted_types.rs). What a check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the
 // document — the realm's violations kept until the op that found them queues them (`flush`) — and then its delivery to
 // where the policy says, its `report-uri`'s URLs or the endpoint its `report-to` names (reporting.rs). A report-only policy
 // reports and blocks nothing. A document with no policy pays next to nothing: every check asks `Csp::is_empty` first, the code
@@ -200,6 +200,20 @@ impl Policy {
     fn governing(&self, effective: &str) -> Option<&Directive> {
         fallback_list(effective).iter().find_map(|name| self.directive(name))
     }
+    // Whether it has Trusted Types required at the injection sinks (`require-trusted-types-for 'script'` — so spelled:
+    // Chrome 159 and Firefox 162 take no `'SCRIPT'`, which they do an `'ALLOW-DUPLICATES'`).
+    fn requires_trusted_types(&self) -> bool {
+        self.directive("require-trusted-types-for").is_some_and(|d| d.tokens.iter().any(|t| t == "'script'"))
+    }
+    // Whether its `trusted-types` refuses the creation of a policy named `name`, one of that name made already where
+    // `duplicate`.
+    fn refuses_trusted_type_policy(&self, name: &str, duplicate: bool) -> bool {
+        let Some(d) = self.directive("trusted-types") else { return false };
+        let has = |token: &str| d.tokens.iter().any(|t| t.eq_ignore_ascii_case(token));
+        // (…a tt-policy-name of the grammar's characters alone, matched as it is spelled)
+        let named = || !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-#=_/@.%".contains(&b)) && d.tokens.iter().any(|t| t == name);
+        (duplicate && !has("'allow-duplicates'")) || !(has("*") || named())
+    }
     // The algorithm a script-like request's response is reported by the hash of, of the directive that has it: the last
     // of `HASHES` it names.
     fn reported_hash(&self, destination: &str) -> Option<(&'static str, Hash)> {
@@ -303,6 +317,7 @@ enum Keyword {
     UnsafeHashes,
     ReportSample,
     WasmUnsafeEval,
+    TrustedTypesEval,
     UnsafeAllowRedirects,
     ReportHash(Hash),
 }
@@ -324,7 +339,7 @@ fn is_scheme(s: &str) -> bool {
 impl Expression {
     fn parse(token: &str) -> Expression {
         if let Some(quoted) = token.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
-            const KEYWORDS: [(&str, Keyword); 12] = [
+            const KEYWORDS: [(&str, Keyword); 13] = [
                 ("none", Keyword::None),
                 ("self", Keyword::SelfOrigin),
                 ("unsafe-inline", Keyword::UnsafeInline),
@@ -333,6 +348,7 @@ impl Expression {
                 ("unsafe-hashes", Keyword::UnsafeHashes),
                 ("report-sample", Keyword::ReportSample),
                 ("wasm-unsafe-eval", Keyword::WasmUnsafeEval),
+                ("trusted-types-eval", Keyword::TrustedTypesEval),
                 ("unsafe-allow-redirects", Keyword::UnsafeAllowRedirects),
                 ("report-sha256", Keyword::ReportHash(Hash::Sha256)),
                 ("report-sha384", Keyword::ReportHash(Hash::Sha384)),
@@ -602,6 +618,8 @@ pub(crate) enum Resource {
     Inline,
     Eval,
     WasmEval,
+    TrustedTypesSink,
+    TrustedTypesPolicy,
 }
 impl Resource {
     // A blocked request's, for `url`: a frame's of another origin its origin alone, as WPT frame-src has it, and Chrome
@@ -624,6 +642,18 @@ pub(crate) struct Violation {
     resource: Resource,
     sample: String,
     element: Option<NodeId>,
+}
+
+// "The first 40 characters" of a text, a violation's sample: its first 40 code units, and the rest of a pair they would split
+// (webappsec-csp#704 leaves the unit open; Firefox 162 and WPT — Chrome 159 leaves half a pair).
+fn sample_of(text: &str) -> &str {
+    let mut units = 0;
+    let end = text.char_indices().find(|(_, c)| {
+        let full = units >= 40;
+        units += c.len_utf16();
+        full
+    });
+    &text[..end.map_or(text.len(), |(at, _)| at)]
 }
 
 #[derive(Clone, Copy, Default)]
@@ -772,12 +802,40 @@ impl Csp {
         self.checks.0.push(check.clone());
         Some(check)
     }
+    // "Does sink type require trusted types?", of the one sink group there is.
+    pub(crate) fn requires_trusted_types(&self, report_only_too: bool) -> bool {
+        self.policies.iter().any(|p| (report_only_too || p.disposition == Disposition::Enforce) && p.requires_trusted_types())
+    }
+    // "Should sink type mismatch violation be blocked by Content Security Policy?": `source` at `sink`.
+    pub(crate) fn sink_mismatch_blocked(&mut self, sink: &str, source: &str) -> bool {
+        const FUNCTIONS: [&str; 4] = ["function anonymous", "async function anonymous", "function* anonymous", "async function* anonymous"];
+        let stripped = (sink == "Function").then(|| FUNCTIONS.iter().find_map(|f| source.strip_prefix(f))).flatten();
+        let sample = format!("{sink}|{}", sample_of(stripped.unwrap_or(source)));
+        self.violate_each(Policy::requires_trusted_types, "require-trusted-types-for", || Resource::TrustedTypesSink, &sample)
+    }
+    // "Should Trusted Type policy creation be blocked by Content Security Policy?"
+    pub(crate) fn trusted_type_policy_blocked(&mut self, name: &str, duplicate: bool) -> bool {
+        let refuses = |p: &Policy| p.refuses_trusted_type_policy(name, duplicate);
+        self.violate_each(refuses, "trusted-types", || Resource::TrustedTypesPolicy, sample_of(name))
+    }
+    // …each policy `violated` of, its violation's sample the directive's own, no 'report-sample' to ask for it: whether one
+    // blocks.
+    fn violate_each(&mut self, violated: impl Fn(&Policy) -> bool, directive: &'static str, resource: impl Fn() -> Resource, sample: &str) -> bool {
+        let mut blocked = false;
+        for p in self.policies.iter().filter(|p| violated(p)) {
+            self.pending.push(Finding::Violation(Violation { sample: sample.to_owned(), ..p.violation(directive, resource()) }));
+            blocked |= p.disposition == Disposition::Enforce;
+        }
+        blocked
+    }
     // §4.4 / §4.5.
     pub(crate) fn compilation_blocked(&mut self, code: &str, wasm: bool) -> bool {
         let mut blocked = false;
+        // (…'trusted-types-eval' allowing what an enforced policy had pass the default one: CSP §4.4 step 5.3)
+        let trusted = !wasm && self.requires_trusted_types(false);
         for i in 0..self.policies.len() {
             let Some(d) = self.policies[i].governing("script-src") else { continue };
-            let allowed = has_keyword(&d.sources, Keyword::UnsafeEval) || (wasm && has_keyword(&d.sources, Keyword::WasmUnsafeEval));
+            let allowed = has_keyword(&d.sources, Keyword::UnsafeEval) || (trusted && has_keyword(&d.sources, Keyword::TrustedTypesEval)) || (wasm && has_keyword(&d.sources, Keyword::WasmUnsafeEval));
             if !allowed {
                 let (resource, sample) = if wasm { (Resource::WasmEval, None) } else { (Resource::Eval, Some(code)) };
                 blocked |= self.violate(i, "script-src", resource, sample, None);
@@ -1153,13 +1211,13 @@ impl RealmArena {
         }
         Some(String::from_utf16_lossy(&self.nonce(id))).filter(|nonce| !nonce.is_empty())
     }
-    // The script element `id`'s inline behavior's check, its text its child text (HTML "prepare the script element"
+    // The script element `id`'s inline behavior's check, its text its script text (HTML "prepare the script element"
     // step 20) — against its node document's CSP list, its realm's, whichever realm this one is.
     // (…`parser_inserted` whether a parser made it)
     pub(crate) fn csp_inline_script_blocked(&mut self, id: NodeId, parser_inserted: bool) -> bool {
         self.in_csp_realm_of(id, |arena| {
             let nonce = arena.csp_nonce(id);
-            let text = String::from_utf16_lossy(&arena.child_text(id));
+            let text = String::from_utf16_lossy(&arena.script_text(id));
             arena.csp.inline_blocked(Some(id), InlineType::Script, nonce.as_deref(), parser_inserted, &text)
         })
     }
@@ -1249,6 +1307,8 @@ impl Report {
             Resource::Inline => "inline".to_owned(),
             Resource::Eval => "eval".to_owned(),
             Resource::WasmEval => "wasm-eval".to_owned(),
+            Resource::TrustedTypesSink => "trusted-types-sink".to_owned(),
+            Resource::TrustedTypesPolicy => "trusted-types-policy".to_owned(),
         }
     }
     fn disposition(&self) -> &'static str {
@@ -1385,10 +1445,18 @@ fn delivery_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, r: &Report, hr
     v8::Array::new_with_elements(scope, &items).into()
 }
 // The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
-// its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
+// its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none. (…a
+// file no URL names, which a `sourceURL` comment may be, the empty string.)
 fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<Place> {
     let (of_document, url, line, column) = crate::script::running_place(scope)?;
-    Some((strip_url(if of_document { document } else { &url }), crate::script::document_line(&url, line), column))
+    let file = if of_document { strip_url(document) } else { ada_url::Url::parse(&url, None).map_or_else(|_| String::new(), |u| strip_url(u.href())) };
+    Some((file, crate::script::document_line(&url, line), column))
+}
+
+// …of a script that navigates realm `cid`'s document, or another by it.
+pub(crate) fn running_place(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<Place> {
+    let href = crate::dom::realm(scope, cid).location.href().to_owned();
+    current_location(scope, &href)
 }
 
 // `Place` as the bindings hold it, `[file, line, column]`, undefined for none, and back.
@@ -1410,8 +1478,7 @@ pub(crate) fn asking_place(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: Opti
     if arena.csp.is_empty() || !arena.csp.may_violate(url, destination, arena.csp_self_origin().as_ref()) {
         return None;
     }
-    let href = arena.location.href().to_owned();
-    current_location(scope, &href)
+    running_place(scope, cid)
 }
 // …and as it is made: the violations it finds `place`'s, up to the next one's.
 pub(crate) fn asked_from(arena: &mut RealmArena, place: Option<Place>) {
@@ -1536,6 +1603,7 @@ pub(crate) fn set_list(scope: &mut v8::PinScope<'_, '_>, cid: i32, list: Option<
     csp.set(list);
     let has_policy = !csp.is_empty();
     crate::dom::dom(scope).csp_seen |= has_policy;
+    crate::trusted_types::note(scope, cid);
 }
 
 // …whether one of `url` might be, none of it reported: a look that makes no request.
@@ -1623,6 +1691,7 @@ fn meta_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     arena.csp_meta_inserted(id, realm);
     if !arena.csp.is_empty() {
         crate::dom::dom(scope).csp_seen = true;
+        crate::trusted_types::note(scope, realm);
     }
 }
 
@@ -1670,11 +1739,17 @@ fn as_driver_script(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     }
 }
 
-// src/v8_shim.cc's hook: whether a string the realm of `context` compiles to code — `eval`, `Function`, WebAssembly
-// (`wasm`) — is blocked by its document's CSP list, its violation reported. Nothing is asked of an isolate where no
+// What src/v8_shim.cc has compiled: a string `eval` or `Function` was handed, the text V8 made of a `Function`'s arguments
+// that are TrustedScripts all, a TrustedScript `eval` was handed, or WebAssembly.
+pub(crate) const COMPILES_TRUSTED_ARGUMENTS: u32 = 1;
+pub(crate) const COMPILES_TRUSTED_SCRIPT: u32 = 2;
+const COMPILES_WASM: u32 = 3;
+
+// src/v8_shim.cc's hook: whether what the realm of `context` compiles to code — `kind` — is
+// blocked by its document's CSP list, its violation reported. Nothing is asked of an isolate where no
 // document had a policy, nor of a test's script's (`asDriverScript`).
 #[unsafe(no_mangle)]
-extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, source: *const v8::Value, wasm: bool) -> bool {
+extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, source: *const v8::Value, kind: u32) -> bool {
     let mut ptr = isolate;
     // SAFETY: V8 calls the hook on the isolate's own thread, inside its compile, no borrow of the engine's state held.
     let iso = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut ptr) };
@@ -1692,11 +1767,14 @@ extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *c
     if crate::dom::dom(scope).arena.enter_known(cid).is_none_or(|a| a.csp.is_empty()) {
         return false;
     }
-    if !wasm && crate::dom::dom(scope).driver_script == Some(cid) {
-        return false;
+    if kind != COMPILES_WASM {
+        if crate::dom::dom(scope).driver_script == Some(cid) {
+            return false;
+        }
+        let code = crate::dom::utf16_arg(scope, source);
+        return crate::trusted_types::compilation_blocked(scope, cid, &code, kind);
     }
-    let code = if wasm { String::new() } else { source.to_rust_string_lossy(scope) };
-    let blocked = crate::dom::realm(scope, cid).csp.compilation_blocked(&code, wasm);
+    let blocked = crate::dom::realm(scope, cid).csp.compilation_blocked("", true);
     flush(scope, cid);
     blocked
 }

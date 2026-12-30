@@ -172,6 +172,11 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 impl ScriptLists {
+    // Whether the element `el` is one it waits on: a style sheet's owner whose sheet is still to come in, a script prepared and
+    // still to run — what blocks rendering for as long, where it does (render_blocking.rs).
+    pub(crate) fn holds(&self, el: NodeId) -> bool {
+        self.sheets.iter().any(|s| s.el == el) || self.landings.iter().any(|l| l.el == el) || self.prepared.iter().any(|p| p.el == el)
+    }
     // Whether its document has a style sheet that is blocking scripts (HTML: its script-blocking style sheet set is not
     // empty).
     pub(crate) fn blocks_scripts(&self) -> bool {
@@ -282,6 +287,9 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = realm_id(scope);
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
+    if !crate::script::prepare_text(scope, el, crate::script::BY_PARSER) {
+        return;
+    }
     let end_tag = realm(scope, cid).list_parser_script(cid, el, doc);
     crate::csp::flush_of(scope, el);
     let (listed, source) = match end_tag {
@@ -291,6 +299,7 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     };
     let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
     let Ok(fetch) = fetch(scope, cid, el, listed.module, source, (true, scanned), host) else { return };
+    realm(scope, cid).block_rendering_if_asked(cid, el);
     if fetch != 0 {
         let kind = if listed.is_async { Kind::Async } else { Kind::Deferred };
         rv.set_int32(begin(scope, cid, el, fetch, kind, scanned, None) as i32);
@@ -316,6 +325,7 @@ fn inserted_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     };
     let name = source.name().map(str::to_owned);
     if let Ok(fetch) = fetch(scope, cid, el, module, source, (false, false), host) {
+        realm(scope, cid).block_rendering_if_asked(cid, el);
         rv.set_uint32(begin(scope, cid, el, fetch, Kind::Inserted { module }, false, name));
     }
 }
@@ -818,6 +828,9 @@ fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let awaited = args.get(2).is_true();
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
     let cid = realm_id(scope);
+    if by != crate::script::BY_PARSER_LIST && !crate::script::prepare_text(scope, el, by) {
+        return;
+    }
     let prepared = prepare(scope, cid, el, by, awaited, host);
     crate::csp::flush_of(scope, el);
     if let Ok(what) = prepared {

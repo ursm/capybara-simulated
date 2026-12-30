@@ -150,9 +150,33 @@
 - **A find that fails right after a click or Enter whose form was not submitted, a field being invalid, says so** in a second line of
   its message: the field and its validation message.
 - A `<style>` moved into a frame with an `@import` under way fires one `load`, not two.
+- **A page is not rendered while its head's style sheets and scripts block it**: no `requestAnimationFrame` callback runs, and no
+  observer is told, until what blocks it is in — with `blocking=render` and `<link rel=expect>` too.
+- **`first-paint` and `first-contentful-paint` are there** for a page that asks for them (`performance.getEntriesByType('paint')`, a
+  `PerformanceObserver`).
+- An `<iframe>` moved from a frame into the page, and navigated by the frame's own script, holds the `load` of the page it is in.
+- An import map that comes later changes nothing a module resolved already.
+- A `javascript:` link followed in the task a form with a `javascript:` action is submitted in runs its script too, and a policy is
+  asked of a `javascript:` URL as its script is to run.
+
+### Content Security Policy
+
+- **Trusted Types are enforced**: a page whose policy has `require-trusted-types-for 'script'` or `trusted-types` is held to it at
+  `innerHTML`, a script's `src` and text, `setAttribute` of an event handler, `eval`, `setTimeout` of a string, `document.write`, a
+  worker's URL and the other injection sinks, through `trustedTypes.createPolicy` and the `default` policy; what a page breaks of
+  it is reported as any violation is. An app that turns it on had its tests pass on what browsers refuse.
+- What a policy violation quotes of a script keeps a character of two halves whole.
 
 ### Network
 
+- **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and
+  `responseText` so far — as `fetch()` does; a service worker's streamed answer too. One aborted in the middle has the entry of what
+  had come in the Resource Timing timeline.
+- Two `<link rel=prefetch>`s of one URL are one request and one timing entry while it is under way.
+- `window.stop()` ends a body a service worker is streaming, and a frame removed or navigated what it was fetching: a promise the page
+  waited on stayed pending.
+- A response in `charset=utf-16` is read in it by an `XMLHttpRequest`, whatever is in it: ASCII text had a NUL after each letter.
+- `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
 - A frame a timer navigates loads as much later on the page's clock as its server took, as one a script navigates does.

@@ -18,46 +18,73 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "javascriptFrameDocument", frame_document_op);
 }
 
+// A `javascript:` URL whose script a task is to run: its navigation's number, the realm of the document that began it, whether a
+// frame's `src` did, and where the script that did was, for the violations it is found to be.
+pub(crate) struct Queued {
+    navigation: u64,
+    url: String,
+    source: i32,
+    framed: bool,
+    place: Option<crate::csp::Place>,
+}
+
 // Realm `cid`'s navigable's navigation to the `javascript:` URL `url` begun, a top-level document's and a frame's alike: the
 // one under way goes on, and none run where one is planned after it (session_history.rs `begin_javascript`), nor
 // where another's form plans to navigate its frame, which begins before this task and ends it (HTML "plan to navigate";
 // Chrome and Firefox run no script: whatwg/html#12120), nor of a navigable traversing, which HTML "navigate" ignores it
-// for. Nothing in a document sandboxed against scripts, where scripting is disabled — nor where the Content Security
-// Policy of the document that began it, realm `source`'s, blocks it (§4.2.4 "should navigation request of type be
-// blocked", its violation reported; None for one a frame's `src` began, whose container's document `frame_url_op` asked), nor
-// where that of the document it is run in does, asked after: over the text, which asks the first alone (whatwg/html#4651),
-// Chrome 159 and Firefox 162.
+// for. What may keep it from running is asked as its task runs, `source_op` — but of one a frame whose document is to be
+// built still holds (`hold_javascript`), asked now. `source` the realm of the document that began it, `framed` whether its
+// container's `src` did.
 // None where the bindings' steps were terminated.
-pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source: Option<i32>) -> Option<()> {
-    // (…the policy asked first: HTML "navigate to a javascript: URL" step 4, before the evaluation finds scripting
-    // disabled)
-    if source.is_some_and(|source| blocked(scope, source, url, None)) || realm(scope, cid).sandboxed(cid, crate::sandbox::SCRIPTS) {
-        return Some(());
-    }
+pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source: i32, framed: bool) -> Option<()> {
     let arena = realm(scope, cid);
     let container = arena.live_container(cid);
     if container.is_some_and(|c| arena.frame_navigations.submission_planned(c)) || arena.navigation_plan.traversal_planned() || traversing_of(arena, cid) {
         return Some(());
     }
-    if container.is_some_and(|c| arena.hold_javascript(c, url)) {
+    if let Some(c) = container.filter(|&c| arena.holds_javascript(c)) {
+        if let Some(url) = runs(scope, cid, url, source, container.filter(|_| framed)) {
+            realm(scope, cid).hold_javascript(c, &url);
+        }
         return Some(());
     }
-    if source != Some(cid) && blocked(scope, cid, url, None) {
-        return Some(());
-    }
-    let arena = realm(scope, cid);
     arena.let_lazy_frame_go(cid);
     let navigation = begin_javascript_of(arena, cid);
     if let Some(state) = container.and_then(|_| arena.realm_state_mut(cid)) {
         state.javascript_due += 1;
     }
-    let args = [v8::String::new(scope, url)?.into(), v8::Number::new(scope, navigation as f64).into(), v8::Boolean::new(scope, container.is_some()).into()];
+    let policed = [cid, source].into_iter().any(|r| arena.realm_state(r).is_some_and(|s| !s.csp.is_empty()));
+    let place = if policed { crate::csp::running_place(scope, source) } else { None };
+    if let Some(state) = realm(scope, cid).realm_state_mut(cid) {
+        state.javascript_queued.push(Queued { navigation, url: url.to_owned(), source, framed, place });
+    }
+    let args = [v8::Number::new(scope, navigation as f64).into(), v8::Boolean::new(scope, container.is_some()).into()];
     call_host_step(scope, "queueJavascriptURL", &args).map(drop)
 }
-// Whether realm `source`'s CSP list blocks a navigation it begins to the `javascript:` URL `url`: its inline behavior's
-// check, a navigation's (CSP §4.2.4 step 3), its violation reported — at the navigable's container `container`, where it
+// The `javascript:` URL realm `cid`'s document runs of the one, `url`, that realm `source`'s navigated it to: none where the
+// Content Security Policy of that document blocks it (`allowed`), its container `container`'s where a frame's `src` began it,
+// nor where that of the document it is run in does, asked after — over the text, which asks the first alone
+// (whatwg/html#4651), Chrome 159 and Firefox 162 — nor, all of it asked, in a document sandboxed against scripts, where
+// scripting is disabled. (…a source document gone since asks nothing)
+fn runs(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source: i32, container: Option<NodeId>) -> Option<String> {
+    let url = if realm(scope, cid).is_dropped(source) { url.to_owned() } else { allowed(scope, source, url, container, false)? };
+    if source != cid && inline_blocked(scope, cid, &url, None) {
+        return None;
+    }
+    (!realm(scope, cid).sandboxed(cid, crate::sandbox::SCRIPTS)).then_some(url)
+}
+// The `javascript:` URL a navigation realm `source` begins to `url` goes to, past its CSP list ("should navigation request
+// of type be blocked", CSP §4.2.4): `url`, or what its default Trusted Types policy makes of it (trusted_types.rs
+// `navigation_url`, `parsed` whether it is a frame's its parser made) — none where that blocks it, or its inline behavior's
+// check does.
+pub(crate) fn allowed(scope: &mut v8::PinScope<'_, '_>, source: i32, url: &str, container: Option<NodeId>, parsed: bool) -> Option<String> {
+    let url = crate::trusted_types::navigation_url(scope, source, url, parsed)?;
+    (!inline_blocked(scope, source, &url, container)).then_some(url)
+}
+// Whether realm `source`'s CSP list blocks the `javascript:` URL `url`'s script: its inline behavior's
+// check, a navigation's (step 3), its violation reported — at the navigable's container `container`, where it
 // is a frame's (Chrome; WPT `securitypolicyviolation/script-sample.html`), else at the document.
-pub(crate) fn blocked(scope: &mut v8::PinScope<'_, '_>, source: i32, url: &str, container: Option<NodeId>) -> bool {
+fn inline_blocked(scope: &mut v8::PinScope<'_, '_>, source: i32, url: &str, container: Option<NodeId>) -> bool {
     let arena = realm(scope, source);
     if arena.csp.is_empty() {
         return false;
@@ -72,18 +99,19 @@ fn cancel(scope: &mut v8::PinScope<'_, '_>, container: NodeId) -> Option<()> {
     let container = node_value(scope, Some(container));
     call_host_step(scope, "frameNavigationFinalized", &[container]).map(drop)
 }
-// __dom.runJavascriptURL(url[, source]): the calling realm's navigable navigated to it by realm `source`'s document — a
-// `window.open`'s opener's — or by its container's, which `frameJavascriptURL` asked about (`run`).
+// __dom.runJavascriptURL(url, source, framed): the calling realm's navigable navigated to it by realm `source`'s document — a
+// `window.open`'s opener's — or, `framed`, by its container's `src` (`run`).
 fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
-    let source = if args.get(1).is_int32() { args.get(1).int32_value(scope) } else { None };
-    run(scope, cid, &url, source);
+    let source = args.get(1).int32_value(scope).unwrap_or(cid);
+    let framed = args.get(2).is_true();
+    run(scope, cid, &url, source, framed);
 }
 // __dom.frameJavascriptURL(containerNid, realm, src) -> HTML "navigate" of container `containerNid`'s navigable, whose document
 // is realm `realm`'s, to `src` where that is a `javascript:` URL — no new document, the URL evaluated in that one: the URL
-// for that realm to run (`runJavascriptURL`), or null where it is not of this document's origin, or the Content Security
-// Policy of the container's document blocks it (`blocked`), the navigation ignored; undefined for any other URL. (A
+// for that realm to run (`runJavascriptURL`), or null where it is not of this document's origin, the navigation ignored;
+// undefined for any other URL. (A
 // frame with no document yet, `realm` null, answers whether it is one, `true`: its initial about:blank document is built to
 // run it in, dom-nodes.js `renavigateFrame`.)
 fn frame_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -94,22 +122,40 @@ fn frame_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let Some(target) = args.get(1).int32_value(scope).filter(|_| args.get(1).is_number()) else { return rv.set_bool(true) };
     let cid = realm_id(scope);
     rv.set_null();
-    // (…its policy asked of a navigation of a same-origin target alone: HTML "navigate to a javascript: URL" steps 3-4)
-    let source = dom(scope).arena.get(doc).map_or(cid, |n| n.realm);
-    if realm(scope, cid).navigation_verdict(cid, target, url.href(), false) == "navigate" && !blocked(scope, source, url.href(), Some(container)) {
+    if realm(scope, cid).navigation_verdict(cid, target, url.href(), false) == "navigate" {
         rv.set(crate::subresource_obtain::text(scope, url.href()));
     }
 }
 
-// __dom.javascriptURLSource(url, navigation) -> the script its task runs (`javascript_url_source`), or undefined for none: the
-// document sandboxed against scripts since, or its navigation, `navigation`, ended (HTML: "if targetNavigable's ongoing
-// navigation is no longer navigationId, then return"; session_history.rs `begin_javascript`).
+// __dom.javascriptURLSource(navigation) -> the script its task runs (`javascript_url_source`), or undefined for none: the
+// navigation ended (HTML: "if targetNavigable's ongoing navigation is no longer navigationId, then return"; session_history.rs
+// `begin_javascript`), or its document kept from running it — asked now, of the policies as they are
+// by then (HTML "navigate to a javascript: URL" step 5: `runs`).
 fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let navigation = args.get(1).number_value(scope).map_or(0, |n| n as u64);
+    let navigation = args.get(0).number_value(scope).map_or(0, |n| n as u64);
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
-    if javascript_due_of(arena, cid, navigation) && !arena.sandboxed(cid, crate::sandbox::SCRIPTS) {
+    let Some(queued) = arena.realm_state_mut(cid).and_then(|s| {
+        let at = s.javascript_queued.iter().position(|q| q.navigation == navigation)?;
+        Some(s.javascript_queued.remove(at))
+    }) else {
+        return;
+    };
+    if !javascript_due_of(arena, cid, navigation) {
+        return;
+    }
+    let container = arena.live_container(cid).filter(|_| queued.framed);
+    let asking = |scope: &mut v8::PinScope<'_, '_>, place: Option<crate::csp::Place>| {
+        for r in [cid, queued.source] {
+            if !realm(scope, cid).is_dropped(r) {
+                crate::csp::asked_from(realm(scope, r), place.clone());
+            }
+        }
+    };
+    asking(scope, queued.place.clone());
+    let url = runs(scope, cid, &queued.url, queued.source, container);
+    asking(scope, None);
+    if let Some(url) = url {
         rv.set(crate::subresource_obtain::text(scope, &crate::url_ops::javascript_url_source(&url)));
     }
 }

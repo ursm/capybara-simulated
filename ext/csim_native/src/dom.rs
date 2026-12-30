@@ -959,7 +959,8 @@ pub(crate) struct Generations {
 // what a media query asks of the realm's screen did — its viewport's size, the session's pointer — which no other
 // generation sees until the cascade is fed again, and a `matchMedia` list never. And then a word of flags again: the kinds
 // of observers the realm has (observations.rs), which a change asks the observations of only where it has some. And last
-// whether a style of the realm may ask a container its size, which a read of it is settled for first (container_queries.rs).
+// whether a style of the realm may ask a container its size, which a read of it is settled for first (container_queries.rs),
+// and whether a policy of the isolate's requires Trusted Types, which each injection sink asks of then (trusted_types.rs).
 pub(crate) const GEN_DIRTY: usize = 0;
 pub(crate) const GEN_SUBTREE_MARKS: usize = 1;
 pub(crate) const GEN_SETTLE: usize = 2;
@@ -976,7 +977,8 @@ pub(crate) const GEN_SHADOWS_TREE: usize = 12;
 pub(crate) const GEN_MEDIA: usize = 13;
 pub(crate) const GEN_OBSERVERS: usize = 14;
 pub(crate) const GEN_CONTAINERS: usize = 15;
-const GENERATIONS: usize = 16;
+pub(crate) const GEN_TRUSTED_TYPES: usize = 16;
+const GENERATIONS: usize = 17;
 
 impl Generations {
     pub(crate) fn get(&self, which: usize) -> u32 {
@@ -1014,11 +1016,12 @@ impl Generations {
         }
     }
     // …the buffer, made as the realm's bindings first view it: every generation 0, its cascade stale.
-    fn store(&mut self) -> v8::SharedRef<v8::BackingStore> {
+    fn store(&mut self, trusted_types: bool) -> v8::SharedRef<v8::BackingStore> {
         self.buffer
             .get_or_insert_with(|| {
                 let mut words = [0u32; GENERATIONS];
                 words[GEN_STYLE_STALE] = 1;
+                words[GEN_TRUSTED_TYPES] = trusted_types.into();
                 let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
                 v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared()
             })
@@ -1187,6 +1190,9 @@ pub(crate) struct RealmArena {
     // The line of its document each script the parser made begins on (html_parse.rs `OP_SCRIPT_LINE`), until it runs
     // (script.rs `scriptEnter`).
     pub(crate) script_lines: rustc_hash::FxHashMap<NodeId, u32>,
+    // Each script element's script text, where a policy of the isolate's has come to require Trusted Types — none kept
+    // before one does (trusted_types.rs).
+    pub(crate) script_texts: Option<rustc_hash::FxHashMap<NodeId, Vec<u16>>>,
     // …and each event handler content attribute's value, until its steps run (event_handlers.rs `inlineHandler`).
     pub(crate) handler_lines: rustc_hash::FxHashMap<NodeId, Vec<(String, u32)>>,
     // The URLs of the classic scripts its realms fetched whose errors are muted (HTML "muted errors": a response of
@@ -1408,6 +1414,10 @@ pub(crate) struct RealmState {
     pub(crate) sw_chains: crate::sw_request::Chains,
     // …and its own of its sheets' fetches (sheet_fetch.rs).
     pub(crate) sheet_fetches: crate::sheet_fetch::RealmSheets,
+    // …and what blocks its rendering (render_blocking.rs).
+    pub(crate) render_blocking: crate::render_blocking::RenderBlocking,
+    // …and what it has told of its paints (paint_timing.rs).
+    pub(crate) paint_timing: crate::paint_timing::PaintTiming,
     // …and the loads of its `<link>`s and `<style>`s (link_loads.rs).
     pub(crate) link_loads: crate::link_loads::LinkLoads,
     // Whether its document's load event is delayed — fired once nothing delays it — and, where it is, its container's
@@ -1416,6 +1426,8 @@ pub(crate) struct RealmState {
     // …and how many `javascript:` URLs its navigable was navigated to are to run still, a frame's holding its container's
     // document's load till they have (javascript_urls.rs `done_op`).
     pub(crate) javascript_due: u32,
+    // …and the `javascript:` URLs whose tasks are queued.
+    pub(crate) javascript_queued: Vec<crate::javascript_urls::Queued>,
     // …and the work it waits for that is a task of its own (load_gates.rs).
     pub(crate) load_gates: crate::load_gates::LoadGates,
     // …and the frames its global shows as its own properties (window_indices.rs).
@@ -1746,6 +1758,15 @@ impl RealmArena {
         }
         self
     }
+    // The realms it has seen, and has not dropped.
+    pub(crate) fn known_realms(&self) -> Vec<i32> {
+        std::iter::once(self.cur).chain(self.parked.keys().copied()).filter(|cid| !self.dropped.contains(cid)).collect()
+    }
+    // …every node of theirs `wanted`.
+    pub(crate) fn nodes_where(&self, wanted: impl Fn(&NodeData) -> bool) -> Vec<NodeId> {
+        let found = |(idx, slot): (usize, &Slot)| slot.data.as_ref().filter(|n| wanted(n)).map(|_| NodeId { idx: idx as u32, generation: slot.generation });
+        self.slots.iter().enumerate().filter_map(found).collect()
+    }
     // …for a realm it has seen, and has not dropped.
     pub(crate) fn enter_known(&mut self, cid: i32) -> Option<&mut RealmArena> {
         let known = (cid == self.cur || self.parked.contains_key(&cid)) && !self.dropped.contains(&cid);
@@ -1908,6 +1929,7 @@ impl RealmArena {
         self.forget_freed_made_sheets();
         self.forget_foreign_observations(Some(cid));
         self.forget_dead_focus_records();
+        self.trusted_types_over();
     }
     // How many nodes the realm an op works in has made and not freed.
     pub(crate) fn realm_node_count(&self) -> usize {
@@ -1953,6 +1975,9 @@ impl RealmArena {
         self.custom_validity.retain(|id, _| live(slots, id));
         self.temporal_edits.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
+        if let Some(texts) = &mut self.script_texts {
+            texts.retain(|id, _| live(slots, id));
+        }
         self.handler_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
@@ -2294,6 +2319,9 @@ impl RealmArena {
         if !self.script_lines.is_empty() {
             self.script_lines.remove(&id);
         }
+        if let Some(texts) = &mut self.script_texts {
+            texts.remove(&id);
+        }
         if !self.handler_lines.is_empty() {
             self.handler_lines.remove(&id);
         }
@@ -2458,6 +2486,8 @@ impl RealmArena {
         // speculative places its own, `parserBegins`, which the new parse takes before this runs)
         self.script_fetches = Default::default();
         self.script_lists.reset();
+        self.render_blocking = Default::default();
+        self.paint_timing = Default::default();
         // (…nor its module map: the new document's is its own)
         self.modules = Default::default();
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)
@@ -3576,6 +3606,9 @@ pub(crate) struct Dom {
     pub(crate) offscreen_canvas_state_template: Option<v8::Global<v8::FunctionTemplate>>,
     pub(crate) crypto_key_template: Option<v8::Global<v8::ObjectTemplate>>,
     pub(crate) blob_data_template: Option<v8::Global<v8::ObjectTemplate>>,
+    // …and that a TrustedScript is made from, with the last of them read as a string (trusted_types.rs).
+    pub(crate) trusted_script_template: Option<v8::Global<v8::ObjectTemplate>>,
+    pub(crate) trusted_script_reads: std::collections::VecDeque<Vec<u16>>,
     // The mouse pointer and the gesture it plays (pointer.rs), the driver's drag (drag_and_drop.rs), and the keyboard's
     // (keys.rs).
     pub(crate) mouse: crate::pointer::MousePointer,
@@ -3709,17 +3742,23 @@ impl Dom {
 // rusty_racer's istate! macro follows — and, like it, the borrow checker enforces
 // it: get_slot_mut borrows the scope, which every V8 call also needs.
 pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
-    // (…and what the arena's nodes weigh told V8 as it changes by a step: `RealmArena::external`)
+    // (…looked up once where there is no more to do, as nearly always: a call or two of this is in every op)
     match scope.get_slot_mut::<Dom>() {
         None => {
             scope.set_slot(Dom::default());
             crate::script::count_compilation_cache_clears(scope);
         }
+        // (…and what the arena's nodes weigh told V8 as it changes by a step: `RealmArena::external`)
         Some(d) if d.arena.external.abs() >= EXTERNAL_STEP => {
             let delta = std::mem::take(&mut d.arena.external);
             scope.adjust_amount_of_external_allocated_memory(delta);
         }
-        Some(_) => {}
+        Some(d) => {
+            let d = std::ptr::from_mut(d);
+            // SAFETY: `d` was borrowed of `scope` for `'s` just now, and nothing has touched `scope` since: the borrow the
+            // checker takes to last through the other arms too.
+            return unsafe { &mut *d };
+        }
     }
     scope
         .get_slot_mut::<Dom>()
@@ -4154,6 +4193,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::pointer::realm_gone(scope, context_id);
     let d = dom(scope);
     d.arena.realm_begins(context_id);
+    d.arena.trusted_types_over();
     d.arenas.remove(&context_id);
     // What the style engine parses — a property, a selector — is what a page's CSSOM may ask about before any style is
     // computed (an inline script runs before the first flush), so the switches that decide it are set first.
@@ -4361,13 +4401,16 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     let changes = dom(scope).arena.change_flags.store();
     view_word(scope, ns, "changeFlags", changes);
     // (…and the realm's generations, its own)
-    let generations = realm(scope, context_id).generations.store();
+    let arena = realm(scope, context_id);
+    let trusted_types = arena.script_texts.is_some();
+    let generations = arena.generations.store(trusted_types);
     let buffer = v8::ArrayBuffer::with_backing_store(scope, &generations);
     if let (Some(view), Some(key)) = (v8::Uint32Array::new(scope, buffer, 0, GENERATIONS), v8::String::new(scope, "generations")) {
         ns.set(scope, key.into(), view.into());
     }
     crate::change_on_blur::install(scope, ns);
     crate::character_data::install(scope, ns);
+    crate::trusted_types::install(scope, ns);
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
     crate::svg_timelines::install(scope, ns);

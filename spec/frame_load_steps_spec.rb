@@ -23,6 +23,30 @@ RSpec.describe "a frame's navigation steps" do
 
   before { session.visit 'http://www.example.com/' }
 
+  # A frame navigated by another realm's function — an attribute a frame's element, moved to the page, is set by its first
+  # document's `setAttribute` — holds the `load` of the document it is in, not that function's (Chrome 159 and Firefox 162,
+  # 2026-12-30: `outer inner page`).
+  it 'holds the load of the document its element is in, whichever realm navigates it' do
+    page = <<~HTML
+      <!doctype html><meta charset=utf-8><body><script>
+        var log = [];
+        addEventListener('load', () => log.push('page'));
+        const outer = document.body.appendChild(Object.assign(document.createElement('iframe'), {srcdoc: '<iframe id=i></iframe>'}));
+        outer.addEventListener('load', () => {
+          log.push('outer');
+          const inner = outer.contentDocument.getElementById('i');
+          document.body.append(inner);
+          inner.addEventListener('load', () => log.push('inner'));
+          inner.setAttribute('srcdoc', 'x');
+        });
+      </script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    session.visit '/'
+    session.evaluate_async_script('setTimeout(arguments[0], 300)')
+    expect(session.evaluate_script('log')).to eq(%w[outer inner page])
+  end
+
   # Each navigation's task asks the document while it still is the frame's, however many later ones superseded it (HTML
   # "navigate" asks, and only then looks whether it is still the ongoing one) — not as many as the engine happens to keep.
   it 'asks the document once for each of many navigations begun in one task' do

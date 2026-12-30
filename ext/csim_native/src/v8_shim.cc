@@ -178,13 +178,19 @@ extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* 
 // WebAssembly's too: csp.rs `csim_codegen_blocked`, which answers at once for an isolate no policy was ever seen in.)
 #include "v8-callbacks.h"
 #include "v8-debug.h"
+#include "v8-external.h"
 #include "v8-primitive.h"
 
 #include <cstdio>
 
-extern "C" bool csim_codegen_blocked(v8::Isolate* isolate, const v8::Context* context, const v8::Value* source, bool wasm);
+extern "C" bool csim_codegen_blocked(v8::Isolate* isolate, const v8::Context* context, const v8::Value* source, uint32_t kind);
+// (…trusted_types.rs: what marks an object as a TrustedScript's)
+extern "C" const uint8_t CSIM_TRUSTED_SCRIPT;
 
 namespace {
+// What is compiled (csp.rs): a string's text, a `Function`'s whose arguments are all TrustedScripts, a TrustedScript's, WebAssembly's.
+constexpr uint32_t kText = 0, kTrustedArguments = 1, kTrustedScript = 2, kWasm = 3;
+
 // Whether `source` names `import`: its characters read where they are (a flat string's in place; one built of pieces
 // flattened once, as compiling it would).
 bool names_import(v8::Isolate* isolate, v8::Local<v8::String> source) {
@@ -196,23 +202,44 @@ bool names_import(v8::Isolate* isolate, v8::Local<v8::String> source) {
   return std::u16string_view(reinterpret_cast<const char16_t*>(view.data16()), view.length()).find(u"import") != std::u16string_view::npos;
 }
 
-v8::ModifyCodeGenerationFromStringsResult generated_code(v8::Local<v8::Context> context, v8::Local<v8::Value> source, bool) {
+// The text of the TrustedScript `source` is, none for any other object: what an `eval` of one compiles.
+v8::Local<v8::Value> trusted_text(v8::Local<v8::Value> source) {
+  if (!source->IsObject() || source.As<v8::Object>()->InternalFieldCount() != 2) return {};
+  auto object = source.As<v8::Object>();
+  v8::Local<v8::Data> brand = object->GetInternalField(0);
+  if (!brand->IsValue() || !brand.As<v8::Value>()->IsExternal()) return {};
+  if (brand.As<v8::External>()->Value(v8::kExternalPointerTypeTagDefault) != &CSIM_TRUSTED_SCRIPT) return {};
+  return object->GetInternalField(1).As<v8::Value>();
+}
+
+// (…`code_like` where every argument of a `Function` is an object made of a template of code, a TrustedScript)
+v8::ModifyCodeGenerationFromStringsResult generated_code(v8::Local<v8::Context> context, v8::Local<v8::Value> source, bool code_like) {
   v8::Isolate* isolate = v8::Isolate::GetCurrent();
-  if (source->IsString() && csim_codegen_blocked(isolate, *context, *source, false)) return {false, {}};
-  if (!source->IsString()) return {true, {}};
-  v8::Local<v8::String> text = source.As<v8::String>();
-  if (!names_import(isolate, text)) return {true, {}};
+  v8::Local<v8::String> trusted;
+  if (!source->IsString()) {
+    v8::Local<v8::Value> text = trusted_text(source);
+    if (text.IsEmpty()) return {true, {}};
+    trusted = text.As<v8::String>();
+  }
+  v8::Local<v8::String> text = trusted.IsEmpty() ? source.As<v8::String>() : trusted;
+  if (csim_codegen_blocked(isolate, *context, *text, !trusted.IsEmpty() ? kTrustedScript : code_like ? kTrustedArguments : kText)) return {false, {}};
+  if (!names_import(isolate, text)) return {true, trusted};
   char maker[48];
   int length = std::snprintf(maker, sizeof maker, "\n//# csim-maker=%d", v8::StackTrace::CurrentScriptId(isolate));
   v8::Local<v8::String> tail;
-  if (!v8::String::NewFromOneByte(isolate, reinterpret_cast<const uint8_t*>(maker), v8::NewStringType::kNormal, length).ToLocal(&tail)) return {true, {}};
+  if (!v8::String::NewFromOneByte(isolate, reinterpret_cast<const uint8_t*>(maker), v8::NewStringType::kNormal, length).ToLocal(&tail)) return {true, trusted};
   return {true, v8::String::Concat(isolate, text, tail)};
 }
 
 bool wasm_code(v8::Local<v8::Context> context, v8::Local<v8::String> source) {
-  return !csim_codegen_blocked(v8::Isolate::GetCurrent(), *context, *source, true);
+  return !csim_codegen_blocked(v8::Isolate::GetCurrent(), *context, *source, kWasm);
 }
 }  // namespace
+
+// Have V8 take an object made of `source` as code (trusted_types.rs `trustedScriptObject`).
+extern "C" void csim_set_code_like(const v8::ObjectTemplate* source) {
+  local_of(source)->SetCodeLike();
+}
 
 // Key the code `context`'s scripts generate from strings by the script that makes it (`generated_code`): the isolate's
 // hook — set again per realm, the same one — and the context's flag that has V8 call it.

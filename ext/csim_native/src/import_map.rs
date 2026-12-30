@@ -109,11 +109,19 @@ pub(crate) struct Resolved {
     specifier: String,
     special: Option<bool>,
 }
+impl Resolved {
+    // Whether a rule of the key `key` is one its specifier resolves by.
+    fn resolved_by(&self, key: &str) -> bool {
+        key == self.specifier || (key.ends_with('/') && self.specifier.starts_with(key) && self.special != Some(false))
+    }
+}
 
 // "Merge existing and new import maps": the new map's scopes, its integrity and its top-level imports merged into the
 // existing map — an entry for a key the existing one already has ignored ("merge module specifier maps"), and so is one
-// that would change how a specifier already resolved resolves: a scoped rule whose scope covers a resolved record's base
-// URL and whose key is, or as a prefix covers, its specifier; a top-level rule whose key starts with a resolved specifier.
+// that would change how a specifier already resolved resolves: a rule whose key is, or as a prefix covers, the specifier of a
+// resolved record — a scoped rule's only where its scope covers the record's base URL.
+// (…of a top-level rule HTML's text asks "if specifier starts with record's specifier", which lets `pkg/` through after
+// `pkg/x` and takes `pkg/xy` out; Chrome 159 and Firefox 162 ask of it what the text does of a scoped one)
 pub(crate) fn merge(existing: &mut ImportMap, mut new: ImportMap, resolved: &[Resolved]) {
     fn merge_map(into: &mut SpecifierMap, from: SpecifierMap) {
         for (key, address) in from {
@@ -126,9 +134,7 @@ pub(crate) fn merge(existing: &mut ImportMap, mut new: ImportMap, resolved: &[Re
     for (prefix, imports) in &mut new.scopes {
         for record in resolved {
             if *prefix == record.base || (prefix.ends_with('/') && record.base.starts_with(prefix.as_str())) {
-                imports.retain(|(key, _)| {
-                    !(*key == record.specifier || (key.ends_with('/') && record.specifier.starts_with(key.as_str()) && record.special != Some(false)))
-                });
+                imports.retain(|(key, _)| !record.resolved_by(key));
             }
         }
     }
@@ -144,7 +150,7 @@ pub(crate) fn merge(existing: &mut ImportMap, mut new: ImportMap, resolved: &[Re
             existing.integrity.push((url, metadata));
         }
     }
-    new.imports.retain(|(key, _)| !resolved.iter().any(|record| key.starts_with(record.specifier.as_str())));
+    new.imports.retain(|(key, _)| !resolved.iter().any(|record| record.resolved_by(key)));
     merge_map(&mut existing.imports, new.imports);
 }
 
@@ -234,9 +240,9 @@ mod tests {
         let resolved = [bare, prefixed];
         merge(&mut map, parse(r#"{"imports": {"a": "/a2.js", "ab": "/ab.js", "b": "/b.js", "pkg/x.js": "/other.js"},
                                   "scopes": {"/app/": {"a": "/s.js", "pkg/": "/spkg/", "c": "/c.js"}, "/elsewhere/": {"a": "/e.js"}}}"#, base).unwrap(), &resolved);
-        // (…top-level keys starting with a resolved specifier ignored — `a` and `ab` alike — the rest kept)
+        // (…a top-level key that is a resolved specifier ignored, the rest kept)
         assert_eq!(url(&map, "a", "https://a.test/x.js"), None);
-        assert_eq!(url(&map, "ab", "https://a.test/x.js"), None);
+        assert_eq!(url(&map, "ab", "https://a.test/x.js").as_deref(), Some("https://a.test/ab.js"));
         assert_eq!(url(&map, "b", "https://a.test/x.js").as_deref(), Some("https://a.test/b.js"));
         assert_eq!(url(&map, "pkg/x.js", "https://a.test/x.js"), None);
         // (…a scope covering the resolved base: its rule for the specifier, and its prefix rule covering one, ignored)

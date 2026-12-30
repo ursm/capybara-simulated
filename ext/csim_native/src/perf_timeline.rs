@@ -13,6 +13,7 @@
 
 use crate::dom::{realm_id, utf16_arg};
 use crate::navigation_timing::{NavigationTiming, PERFORMANCE_TIMING_NAMES};
+use crate::paint_timing::PAINTS;
 
 // The entry types the timeline buffers and observers observe, as the bindings name them — a bit each, as an observer's
 // types are kept.
@@ -22,12 +23,18 @@ enum Kind {
     Measure = 2,
     Resource = 4,
     Navigation = 8,
+    Paint = 16,
 }
 
 impl Kind {
     // …each by its name, in alphabetical order: PerformanceObserver's supportedEntryTypes (§6.4).
-    const NAMED: [(&'static str, Kind); 4] =
-        [("mark", Kind::Mark), ("measure", Kind::Measure), ("navigation", Kind::Navigation), ("resource", Kind::Resource)];
+    const NAMED: [(&'static str, Kind); 5] = [
+        ("mark", Kind::Mark),
+        ("measure", Kind::Measure),
+        ("navigation", Kind::Navigation),
+        ("paint", Kind::Paint),
+        ("resource", Kind::Resource),
+    ];
     fn of(name: &str) -> Option<Kind> {
         Kind::NAMED.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
     }
@@ -51,7 +58,7 @@ struct Observer {
 }
 
 pub(crate) struct PerfTimeline {
-    // Marks and measures, as they were recorded.
+    // Marks and measures, and the document's paints, as they were recorded.
     entries: Vec<Entry>,
     primary: Vec<Entry>,
     secondary: Vec<Entry>,
@@ -124,6 +131,16 @@ impl PerfTimeline {
         self.next_serial += 1;
         self.next_serial
     }
+    // `paints` (paint_timing.rs) of its document at `at` buffered: their serials.
+    fn record_paints(&mut self, paints: u8, at: f64) -> Vec<u32> {
+        let made: Vec<&str> = PAINTS.iter().filter(|(_, paint)| paints & paint != 0).map(|&(name, _)| name).collect();
+        let record = |name: &str| {
+            let serial = self.next_serial();
+            self.entries.push(Entry { serial, kind: Kind::Paint, name: name.encode_utf16().collect(), start: at });
+            serial
+        };
+        made.into_iter().map(record).collect()
+    }
     // The registered observers of entries of `kind`.
     fn observing(&self, kind: Kind) -> Vec<u32> {
         self.observers.iter().filter(|o| o.types & kind as u8 != 0).map(|o| o.id).collect()
@@ -167,6 +184,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "perfOverflow", perf_overflow);
     crate::dom::register(scope, ns, "perfCopyOverflow", perf_copy_overflow);
     crate::dom::register(scope, ns, "perfNavigationQueued", perf_navigation_queued);
+    crate::dom::register(scope, ns, "perfPaints", perf_paints);
+    crate::dom::register(scope, ns, "perfPaint", perf_paint);
     crate::dom::register(scope, ns, "poCreate", po_create);
     crate::dom::register(scope, ns, "poForget", po_forget);
     crate::dom::register(scope, ns, "poObserve", po_observe);
@@ -261,8 +280,41 @@ fn perf_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         _ => None,
     };
     let name = Some(args.get(1)).filter(|n| n.is_string()).map(|n| utf16_arg(scope, n));
+    if kind.is_none_or(|k| k == Kind::Paint) && name.as_ref().is_none_or(|name| PAINTS.iter().any(|(n, _)| n.encode_utf16().eq(name.iter().copied()))) {
+        ask_for_paints(scope);
+    }
     let found = timeline(scope).filtered(kind, name.as_deref());
     rv.set(serials(scope, found));
+}
+
+// The calling realm's document's paints asked for (paint_timing.rs `ask`), those there have been recorded.
+fn ask_for_paints(scope: &mut v8::PinScope<'_, '_>) {
+    let cid = realm_id(scope);
+    for (paint, at) in crate::paint_timing::ask(scope, cid) {
+        timeline(scope).record_paints(paint, at);
+    }
+}
+// __dom.perfPaints() -> `[tasks, paints, serial…, observer…]`: what the rendering update that ends first painted of the calling
+// realm's document ("mark paint timing": paint_timing.rs) recorded — how many, and their serials — with the observers they go to,
+// and the task that calls those back (`perfRecord`'s 2) where the bindings are to queue it.
+fn perf_paints(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let (paints, at) = crate::paint_timing::mark(scope, cid);
+    let t = timeline(scope);
+    let recorded = t.record_paints(paints, at);
+    let observers = if recorded.is_empty() { Vec::new() } else { t.observing(Kind::Paint) };
+    let tasks = if observers.is_empty() { 0 } else { t.queue_observer_task() };
+    rv.set(serials(scope, [tasks, recorded.len() as u32].into_iter().chain(recorded).chain(observers)));
+}
+// __dom.perfPaint(serial) -> `[name, time, navigationId, id]` of the paint recorded under `serial`, null for one that is no paint.
+fn perf_paint(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let serial = args.get(0).uint32_value(scope).unwrap_or(0);
+    let t = timeline(scope);
+    let Some((name, start)) = t.entries.iter().find(|e| e.kind == Kind::Paint && e.serial == serial).map(|e| (e.name.clone(), e.start)) else { return rv.set_null() };
+    let (navigation, id) = (t.navigation_id(), t.generate_id());
+    let name = crate::dom::utf16_value(scope, &name);
+    let numbers = [start, navigation as f64, id as f64].map(|v| v8::Number::new(scope, v).into());
+    rv.set(v8::Array::new_with_elements(scope, &[&[name][..], &numbers].concat()).into());
 }
 
 // The PerformanceTiming attribute named `name`, by its place (User Timing §3.2).
@@ -300,10 +352,10 @@ fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, mark: v8::Local<'_, v8::Valu
 }
 
 // __dom.perfEntryTypes(inWindow) -> the entry types the timeline supports, by name (`Kind::NAMED`): a worker's no
-// navigation's, whose interface it has none of.
+// navigation's or paint's, whose interfaces it has none of.
 fn perf_entry_types(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let in_window = args.get(0).is_true();
-    let names: Vec<v8::Local<v8::Value>> = Kind::NAMED.iter().filter(|(_, k)| in_window || *k != Kind::Navigation).filter_map(|(n, _)| v8::String::new(scope, n)).map(Into::into).collect();
+    let names: Vec<v8::Local<v8::Value>> = Kind::NAMED.iter().filter(|(_, k)| in_window || !matches!(k, Kind::Navigation | Kind::Paint)).filter_map(|(n, _)| v8::String::new(scope, n)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &names).into());
 }
 
@@ -460,6 +512,9 @@ fn po_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     let replace = args.get(2).is_true();
     let buffered = Some(args.get(3)).filter(|b| b.is_string()).and_then(|b| Kind::of(&b.to_rust_string_lossy(scope)));
+    if types & Kind::Paint as u8 != 0 {
+        ask_for_paints(scope);
+    }
     let t = timeline(scope);
     if *t.observer_types.entry(id).or_insert(replace) != replace {
         return rv.set_null();

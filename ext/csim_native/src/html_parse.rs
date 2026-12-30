@@ -563,6 +563,11 @@ struct Parse {
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
     // …and the `<link>`s and `<style>`s its last batch inserted, whose sheets and preloads `htmlSheetsInserted` begins.
     sheet_owners: Vec<crate::dom::NodeId>,
+    // …whether that batch is of a parse that had not come to its body — a script may have made one — the `<body>` or `<frameset>` it
+    // has inserted, and the script it stopped at.
+    before_body: bool,
+    body: Option<crate::dom::NodeId>,
+    stopped_at: Option<crate::dom::NodeId>,
     // The pending parsing-blocking script (HTML "An end tag whose tag name is 'script'" in the text insertion mode): a
     // script prepared at its end tag that was not ready to run there — an external one, whose fetch is under way; an
     // inline one a style sheet blocks — by the number of what was prepared (script_lists.rs `Prepared`). Until it has run
@@ -600,6 +605,9 @@ impl Parse {
             held: Vec::new(),
             pending: None,
             sheet_owners: Vec::new(),
+            before_body: false,
+            body: None,
+            stopped_at: None,
             pending_script: None,
             waited: false,
             resuming: false,
@@ -1039,8 +1047,12 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
         let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::sheet_owners::is_sheet_owner)).collect();
+        let body = live.inserted.iter().chain(&live.reused).copied().find(|e| arena.get(*e).is_some_and(|n| (n.is_html_named("body") || n.is_html_named("frameset")) && n.parent == arena.first_element_child(document)));
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.sheet_owners = sheet_owners;
+            p.before_body = p.body.is_none();
+            p.body = p.body.or(body);
+            p.stopped_at = usize::try_from(status).ok().and_then(|handle| p.handles.get(handle).copied().flatten());
         }
         let counts = [status, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
         let tops: Vec<crate::dom::NodeId> = connect.into_iter().chain(images).chain(live.reused).chain(stepped).collect();
@@ -1060,15 +1072,21 @@ fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let id = parse_id(scope, &args);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope);
-    let owners = parses(scope).live.get_mut(&id).map(|p| std::mem::take(&mut p.sheet_owners)).unwrap_or_default();
+    let (owners, before_body, body) = parses(scope).live.get_mut(&id).map_or((Vec::new(), false, None), |p| (std::mem::take(&mut p.sheet_owners), p.before_body, p.body));
     if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
         state.script_lists.sheets_parsed = true;
     }
     for el in owners {
         let Ok(blocks) = crate::sheet_feed::blocks_scripts(scope, cid, host, el) else { return };
+        let arena = crate::dom::realm(scope, cid);
+        let ahead_of_body = before_body && body.is_none_or(|body| !arena.shadow_including_inclusive_ancestor(body, el));
         if blocks {
-            crate::script_lists::sheet_begins(crate::dom::realm(scope, cid), cid, el);
+            crate::script_lists::sheet_begins(arena, cid, el);
         }
+        if ahead_of_body {
+            arena.sheet_owner_parsed(cid, el, blocks);
+        }
+        crate::render_blocking::process_expect(scope, cid, el, ahead_of_body);
         if crate::link_loads::preload_inserted(scope, cid, host, el).is_err() {
             return;
         }
@@ -1089,6 +1107,9 @@ fn html_script_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let id = parse_id(scope, &args);
     let prepared = args.get(1).uint32_value(scope).unwrap_or(0);
     parser_op(scope, Some(id), &mut rv, &[], |scope, _| {
+        if let Some((realm, stopped_at)) = parses(scope).live.get(&id).map(|p| (p.realm, p.stopped_at)) {
+            crate::dom::realm(scope, realm).settle_expects(realm, stopped_at);
+        }
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.pending_over(prepared);
             let mut rest = Vec::new();
@@ -1121,9 +1142,14 @@ fn html_script_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         if prepared == 0 {
             return;
         }
-        let (realm, nested) = (p.realm, !p.set_aside.is_empty());
-        let ready = crate::script_lists::prepared_ready(crate::dom::realm(scope, realm), realm, prepared, nested);
+        let (realm, nested, doc, script) = (p.realm, !p.set_aside.is_empty(), p.doc, p.stopped_at);
+        let arena = crate::dom::realm(scope, realm);
+        let ready = crate::script_lists::prepared_ready(arena, realm, prepared, nested);
         if !ready {
+            // (…which blocks rendering whatever its `blocking` says: HTML "implicitly potentially render-blocking")
+            if let Some(el) = script.filter(|_| arena.allows_render_blocking(doc)) {
+                arena.block_rendering(realm, el, true);
+            }
             if let Some(p) = parses(scope).live.get_mut(&id) {
                 p.pending_script = Some(prepared);
             }
@@ -1736,12 +1762,18 @@ impl<'s> Build<'s> {
         // (…once, as the parser first inserts it: one it moves later may be preparable again, `leave_preparable`)
         if script && n.script_flags & crate::script::SCRIPT_NOT_FORCE_ASYNC == 0 {
             if let Some(n) = arena.get_mut_quietly(node) {
-                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
+                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | crate::script::SCRIPT_OWN_TEXT | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
             }
         }
     }
-    // Text into `parent` before `before` (none: last): into the text node there before it, where there is one.
+    // Text into `parent` before `before` (none: last): into the text node there before it, where there is one — a script's
+    // script text with it (trusted_types.rs).
     fn text(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
+        self.put_text(scope, parent, text, before);
+        let standins = &self.standins;
+        crate::dom::realm(scope, self.cid).parser_wrote(parent, || standins.units(text));
+    }
+    fn put_text(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
         let arena = crate::dom::realm(scope, self.cid);
         let prev = match before {
             Some(b) => arena.sibling(b, -1),
@@ -1914,6 +1946,11 @@ impl<'s> Build<'s> {
                 OP_APPEND => {
                     let (parent, child) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
                     self.insert(scope, parent, child, None);
+                    // (…a CDATA section a script's text too)
+                    let arena = crate::dom::realm(scope, self.cid);
+                    if let Some(section) = arena.get(child).filter(|n| n.cdata).map(|n| n.data.clone()) {
+                        arena.parser_wrote(parent, || section);
+                    }
                 }
                 OP_APPEND_TEXT => {
                     let (parent, text) = (self.node(int(ops.next())?)?, string(ops.next())?);

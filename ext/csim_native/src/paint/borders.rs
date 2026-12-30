@@ -206,11 +206,20 @@ fn border_color(s: &ComputedValues, color: &style::values::computed::Color, styl
     if engraved && !of_table && color.is_currentcolor() { Color::rgba([238; 3], 1.0) } else { Color::of(s.resolve_color(color)) }
 }
 
-pub(super) fn has_borders(s: &ComputedValues) -> bool {
+pub(crate) fn has_borders(s: &ComputedValues) -> bool {
     crate::walk::used_borders(s).iter().any(|&w| w > 0.0) || has_border_image(s)
 }
 fn has_border_image(s: &ComputedValues) -> bool {
     !matches!(s.get_border().border_image_source, CssImage::None)
+}
+// …whose used `border-image-width` some side of has.
+pub(crate) fn has_image_width(s: &ComputedValues) -> bool {
+    let (border, width) = (crate::walk::used_borders(s), &s.get_border().border_image_width);
+    [&width.0, &width.1, &width.2, &width.3].into_iter().zip(border).any(|(width, border)| match width {
+        GenericBorderImageSideWidth::Number(n) => n.0 > 0.0 && border > 0.0,
+        GenericBorderImageSideWidth::LengthPercentage(v) => v.0.to_length().is_none_or(|v| v.px() > 0.0),
+        GenericBorderImageSideWidth::Auto => true,
+    })
 }
 // How far past the border box each side of the border image reaches (`border-image-outset`), its borders as wide as `border`.
 fn image_outset(s: &ComputedValues, border: [f64; 4]) -> [f64; 4] {
@@ -436,7 +445,7 @@ impl Painter<'_> {
     }
 }
 // How wide the outline of a box of style `s` is, 0 for none; and how far past its border box it reaches.
-fn outline_width(s: &ComputedValues) -> f64 {
+pub(crate) fn outline_width(s: &ComputedValues) -> f64 {
     let o = s.get_outline();
     if o.outline_style.none_or_hidden() { 0.0 } else { o.outline_width.0.to_f64_px() }
 }

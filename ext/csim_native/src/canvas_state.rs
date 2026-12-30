@@ -528,7 +528,11 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     wrap(scope, obj, settings, size, opaque);
     if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(3)) {
         let context = v8::Weak::new(scope, obj);
-        crate::dom::dom(scope).arena.canvas_contexts.insert(canvas, context);
+        let arena = &mut crate::dom::dom(scope).arena;
+        arena.canvas_contexts.insert(canvas, context);
+        if let Some(state) = arena.get(canvas).map(|n| n.realm).and_then(|cid| arena.realm_state_mut(cid)) {
+            state.paint_timing.look_again();
+        }
     }
 }
 // …an object of the template's branded and made the wrapper of a fresh handle of `settings` in the default state, over a

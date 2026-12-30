@@ -435,22 +435,22 @@ module WptRunner
     "HTTP/1.1 #{status} \r\n#{fields.map {|name, value| "#{name}: #{value}\r\n" }.join}\r\n".b << body.b
   end
 
+  # Whether `host` is one the tests are served at.
+  def served_host?(host)
+    ['www.example.com', SUB_HOST, SUB_ALT_HOST].any? {|root| host == root || host.end_with?(".#{root}") }
+  end
+
   # wptserve's `header(name,value[,append])` pipe: a response header set. (…a `\,` in its value a comma, as wptserve's pipe
-  # parser unescapes it; a trailing `,True`/`,False` on Set-Cookie, the only corpus header that appends, the APPEND flag,
-  # accumulated as an Array store_set_cookies handles: cors-cookies / credentials/cookies)
+  # parser unescapes it; a line folded — obs-fold — joined with a space, as an HTTP client reads it; a trailing `,True`/`,False` the APPEND flag, a field more kept as an Array of its fields)
   def pipe_header(headers, args)
     name, _, rest = args.partition(',')
     name = name.strip.downcase
     return if name.empty?
 
-    rest = rest.gsub(/\\(.)/, '\\1')
-    if name == 'set-cookie'
-      rest = rest[0...rest.rindex(',')] if rest =~ /,\s*(?:True|False)\s*\z/
-      headers[name] = Array(headers[name]) + [rest.strip]
-    else
-      # (…of HTTP whitespace alone: a vertical tab or a form feed reaches the header's parser, header-parsing-failures)
-      headers[name] = rest.gsub(/\A[ \t]+|[ \t]+\z/, '')
-    end
+    append = rest.slice!(/(?<!\\),\s*(True|False)\s*\z/) && $1 == 'True'
+    # (…of HTTP whitespace alone: a vertical tab or a form feed reaches the header's parser, header-parsing-failures)
+    value = rest.gsub(/\\(.)/, '\\1').gsub(/\r?\n[ \t]+/, ' ').gsub(/\A[ \t]+|[ \t]+\z/, '')
+    headers[name] = append && headers.key?(name) || name == 'set-cookie' ? Array(headers[name]) + [value] : value
   end
 
   # Collapse an ordered list of [name, value] response-header pairs into Rack's
@@ -1117,8 +1117,9 @@ module WptRunner
         file = File.expand_path(File.join(WptRunner::ROOT, Rack::Utils.unescape_path(path)))
         # wptserve answers a directory request (e.g. GET `/`) with a 200 HTML listing;
         # Document.currentScript's xhr-test gates on status === 200, and responsetype's
-        # DONE cases assert the body is non-empty — so serve a minimal non-empty listing.
-        if (file == WptRunner::ROOT || file.start_with?(WptRunner::ROOT + '/')) && File.directory?(file)
+        # DONE cases assert the body is non-empty — so serve a minimal non-empty listing. (…of its own hosts: one no
+        # server has, `https://example.test/`, is no listing for a <script> to choke on)
+        if WptRunner.served_host?(req.host) && (file == WptRunner::ROOT || file.start_with?(WptRunner::ROOT + '/')) && File.directory?(file)
           next [200, {'content-type' => 'text/html'}, ["<!doctype html>\n<title>Directory listing</title>\n"]]
         end
         unless file.start_with?(WptRunner::ROOT + '/') && File.file?(file)

@@ -154,7 +154,7 @@ struct ImportFlight {
 // servers took; whether one failed. In a document of mode `quirks`; none `made`, a CSSOM rule's or an
 // `<?xml-stylesheet?>`'s, handed over at once.
 pub(crate) struct ImportTree {
-    made: Option<(u32, u32)>,
+    owner: Option<(NodeId, (u32, u32))>,
     quirks: bool,
     under_way: Vec<Import>,
     due_at: f64,
@@ -336,7 +336,7 @@ pub(crate) fn imports_forget(arena: &mut crate::dom::RealmArena, cid: i32, el: N
 // (sheet_feed.rs `imports_due`).
 pub(crate) fn imports_due(arena: &mut crate::dom::RealmArena, cid: i32, el: NodeId, made: (u32, u32)) -> f64 {
     let clock = arena.event_loop.now();
-    let Some(tree) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.trees.get(&el)).filter(|t| t.made == Some(made)) else { return -1.0 };
+    let Some(tree) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.trees.get(&el)).filter(|t| t.owner.is_some_and(|(_, of)| of == made)) else { return -1.0 };
     whole_ms_until(clock, tree.due_at)
 }
 // Whether the `<link>` `el`'s fetch of `url` begun as it was connected, its request `plan`, is in as its load task runs —
@@ -1016,7 +1016,7 @@ pub(crate) fn resolve_imports(
     let arena = realm(scope, cid);
     let quirks = arena.document_mode(doc).0;
     let now_at = crate::script_fetch::began_at(arena, cid, false);
-    let mut tree = ImportTree { made: owner.map(|(_, made)| made), quirks, under_way: Vec::new(), due_at: now_at, failed: false };
+    let mut tree = ImportTree { owner, quirks, under_way: Vec::new(), due_at: now_at, failed: false };
     let imports = waiting.into_iter().map(|(url, referrer)| Import { url, referrer, key: None, env: environment.clone(), depth: 0, since: now_at, refused: false }).collect();
     let Some((el, _)) = owner else {
         return hand_over(scope, cid, host, imports, false, &mut tree);
@@ -1031,7 +1031,7 @@ pub(crate) fn resolve_imports(
 // in `tree`'s `under_way` for its load task: the ones it lands (`landing`) handed over, their own begun and left.
 fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, imports: Vec<Import>, landing: bool, tree: &mut ImportTree) -> Result<(), Terminated> {
     type Request = (String, Option<String>);
-    let owned = tree.made.is_some();
+    let owned = tree.owner.is_some();
     let controlled = call(scope, host, H_CONTROLLER, &[])?.is_some_and(|c| v8::Local::new(scope, c).uint32_value(scope).unwrap_or(0) != 0);
     let mut fetched: HashMap<Request, (String, bool, String, f64)> = HashMap::new();
     let mut pending = imports;
@@ -1056,7 +1056,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                     let started = now(scope, host)? - (realm(scope, cid).event_loop.now() - import.since);
                     let sheet = fetch(scope, cid, host, None, &import.url, import.env.as_deref(), import.referrer.as_deref())?;
                     if tells_of_fetches(realm(scope, cid), cid, import.referrer.as_deref()) {
-                        file_import(scope, host, &import.url, started, &sheet)?;
+                        file_import(scope, host, tree.owner.map(|(el, _)| el), &import.url, started, &sheet)?;
                     }
                     sheet
                 };
@@ -1160,7 +1160,7 @@ fn import_preload_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Loca
 // as the memory cache makes it (resource_timing.rs `filed_once`) — none for a sheet no network, service worker or
 // scheme's own processor answered (a preload's) — its facts the response's, a worker's answer's, or a body the asset
 // cache kept no facts of.
-fn file_import(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, url: &str, started: f64, sheet: &Sheet) -> Result<(), Terminated> {
+fn file_import(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, owner: Option<NodeId>, url: &str, started: f64, sheet: &Sheet) -> Result<(), Terminated> {
     use crate::fetch_rules::{fetch_route, ROUTE_BLOB, ROUTE_DATA};
     if !sheet.network && sheet.answer.is_none() && !matches!(fetch_route(url, 0, ""), ROUTE_DATA | ROUTE_BLOB) {
         return Ok(());
@@ -1174,6 +1174,10 @@ fn file_import(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functio
     set(scope, "name", name);
     let kind = v8::Integer::new_from_unsigned(scope, J_SHEET).into();
     set(scope, "kind", kind);
+    if let Some(owner) = owner {
+        let owner = v8::Number::new(scope, owner.to_f64()).into();
+        set(scope, "owner", owner);
+    }
     let start = v8::Number::new(scope, started).into();
     set(scope, "startTime", start);
     let worker = WorkerLeg::value(scope, sheet.leg);

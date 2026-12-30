@@ -90,6 +90,16 @@ impl Landings {
         let id = self.landing.iter().find(|(_, l)| matches!(l.lands, Lands::Link { el: of, .. } | Lands::Entry(of) if of == el)).map(|(&id, _)| id);
         id.and_then(|id| self.take(id))
     }
+    // …what the `<link>` `from` fetched left to `to`.
+    pub(crate) fn link_passed(&mut self, from: NodeId, to: NodeId) {
+        for landing in self.landing.values_mut() {
+            if let Lands::Link { el, .. } = &mut landing.lands {
+                if *el == from {
+                    *el = to;
+                }
+            }
+        }
+    }
     // The element `el` freed: it waits for nothing.
     pub(crate) fn forget(&mut self, el: NodeId) {
         self.waits.remove(&el);

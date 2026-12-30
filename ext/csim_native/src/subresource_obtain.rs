@@ -579,6 +579,17 @@ pub(crate) fn landing_dropped(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: No
         realm(scope, cid).link_timings.remove(&el);
     }
 }
+// …a link's prefetch, `from`'s, left to the link `to`, which waits for it too: its landing, or a service worker's answer.
+pub(crate) fn prefetch_passed(arena: &mut crate::dom::RealmArena, from: NodeId, to: NodeId) {
+    arena.landings.link_passed(from, to);
+    for request in arena.obtains.values_mut().filter(|r| r.el == Some(from) && crate::subresource_plan::prefetch(r.plan)) {
+        request.el = Some(to);
+    }
+}
+// …over: the `load` of each link that waited for it, or its `error` — none of one disconnected since.
+fn prefetch_events(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, ok: bool) -> Result<(), Terminated> {
+    crate::link_loads::prefetch_over(scope, cid, el).into_iter().try_for_each(|el| link_event(scope, host, el, ok))
+}
 // A task's data, `[value, host]`.
 fn with_host<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'_, v8::Value>) -> Option<(v8::Local<'s, v8::Value>, v8::Local<'s, v8::Function>)> {
     let data = v8::Local::<v8::Array>::try_from(data).ok()?;
@@ -610,9 +621,8 @@ fn landed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
             }
             Ok(())
         }
-        // (…none of one disconnected since)
-        Lands::Link { el, ok } if crate::dom::dom(scope).arena.is_connected(el) => link_event(scope, host, el, ok),
-        Lands::Link { .. } | Lands::Entry(_) => Ok(()),
+        Lands::Link { el, ok } => prefetch_events(scope, cid, host, el, ok),
+        Lands::Entry(_) => Ok(()),
         Lands::Preload { id, slot, ok, .. } => preload_landed(scope, host, id, slot, ok),
     };
 }
@@ -1134,7 +1144,7 @@ fn link_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::F
 fn prefetch_answered(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answer: Option<v8::Local<'_, v8::Object>>, redirected: bool) -> Result<(), Terminated> {
     let ok = prefetch_verdict(scope, host, r, answer, redirected)?;
     match (r.el, ok) {
-        (Some(el), Some(ok)) => link_event(scope, host, el, ok),
+        (Some(el), Some(ok)) => prefetch_events(scope, r.cid, host, el, ok),
         _ => Ok(()),
     }
 }

@@ -524,7 +524,7 @@ impl RealmArena {
     fn renders_owed(&self) -> bool {
         let mut owed = false;
         self.each_event_loop_realm(|r| {
-            owed |= !self.rendering_suppressed(r)
+            owed |= !self.rendering_held(r)
                 && (self.realm_state(r).is_some_and(|s| {
                     !s.timers.frames.is_empty()
                         || s.timers.focus_fixup_owed
@@ -1318,16 +1318,16 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
 
 // Whether realm `realm` has asked for a rendering update: an animation frame callback, an observation, the focus fixup or a
 // scroll event owed at it (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`, scroll_events.rs), a CSS image owed its fetch
-// there (rendered.rs `CssImages::owed`), an autofocus candidate a flush is owed for, a frame lazy loading put off and no update
+// there (rendered.rs `CssImages::owed`), a look for the paints the page asks for (paint_timing.rs), an autofocus candidate a flush is owed for, a frame lazy loading put off and no update
 // has looked at, or a view transition its capture or its end — none while one has its document's rendering suppressed.
 fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
-    if arena.rendering_suppressed(realm) {
+    if arena.rendering_held(realm) {
         return false;
     }
     let own = arena.realm_state(realm).is_some_and(|st| {
         st.view_transition.as_ref().is_some_and(|t| t.owes_frame) || !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.timers.canvases_owed.is_empty() || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
     });
-    own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm) || arena.lazy_frames_unseen(realm)
+    own || crate::paint_timing::look_owed(arena, realm) || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm) || arena.lazy_frames_unseen(realm)
 }
 
 // __dom.nextTimerDelay() -> the time, on its clock, to the next work the calling realm's event loop has due — 0 for a
@@ -1663,8 +1663,9 @@ const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the anima
 const RENDER_CANVASES: u8 = 17; // what an OffscreenCanvas drew pushed to the `<canvas>` that shows it
 const RENDER_VIEW_TRANSITION: u8 = 18; // "perform pending transition operations"
 const RENDER_POINTER: u8 = 19; // the look at what is under a pointer that stays, on the layout before the update's own
+const RENDER_PAINT: u8 = 20; // "mark paint timing"
 const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
-const RENDER_ORDER: [u8; 18] = [
+const RENDER_ORDER: [u8; 19] = [
     RENDER_REVEAL,
     // (…as Chrome has it, ahead of the scroll events and the animation frame callbacks: what those change is the next update's)
     RENDER_POINTER,
@@ -1691,6 +1692,7 @@ const RENDER_ORDER: [u8; 18] = [
     RENDER_VIEW_TRANSITION,
     RENDER_INTERSECTION,
     RENDER_MUTATIONS,
+    RENDER_PAINT,
 ];
 
 // A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and where it
@@ -1759,6 +1761,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
                 && (lifecycle.ready != crate::document_lifecycle::READY_LOADING || arena.body_element(doc).is_some())
                 && arena.get(doc).is_some_and(|n| n.state & crate::dom::STATE_HIDDEN == 0)
         }),
+        RENDER_PAINT => crate::paint_timing::update_due(scope, realm),
         _ => true,
     }
 }
@@ -1799,7 +1802,7 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
     if dom(scope).arena.event_loop.renders.last().is_some_and(|u| !u.stepping) {
         // (…but one whose "rendering is suppressed for view transitions")
         let mut realms = dom(scope).arena.agent_realms();
-        realms.retain(|&realm| !dom(scope).arena.rendering_suppressed(realm));
+        realms.retain(|&realm| !dom(scope).arena.rendering_held(realm));
         set_in_update(scope, &realms, true);
         if let Some(update) = dom(scope).arena.event_loop.renders.last_mut() {
             update.realms = realms;
@@ -1826,7 +1829,12 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
             if step == RENDER_REVEAL
                 && let Some(doc) = dom(scope).arena.realm_document(realm)
             {
-                dom(scope).arena.document_states.lifecycle_mut(doc).revealed = true;
+                let arena = &mut dom(scope).arena;
+                arena.document_states.lifecycle_mut(doc).revealed = true;
+                let at = crate::agent_clock::perf_now(dom(scope), realm);
+                if let Some(state) = dom(scope).arena.realm_state_mut(realm) {
+                    state.paint_timing.first_rendered = Some(at);
+                }
             }
             return rv.set_int32(realm * RENDER_STEPS + i32::from(step));
         }
@@ -1883,7 +1891,7 @@ fn update_owed_at(scope: &mut v8::PinScope<'_, '_>, opportunity: f64, animations
         return None;
     }
     let mut realms = dom(scope).arena.event_loop_realms().into_iter();
-    let restyles = |d: &crate::dom::Dom, realm: i32| !d.arena.rendering_suppressed(realm) && d.styles.get(&realm).is_some_and(|engine| engine.changed_since_styled(&d.arena));
+    let restyles = |d: &crate::dom::Dom, realm: i32| !d.arena.rendering_held(realm) && d.styles.get(&realm).is_some_and(|engine| engine.changed_since_styled(&d.arena));
     if realms.any(|realm| restyles(dom(scope), realm)) {
         return Some(opportunity);
     }
@@ -1920,7 +1928,7 @@ fn step_look_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
     let arena = &dom(scope).arena;
     let at = arena.event_loop.clock.max(arena.event_loop.next_frame());
-    let owed = at <= limit && arena.event_loop_realms().into_iter().any(|realm| !arena.rendering_suppressed(realm) && look_owed(arena, realm));
+    let owed = at <= limit && arena.event_loop_realms().into_iter().any(|realm| !arena.rendering_held(realm) && look_owed(arena, realm));
     if owed {
         move_clock(scope, at);
     }
