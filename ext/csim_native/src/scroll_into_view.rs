@@ -16,7 +16,7 @@ use crate::layout::CLIP_SCROLLS;
 use crate::keys::{SCROLL_ACROSS, SCROLL_FORWARD, SCROLL_LINE, SCROLL_PAGE};
 use crate::scroll_boxes::{relative_move, scroll_holder, scroll_move, user_scrolls};
 use crate::scroll_snap::{snapped, Aim};
-use crate::walk_ops::lay_out_realm;
+use crate::walk_ops::{lay_out_for, lay_out_realm};
 
 // Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
 #[derive(Clone, Copy, PartialEq)]
@@ -184,7 +184,7 @@ fn if_needed_plan(arena: &mut RealmArena, id: NodeId, nearest: bool) -> Vec<(Nod
 // The scrollport `p` aligns against, `[x, y, w, h]` in viewport coordinates: the viewport for the root, else its PADDING
 // box — borders neither scroll nor count toward the span (Chrome aligns `end` against `top + clientHeight`) — where the
 // page's scrolling put it, untransformed, as the clip is and as its client box is.
-fn scrollport(arena: &RealmArena, p: NodeId, is_root: bool) -> Option<[f64; 4]> {
+pub(crate) fn scrollport(arena: &RealmArena, p: NodeId, is_root: bool) -> Option<[f64; 4]> {
     if is_root {
         let [w, h] = arena.viewport;
         return Some([0.0, 0.0, w, h]);
@@ -339,7 +339,7 @@ enum DriverScroll {
 // body); `id`'s own for any other element, as a real driver's `body.scrollTo()` in standards mode moves the body alone —
 // the bottom the far end of its range, where `scroll_to(:bottom)` goes.
 fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: DriverScroll) {
-    if lay_out_realm(scope, cid).is_err() {
+    if lay_out_for(scope, cid, id).is_err() {
         return;
     }
     let doc = crate::dom::node_document(scope, id);
@@ -395,9 +395,11 @@ fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, moves: Vec<(NodeId, [f64; 2]
 // associated with the element is not same origin with the Document associated with the scrolling box, terminate these
 // steps"): each with the box where it then is in the last one's viewport (`frame_plan`).
 // …And nothing scrolled for an element in contents its page skips — a `hidden=until-found`'s, a closed `<details>`' — which
-// are measured but not shown (Chrome, Firefox): a fragment navigation reveals its target first (document_scroll.rs).
+// are measured but not shown (Chrome, Firefox): a fragment navigation reveals its target first (document_scroll.rs). What
+// waited in them to be moved is, as by a read there (`lay_out_for`; Chrome 159, and Firefox 162 in contents far away alone,
+// which snaps a closed `<details>`' as it opens).
 pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, block: Align, inline: Align) {
-    if lay_out_realm(scope, cid).is_err() {
+    if lay_out_for(scope, cid, id).is_err() {
         return;
     }
     let arena = realm(scope, cid);
@@ -441,7 +443,7 @@ fn textarea_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Opt
     arena.get(id).filter(|n| n.is_html_named("textarea"))?;
     let (selection, _) = arena.text_selection(id);
     let offset = (selection.start == selection.end).then_some(selection.end)?;
-    if lay_out_realm(scope, cid).is_err() || Skipped::default().node(realm(scope, cid), id) {
+    if lay_out_for(scope, cid, id).is_err() || Skipped::default().node(realm(scope, cid), id) {
         return None;
     }
     caret_in(scope, cid, id, id, offset)
@@ -525,7 +527,7 @@ fn scroll_if_needed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set_bool(scroll_if_needed(scope, cid, id, args.get(1).is_true()));
 }
 pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, nearest: bool) -> bool {
-    if lay_out_realm(scope, cid).is_err() {
+    if lay_out_for(scope, cid, id).is_err() {
         return false;
     }
     let plan = planned(scope, cid, |arena| if_needed_plan(arena, id, nearest));
@@ -768,7 +770,7 @@ fn show_carets_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     realms.sort_unstable();
     realms.dedup();
     for cid in realms {
-        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        if lay_out_realm(scope, cid).is_err() {
             return;
         }
     }

@@ -1710,6 +1710,9 @@ pub(crate) struct RealmState {
     pub(crate) vertical_seen: std::cell::Cell<bool>,
     // …and whether any style text of the realm's has named `scroll-snap-type`, a sheet's apart (`snaps_named`).
     pub(crate) snap_seen: std::cell::Cell<bool>,
+    // …and whether any element of its document has been styled with one: a scroll container each layout may bring back to where
+    // it snaps, which a rendering update lays out for (observations.rs `POST_LAYOUT`).
+    pub(crate) snap_styled: std::cell::Cell<bool>,
     // …and whether any INLINE box it has read is sticky, which has no record to say so of (geometry.rs `sticky_box`).
     pub(crate) sticky_inline_seen: std::cell::Cell<bool>,
     // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
@@ -1746,6 +1749,8 @@ pub(crate) struct RealmState {
     pub(crate) scroll_snaps: crate::scroll_snap::ScrollSnaps,
     // …and, while a layout is settling, where each of those rested before its first pass (walk_ops.rs `settle_scrolls`).
     pub(crate) scroll_rests: Option<Vec<crate::scroll_snap::Rest>>,
+    // …and those of either whose move waits for someone to see it (skipped_scrollers.rs).
+    pub(crate) waiting_scrollers: crate::skipped_scrollers::Waiting,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
     // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,

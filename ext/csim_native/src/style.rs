@@ -5367,9 +5367,12 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 }
             }
             engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
-            let had_styled = el.arena().anchors.has_styled();
+            let had_styled = (el.arena().anchors.has_styled(), el.arena().snap_styled.get());
             el.arena().anchors.note_styled(el.id, after.iter().flatten());
-            if el.arena().anchors.has_styled() != had_styled {
+            if !had_styled.1 && after[0].as_deref().is_some_and(|style| crate::scroll_snap::snaps(style, root)) {
+                el.arena().snap_styled.set(true);
+            }
+            if (el.arena().anchors.has_styled(), el.arena().snap_styled.get()) != had_styled {
                 el.arena().note_observers();
                 el.arena().owe_observations(crate::observations::POST_LAYOUT);
             }

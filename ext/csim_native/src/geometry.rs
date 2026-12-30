@@ -2717,7 +2717,7 @@ fn offsets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 fn image_position(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|_| crate::walk_ops::lay_out_realm(scope, cid).is_ok()) else { return };
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|&id| crate::walk_ops::lay_out_for(scope, cid, id).is_ok()) else { return };
     let origin = first_box_origin(crate::dom::realm(scope, cid), id).map_or(0.0, |at| at[axis]);
     rv.set_double(origin.trunc());
 }

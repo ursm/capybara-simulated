@@ -244,7 +244,7 @@ fn scroll_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [O
 // driver's move whatever element is the document's scrolling element: one there is none of (a quirks page whose body
 // scrolls itself) scrolls all the same (Chrome: `scrollY` 500 after `scrollTo(0, 500)`).
 pub(crate) fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
-    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if crate::walk_ops::lay_out_for(scope, cid, id).is_err() {
         return;
     }
     let arena = crate::dom::realm(scope, cid);
@@ -283,7 +283,7 @@ pub(crate) fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
     let arena = crate::dom::realm(scope, cid);
     let still = arena.get(id).is_none_or(|node| node.scroll[axis] == 0.0) && (arena.option_reveals.is_empty() || !arena.is_list_box(id)) && !arena.caret_reveals.iter().any(|r| r.may_scroll(id));
-    if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_for(scope, cid, id).is_err() {
         return 0.0;
     }
     let arena = crate::dom::realm(scope, cid);

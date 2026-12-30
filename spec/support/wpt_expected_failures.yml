@@ -3693,8 +3693,6 @@ dom/events/scrolling/scrollend-event-fired-after-snap.html:
 - Tests that scrollend is fired after fling snap animation completion.
 - Tests that scrollend is fired after scroll snap animation completion.
 - "[harness] TIMEOUT"
-dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html:
-- scrollend event fired after load for mandatory snap point
 dom/events/scrolling/scrollend-event-fired-once-for-interrupted-smooth-scroll.html:
 - 'Document: scrollend fires once, at the final position, when a smooth scroll is
   interrupted by another smooth scroll'

@@ -15,7 +15,8 @@
 // A layout is the suppression window here (§2.2.1): each pass ends one, and every geometry read runs a pass first, so
 // an adjustment is never seen half-made — `scrollY` read after a change above the anchor reads it adjusted. A layout
 // is made when something reads the geometry, not at every rendering update, so the adjustment — and the `scroll` event
-// the next rendering update fires for it — waits for that read.
+// the next rendering update fires for it — waits for that read; and in contents nobody sees, for a read of something in
+// them (skipped_scrollers.rs).
 //
 // The anchor is an ELEMENT's box. Chrome also anchors to a TEXT node's line boxes, which no pass records unless asked
 // (text_geometry.rs): a scroller whose first visible content is bare text anchors to the block around it instead.
@@ -33,6 +34,7 @@ use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_shift, scrolled_children, transform_chain, transformed_rect};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
 use crate::scroll_into_view::{inset, rect_in, scroll_padding};
+use crate::skipped_scrollers::{Hiders, Waiting};
 use crate::walk::Side;
 
 // A realm's scroll anchors, and since its last layout the suppression triggers fired and what left the tree.
@@ -46,12 +48,13 @@ pub(crate) struct ScrollAnchors {
 // side, in the layout's coordinates — no scroll offset in it, its scroller's or another's, so a nested scroller's
 // scroll moves no anchor of the one around it — and the scroller's offset in its block axis as the layout began, which
 // the adjustment moves from: the layout's own clamp to a range the content shrank (geometry.rs `reclamp_scrolls`) is no
-// move of the anchor's.
+// move of the anchor's. Both stay as they are while its adjustment `waits` (skipped_scrollers.rs).
 #[derive(Clone, Copy)]
 struct Anchor {
     node: NodeId,
     at: f64,
     offset: f64,
+    waits: bool,
 }
 // The boxes a restyle changed a property of that §2.2.2 names — an element's, or one of its pseudo-elements' by its index
 // in `walk::PSEUDOS` (`Triggers::key`) — and the elements it took out of flow or put back in.
@@ -211,10 +214,15 @@ pub(crate) fn hold(arena: &mut RealmArena) {
             .filter(|sc| sc.offset(arena) != 0.0)
             .and_then(|sc| {
                 let node = match held.get(&s) {
-                    Some(a) if reachable(arena, &sc, a.node) => a.node,
+                    Some(a) if reachable(arena, &sc, a.node) => {
+                        if a.waits {
+                            return Some(*a);
+                        }
+                        a.node
+                    }
                     _ => select(arena, &sc)?,
                 };
-                Some(Anchor { node, at: sc.at(arena, node)?, offset: sc.offset(arena) })
+                Some(Anchor { node, at: sc.at(arena, node)?, offset: sc.offset(arena), waits: false })
             });
         match anchored {
             Some(a) => held.insert(s, a),
@@ -227,35 +235,72 @@ pub(crate) fn hold(arena: &mut RealmArena) {
 
 // After the layout: the offset each scroller holding an anchor moves to, by as much as the layout moved the anchor's
 // block-start edge in its block axis — none where it did not move, or a suppression trigger fired, which invalidates the
-// anchor, as the scroller being one no more does (Chrome and Firefox). The move clamps it to the range the scroller's box has now (scroll_boxes.rs `anchoring_move`). The triggers are
-// spent.
-pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
+// anchor, as the scroller being one no more does (Chrome and Firefox). The move clamps it to the range the scroller's box
+// has now (scroll_boxes.rs `anchoring_move`). One nobody sees goes to `waiting`. The triggers are spent.
+pub(crate) fn adjust(arena: &mut RealmArena, waiting: &mut Waiting) -> Vec<(NodeId, [f64; 2])> {
     let triggers = std::mem::take(&mut *arena.scroll_anchors.triggers.borrow_mut());
     if arena.scroll_anchors.held.is_empty() {
         return Vec::new();
     }
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
-    let mut moves = Vec::new();
-    held.retain(|&s, anchor| {
-        let Some(sc) = Scroller::of(arena, s).filter(|_| has_offset(arena, s)) else { return false };
-        let Some(at) = sc.at(arena, anchor.node) else { return false };
-        let delta = at - anchor.at;
-        // (…nor by one in a box that goes with other scrolling than the scroller's, that of what it is placed by: anchors.rs)
-        if delta == 0.0 || !within(arena, &sc, Some(anchor.node), |n| crate::anchors::is_carried(arena, n)) {
-            return true;
+    let (mut moves, mut hiders) = (Vec::new(), Hiders::default());
+    held.retain(|&s, anchor| match adjusted(arena, s, anchor, &triggers) {
+        Adjusted::Gone => false,
+        Adjusted::Stays => {
+            anchor.waits = false;
+            true
         }
-        if suppressed(arena, s, anchor.node, &triggers) {
-            return false;
+        Adjusted::Moves(at, to) => {
+            let hider = hiders.of(arena, s);
+            anchor.waits = hider.is_some();
+            match hider {
+                Some(hider) => waiting.wait(s, hider),
+                None => {
+                    anchor.at = at;
+                    moves.push((s, to));
+                }
+            }
+            true
         }
-        anchor.at = at;
-        let Some(node) = arena.get(s) else { return false };
-        let mut to = node.scroll;
-        to[sc.axis] = anchor.offset + delta;
-        moves.push((s, to));
-        true
     });
     arena.scroll_anchors.held = held;
     moves
+}
+// …and that of each of `ready` whose adjustment waited.
+pub(crate) fn adjust_waiting(arena: &mut RealmArena, ready: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {
+    let mut moves = Vec::new();
+    for &s in ready {
+        let Some(mut anchor) = arena.scroll_anchors.held.get(&s).copied().filter(|a| a.waits) else { continue };
+        if let Adjusted::Moves(at, to) = adjusted(arena, s, &anchor, &Triggers::default()) {
+            anchor.at = at;
+            moves.push((s, to));
+        }
+        anchor.waits = false;
+        arena.scroll_anchors.held.insert(s, anchor);
+    }
+    moves
+}
+// What the layout did to scroller `s`'s `anchor`: it is one no more, is where it was, or is at the first now, which takes `s`
+// to the second.
+enum Adjusted {
+    Gone,
+    Stays,
+    Moves(f64, [f64; 2]),
+}
+fn adjusted(arena: &RealmArena, s: NodeId, anchor: &Anchor, triggers: &Triggers) -> Adjusted {
+    let Some(sc) = Scroller::of(arena, s).filter(|_| has_offset(arena, s)) else { return Adjusted::Gone };
+    let (Some(at), Some(node)) = (sc.at(arena, anchor.node), arena.get(s)) else { return Adjusted::Gone };
+    let delta = at - anchor.at;
+    // (…nor by one in a box that goes with other scrolling than the scroller's, that of what it is placed by: anchors.rs)
+    if delta == 0.0 || !within(arena, &sc, Some(anchor.node), |n| crate::anchors::is_carried(arena, n)) {
+        return Adjusted::Stays;
+    }
+    if suppressed(arena, s, anchor.node, triggers) {
+        return Adjusted::Gone;
+    }
+    let mut to = node.scroll;
+    to[sc.axis] = anchor.offset + delta;
+    Adjusted::Moves(at, to)
 }
 
 // Whether a suppression trigger fired for `scroller`'s adjustment to `anchor`: a property changed on the anchor or an

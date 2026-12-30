@@ -16,6 +16,7 @@ use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, flat_inclusive_ancestor, is_fixed, laid, scroll_range, scrolled_by};
 use crate::layout::CLIP_SCROLLS;
 use crate::scroll_into_view::{box_in, grown, scroll_margin, viewing_region};
+use crate::skipped_scrollers::{Hiders, Waiting};
 use crate::walk::{flow_sides, Side};
 
 // The snap containers of the last layout, with how each snaps, and its snap areas, with how each asks to be aligned — read
@@ -72,6 +73,11 @@ pub(crate) fn snapped_to(arena: &RealmArena, id: NodeId) -> [bool; 2] {
     })
 }
 
+// Whether a box of this style, the `root`'s the viewport, snaps what scrolls in it.
+pub(crate) fn snaps(style: &ComputedValues, root: bool) -> bool {
+    let b = style.get_box();
+    b.scroll_snap_type != ScrollSnapType::none() && (root || b.overflow_x.is_scrollable() || b.overflow_y.is_scrollable())
+}
 // Whether a box may be either, by its style.
 pub(crate) fn declares(b: &style::properties::style_structs::Box) -> bool {
     b.scroll_snap_type != ScrollSnapType::none() || b.scroll_snap_align != ScrollSnapAlign::none()
@@ -389,27 +395,41 @@ pub(crate) fn rests(arena: &RealmArena) -> Vec<Rest> {
 }
 // …and after it, the offset each moves to: where that area is aligned now — or, where it is gone or there was none, where a
 // scroll to where the container is would end, content first laid out among it. One the layout left as it was stays, at a
-// place a proximity container does not snap from as well.
-pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest]) -> Vec<(NodeId, [f64; 2])> {
+// place a proximity container does not snap from as well. One nobody sees goes to `waiting`, and one that
+// waited since the last layout starts over.
+pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest], waited: &Waiting, waiting: &mut Waiting) -> Vec<(NodeId, [f64; 2])> {
+    let (waited, mut hiders) = (waited.scrollers(), Hiders::default());
     let moved = |(p, c): (NodeId, Container)| {
-        let at = arena.get(p)?.scroll;
-        let rest = rested.iter().find(|r| r.of == p);
-        if rest.is_some_and(|r| r.at == at && r.was == c) {
+        if let Some(hider) = hiders.of(arena, p) {
+            waiting.wait(p, hider);
             return None;
         }
-        let kept = rest.map_or([None; 2], |r| r.areas);
-        // (…anywhere within one it still shows nothing but)
-        let rests = |a: &Area, axis: usize| if a.covers(axis, at[axis]) { Some(at[axis]) } else { a.aligned[axis] };
-        let kept = [0, 1].map(|axis| c.areas.iter().find(|a| c.how[axis] != Strictness::None && kept[axis] == Some(a.id)).and_then(|a| Some((rests(a, axis)?, a.id))));
-        let chosen = match kept {
-            [None, None] => c.snapped(at, at.map(Some), Aim::Place),
-            _ => [0, 1].map(|axis| kept[axis].map(|(v, _)| v).or_else(|| Some(c.choose(axis, at[axis], at[axis], at[1 - axis], None, Aim::Place)?.0))),
-        };
-        let to = [0, 1].map(|axis| chosen[axis].unwrap_or(at[axis]));
-        let now = c.resting_at(to);
-        let resting = [0, 1].map(|axis| kept[axis].map(|(_, id)| id).or(now[axis].filter(|_| chosen[axis].is_some())));
-        arena.scroll_snaps.resting.borrow_mut().insert(p, resting);
-        (to != at).then_some((p, to))
+        let rest = rested.iter().find(|r| r.of == p).filter(|_| !waited.contains(&p));
+        if rest.is_some_and(|r| arena.get(p).is_some_and(|n| r.at == n.scroll) && r.was == c) {
+            return None;
+        }
+        brought_back(arena, p, &c, rest.map(|r| r.areas))
     };
     Container::all(arena).into_iter().filter_map(moved).collect()
+}
+// …and those of `ready`, which waited, as the layout stands.
+pub(crate) fn snap_waiting(arena: &RealmArena, ready: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {
+    ready.iter().filter_map(|&p| brought_back(arena, p, &Container::of(arena, p)?, None)).collect()
+}
+// Where container `p`, laid out as `c`, moves to, if it moves — `kept` the areas it rested at, else those noted last.
+fn brought_back(arena: &RealmArena, p: NodeId, c: &Container, kept: Option<Resting>) -> Option<(NodeId, [f64; 2])> {
+    let at = arena.get(p)?.scroll;
+    let kept = kept.or_else(|| arena.scroll_snaps.resting.borrow().get(&p).copied()).unwrap_or_default();
+    // (…anywhere within one it still shows nothing but)
+    let rests = |a: &Area, axis: usize| if a.covers(axis, at[axis]) { Some(at[axis]) } else { a.aligned[axis] };
+    let kept = [0, 1].map(|axis| c.areas.iter().find(|a| c.how[axis] != Strictness::None && kept[axis] == Some(a.id)).and_then(|a| Some((rests(a, axis)?, a.id))));
+    let chosen = match kept {
+        [None, None] => c.snapped(at, at.map(Some), Aim::Place),
+        _ => [0, 1].map(|axis| kept[axis].map(|(v, _)| v).or_else(|| Some(c.choose(axis, at[axis], at[axis], at[1 - axis], None, Aim::Place)?.0))),
+    };
+    let to = [0, 1].map(|axis| chosen[axis].unwrap_or(at[axis]));
+    let now = c.resting_at(to);
+    let resting = [0, 1].map(|axis| kept[axis].map(|(_, id)| id).or(now[axis].filter(|_| chosen[axis].is_some())));
+    arena.scroll_snaps.resting.borrow_mut().insert(p, resting);
+    (to != at).then_some((p, to))
 }
