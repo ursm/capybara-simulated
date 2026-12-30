@@ -218,6 +218,8 @@
 - A `WebSocket` the app answers with a 404, or any response but the upgrade, fires `error` and `close`; it stayed connecting.
 - A page's `fetch()` may be a long poll (`rack.hijack`), as an `XMLHttpRequest` may; the app was offered nothing to take. A long poll is
   closed as its page is left or its frame removed. A `rack.hijack` response header is called with the connection, whose body was empty.
+- **A `SharedWorker` fires `error` when its script does not parse or throws as it runs**, where nothing told the page; and the `error` of a
+  `Worker` whose classic script does not parse is a plain event, as a module's is.
 - What a module imports is requested under the `Referrer-Policy` of the module's own response, and so is what a cross-origin style
   sheet asks for.
 - **An `XMLHttpRequest` tells of its response as it comes**, part by part as an app that sleeps between them sends it — `progress`, and

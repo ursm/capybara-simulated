@@ -10493,7 +10493,7 @@ module Capybara
             graph_fetch = worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials, @worker_host.worker_module_policy(handle), @worker_host.worker_module_csp_check(handle))
             run_worker_module(rt, body, url.to_s, handle, outbox, graph_fetch)
           else
-            rt.call('runWorkerScript', url.to_s, body)
+            rt.call('runWorkerScript', url.to_s, body) or raise WorkerScriptFailed, "the worker's script does not parse: #{url}"
           end
         end
         rt.drain_microtasks
@@ -10916,6 +10916,8 @@ module Capybara
           Native.fetched_module(response, abs) or raise ModuleScriptUnavailable, abs
         end
       end
+      # (…a classic worker's script with an error to rethrow, which ends the worker with a plain `error` at its Worker)
+      class WorkerScriptFailed < StandardError; end
       # (…a module script the graph cannot have: unfetched or failed)
       class ModuleScriptUnavailable < StandardError; end
 
