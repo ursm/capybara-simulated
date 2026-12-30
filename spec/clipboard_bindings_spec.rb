@@ -40,7 +40,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
           error(() => new ClipboardItem({'bogus': 'a'})),
           error(() => new ClipboardItem({'text/plain': 'a'}, {presentationStyle: 'x'})),
           [item.types, item.types === item.types, Object.isFrozen(item.types), item.presentationStyle],
-          ['text/plain', 'text/html', 'image/png', 'image/jpeg', 'web text/custom', 'web bogus', 'text/uri-list', 'image/svg+xml'].map((t) => ClipboardItem.supports(t)),
+          ['text/plain', 'text/html', 'image/png', 'image/jpeg', 'web text/custom', 'web bogus', 'text/uri-list', 'image/svg+xml', 'TEXT/plain', 'text/plain;charset=utf-8', 'web text/custom;a=b', 'web TEXT/Custom'].map((t) => ClipboardItem.supports(t)),
           error(() => new Clipboard()),
           [Object.prototype.toString.call(navigator.clipboard), navigator.clipboard === navigator.clipboard, navigator.clipboard instanceof EventTarget],
           error(() => new ScreenOrientation()),
@@ -54,7 +54,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       "TypeError: Failed to construct 'ClipboardItem': Invalid MIME type 'bogus'.",
       "TypeError: Failed to construct 'ClipboardItem': Failed to read the 'presentationStyle' property from 'ClipboardItemOptions': The provided value 'x' is not a valid enum value of type PresentationStyle.",
       [['text/plain', 'image/png'], true, true, 'unspecified'],
-      [true, true, true, false, true, false, true, true],
+      [true, true, true, false, true, false, true, true, false, false, false, true],
       "TypeError: Failed to construct 'Clipboard': Illegal constructor",
       ['[object Clipboard]', true, true],
       "TypeError: Failed to construct 'ScreenOrientation': Illegal constructor",
@@ -107,7 +107,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     ])
   end
 
-  # A custom format read back as written; data converted to `(DOMString or Blob)` — a number its string; a rejected data
+  # A custom format read back as written, its Blob's type with its "web "; data converted to `(DOMString or Blob)` — a number its string; a rejected data
   # promise a NotFoundError; a Blob whose type carries parameters taken by its essence; `write([])` writes nothing;
   # a custom format no paste event's file, nor markup — an image one, named by its kind and extension.
   it 'converts, keys and keeps what it writes as the spec says' do
@@ -116,7 +116,8 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       const settle = (p) => p.then((v) => v, (e) => e.name);
       (async () => {
         await navigator.clipboard.write([new ClipboardItem({'web text/custom': 'c', 'text/plain': 'p'})]);
-        got.push((await navigator.clipboard.read())[0].types);
+        const [custom] = await navigator.clipboard.read();
+        got.push([...custom.types, (await custom.getType('web text/custom')).type]);
         got.push(RustyRacer.steps.clipboardFiles().length);
         await navigator.clipboard.write([new ClipboardItem({'text/html': 'h', 'image/svg+xml': '<svg/>', 'image/png': png()})]);
         got.push(RustyRacer.steps.clipboardFiles().map((f) => [f instanceof File, f.name, f.type, f.size]));
@@ -131,7 +132,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       })();
     JS
     expect(poll_until { session.evaluate_script("window.got.at(-1) === 'done' && window.got") }).to eq([
-      ['web text/custom', 'text/plain'],
+      ['web text/custom', 'text/plain', 'web text/custom'],
       0,
       [[true, 'image.png', 'image/png', png_bytes.size]],
       [true, '5'],
@@ -181,11 +182,33 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     expect(poll_until { session.evaluate_script('window.got') }).to eq('top')
   end
 
-  # (…"If sanitization was attempted and was not successfully completed": a NotAllowedError)
+  # A DataError (Chrome 159, Firefox 162), where the Clipboard API has a NotAllowedError "If sanitization was attempted and was
+  # not successfully completed".
   it 'refuses a PNG that does not decode, the clipboard as it was' do
     session.execute_script(<<~JS)
       navigator.clipboard.writeText('before')
         .then(() => navigator.clipboard.write([new ClipboardItem({'image/png': png([1, 2, 3])})]))
+        .catch(async (e) => { window.got = [e.name, await navigator.clipboard.readText()]; });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(['DataError', 'before'])
+  end
+
+  # Chrome 159, Firefox 162. The Clipboard API compares the two nowhere: it asks the Blob's alone ("If type is not in the
+  # mandatory data types or optional data types list, then reject p"), and writes it as that.
+  it "refuses a Blob of another type than its representation's" do
+    session.execute_script(<<~JS)
+      const write = (type, blob) => navigator.clipboard.write([new ClipboardItem({[type]: new Blob(['a'], {type: blob})})]).then(() => 'ok', (e) => e.name);
+      (async () => { window.got = [await write('text/plain', 'text/html'), await write('text/plain', ''), await write('text/plain;charset=utf-8', 'text/plain'), await write('text/plain', 'text/plain;charset=utf-8'), await write('web text/x', 'text/x'), await write('web text/x', 'web text/x')]; })();
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[NotAllowedError NotAllowedError NotAllowedError ok ok ok])
+  end
+
+  # The clipboard holds one item: Chrome 159 and Firefox 162 refuse more, where the Clipboard API writes the first of them.
+  it 'refuses more than one item, the clipboard as it was' do
+    session.execute_script(<<~JS)
+      const item = (text) => new ClipboardItem({'text/plain': text});
+      navigator.clipboard.writeText('before')
+        .then(() => navigator.clipboard.write([item('a'), item('b')]))
         .catch(async (e) => { window.got = [e.name, await navigator.clipboard.readText()]; });
     JS
     expect(poll_until { session.evaluate_script('window.got') }).to eq(['NotAllowedError', 'before'])
