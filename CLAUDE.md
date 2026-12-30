@@ -771,7 +771,8 @@ Firefox 162, but for those that give a date:
 - A later import map's top-level rule is dropped only where its key is a specifier already resolved or a `/`-ended prefix of one, where
   HTML drops each that a resolved "specifier starts with" (`import_map_registration_spec.rb`; 2026-12-30).
 - A body removed after the parse, or once rendering has begun, holds no rendering, where HTML asks only whether "the body element of
-  document is null" (`render_blocking_spec.rb`; 2026-12-30).
+  document is null"; and what the parser puts in the head after a script made the body holds it, where by that text it would not
+  (`render_blocking_spec.rb`; 2026-12-30).
 - In Trusted Types (`trusted_types_spec.rb`; 2026-12-30): `execCommand()` takes a TrustedHTML, where HTML has a `DOMString`; the
   `'script'` of `require-trusted-types-for` is known in lower case alone, where the ABNF's strings are case-insensitive; and the
   `javascript:` URL of a parsed frame's `src` never runs under it, whatever the default policy returns, where the text runs what that does.
