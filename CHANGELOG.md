@@ -160,6 +160,7 @@
 - Setting the selection to what it is fires no `selectionchange`.
 - The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
 - Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
+- Tab goes on into the popover a click showed where the click left its button inert, disabled, hidden or with `tabindex="-1"`.
 
 ### Navigation
 
