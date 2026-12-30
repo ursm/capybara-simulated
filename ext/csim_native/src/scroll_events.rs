@@ -11,11 +11,12 @@ use crate::dom::{nid_arg, realm_id, NodeId, RealmArena};
 pub(crate) struct PendingScrollEvents(FxHashMap<NodeId, [Vec<NodeId>; 2]>);
 
 impl RealmArena {
-    // `target` scrolled in `doc` (`end`: settled, for its scrollend).
-    pub(crate) fn queue_scroll_event(&mut self, doc: NodeId, target: NodeId, end: bool) {
-        let list = &mut self.pending_scroll_events.0.entry(doc).or_default()[end as usize];
-        if !list.contains(&target) {
-            list.push(target);
+    // `target` scrolled in `doc`, and settled there: its `scroll` and its `scrollend`.
+    pub(crate) fn queue_scroll_events(&mut self, doc: NodeId, target: NodeId) {
+        for list in self.pending_scroll_events.0.entry(doc).or_default() {
+            if !list.contains(&target) {
+                list.push(target);
+            }
         }
     }
     pub(crate) fn take_scroll_events(&mut self, doc: NodeId, end: bool) -> Vec<NodeId> {
