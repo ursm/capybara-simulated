@@ -82,6 +82,7 @@
 - `style(--a: b)` leaves out the white space a value ends in, `var(--none, b )`; and a container broken over columns is as wide as a
   piece of it.
 - `moveBefore()` keeps the scroll offsets of what it moves.
+- A `Range` that ends at the end of an element's content has no client rect for that element's box.
 - A registered property refuses an initial value in container units (`cqw`), as in Chrome.
 - The `inset()` that `xywh()` and `rect()` compute to has its percentages as they were written: `20%`, and not `20.000002%`.
 - A container query on an `attr()` whose attributes hold each other no longer ends the process.

@@ -620,7 +620,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
         },
     };
     let mut whole: Option<NodeId> = None;
-    use std::cmp::Ordering::*;
+    use std::cmp::Ordering::Less;
     while let Some(n) = cur {
         // (…into the end node too: its children before the end offset are in it)
         if compare(arena, Boundary { node: n, offset: 0 }, e) != Some(Less) {
@@ -630,7 +630,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
             break;
         }
         let len = arena.get(n).map_or(0, |d| if d.kind == crate::dom::NodeKind::Text { d.data.len() } else { d.children.len() }) as u32;
-        if compare(arena, Boundary { node: n, offset: len }, e) != Some(Greater) {
+        if compare(arena, Boundary { node: n, offset: len }, e) == Some(Less) {
             match text_len(n) {
                 Some(len) => out.push(Selected::Text(n, 0, len)),
                 None if arena.is_element(n) && !whole.is_some_and(|w| arena.is_inclusive_ancestor(w, n)) => {
