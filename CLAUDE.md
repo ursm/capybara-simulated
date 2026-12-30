@@ -818,6 +818,8 @@ Firefox 162, but for those that give a date:
 - Setting an option's `selected` to what it already is leaves the option clean and its select as it was, and so does taking the
   `selected` attribute from one that is not selected, where HTML makes the option dirty and resets the select (whatwg/html#9682;
   `select_ask_for_reset_spec.rb`; 2026-12-31).
+- What a shared worker's script throws as it is run fires an ErrorEvent at its SharedWorkers, where HTML reports up from a dedicated
+  worker alone (`shared_worker_error_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
