@@ -46,6 +46,8 @@
 
 ### Layout
 
+- A `<video>` that has not loaded and has only a ratio, by its `aspect-ratio` or by its `width` and `height` attributes under
+  `width: auto; height: auto`, is as wide as the room there is; and a floated `<svg>` with a `viewBox` alone, which was 0 wide, too.
 - **The lines beside a float go round its `shape-outside`** — a basic shape, `path()` and `shape()` too, `margin-box` and the
   other boxes with their rounded corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its
   `shape-margin`; they went round its box. The image is asked for with CORS, and the page's `load` waits for it.

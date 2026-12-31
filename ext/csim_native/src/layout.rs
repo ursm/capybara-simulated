@@ -8570,9 +8570,7 @@ fn measure_contents(
                 }
                 let r = &mut owned[at];
                 let (ml, mr, mt, mb) = (Input::m(k.ml), Input::m(k.mr), Input::m(k.mt), Input::m(k.mb));
-                let auto_w = if k.replaced && k.ratio_only {
-                    (content_w - ml - mr).max(0.0)
-                } else if !is_auto(k.outer().width) {
+                let auto_w = if !is_auto(k.outer().width) {
                     0.0 // a declared width discards it — and asking would walk a subtree for nothing (see place_out_of_flow)
                 } else {
                     // …else it shrink-to-fits in the block's own content width less its margins (CSS 2.2 §10.3.9) — and an
@@ -9933,9 +9931,8 @@ fn flex_column_sizes(
         } else {
             // …where a multi-line column's line is only as wide as its widest item, so the item starts at its
             // shrink-to-fit width and is re-stretched once the line has a size — except a replaced box of a ratio, whose two
-            // axes are derived from each other: it takes the container's width either way, and one of a ratio alone, with no
-            // size to shrink to, whatever its alignment.
-            let auto_w = if k.replaced && (k.ratio_only || (k.flex_stretch && k.ratio)) {
+            // axes are derived from each other: it takes the container's width either way.
+            let auto_w = if k.replaced && k.flex_stretch && k.ratio {
                 avail_w
             } else {
                 shrink_to_fit_width(c, avail_w, inputs, runs, run_texts, grids, children)?
@@ -14240,6 +14237,10 @@ fn shrink_to_fit_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let k = inputs[c].get();
+    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room)
+    if k.replaced && k.ratio_only {
+        return Some(room);
+    }
     let (imin, imax) = if k.display == DISPLAY_TABLE && !k.orthogonal {
         // (…of a table, as its own layout has it, whatever its percentage columns add to its container)
         let mut held = Held::new(inputs);
@@ -14330,8 +14331,9 @@ fn content_sized_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let cn = &inputs[c].get();
-    // (…an orthogonal flow root's keyword is of its INLINE size, which its parent's width is not)
-    match if cn.orthogonal { 0 } else { cn.width_kw } {
+    // (…an orthogonal flow root's keyword is of its INLINE size, which its parent's width is not, and a replaced box of a
+    // ratio alone has no figure to name)
+    match if cn.orthogonal || (cn.replaced && cn.ratio_only) { 0 } else { cn.width_kw } {
         0 => shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children),
         kw => intrinsic_widths(c, inputs, runs, run_texts, grids, children)
             .map(|(imin, imax)| keyword_width(kw, imin, imax, room, cn.pct_edges_x())),

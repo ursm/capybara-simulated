@@ -4244,8 +4244,14 @@ impl<'a> Walk<'a> {
             "iframe" => sized(300.0, 150.0),
             // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
             "frame" => sized(0.0, 0.0),
-            // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
-            "video" => self.arena.video_natural_size(id).map_or(sized(300.0, 150.0), |[w, h]| Intrinsic { ratio: true, ..sized(w, h) }),
+            // (…a video's playback area its resource's natural size, its ratio too, once known — else its
+            // `aspect-ratio`'s alone, that of its `width` and `height` attributes: as wide as the room there is, in Chrome and
+            // Firefox — and with none, the default object size: HTML §4.8.12)
+            "video" => match (self.arena.video_natural_size(id), preferred_ratio(&*self.style(id)?)) {
+                (Some([w, h]), _) => Intrinsic { ratio: true, ..sized(w, h) },
+                (None, Some((ratio, _))) => Intrinsic { ratio: true, ratio_only: true, ..sized(ratio, 1.0) },
+                (None, None) => sized(300.0, 150.0),
+            },
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
             // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
