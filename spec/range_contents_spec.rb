@@ -42,6 +42,37 @@ RSpec.describe 'range contents' do
     expect(got).to eq(['InvalidStateError', 'ok', 'a<u>bc<b>def</b>gh</u>i', 'TypeError'])
   end
 
+  # (…where DOM's "split" replaces the text's data after it has inserted the new node)
+  it "records a split text's shorter data before the node that has the rest" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const c = document.getElementById('c'), text = c.firstChild, g = document.createRange();
+        const observer = new MutationObserver(() => {});
+        observer.observe(c, { childList: true, characterData: true });
+        observer.observe(text, { characterData: true });
+        const types = () => observer.takeRecords().map((r) => [r.type, r.addedNodes.length && r.addedNodes[0].nodeName]);
+        g.setStart(text, 2);
+        g.insertNode(document.createElement('u'));
+        const inserted = types();
+        text.splitText(1);
+        return [inserted, types()];
+      })()
+    JS
+    expect(got).to eq([[['characterData', 0], ['childList', '#text'], ['childList', 'U']], [['characterData', 0], ['childList', '#text']]])
+  end
+
+  it 'has no parent to select the new one in where a script it is takes itself out' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const c = document.getElementById('c'), g = document.createRange(), script = document.createElement('script');
+        c.textContent = 'document.currentScript.remove()';
+        g.selectNodeContents(c);
+        try { g.surroundContents(script); return 'ok'; } catch (e) { return [e.name, c.childNodes.length, script.text]; }
+      })()
+    JS
+    expect(got).to eq(['InvalidNodeTypeError', 0, 'document.currentScript.remove()'])
+  end
+
   # (…the check comes before any change: the comment the range starts in is left whole)
   it 'refuses a doctype before it changes anything' do
     got = session.evaluate_script(<<~JS)

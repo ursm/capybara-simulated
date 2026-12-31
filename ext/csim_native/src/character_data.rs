@@ -210,24 +210,46 @@ pub(crate) fn replace_data(
     count: usize,
     data: v8::Local<'_, v8::String>,
 ) -> Result<(), u32> {
-    let Some((cid, length)) = crate::dom::dom(scope).arena.get(id).map(|n| (n.realm, n.data.len())) else { return Ok(()) };
-    // (…whether an `<?xml-stylesheet?>` styled its document before its data changed: one that stops does too)
-    let associated = crate::sheet_owners::associates_sheet(&crate::dom::dom(scope).arena, id);
+    let Some(length) = crate::dom::dom(scope).arena.get(id).map(|n| n.data.len()) else { return Ok(()) };
     if offset > length {
         return Err(OFFSET_PAST_DATA);
     }
-    let count = count.min(length - offset);
-    if length - count + data.length() > v8::String::MAX_LENGTH {
+    if length - count.min(length - offset) + data.length() > v8::String::MAX_LENGTH {
         return Err(TOO_LONG);
     }
-    // (…the record first, with the data the node had — its string made only where an observer is to have it)
+    // (…the record first, with the data the node had)
+    if record_data(scope, id, node).is_some() {
+        replace_recorded(scope, caller, id, node, offset, count, data);
+    }
+    Ok(())
+}
+// The characterData record of a change of `node`'s data, with the data it has — its string made only where an observer is
+// to have it. None where that threw.
+fn record_data(scope: &mut v8::PinScope<'_, '_>, id: crate::dom::NodeId, node: v8::Local<'_, v8::Value>) -> Option<()> {
+    let cid = crate::dom::dom(scope).arena.get(id)?.realm;
     if realm(scope, cid).observers.observing() {
-        let Some(old) = crate::node_handle::data_string(scope, node) else { return Ok(()) };
+        let old = crate::node_handle::data_string(scope, node)?;
         let undefined: v8::Local<'_, v8::Value> = v8::undefined(scope).into();
         let kind = v8::Integer::new(scope, 2).into();
         let fields = [kind, node, undefined, undefined, undefined, undefined, undefined, undefined, old.into()];
         crate::mutation_observers::queue_record(scope, cid, id, &fields);
     }
+    Some(())
+}
+// …the change itself, its record queued: `offset` no further than the data, what it makes no longer than a string can be.
+fn replace_recorded(
+    scope: &mut v8::PinScope<'_, '_>,
+    caller: i32,
+    id: crate::dom::NodeId,
+    node: v8::Local<'_, v8::Value>,
+    offset: usize,
+    count: usize,
+    data: v8::Local<'_, v8::String>,
+) {
+    let Some((cid, length)) = crate::dom::dom(scope).arena.get(id).map(|n| (n.realm, n.data.len())) else { return };
+    // (…whether an `<?xml-stylesheet?>` styled its document before its data changed: one that stops does too)
+    let associated = crate::sheet_owners::associates_sheet(&crate::dom::dom(scope).arena, id);
+    let count = count.min(length - offset);
     if realm(scope, cid).histories.is_recording() {
         let units = crate::dom::utf16_arg(scope, data.into());
         realm(scope, cid).note_text_change(id, offset, count, units);
@@ -291,14 +313,13 @@ pub(crate) fn replace_data(
         }
         realm(scope, cid).stale_cascade(cid, in_shadow);
     }
-    Ok(())
 }
 
 // __dom.splitText(node, offset, steps) -> [newNode, changes…], or `OFFSET_PAST_DATA`: DOM "split a Text node" (§4.11) of `node`
 // (the object) at `offset`, the engine's whole — a Text node of the same kind (a CDATASection's a CDATASection) holding
 // the data past `offset`, in `node`'s node document; where `node` has a parent, inserted after it (its childList
 // record, `steps` the bindings' steps of a change of children: mutation.rs `change_children`) and the live ranges'
-// split steps; then the data past `offset` replaced with none (its characterData record). With the change it made, for
+// split steps; then the data past `offset` replaced with none, its characterData record queued first. With the change it made, for
 // the bindings to finish (mutation.rs `changes_value`).
 fn split_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let node = args.get(0);
@@ -341,6 +362,8 @@ pub(crate) fn split_text(
     }
     drop(held);
     let new_obj = v8::Local::<v8::Object>::try_from(new_value).ok()?;
+    // (…the record of its shorter data before the new node's: Chrome, Firefox)
+    record_data(scope, id, node)?;
     let mut changes = Vec::new();
     if let Some(parent) = parent {
         let arena = realm(scope, cid);
@@ -349,7 +372,7 @@ pub(crate) fn split_text(
         crate::ranges::split(scope, id, offset as u32, new, new_obj, Some(parent), slot);
     }
     let none = v8::String::empty(scope);
-    replace_data(scope, caller, id, node, offset, length - offset, none).ok()?;
+    replace_recorded(scope, caller, id, node, offset, length - offset, none);
     Some((new, changes))
 }
 
