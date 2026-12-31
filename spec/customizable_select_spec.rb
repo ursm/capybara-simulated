@@ -542,4 +542,15 @@ RSpec.describe 'a customizable select', :engine_global do
       expect(session.find('#s').text).to eq(js('s.innerText'))
     end
   end
+
+  # A `::picker(select)` is a drop-down's alone: of a list box, or of another element, it has no rule's style (Chrome;
+  # Firefox, whose `getComputedStyle()` knows none, answers nothing).
+  context 'with rules for every picker' do
+    let(:css)  { '*::picker(select) { background-color: rgb(1, 2, 3) }' }
+    let(:body) { '<select id=s></select><select id=l size=4></select><select id=m multiple></select><p id=p>' }
+
+    it "has a picker's style of a drop-down alone" do
+      expect(js("[s, l, m, p].map((e) => getComputedStyle(e, '::picker(select)').backgroundColor)")).to eq(['rgb(1, 2, 3)', *['rgba(0, 0, 0, 0)'] * 3])
+    end
+  end
 end
