@@ -3893,29 +3893,38 @@ impl Dom {
 // own IsolateState slot without either knowing about the other. Used in SHORT
 // bursts (the borrow is released before any V8 call), the same discipline
 // rusty_racer's istate! macro follows — and, like it, the borrow checker enforces
-// it: get_slot_mut borrows the scope, which every V8 call also needs.
+// it: the borrow is of the scope, which every V8 call also needs.
+#[inline]
 pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
-    // (…looked up once where there is no more to do, as nearly always: a call or two of this is in every op)
-    match scope.get_slot_mut::<Dom>() {
-        None => {
-            scope.set_slot(Dom::default());
-            crate::script::count_compilation_cache_clears(scope);
-        }
+    // SAFETY: borrowed as long as the scope is.
+    match unsafe { held_dom(scope).as_mut() } {
+        Some(d) if d.arena.external.abs() < EXTERNAL_STEP => d,
         // (…and what the arena's nodes weigh told V8 as it changes by a step: `RealmArena::external`)
-        Some(d) if d.arena.external.abs() >= EXTERNAL_STEP => {
+        Some(d) => {
             let delta = std::mem::take(&mut d.arena.external);
             scope.adjust_amount_of_external_allocated_memory(delta);
+            d
         }
-        Some(d) => {
-            let d = std::ptr::from_mut(d);
-            // SAFETY: `d` was borrowed of `scope` for `'s` just now, and nothing has touched `scope` since: the borrow the
-            // checker takes to last through the other arms too.
-            return unsafe { &mut *d };
-        }
+        None => make_dom(scope),
     }
-    scope
-        .get_slot_mut::<Dom>()
-        .expect("Dom slot was just set")
+}
+// The isolate's data slot — none of rusty_racer's, which keeps to rusty_v8's map — that says where that map has the `Dom`,
+// in a box of its own for as long as the isolate runs any code: every op asks for it, most more than once. (An isolate being
+// disposed drops the map first, and nothing asks from then on: what V8 calls as it goes, a hook of its own, asks the map, and
+// a finalizer nothing.)
+const DOM_DATA: u32 = 0;
+#[inline]
+fn held_dom(isolate: &v8::Isolate) -> *mut Dom {
+    isolate.get_data(DOM_DATA).cast()
+}
+#[cold]
+fn make_dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
+    scope.set_slot(Dom::default());
+    let made = std::ptr::from_mut(scope.get_slot_mut::<Dom>().expect("Dom slot was just set"));
+    scope.set_data(DOM_DATA, made.cast());
+    crate::script::count_compilation_cache_clears(scope);
+    // SAFETY: as `dom`'s.
+    unsafe { &mut *made }
 }
 // What a node weighs as V8 is told (`RealmArena::external`) — its slot's data, which a collection gives back to be made
 // again (the slot is reused, not shrunk); its handle is the C++ heap's, which V8 counts itself; a text's own data and an
@@ -4902,15 +4911,14 @@ fn op_entry<'s>(
 // The engine's state, for a fast path (`register_fast`).
 pub(crate) fn fast_dom<'a>(options: *mut v8::fast_api::FastApiCallbackOptions<'a>) -> Option<&'a Dom> {
     // SAFETY: V8 hands a fast call its options, whose isolate is the one calling, on its thread.
-    unsafe { (*options).isolate_unchecked() }.get_slot::<Dom>()
+    unsafe { held_dom((*options).isolate_unchecked()).as_ref() }
 }
 // …to change, with the calling realm: a fast op's function data is its realm's id (`register_fast`).
 pub(crate) fn fast_dom_mut<'a>(options: *mut v8::fast_api::FastApiCallbackOptions<'a>) -> Option<(&'a mut Dom, i32)> {
     // SAFETY: as `fast_dom`, with no borrow of the engine's state held across the call.
-    let options = unsafe { &mut *options };
+    let options = unsafe { &*options };
     let cid = v8::Local::<v8::Int32>::try_from(options.data).map_or(0, |i| i.value());
-    let isolate: *mut v8::Isolate = unsafe { options.isolate_unchecked_mut() };
-    unsafe { &mut *isolate }.get_slot_mut::<Dom>().map(|d| (d, cid))
+    unsafe { held_dom(options.isolate_unchecked()).as_mut() }.map(|d| (d, cid))
 }
 
 // __dom.realmOf(nid) -> the realm whose tree the node is in, whose state answers for it (-1 for none).
