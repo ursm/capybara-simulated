@@ -118,6 +118,28 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(sourced.source('k39')).not_to be_nil
   end
 
+  # (…of the pages and JSON an app renders per request, which every use asks it for again, 16 MB past a reset, the least
+  # recently used going first: what is fresh stays, and so does what no app renders)
+  it 'keeps 16 MB of the pages that are asked for again at each use past a reset' do
+    cache = described_class.new
+    put   = lambda {|name, type, cache_control|
+      cache.store("http://app/#{name}", 200, nil, {'content-type' => type, 'cache-control' => cache_control, 'etag' => '"1"'}, 'x' * (1 << 20), nil, {}, false, 0)
+    }
+    kept = ->(name) { (0...30).select {|n| cache.lookup("http://app/#{name}/#{n}") } }
+    30.times do |n|
+      put.call("page/#{n}", 'text/html; charset=utf-8', 'max-age=0, private, must-revalidate')
+      put.call("json/#{n}", 'application/json', 'no-cache')
+      put.call("fresh/#{n}", 'text/html', 'max-age=600')
+      put.call("script/#{n}", 'text/javascript', 'no-cache')
+    end
+    expect(kept.call('page').size).to eq(30)
+    cache.session_reset
+    expect(kept.call('page').size + kept.call('json').size).to be_between(8, 16)
+    expect(kept.call('page')).to include(29)
+    expect(kept.call('page')).not_to include(0)
+    expect([kept.call('fresh').size, kept.call('script').size]).to eq([30, 30])
+  end
+
   # (…the file itself by the bytes it was made of, for the process: no cache's, nor a response's)
   it 'keeps one file for a font, by the digest of its bytes' do
     files = Capybara::Simulated::Native::FontFiles.new
