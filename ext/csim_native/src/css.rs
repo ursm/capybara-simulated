@@ -209,19 +209,21 @@ impl Animations {
     // before phase's events, which are a pending one's: from its hold time it read as running, its `transitionstart` sent
     // ahead of the callbacks. (…one that has started and is pending again, paused or reversed, is where its hold time has it:
     // it ends once, Chrome 159 and Firefox 162, 2026-12-28.) A cancel from it owes `transitionrun` then `transitioncancel`, as
-    // Firefox sends them.
+    // Firefox sends them. One a script took the effect from is over while it has a current time, one before its start too, which
+    // css-animations-2 §4.2 and css-transitions-2 §6.1 have in the before phase (Chrome 159, Firefox 162).
     fn css_phase(&self, id: AnimationId, canceling: bool) -> (Phase, Option<f64>) {
         let Some(a) = self.animations.get(&id) else { return (Phase::Idle, None) };
         let starting = a.css.as_ref().is_some_and(|c| matches!(c.kind, CssKind::Transition(_)) && matches!(c.previous.0, Phase::Idle | Phase::Before));
         if !canceling && starting && a.pending.is_some() {
             return (Phase::Before, None);
         }
-        match a.effect.and_then(|e| self.effects.get(&e)).map(|e| &e.timing) {
-            Some(t) if !canceling => {
-                let computed = t.computed(self.current_time(id), a.playback_rate);
+        let Some(current) = self.current_time(id).filter(|_| !canceling) else { return (Phase::Idle, None) };
+        match a.effect.and_then(|e| self.effects.get(&e)) {
+            Some(effect) => {
+                let computed = effect.timing.computed(Some(current), a.playback_rate);
                 (computed.phase, computed.current_iteration)
             },
-            _ => (Phase::Idle, None),
+            None => (Phase::After, None),
         }
     }
 

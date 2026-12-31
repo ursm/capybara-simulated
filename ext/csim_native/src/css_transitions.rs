@@ -325,9 +325,10 @@ impl Animations {
         let _ = self.play(id, true);
     }
 
-    // The output of a transition's timing function where it stands now: how far along its run it has come.
+    // The output of a transition's timing function where it stands now: how far along its run it has come — all the way, with
+    // no effect to be under way (Chrome, Firefox: reversed, it takes its whole duration).
     fn transition_output(&self, id: AnimationId) -> f64 {
-        let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 0.0 };
+        let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 1.0 };
         // (…one still running at its end — `transition_state` — all the way through, though an effect that fills no forwards
         // has no progress there: reversed, it takes as long as it ran, not none of it)
         match self.computed_timing_of(effect) {

@@ -122,6 +122,8 @@
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
 - A transition changed while its timing function has it past its property's range starts from the value shown: an `opacity` of 1, not
   of 1.6.
+- A transition whose `effect` a script set to null takes its whole duration when it is reversed, and it, as a CSS animation, has its
+  `transitionend` or `animationend` in the next frame.
 - `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
 - **`:has()` with a sibling in its argument is matched again** as an element that argument tells by its tag, a class or an attribute
   alone is inserted or removed: `:has(div + .a)` was not, for the `<div>`.
