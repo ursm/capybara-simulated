@@ -836,7 +836,10 @@ impl Walk<'_> {
             // (…a selection has no line of its own of one out of the flow — `a<span style="float: left">b</span>c` is "abc", as
             // of a `<p style="display: inline">`, nor two of a `<br style="display: block">` — but the lines of a hidden one, and
             // a row, which one holding nothing adds nothing to: Chrome and Firefox)
+            // (…nor of an empty one no user selects, a `user-select: none` `<hr>` too: `a<div></div>b` is `ab`, both; a table's
+            // stands, Firefox's)
             let is_block = is_element
+                && !(selected && cn.children.is_empty() && cn.shadow_root.is_none() && c_inside != Some(DisplayInside::Table) && unselectable(arena, c, &mut self.selectable))
                 && if selected { !leaves_flow(arena, c) } else { !c_hidden }
                 && match tag(cn) {
                     "p" if !selected => true,

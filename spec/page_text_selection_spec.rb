@@ -317,6 +317,11 @@ RSpec.describe 'selecting the text of a page', :engine_global do
         "a<img style='display:block'>"                                           => 'a',
         'a<div style="height:5px"></div>b'                                       => "a\nb",
         'a<div style="user-select:none">x</div>'                                 => 'a',
+        'a<div style="user-select:none; height: 5px"></div>b'                    => 'ab',
+        'a<hr style="user-select:none">b'                                        => 'ab',
+        'a<div inert></div>b'                                                    => 'ab',
+        '<p>a</p><div style="user-select:none"></div><p>b</p>'                   => "a\n\nb",
+        'a<div></div>b'                                                          => "a\nb",
         '<p>a</p><div style="user-select:none;height:5px"><p>x</p></div>'        => 'a'
       }.each do |html, text|
         expect(selected(html)).to eq(text), html
