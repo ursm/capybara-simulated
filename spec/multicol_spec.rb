@@ -22,6 +22,14 @@ RSpec.describe 'multi-column layout' do
     expect(shapes.keys.zip(got).to_h).to eq(shapes)
   end
 
+  # …and their heights alone.
+  def heights_of(shapes)
+    heights = laid_out(shapes.map {|shape| "<section>#{shape}</section>" }.join).evaluate_script(
+      "[...document.querySelectorAll('section > .m')].map((m) => m.offsetHeight)"
+    )
+    shapes.zip(heights).to_h
+  end
+
   def laid_out(body)
     html    = "<!doctype html><meta charset=utf-8><style>body { margin: 0; font: 16px/20px monospace } section { display: flow-root }</style>#{body}"
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
@@ -804,10 +812,27 @@ RSpec.describe 'multi-column layout' do
       narrow.(within('margin-top:-10px;max-height:300px', *after), box(40))               => 75,
       narrow.(within('float:left;width:50px', *after), box(20), box(40, 'clear:both'))    => 75
     }
-    heights = laid_out(shapes.keys.map {|shape| "<section>#{shape}</section>" }.join).evaluate_script(
-      "[...document.querySelectorAll('section > .m')].map((m) => m.offsetHeight)"
-    )
-    expect(shapes.keys.zip(heights).to_h).to eq(shapes)
+    expect(heights_of(shapes.keys)).to eq(shapes)
+  end
+
+  # (Chrome's heights: Firefox breaks a box where its content is broken too, at less)
+  it 'balances the columns of a box shorter than its content by what the breaks in that leave of it to each' do
+    into   = ->(count, *content) { columns("columns:#{count};gap:0;width:300px", content.join) }
+    broken = box(30, 'break-after:column')
+    past   = within('height:26px', box(63))
+    shapes = {
+      into.(3, within('max-height:70px', broken, broken, box(30)), box(20))                             => 30,
+      into.(3, within('max-height:50px', broken, broken, box(30)))                                      => 30,
+      into.(4, within('max-height:40px', broken, box(30)), box(20))                                     => 15,
+      into.(2, box(20), within('max-height:40px', broken, box(30)), box(20))                            => 50,
+      into.(3, within('max-height:60px', within('max-height:40px', broken, box(30)), box(30)), box(20)) => 30,
+      into.(2, within('max-height:70px', past, box(40, 'break-before:column'), box(20)), box(90))       => 134,
+      into.(3, within('min-height:70px;margin-top:-10px', broken, broken, box(30)), box(20))            => 60,
+      # (…all of its own `height` before the first of them)
+      into.(3, within('height:250px', broken, box(30)), box(20))                                        => 125,
+      into.(2, within('height:100px', broken, box(110)), box(40))                                       => 110
+    }
+    expect(heights_of(shapes.keys)).to eq(shapes)
   end
 
   # Firefox has neither these values nor `orphans` and `widows`: the figures here and below are Chrome's.

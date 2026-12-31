@@ -532,6 +532,7 @@ struct Fork {
     // Where what follows waits for all of them to end, and how far down that is at the least and at the most; none where it goes
     // on beside.
     then: Option<f64>,
+    given: Option<Given>,
     least: f64,
     most: f64,
     // Where a float ends, its margin with it,
@@ -548,6 +549,12 @@ struct Fork {
     // end of a flex line, but not one in its grid area, which takes all of the row there (Chrome and Firefox).
     loose: bool,
     lanes: Vec<Lane>,
+}
+// Why a box is shorter than its content, or taller: its own `height`, or its `max-height`.
+#[derive(Clone, Copy, PartialEq)]
+enum Given {
+    Height,
+    Most,
 }
 struct Lane {
     id: usize,
@@ -796,15 +803,21 @@ impl<'a> Strip<'a> {
         forcing.get(forcing.partition_point(|&k| k <= c)).is_some_and(|&k| k <= last(c))
     }
     // The box that the break box `k` forces before it is before, and the one that the break after it is after: that box, or the
-    // furthest around it that it is the first, or the last, in (CSS Fragmentation 3 §3.1: "propagated").
+    // furthest around it that it is the first, or the last, in (CSS Fragmentation 3 §3.1: "propagated") — none where the two on
+    // each side of it are one beside the other, or one a negative margin takes up over the other.
     fn forced_beside(&self, k: usize) -> [Option<usize>; 2] {
         let breaks = self.inputs[k].get().breaks;
         let flows = |k: &&usize| in_flow(&self.inputs[**k].get());
         let around = |k: usize| usize::try_from(self.inputs[k].get().parent).ok().filter(|_| k > self.of);
         let outermost = |end: &dyn Fn(&[usize]) -> Option<usize>| std::iter::successors(Some(k), |&k| around(k).filter(|&i| end(&self.children[i]) == Some(k))).last();
-        let before = (breaks & BREAK_BEFORE != 0).then(|| outermost(&|kids| kids.iter().find(flows).copied()));
-        let after = (breaks & BREAK_AFTER != 0).then(|| outermost(&|kids| kids.iter().rfind(flows).copied()));
-        [before.flatten(), after.flatten()]
+        let before = (breaks & BREAK_BEFORE != 0).then(|| outermost(&|kids| kids.iter().find(flows).copied())).flatten();
+        let after = (breaks & BREAK_AFTER != 0).then(|| outermost(&|kids| kids.iter().rfind(flows).copied())).flatten();
+        let beside = |k: usize| around(k).map_or(&[][..], |i| &self.children[i]);
+        let follows = |a: usize, b: usize| self.boxes[a].y + self.boxes[a].h <= self.boxes[b].y + EPS;
+        [
+            before.filter(|&k| beside(k).iter().filter(flows).take_while(|&&b| b != k).last().is_none_or(|&b| follows(b, k))),
+            after.filter(|&k| beside(k).iter().filter(flows).skip_while(|&&b| b != k).nth(1).is_none_or(|&b| follows(k, b))),
+        ]
     }
     // The boxes that the breaks took past their `max-height` in the columns it was cut into, `used`: what is in one goes on
     // beside it then, which ends there (`apart`).
@@ -855,16 +868,17 @@ impl<'a> Strip<'a> {
         // the spacing around them: the height of neither is one to go on beside.)
         let rows = matches!(n.display, DISPLAY_TABLE | DISPLAY_TABLE_ROW_GROUP);
         let natural = self.natural(c, &n).filter(|_| !rows && spanned(c, self.inputs, self.children, self.boxes).1 == f64::NEG_INFINITY);
-        let given = !n.height_is_floor && n.display != DISPLAY_TABLE_ROW && (n.border_height(n.height) - self.boxes[c].h).abs() <= EPS;
-        let given = given || natural.is_some_and(|[_, end]| top + end > inner_bottom + EPS);
+        let height = !n.height_is_floor && n.display != DISPLAY_TABLE_ROW && (n.border_height(n.height) - self.boxes[c].h).abs() <= EPS;
+        let capped = natural.is_some_and(|[_, end]| top + end > inner_bottom + EPS);
+        let given = if height { Some(Given::Height) } else { capped.then_some(Given::Most) };
         // (…nor is that of one whose content the breaks take past its `max-height`, or that a negative margin takes above where
         // the flow starts, which knows of no break there)
-        let range = natural.filter(|_| !given && n.display != DISPLAY_TABLE_ROW).map(|_| self.height_range(c, &n));
+        let range = natural.filter(|_| given.is_none() && n.display != DISPLAY_TABLE_ROW).map(|_| self.height_range(c, &n));
         let grown = range.filter(|_| self.capped.contains(&c) || top < self.flow.start - EPS && self.forces_in(c));
         if let Some([_, most]) = range.filter(|range| grown.is_none() && range[1].is_finite()) {
             self.flow.bounded.push((c, [top, bottom], most));
         }
-        let ends = |&end: &f64| given || grown.is_some() || end < inner_bottom - EPS;
+        let ends = |&end: &f64| given.is_some() || grown.is_some() || end < inner_bottom - EPS;
         let beside = natural.map(|[end, _]| top + if grown.is_some() { end.min(inner_bottom - top) } else { end }).filter(ends);
         if clones && n.border_box && !rows && (beside.is_some() || natural.is_none()) {
             if let Some(cloned) = self.flow.clones.0.last_mut() {
@@ -933,10 +947,10 @@ impl<'a> Strip<'a> {
     // follows the box waits for the height it is `given` alone — or for the content too, where that is only the least it is,
     // or, `grown` by the breaks in it, between the two it may come to.
     #[allow(clippy::too_many_arguments)]
-    fn apart(&mut self, c: usize, n: &Input, [top, inner_top, inner_bottom, bottom]: [f64; 4], glue: Option<f64>, natural: f64, given: bool, grown: Option<[f64; 2]>) {
+    fn apart(&mut self, c: usize, n: &Input, [top, inner_top, inner_bottom, bottom]: [f64; 4], glue: Option<f64>, natural: f64, given: Option<Given>, grown: Option<[f64; 2]>) {
         let push = glue.unwrap_or(top);
         let mut lane = self.aside(top, |s| {
-            s.flow.clones.0.iter_mut().for_each(|c| c.given |= given);
+            s.flow.clones.0.iter_mut().for_each(|c| c.given |= given.is_some());
             if let Some(edge) = on_deep_stack(|| s.contents(c, top, Some(top))) {
                 s.flow.solid(edge, inner_top.min(bottom));
             }
@@ -954,12 +968,12 @@ impl<'a> Strip<'a> {
             lane.flow.avoid_in.push([top, reach]);
             self.flow.avoid_in.push([top, bottom]);
         }
-        lane.bottom = (!given).then_some(natural);
+        lane.bottom = given.is_none().then_some(natural);
         self.keys.push((inside(c - self.of), lane.id, None));
         self.flow.solid(push, inner_top.min(bottom));
         self.flow.solid(inner_bottom, bottom);
         let [least, most] = grown.map_or([inner_bottom - top, f64::INFINITY], |range| range.map(|h| h - n.bb - n.pb));
-        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, most, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        self.fork(Fork { top, push, then: given.is_none().then_some(inner_bottom), given, least, most, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
     }
     // Container `c` in the columns of this one, which may end in it: its own columns are a flow beside what follows it, a row of
     // them in each of the columns around that they go through (CSS Multi-column 1 §2 "nested"; Chrome and Firefox), and that
@@ -1001,7 +1015,7 @@ impl<'a> Strip<'a> {
                 self.flow.avoid_at.push([inner_bottom; 2]);
             }
         }
-        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, most: f64::INFINITY, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), given: None, least, most: f64::INFINITY, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
         true
     }
     // Box `c`, in box `i` whose border edge is `top` down the strip, where it is an out-of-flow one placed against a box on that.
@@ -1270,7 +1284,7 @@ impl<'a> Strip<'a> {
             }).collect();
             self.flow.end = self.flow.end.max(top + end);
             self.flow.solid(glue, at);
-            self.fork(Fork { top: at, push: glue, then: Some(top + end), least, most: f64::INFINITY, float: None, clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: n.display == DISPLAY_FLEX, lanes });
+            self.fork(Fork { top: at, push: glue, then: Some(top + end), given: None, least, most: f64::INFINITY, float: None, clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: n.display == DISPLAY_FLEX, lanes });
         }
         glue
     }
@@ -1294,7 +1308,7 @@ impl<'a> Strip<'a> {
         lane.bottom = Some(to);
         self.keys.push((outside(c - self.of), lane.id, None));
         self.flow.end = self.flow.end.max(to);
-        self.fork(Fork { top: from, push: from, then: None, least: 0.0, most: f64::INFINITY, float: Some(to), clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        self.fork(Fork { top: from, push: from, then: None, given: None, least: 0.0, most: f64::INFINITY, float: Some(to), clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
     }
 }
 // What a box says of a break before it, or its first child does, or that one's (CSS Fragmentation 3 §3.1: "propagated") — and
@@ -1492,6 +1506,8 @@ struct LaneCut {
     end: Option<Place>,
     last: usize,
     foot: f64,
+    // …where the box of a given height that it is the content of does.
+    held: Option<Place>,
 }
 // …and that one in all the columns of a cut, in their rows.
 struct PlacedLane {
@@ -1511,6 +1527,9 @@ struct Aside<'a, 'b> {
     end: Place,
     // …how much longer the columns have to be for one of the breaks in them to move.
     lacks: f64,
+    // Where forced breaks alone take a box of a given height through columns with no end, how much of that is in the first
+    // before what is in it: none, or all of it where it is the box's own `height` (Chrome).
+    parted: Option<f64>,
 }
 // Where a flow waits for the ones beside it: from where to where on the strip, where what it has itself before that ends, and the
 // place it goes on at.
@@ -1736,7 +1755,7 @@ impl<'a> Section<'a> {
                 }
                 // (…one in the margin the break took, where the column starts)
                 let place = at.down((head - from).max(0.0));
-                let mut aside = Aside { fork: f, lanes, top: head, at: place, cuts: Vec::new(), end: place, lacks: f64::INFINITY };
+                let mut aside = Aside { fork: f, lanes, top: head, at: place, cuts: Vec::new(), end: place, lacks: f64::INFINITY, parted: None };
                 // (…past the end of the column, where something of one piece in that is longer)
                 let past = place.y > heights.of(at.column) + EPS;
                 if past || f.reach > limit + EPS || f.forces {
@@ -1748,13 +1767,13 @@ impl<'a> Section<'a> {
                         }
                         aside.cut(&clones, true, lengths);
                     }
-                    let end = aside.end;
+                    let (end, parted) = (aside.end, aside.parted);
                     let longer = aside.cuts.iter().flat_map(|(column, c)| c.stretches.iter().filter(move |s| column + s.at.column == at.column)).map(|s| from + (s.extent - at.y) - clones.foot(limit));
                     reach = longer.fold(reach, f64::max);
                     beside.push(aside);
                     // (…further down than what follows is on the strip, or not as far where a break took a margin of it)
-                    if let Some(then) = f.then.filter(|&then| end.past(at.down(then - from)) || then > limit + EPS) {
-                        pause = Some(Pause { at: head, to: then, ended: (f.top + f.least).max(head), end });
+                    if let Some(then) = f.then.or(parted.map(|_| f.top + f.least)).filter(|&then| end.past(at.down(then - from)) || then > limit + EPS) {
+                        pause = Some(Pause { at: head, to: then, ended: (f.top + parted.unwrap_or(f.least)).max(head), end });
                         break;
                     }
                 } else {
@@ -2078,37 +2097,46 @@ impl Aside<'_, '_> {
             let end = c.rows.as_ref().map(|r| r.end).or_else(|| l.bottom.map(|bottom| end_in(&c.stretches, bottom)));
             end.map(|end| end.across(*column))
         });
-        let least = heights.further(clones, at, [top, (self.fork.top + self.fork.least).max(top)]);
-        self.end = ends.fold(least, |a, b| if b > a { b } else { a });
+        let ends: Vec<Place> = ends.collect();
+        let [least, most] = [self.fork.least, self.fork.most].map(|down| (self.fork.top + down).max(top) - top);
+        let endless = self.fork.forces && !heights.each(at.column).is_finite();
+        let through = match self.fork.given.filter(|_| endless) {
+            Some(Given::Height) => self.cuts.iter().map(|(column, cut)| Place { column: column + cut.last, y: 0.0 }).reduce(|a, b| if b > a { b } else { a }),
+            Some(Given::Most) => self.within(least),
+            None => None,
+        };
+        let through = through.filter(|end| end.column > at.column);
+        self.parted = through.map(|_| if self.fork.given == Some(Given::Height) { self.fork.least } else { 0.0 });
+        let least = through.unwrap_or_else(|| heights.further(clones, at, [top, top + least]));
+        self.end = ends.into_iter().fold(least, |a, b| if b > a { b } else { a });
         // (…what goes on past the most the box may be tall no part of it, wherever the breaks take that)
-        if self.fork.most.is_finite() {
-            let down = (self.fork.top + self.fork.most).max(top) - top;
-            let most = if heights.each(at.column).is_finite() { heights.further(clones, at, [top, top + down]) } else { self.within(down) };
-            self.end = if self.end > most { most } else { self.end };
+        if most.is_finite() {
+            let within = if endless { self.within(most) } else { Some(heights.further(clones, at, [top, top + most])) };
+            self.end = within.filter(|&most| self.end > most).unwrap_or(self.end);
         }
         false
     }
-    // Where a box ends that is no taller than `most` and goes on in the next column at a forced break alone, taking no more of
-    // each than what is in it does.
-    fn within(&self, most: f64) -> Place {
+    // Where in columns with no end a box ends that is `tall` and goes on in the next one at a forced break alone, taking no more
+    // of each than what is in it does: none where it is taller than that.
+    fn within(&self, tall: f64) -> Option<Place> {
         let mut reach = std::collections::BTreeMap::new();
         for ((column, cut), l) in self.cuts.iter().zip(&self.fork.lanes) {
-            for (k, y) in cut.column_reach(l.flow.end) {
+            for (k, y) in cut.column_reach(l.flow.end, true) {
                 let longest = reach.entry(column + k).or_insert(0.0_f64);
                 *longest = longest.max(y);
             }
         }
-        let (mut place, mut left) = (self.at, most);
+        let (mut place, mut left) = (self.at, tall);
         for (column, y) in reach {
             place = if column > place.column { Place { column, y: 0.0 } } else { place };
             if y >= place.y + left {
-                return place.down(left);
+                return Some(place.down(left));
             }
             if y > place.y {
                 (left, place) = (left - (y - place.y), Place { column, y });
             }
         }
-        place.down(left)
+        None
     }
 }
 impl Cut {
@@ -2116,18 +2144,30 @@ impl Cut {
     fn end_of(&self, k: usize, foot: f64) -> f64 {
         self.stretches.get(k + 1).map_or(foot, |next| self.stretches[k].to.min(next.ended).min(foot))
     }
-    // How far down each column what is in it goes, the flow `foot` long.
-    fn column_reach(&self, foot: f64) -> std::collections::BTreeMap<usize, f64> {
-        fn under(cut: &Cut, by: usize, foot: f64, columns: &mut std::collections::BTreeMap<usize, f64>) {
+    // How far down each column what is in it goes, the flow `foot` long — `held`, what is in a box of a given height no further
+    // than that.
+    fn column_reach(&self, foot: f64, held: bool) -> std::collections::BTreeMap<usize, f64> {
+        fn under(cut: &Cut, by: usize, foot: f64, held: bool, columns: &mut std::collections::BTreeMap<usize, f64>) {
             for (k, s) in cut.stretches.iter().enumerate() {
                 let end = cut.end_of(k, foot);
                 let length = columns.entry(by + s.at.column).or_insert(0.0);
                 *length = length.max(if cut.rows.is_some() { s.extent } else { (s.at.y + (end - s.from).max(0.0)).min(s.extent) });
             }
-            cut.lanes.iter().for_each(|l| on_deep_stack(|| under(&l.cut, by + l.column, l.foot, columns)));
+            for l in &cut.lanes {
+                let Some(end) = l.held.filter(|_| held).map(|end| end.across(by)) else {
+                    on_deep_stack(|| under(&l.cut, by + l.column, l.foot, held, columns));
+                    continue;
+                };
+                let mut own = Default::default();
+                on_deep_stack(|| under(&l.cut, by + l.column, l.foot, held, &mut own));
+                for (column, y) in own.into_iter().filter(|c| c.0 <= end.column) {
+                    let length = columns.entry(column).or_insert(0.0);
+                    *length = length.max(if column == end.column { y.min(end.y) } else { y });
+                }
+            }
         }
         let mut columns = Default::default();
-        under(self, 0, foot, &mut columns);
+        under(self, 0, foot, held, &mut columns);
         columns
     }
     // …`head` further down each column, with `foot` after what is in it: the rows of a container in boxes that repeat those.
@@ -2150,6 +2190,7 @@ impl Cut {
         if top >= next - EPS {
             return;
         }
+        let held = Some(if cuts.is_empty() { at.down(fork.least) } else { end }).filter(|_| fork.given.is_some());
         if cuts.is_empty() {
             // (…all of it in the column, which it says where the flow has something of it elsewhere: past the break, beside what is
             // after the wait, above that, or in the margin the last break took)
@@ -2157,7 +2198,7 @@ impl Cut {
             if fork.reach > within + EPS || fork.lanes.iter().any(|l| l.from < from - EPS) {
                 self.lanes.extend(fork.lanes.iter().map(|l| {
                     let stretch = Stretch { from: l.from, at: Place { column: 0, ..at.down(l.from - top) }, extent, joined: false, ended: l.from, to: f64::INFINITY };
-                    LaneCut { id: l.id, column: at.column, cut: Rc::new(Cut::of(vec![stretch])), end: None, last: at.column, foot: l.flow.end }
+                    LaneCut { id: l.id, column: at.column, cut: Rc::new(Cut::of(vec![stretch])), end: None, last: at.column, foot: l.flow.end, held }
                 }));
             }
             return;
@@ -2168,7 +2209,7 @@ impl Cut {
             self.last = self.last.max(last);
             self.worst = self.worst.max(cut.worst);
             cut.longer.iter().for_each(|(at, &longer)| heights.lengthen(column + at, longer));
-            self.lanes.push(LaneCut { id: l.id, column, cut, end: fork.then.map(|_| end), last, foot: l.flow.end });
+            self.lanes.push(LaneCut { id: l.id, column, cut, end: fork.then.map(|_| end), last, foot: l.flow.end, held });
         }
         floats.extend(fork.float.map(|to| (to, end)));
     }
@@ -2344,7 +2385,7 @@ impl<'a> Sections<'a> {
                     let reach = std::cell::OnceCell::new();
                     for k in 0..=own.last.max(foot.column) {
                         let length = Some(around.of(place.column + k)).filter(|length| length.is_finite());
-                        let whole_column = length.unwrap_or_else(|| reach.get_or_init(|| own.column_reach(end - spanner.margin)).get(&k).copied().unwrap_or(0.0)) - top(k);
+                        let whole_column = length.unwrap_or_else(|| reach.get_or_init(|| own.column_reach(end - spanner.margin, false)).get(&k).copied().unwrap_or(0.0)) - top(k);
                         let height = if k < foot.column { whole_column } else { foot.y - top(k) }.max(0.0);
                         // (…across from where the first column is, the box moved to where the content box starts: `Placing::contents`)
                         flows.push(Row { across: -plan.column_x(0, strip_rtl), foot: Place { column: 0, y: whole_column }, ..row(index + k, at, whole_column) });
@@ -2359,7 +2400,7 @@ impl<'a> Sections<'a> {
                     // (…the last of them what a box that shows nothing past its end goes on in further ones with)
                     let put = |at: Place| (index + at.column.min(flows.len() - 1), Place { column: 0, y: at.y - top(at.column) });
                     let id = spanner.lane.as_ref().map_or(0, |lane| lane.id);
-                    let lane = LaneCut { id, column: 0, last: own.last, end: None, foot: end, cut: own };
+                    let lane = LaneCut { id, column: 0, last: own.last, end: None, foot: end, held: None, cut: own };
                     lanes.extend(Cut { lanes: vec![lane], ..Cut::of(Vec::new()) }.placed(&flows, &put));
                     place = Place { column: place.column + foot.column, y: foot.y + spanner.margin };
                 }
@@ -2527,7 +2568,7 @@ impl<'a> Section<'a> {
     // How long what is in the columns of each row up to `last` is, all of them together and the longest, the flow `foot` long.
     fn row_reach(&self, cut: &Cut, lengths: &RowLengths, last: usize, foot: f64) -> Vec<(f64, f64)> {
         let mut rows = vec![(0.0, 0.0_f64); last + 1];
-        for (column, length) in cut.column_reach(foot) {
+        for (column, length) in cut.column_reach(foot, false) {
             let row = &mut rows[lengths.place(column).0.min(last)];
             *row = (row.0 + length, row.1.max(length));
         }
