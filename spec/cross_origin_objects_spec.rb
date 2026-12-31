@@ -39,6 +39,7 @@ RSpec.describe "another origin's window and Location", :every_host_local do
     session.execute_script(<<~JS)
       window.X = x.contentWindow;
       window.S = s.contentWindow;
+      const errorsOfS = [S.TypeError, S.DOMException];
       window.descriptor = Object.getOwnPropertyDescriptor;
       const isWindow = (v) => { try { return v.window === v; } catch (e) { return false; } };
       const shown = (v) => {
@@ -51,7 +52,7 @@ RSpec.describe "another origin's window and Location", :every_host_local do
         try {
           return shown((0, eval)(source));
         } catch (e) {
-          const realm = e instanceof TypeError || e instanceof DOMException ? 'page' : e instanceof S.TypeError || e instanceof S.DOMException ? 'S' : 'neither';
+          const realm = e instanceof TypeError || e instanceof DOMException ? 'page' : e instanceof errorsOfS[0] || e instanceof errorsOfS[1] ? 'S' : 'neither';
           return `${e.name} of ${realm}`;
         }
       };
@@ -353,6 +354,47 @@ RSpec.describe "another origin's window and Location", :every_host_local do
         'gone.location.href'                                            => security_error,
         'gone.document'                                                 => security_error
       )
+    end
+  end
+
+  # A Location a script took while its window was of the page's origin, once a `document.domain` write has parted the two (HTML
+  # IsPlatformObjectSameOrigin asks at each use).
+  describe 'a Location the page had before `document.domain` parted it' do
+    before { session.execute_script("window.L = S.location; L.expando = 1; window.proto = Object.getPrototypeOf(L); document.domain = 'a.test'") }
+
+    it 'has no prototype to tell or to change, and keeps its other properties to itself' do
+      expect_told(
+        'Object.getPrototypeOf(L)'                         => 'null',
+        'Object.setPrototypeOf(L, null) === L'             => 'true',
+        'Reflect.setPrototypeOf(L, proto)'                 => 'false',
+        'L.__proto__ = null'                               => security_error,
+        'L.expando'                                        => security_error,
+        'L.expando = 2'                                    => security_error,
+        "'expando' in L"                                   => security_error,
+        'delete L.expando'                                 => security_error,
+        "Object.getOwnPropertyDescriptor(L, 'expando')"    => security_error,
+        "Object.defineProperty(L, 'other', {value: 1})"    => security_error,
+        'L.href'                                           => security_error,
+        'typeof L.replace'                                 => 'function',
+        'L.then'                                           => 'undefined',
+        'Object.prototype.toString.call(L)'                => '[object Object]'
+      )
+    end
+
+    it 'is the one its window still answers with, and navigates it' do
+      expect(session.evaluate_script('S.location === L')).to be(true)
+      session.execute_script("L.href = '/same#there'")
+      session.within_frame(session.find('#s')) { expect(session.evaluate_script('location.hash')).to eq('#there') }
+    end
+
+    it "leaves the page's own as it was" do
+      expect_told(
+        'location.expando = 3; location.expando'                                 => '3',
+        'Object.getPrototypeOf(location) === Location.prototype'                 => 'true',
+        "'expando' in location && delete location.expando && !('expando' in location)" => 'true'
+      )
+      session.execute_script("location.href = '#mine'")
+      expect(session.evaluate_script('location.hash')).to eq('#mine')
     end
   end
 end

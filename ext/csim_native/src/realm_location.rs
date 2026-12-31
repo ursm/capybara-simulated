@@ -660,12 +660,12 @@ impl RealmArena {
         self.domain_writes.bump();
     }
 }
-// __dom.sameOriginDomainRealm(realm) -> whether realm `realm`'s origin is same origin-domain with the calling realm's
-// (`same_origin_domain`) — false for a realm gone (fail CLOSED).
+// __dom.sameOriginDomainRealm(realm, other) -> whether realm `realm`'s origin is same origin-domain with realm `other`'s, the
+// calling one's where none is given (`same_origin_domain`) — false for a realm gone (fail CLOSED).
 fn same_origin_domain_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let theirs = args.get(0).int32_value(scope);
-    let cid = realm_id(scope);
-    let arena = realm(scope, cid);
+    let cid = Some(args.get(1)).filter(|v| v.is_number()).and_then(|v| v.int32_value(scope)).unwrap_or_else(|| realm_id(scope));
+    let arena = &crate::dom::dom(scope).arena;
     rv.set_bool(theirs.is_some_and(|r| arena.realms_same_origin_domain(cid, r)));
 }
 // Whether realm `other`'s origin is realm `cid`'s — by their keys: an opaque origin is the same with the realms that share it
