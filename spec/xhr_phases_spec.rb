@@ -16,6 +16,7 @@ RSpec.describe 'XHR event phases' do
       # (…a network error: Content-Length values that differ. RFC 9112 §6.3; an app's exception would be a 500, as Puma's)
       next [200, {'content-length' => '1, 2'}, ['x']] if env['PATH_INFO'] == '/boom'
       next [200, {'content-type' => 'text/plain'}, ["#{env['CONTENT_TYPE']} #{env['rack.input'].read}"]] if env['PATH_INFO'] == '/echo-type'
+      sleep 0.2 if env['PATH_INFO'] == '/slow'
       [200, {'content-type' => 'text/plain'}, [env['PATH_INFO'] == '/' ? '<!doctype html><body>' : 'ok']]
     end
   }
@@ -147,5 +148,28 @@ RSpec.describe 'XHR event phases' do
     JS
     # (…a `loadstart` is fired as `send()` is called, before what listens after it)
     expect(got).to eq(['loadstart loadstart', 'loadstart progress', 'loadstart load', 'loadstart loadend', 'nulled progress', 'nulled load', 'nulled loadend'])
+  end
+
+  # (…its `abort` Chrome fires alone, and its `error` Firefox)
+  it 'fires the timeout of an upload the page had got by then' do
+    got = run(<<~JS)
+      const x = new XMLHttpRequest();
+      x.open('POST', '/slow');
+      x.timeout = 50;
+      x.onloadend = () => { __done = true; };
+      x.send('abc');
+      for (const t of ['timeout', 'loadend']) x.upload.addEventListener(t, () => __log.push(t));
+    JS
+    expect(got).to eq(['timeout', 'loadend'])
+  end
+
+  it 'has an upload of its own realm, whichever realm asks for it' do
+    got = run(<<~JS)
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const { get } = Object.getOwnPropertyDescriptor(frame.contentWindow.XMLHttpRequest.prototype, 'upload');
+      __log.push(get.call(new XMLHttpRequest()) instanceof XMLHttpRequestUpload);
+      __done = true;
+    JS
+    expect(got).to eq([true])
   end
 end

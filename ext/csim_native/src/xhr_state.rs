@@ -715,7 +715,13 @@ fn error_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     s.aborted = true;
     s.done();
     s.clear_response();
-    rv.set_double(f64::from(s.begin(error_steps(event))));
+    let mut ops = error_steps(event);
+    // (…a time-out told an upload the page has got by then alone, as `xhrLoadstarts` has it: Chrome, Firefox, which part
+    // over the other two)
+    if event == EV_TIMEOUT && !s.upload_complete && !s.upload_listener && to_own_origin(scope, &s) {
+        ops.insert(1, Op::AskUpload);
+    }
+    rv.set_double(f64::from(s.begin(ops)));
 }
 // The request error steps' events for `event`, each fired whatever a handler of one does: the DONE readystatechange, the
 // upload's `event` and loadend where one is still in progress as its handler leaves it, the request's `event` and loadend.
