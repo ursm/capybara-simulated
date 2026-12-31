@@ -1072,7 +1072,8 @@ impl Run {
 // …and all of a block's `runs`, with their texts, of the figures `first` it has for them (`Input::first_line_in`): none where
 // no `::first-line` styles them.
 fn on_first_line(runs: &[Run], run_texts: &[RunText], first: &[f64]) -> (Vec<Run>, Vec<RunText>) {
-    let figures = first.get(FIRST_BOX..).unwrap_or_default().chunks_exact(FIRST_FIGURES);
+    let Some(figures) = first.get(FIRST_BOX..) else { return (Vec::new(), Vec::new()) };
+    let figures = figures.chunks_exact(FIRST_FIGURES);
     let of = |((run, text), own): ((&Run, &RunText), &[f64])| {
         let cased = text.as_deref().filter(|_| !own[FIRST_FIGURES - 1].is_nan()).map(|text| {
             let at = own[FIRST_FIGURES - 1] as usize;
@@ -1222,6 +1223,7 @@ impl Input {
     // out at (CSS Sizing 4 §4.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
     // ratio or the content box's, and a FLOOR its content grows past where it shows its overflow (the automatic minimum
     // size, §4.3): Chrome's `aspect-ratio: 2` block 300 wide is 150 tall, and taller with more content in it.
+    #[inline]
     fn with_ratio_height(self, w: f64) -> Input {
         // (…a flex item's CONTENT height asked for — its flex base size in a column — is that one too: the transferred size)
         let Some(border_h) = self.ratio_height(w) else { return self };
@@ -1363,81 +1365,80 @@ impl Input {
     }
     // This box with its percentage sizes resolved against a containing block of `cb_w` × `cb_h` (NaN = an
     // indefinite height: a percentage height is then `auto`, a percentage min / max-height no clamp).
-    fn with_percent_sizes(self, cb_w: f64, cb_h: f64) -> Input {
+    fn with_percent_sizes(mut self, cb_w: f64, cb_h: f64) -> Input {
+        self.resolve_percent_sizes(cb_w, cb_h);
+        self
+    }
+    // …in place, as each step of it is: every box with a percentage is told on every measure, and a record is a thousand
+    // bytes to copy.
+    fn resolve_percent_sizes(&mut self, cb_w: f64, cb_h: f64) {
         // (…an orthogonal flow root's width being its inline size, along its containing block's height — or, where that is
         // not definite, the fallback §7.3.1 puts in its place, the initial containing block's: Chrome's `height: 50%` in a
         // 625px viewport is 312.5 — and its height along that block's width; its edges are of the block's inline size all
         // the same, CSS Writing Modes 4 §7.1)
         let (size_w, size_h) = if self.orthogonal { (self.orthogonal_room(cb_h), cb_w) } else { (cb_w, cb_h) };
-        let mut n = self.with_percent_edges(cb_w).with_percent_lengths(size_w, size_h).stretched_to(cb_w, cb_h);
+        self.resolve_percent_edges(cb_w);
+        self.resolve_percent_lengths(size_w, size_h);
+        self.stretch_to(cb_w, cb_h);
         // …and a percentage height that resolved to AUTO leaves the box's bottom margin adjoining its last child's,
         // as an auto height does (the walk cannot say which without the basis).
         if !self.pct_sizes[1].is_nan() {
-            n.bottom_adjoins = is_auto(n.height);
+            self.bottom_adjoins = is_auto(self.height);
         }
-        n.basis_w = cb_w;
-        n.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
-        n.set_relative_insets(cb_w, cb_h);
-        n
+        self.basis_w = cb_w;
+        self.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
+        self.set_relative_insets(cb_w, cb_h);
     }
     // …its sizes alone, of a width `size_w` and a height `size_h` in its own frame.
-    fn with_percent_lengths(self, size_w: f64, size_h: f64) -> Input {
-        // `frac * basis + px`, the same pair the EDGES resolve (`edge_px + edge_frac * cb_w`):
-        // `px` is 0 for a plain percentage and the constant term of a linear `calc()` otherwise.
-        let at = |i: usize, basis: f64, current: f64| {
-            let frac = self.pct_sizes[i];
-            if frac.is_nan() {
-                current
-            } else if is_auto(basis) {
-                f64::NAN
-            } else {
+    fn resolve_percent_lengths(&mut self, size_w: f64, size_h: f64) {
+        let (fracs, px, math) = (self.pct_sizes, self.pct_px, self.pct_math);
+        let sizes = [&mut self.width, &mut self.height, &mut self.min_w, &mut self.max_w, &mut self.min_h, &mut self.max_h];
+        for (i, (size, basis)) in sizes.into_iter().zip([size_w, size_h, size_w, size_w, size_h, size_h]).enumerate() {
+            // `frac * basis + px`, the same pair the EDGES resolve (`edge_px + edge_frac * cb_w`):
+            // `px` is 0 for a plain percentage and the constant term of a linear `calc()` otherwise.
+            if !fracs[i].is_nan() {
                 // …never below zero: a size is non-negative, and only a math function can produce a negative
                 // one (`calc(10% - 100px)` in 300px is a zero content box, its padding still around it).
-                bounded(frac * basis + self.pct_px[i], self.pct_math[i], basis).max(0.0)
+                *size = if is_auto(basis) { f64::NAN } else { bounded(fracs[i] * basis + px[i], math[i], basis).max(0.0) };
             }
-        };
-        Input {
-            width: at(0, size_w, self.width),
-            height: at(1, size_h, self.height),
-            min_w: at(2, size_w, self.min_w),
-            max_w: at(3, size_w, self.max_w),
-            min_h: at(4, size_h, self.min_h),
-            max_h: at(5, size_h, self.max_h),
-            ..self
         }
     }
     // This box with each of its `stretch` sizes the one that makes its margin box fill `room_w` × `room_h` — of the flow it
     // sits in, an auto margin counting as none — or, in an axis with no definite room, `auto` or no bound (CSS Sizing 3 §4.2).
-    pub(crate) fn stretched_to(self, room_w: f64, room_h: f64) -> Input {
-        self.stretched_past(room_w, room_h, Input::m(self.mt) + Input::m(self.mb))
+    pub(crate) fn stretched_to(mut self, room_w: f64, room_h: f64) -> Input {
+        self.stretch_to(room_w, room_h);
+        self
+    }
+    fn stretch_to(&mut self, room_w: f64, room_h: f64) {
+        self.stretch_past(room_w, room_h, Input::m(self.mt) + Input::m(self.mb));
     }
     // …`margin_y` of its block margins counted.
-    fn stretched_past(self, room_w: f64, room_h: f64, margin_y: f64) -> Input {
+    fn stretch_past(&mut self, room_w: f64, room_h: f64, margin_y: f64) {
         if self.stretch_sizes == [false; 6] {
-            return self;
+            return;
         }
         let [across, down] = [room_w - Input::m(self.ml) - Input::m(self.mr), room_h - margin_y];
         let (across, down) = if self.orthogonal { (down, across) } else { (across, down) };
-        let mut n = self;
-        if self.stretch_sizes[0] {
-            let content = self.content_w(across);
-            n.width = if is_auto(across) { f64::NAN } else if self.border_box { content + self.edges_x() } else { content };
-        }
+        let content = self.content_w(across);
+        let width = if is_auto(across) { f64::NAN } else if self.border_box { content + self.edges_x() } else { content };
         let height = if is_auto(down) { f64::NAN } else { self.declared_height(down.max(self.least_height())) };
-        for (k, size) in [(1, &mut n.height), (4, &mut n.min_h), (5, &mut n.max_h)] {
+        for (k, size, stretched) in [(0, &mut self.width, width), (1, &mut self.height, height), (4, &mut self.min_h, height), (5, &mut self.max_h, height)] {
             if self.stretch_sizes[k] {
-                *size = height;
+                *size = stretched;
             }
         }
-        n
     }
     // …and its margins and padding, of `cb_w` all eight.
-    fn with_percent_edges(self, cb_w: f64) -> Input {
+    fn with_percent_edges(mut self, cb_w: f64) -> Input {
+        self.resolve_percent_edges(cb_w);
+        self
+    }
+    fn resolve_percent_edges(&mut self, cb_w: f64) {
         if !self.has_percent_edges() {
-            return self;
+            return;
         }
         let edge = |i: usize| bounded(self.edge_px[i] + self.edge_frac[i] * cb_w, self.edge_math[i], cb_w);
-        Input { mt: edge(0), mr: edge(1), mb: edge(2), ml: edge(3), pt: edge(4), pr: edge(5), pb: edge(6), pl: edge(7), ..self }
+        [self.mt, self.mr, self.mb, self.ml, self.pt, self.pr, self.pb, self.pl] = [0, 1, 2, 3, 4, 5, 6, 7].map(edge);
     }
     // The record of a SUBGRID of its grid's columns or of its rows, or of both: "always stretched in its subgridded
     // dimension(s): the align-self/justify-self properties on it are ignored, as are any specified width/height constraints"
@@ -1589,8 +1590,15 @@ impl Input {
     }
     // …and its heights alone, of the size `cb_h` its containing block has along them (an orthogonal flow root's its width).
     // A `stretch` one is of `room_h`: none where a grid or a flex column asks for widths (Chrome).
-    fn with_percent_heights(self, cb_h: f64, room_h: f64) -> Input {
-        self.with_heights(self.with_percent_lengths(cb_h, cb_h).stretched_to(room_h, room_h))
+    fn with_percent_heights(mut self, cb_h: f64, room_h: f64) -> Input {
+        if !self.has_percent_lengths() && self.stretch_sizes == [false; 6] {
+            return self;
+        }
+        let widths = (self.width, self.min_w, self.max_w);
+        self.resolve_percent_lengths(cb_h, cb_h);
+        self.stretch_to(room_h, room_h);
+        (self.width, self.min_w, self.max_w) = widths;
+        self
     }
     // Its in-flow child `k` told of its content box, as `set_basis` does — an orthogonal flow root of the room it has along a
     // height that is not definite too (`block_room`).
@@ -1611,7 +1619,7 @@ impl Input {
         let content_h = if self.height_is_own { f64::NAN } else { content_h };
         if self.display == DISPLAY_BLOCK && !self.starts_bfc && k.float_kind == 0 {
             let [top, bottom] = [(self.bt + self.pt, k.mt), (self.bb + self.pb, k.mb)].map(|(edge, margin)| if edge > 0.0 { Input::m(margin) } else { 0.0 });
-            k = k.stretched_past(content_w, content_h, top + bottom);
+            k.stretch_past(content_w, content_h, top + bottom);
         } else if self.height_is_own {
             k = k.with_heights(k.stretched_to(content_w, content_h));
         }
@@ -1637,7 +1645,7 @@ impl Input {
     // every box is told on every measure, and a record is a thousand bytes to copy.)
     fn set_basis(&mut self, cb_w: f64, cb_h: f64) {
         if self.has_percent_sizes() {
-            *self = self.with_percent_sizes(cb_w, cb_h);
+            self.resolve_percent_sizes(cb_w, cb_h);
         } else {
             self.basis_w = cb_w;
             self.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
@@ -1691,8 +1699,11 @@ impl Input {
         self.rel_x = x;
         self.rel_y = y;
     }
-    fn has_percent_sizes(&self) -> bool {
+    fn has_percent_lengths(&self) -> bool {
         self.pct_sizes.iter().any(|f| !f.is_nan())
+    }
+    fn has_percent_sizes(&self) -> bool {
+        self.has_percent_lengths()
             || self.has_percent_edges()
             || !self.rel_pct[0].is_nan()
             || self.chain_rel != [0.0; 3]
@@ -8175,7 +8186,8 @@ fn measure_chunk(
 ) -> MInfo {
     // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it —
     // nor one on the strip of a multi-column container, which reads the lines a layout of it leaves: columns.rs)
-    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| *p.roots.get(i)?)).filter(|_| !line_clamping() && !on_strip());
+    let chunk = MEASURE_PASS.with_borrow(|m| m.as_ref().and_then(|p| p.roots.get(i)?.as_ref().copied()));
+    let root = chunk.filter(|_| !line_clamping() && !on_strip());
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
@@ -12701,8 +12713,12 @@ fn column_lines_width(i: usize, room: f64, inputs: &[Cell<Input>], runs: &[Run],
     in_scratch(i, inputs, children, |boxes| {
         for &p in &flow {
             // (…a percentage of the width that is asked for `auto`, one of a definite height that height's)
-            let k = inputs[kids[p]].get().with_percent_edges(0.0);
-            inputs[kids[p]].set(if k.orthogonal { k } else { k.with_percent_lengths(f64::NAN, percentage_h).stretched_to(f64::NAN, percentage_h) });
+            let mut k = inputs[kids[p]].get().with_percent_edges(0.0);
+            if !k.orthogonal {
+                k.resolve_percent_lengths(f64::NAN, percentage_h);
+                k.stretch_to(f64::NAN, percentage_h);
+            }
+            inputs[kids[p]].set(k);
         }
         flex_column_sizes(kids, &flow, &mut lines, &mut crosses, room, main, percentage_h, gap, cross_gap, true, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, &failed)
     })?;
